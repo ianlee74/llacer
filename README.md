@@ -65,3 +65,6 @@ Node ≥ 24 runs the TypeScript directly, so there's no build step.
 npm test
 npm run typecheck
 ```
+
+## License
+MIT. See [LICENSE](LICENSE).
