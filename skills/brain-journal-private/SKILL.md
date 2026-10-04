@@ -34,6 +34,11 @@ it saves with **`create_private_entry`**.
      for about 15 minutes.
    - Call `lock` when they're done.
 
+## To-dos from a private entry
+To-do files are **not encrypted**. For a private entry, give the to-do a generic title
+("Follow up on private entry from 2026-10-04") linked with `about_entries`, and keep the
+specifics inside the encrypted entry body.
+
 ## Content rules
 - Health: symptoms, appointments, diagnoses, medications. Dates go in `events`.
 - Finance: milestones and decisions only. **Never** account numbers, balances, card

@@ -1,6 +1,6 @@
 {
   "name": "llacer",
   "version": "0.1.0",
-  "description": "Skills for the user's llacer second brain: brain (router), brain-journal, brain-journal-private, brain-research. Requires the llacer MCP server.",
+  "description": "Skills for the user's llacer second brain: brain (router), brain-journal, brain-journal-private, brain-research, brain-todo, llacer-interview-me. Requires the llacer MCP server.",
   "author": { "name": "The user Lee" }
 }

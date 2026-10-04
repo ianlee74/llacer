@@ -1,6 +1,6 @@
 ---
 name: brain
-description: Entry point for the user's llacer second brain (chronological markdown journal + topics + private tier). Use for anything about their journal, memories, timeline, people, places, tags or second brain - "what did I do...", "when did...", "remember that...", "review research", "I moved...", "tag these as..." - and route to brain-journal, brain-journal-private or brain-research when appropriate.
+description: Entry point for the user's llacer second brain (chronological markdown journal + topics + private tier + To Do list). Use for anything about their journal, memories, timeline, people, places, tags, to-dos or second brain - "what did I do...", "when did...", "remember that...", "review research", "I moved...", "tag these as...", "what's on my list" - and route to brain-journal, brain-journal-private, brain-research or brain-todo when appropriate.
 ---
 
 # brain (router)
@@ -8,7 +8,9 @@ description: Entry point for the user's llacer second brain (chronological markd
 The user's second brain is the **llacer** MCP server. It holds journal entries (dated by when
 things happened), events (dated facts mentioned inside entries), topic notes (people,
 places, projects, orgs, pets, hobbies, media, ideas), hierarchical tags, and an encrypted
-private tier. Start with `get_context` for the current time and status.
+private tier, plus a To Do list (questions llacer needs answered, the user's tasks, and gaps
+in the journal story). Start with `get_context` for the current time and status; its `todos`
+field shows what's open.
 
 ## Route
 | The user wants to… | Do |
@@ -17,6 +19,8 @@ private tier. Start with `get_context` for the current time and status.
 | record something private, or their own health/finance | **brain-journal-private** skill |
 | scan, research, backfill, catch up from email/calendar/photos/repos | **brain-research** skill |
 | review what research found | "Review research" below |
+| add a to-do, "remind me to…", "what's on my list", mark something done | **brain-todo** skill |
+| "interview me", "ask me your questions", fill in gaps, has time to talk about the past | **llacer-interview-me** skill |
 | ask about the past | "Answering questions" below |
 | change structure (tags, roles, topics) | "Maintenance" below |
 
@@ -35,14 +39,17 @@ If the intent is unclear, ask one short question.
 - **Private data**: only after `request_unlock`. The user types the passphrase in the PC
   window, never in chat. When they're remote, tell them it needs the PC.
 - Cite entries by title and date. If the brain doesn't have it, say so. Don't guess.
+- If the answer is missing a piece the user may know later, offer to add a `gap` or `question`
+  to-do (`add_todo`).
 
 ## Review research
-1. **Start with open questions:** `research_questions()`. Ask them a few at a time; the
-   answers often fix many drafts at once (e.g. naming a person used across 30 photo
-   entries).
-   - For each answer: `research_answer_question({run_id, question_start, answer})`.
-   - Then apply it: `upsert_topic` for people and relationships, `update_entry_meta`
-     on the listed entries, `merge_tags` / `upsert_tag` for trips.
+1. **Start with open questions:** `list_todos({todo_type: "question", author: "agent"})`.
+   Ask them a few at a time. The answers often fix many drafts at once (e.g. naming a
+   person who appears in 30 photo entries).
+   - Apply each answer first: `upsert_topic` for people and relationships,
+     `update_entry_meta` on the linked entries, `merge_tags` / `upsert_tag` for trips.
+   - Then `resolve_todo({id, answer, resolution, changed})`. See **brain-todo**,
+     "Review questions".
 2. Get the pending drafts: `list_entries({review: "pending"})`. Also include private ones
    (`list_private` after unlock) if the user wants.
 3. Present them in batches of about 5: date, title, one-line summary, sources, tags.
@@ -57,7 +64,9 @@ If the intent is unclear, ask one short question.
      reason "moved tier".
    - **reject** → `reject_entry({id, reason})`. Ask for a one-line reason; it teaches
      rules.md.
-4. Audit agent-written entries any time with `list_entries({author: "agent", research_run})`.
+4. A draft that still has an open question (`read_entry` shows `open_todos`): ask it
+   while reviewing that draft, apply the answer, then `resolve_todo`.
+5. Audit agent-written entries any time with `list_entries({author: "agent", research_run})`.
 
 ## Maintenance
 - **Moves, job changes, new roles**: `set_role`, e.g. a new home from a date. It closes

@@ -6,6 +6,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { Vault, defaultVaultPath } from "../core/vault.ts";
 import { Research, LOCAL_SOURCES } from "../core/research.ts";
+import { TODO_STATUSES, TODO_TYPES } from "../core/todos.ts";
+import { interviewAgenda } from "../core/interview.ts";
 import { UnlockPrompt } from "../core/unlock.ts";
 import { currentLocation } from "../core/location.ts";
 import { Geocoder } from "../core/geocode.ts";
@@ -14,6 +16,7 @@ import { PRECISIONS } from "../core/time.ts";
 
 const vault = new Vault(defaultVaultPath());
 const research = new Research(vault);
+const todos = vault.todos;
 const unlock = new UnlockPrompt(vault);
 const geocoder = new Geocoder(vault.root);
 let opened = false;
@@ -35,6 +38,7 @@ const INSTRUCTIONS = `llacer is the user's second brain: a chronological markdow
 - Tags are ad hoc and hierarchical (filtering by "work" includes "acme"). Unknown tags are auto-registered; heed near-duplicate warnings.
 - Private entries are age-encrypted. Writing needs no unlock; reading requires request_unlock (the user types the passphrase on the PC, never in chat).
 - Never copy source files into the vault; link them in \`sources\`.
+- To Do list (add_todo / list_todos / resolve_todo): questions llacer needs the user to answer, tasks for the user, and gaps in the journal story. When unsure during research, file a question linked to what it's about and keep going instead of waiting or guessing. interview_agenda gathers everything worth asking the user.
 - Current local time: call get_context.`;
 
 const server = new McpServer({ name: "llacer", version: "0.1.0" }, { instructions: INSTRUCTIONS });
@@ -104,7 +108,7 @@ const entryFields = {
   confidence: z.enum(["high", "medium", "low"]).optional(),
   review: z.enum(["pending", "approved"]).optional(),
   research_run: z.string().optional(),
-  follow_ups: z.array(z.string()).optional(),
+  follow_ups: z.array(z.string()).optional().describe("Shortcut: each becomes a To Do task linked to this entry (see todos_created). Use add_todo for gaps, questions or due dates."),
 };
 
 // --- Context ------------------------------------------------------------------
@@ -117,6 +121,7 @@ tool("get_context", "Current local time, vault status, lock state and research s
     default_location_role: v.config.default_location_role,
     counts: { entries: v.allEntries(false).length, topics: v.allTopics().length, tags: Object.keys(v.tags.tags).length },
     pending_review: v.listEntries({ review: "pending", limit: 1000 }).length,
+    todos: await todos.counts(),
     role_conflicts: v.roleConflicts(),
   };
 });
@@ -135,7 +140,7 @@ tool("create_private_entry", "Create an encrypted private entry. Works while loc
 tool("read_entry", "Read one entry (public, or private when unlocked).", { id: z.string() }, async ({ id }) => {
   const v = await ready();
   const e = await v.loadEntry(id);
-  return { meta: e.meta, body: e.body, path: e.path };
+  return { meta: e.meta, body: e.body, path: e.path, open_todos: await todos.about(id) };
 });
 
 tool("append_to_entry", "Append a timestamped addendum to an entry (bodies are append-only).", { id: z.string(), text: z.string() }, async ({ id, text }) => {
@@ -206,7 +211,7 @@ tool("reject_entry", "Move an entry to .brain/trash (recoverable), e.g. a reject
 // --- Topics ---------------------------------------------------------------------
 tool("list_topics", "List topic notes, optionally by type (people, places, projects, orgs, ideas, pets, hobbies, media). Paged (default 200).", { type: z.string().optional(), limit: z.number().int().optional(), offset: z.number().int().optional() }, async ({ type, limit, offset }) => (await ready()).listTopics(type, limit, offset));
 
-tool("read_topic", "Topic summary + derived facts (born/died... with conflicts) + chronological timeline of entries and events about it (latest 100 by default).", { slug: z.string(), timeline_limit: z.number().int().optional() }, async ({ slug, timeline_limit }) => (await ready()).readTopic(slug, timeline_limit));
+tool("read_topic", "Topic summary + derived facts (born/died... with conflicts) + chronological timeline of entries and events about it (latest 100 by default).", { slug: z.string(), timeline_limit: z.number().int().optional() }, async ({ slug, timeline_limit }) => ({ ...(await ready()).readTopic(slug, timeline_limit), open_todos: await todos.about(slug) }));
 
 tool("find_topic", "Fuzzy-find topics by name/alias/role before creating one (avoid duplicates). With at_date, also resolves time-bound roles.", { name: z.string(), type: z.string().optional(), at_date: z.string().optional() }, async ({ name, type, at_date }) => (await ready()).findTopic(name, type, at_date));
 
@@ -307,6 +312,84 @@ tool("read_private", "Read a private entry (requires unlock).", { id: z.string()
   return { meta: e.meta, body: e.body };
 });
 
+// --- To Do ---------------------------------------------------------------------------
+const todoType = z.enum(TODO_TYPES);
+const todoFields = {
+  title: z.string().describe("The question, task or gap, phrased so it makes sense on its own months later"),
+  details: z.string().optional().describe("Markdown context: what is known, what is uncertain, what will change once answered"),
+  due: z.string().optional().describe("Date or timestamp"),
+  priority: z.number().int().min(1).max(5).optional().describe("1 low .. 5 urgent (default 3)"),
+  about_entries: z.array(z.string()).optional().describe("Entry ids this is about"),
+  about_events: z.array(z.string()).optional().describe("Event ids, <entry-id>#e1"),
+  about_topics: z.array(z.string()).optional().describe("Topic slugs"),
+  gap_from: z.string().optional().describe("gap: start of the missing period"),
+  gap_to: z.string().optional().describe("gap: end of the missing period"),
+  options: z.array(z.string()).optional().describe("question: likely answers to choose from"),
+  tags: z.array(z.string()).optional(),
+};
+
+tool(
+  "add_todo",
+  "Add a To Do item: `question` (llacer needs the user's answer; link what it's about so the answer can be applied later), `task` (something the user needs to do) or `gap` (a missing part of the journal story to fill in). An identical open item is returned instead of duplicated.",
+  {
+    todo_type: todoType, ...todoFields,
+    author: z.enum(["me", "agent"]).optional().describe("me = the user asked for it; agent = llacer raised it"),
+    origin: z.string().optional().describe("research | journal | manual | ..."),
+    research_run: z.string().optional(),
+  },
+  async (args) => {
+    await ready();
+    return todos.add(args as any);
+  },
+);
+
+tool(
+  "list_todos",
+  "List To Do items (open by default), due first, then priority, then oldest. `about` filters by entry id, event id or topic slug.",
+  {
+    status: z.enum([...TODO_STATUSES, "all"]).optional(), todo_type: todoType.optional(), about: z.string().optional(),
+    research_run: z.string().optional(), author: z.enum(["me", "agent"]).optional(), due_before: z.string().optional(),
+    limit: z.number().int().optional(), offset: z.number().int().optional(),
+  },
+  async (q) => {
+    await ready();
+    return todos.list(q as any);
+  },
+);
+
+tool("read_todo", "Read one To Do item with its context and resolution history.", { id: z.string() }, async ({ id }) => {
+  await ready();
+  const t = await todos.get(id);
+  return { meta: t.meta, body: t.body, path: t.path };
+});
+
+tool(
+  "update_todo",
+  "Edit a To Do item: retitle, re-prioritize, snooze (due), relink, reopen (status: open), replace `details` or add to them with `append_details`.",
+  { id: z.string(), todo_type: todoType.optional(), ...Object.fromEntries(Object.entries(todoFields).map(([k, s]) => [k, (s as any).optional()])), status: z.enum(TODO_STATUSES).optional(), append_details: z.string().optional() },
+  async ({ id, ...patch }: any) => {
+    await ready();
+    return todos.update(id, patch);
+  },
+);
+
+tool(
+  "resolve_todo",
+  "Close a To Do item. For a question, first apply the answer to the data it is about (update_entry_meta, update_event, append_to_entry, upsert_topic, set_role...), then record `answer`, a one-line `resolution` and the ids/slugs `changed`.",
+  { id: z.string(), status: z.enum(["done", "dismissed"]).optional(), answer: z.string().optional(), resolution: z.string().optional(), changed: z.array(z.string()).optional() },
+  async ({ id, ...r }) => {
+    await ready();
+    return todos.resolve(id, r);
+  },
+);
+
+tool(
+  "interview_agenda",
+  "Everything worth asking the user about, for an interview: due tasks, open questions, gaps and tasks from the To Do list, plus months with no journal entries, frequently mentioned people with no relationship, low-confidence entries, pending drafts and role conflicts. Each section is {items, total}.",
+  { limit: z.number().int().optional().describe("Items per section (default 10)"), min_gap_months: z.number().int().optional().describe("Shortest run of empty months to report (default 2)") },
+  async (opts) => interviewAgenda(await ready(), opts),
+);
+
 // --- Research -------------------------------------------------------------------------
 tool("research_begin", "Start a research run: takes the lock, returns per-source windows (forward + backfill), rules.md and source settings.", { mode: z.enum(["interactive", "unattended"]).optional(), force: z.boolean().optional() }, async (opts) => {
   await ready();
@@ -315,7 +398,7 @@ tool("research_begin", "Start a research run: takes the lock, returns per-source
 
 tool("research_status", "Cursors, reviewed counts, recent runs, lock and pending-review count.", {}, async () => {
   await ready();
-  return research.status();
+  return { ...(await research.status()), open_questions: (await todos.list({ todo_type: "question", author: "agent", limit: 1 })).total };
 });
 
 tool(
@@ -338,22 +421,6 @@ tool(
 );
 
 tool("research_checkpoint", "Advance a source's cursor after its items are recorded (forward and/or backfill timestamps).", { source: z.string(), forward: z.string().optional(), backfill: z.string().optional() }, async ({ source, ...patch }) => research.checkpoint(source, patch));
-
-tool(
-  "research_add_questions",
-  "Save questions research can't answer alone (who is this person? which trip was this?). Stored in the vault at .brain/research/questions/<run_id>.md, never in a code repo. Link affected entry ids.",
-  { run_id: z.string(), questions: z.array(z.object({ question: z.string(), context: z.string().optional(), entry_ids: z.array(z.string()).optional() })) },
-  async ({ run_id, questions }) => ({ path: await research.addQuestions(run_id, questions) }),
-);
-
-tool("research_questions", "Open research questions across runs (or all, with include_answered).", { include_answered: z.boolean().optional() }, async ({ include_answered }) => research.questions(include_answered));
-
-tool(
-  "research_answer_question",
-  "Record the user's answer to a research question (ticks it and stores the answer). Then apply the answer to the affected entries/topics.",
-  { run_id: z.string(), question_start: z.string().describe("The first words of the question, enough to identify it"), answer: z.string() },
-  async ({ run_id, question_start, answer }) => ({ answered: await research.answerQuestion(run_id, question_start, answer) }),
-);
 
 tool("research_end", "Finish a run: writes the run summary and releases the lock.", { run_id: z.string(), summary: z.record(z.string(), z.any()).optional() }, async ({ run_id, summary }) => research.end(run_id, summary ?? {}));
 

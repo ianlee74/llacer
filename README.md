@@ -12,7 +12,7 @@
 A personal second brain that keeps everything in time order. It's a folder of plain
 markdown files (by default `%USERPROFILE%\llacer`; set `LLACER_VAULT` to change it)
 that Obsidian can open as a vault. An MCP
-server lets Claude read and write it, and four skills drive it.
+server lets Claude read and write it, and six skills drive it.
 
 ## Layout
 ```
@@ -20,6 +20,7 @@ llacer\
   journal/YYYY/MM/<occurred-stamp>_<slug>.md      one file per entry, dated by when it happened
   private/YYYY/MM/<occurred-stamp>_<id>.md.age    age-encrypted entries
   topics/<type>/<slug>.md                          people, places, projects, orgs, pets, hobbies, media, ideas
+  todos/YYYY/MM/<created-stamp>_<slug>.md          To Do items: questions, tasks, journal gaps
   .brain/config.json                               settings + age public key
   .brain/identity.age                              private key, passphrase-encrypted
   .brain/tags.yaml                                 tag registry (hierarchy, aliases, event date ranges)
@@ -42,6 +43,20 @@ llacer\
 - **Tags.** Tags are data, with a hierarchy: filtering by `work` includes `acme`.
   New tags register themselves the first time they're used. Near-duplicates are flagged
   but never blocked.
+- **To Do list.** Three kinds of item:
+  - **questions**: llacer needs your answer. Research files these instead of waiting on
+    you or guessing. Each one links to the entries, events and topics it's about, so once
+    you answer, the answer is applied there and recorded on the question.
+  - **tasks**: things you need to do (`brain-todo`, or "I need to remember to…" in a
+    journal entry).
+  - **gaps**: parts of the journal story to fill in later.
+
+  Items are plain markdown, so you can also tick them off in Obsidian (`status: done`).
+  Older `follow_ups` fields and research question lists are imported automatically.
+- **Interviews.** Say "interview me" (`llacer-interview-me`) and llacer works through its
+  questions, due tasks and gaps, plus months with no entries, people whose relationship
+  to you is unknown, and low-confidence entries. It writes each answer back as it goes.
+  The journal nudges mention due tasks and offer a question or two.
 - **Private tier.** Writing works without unlocking. Reading needs the passphrase,
   typed into a page on 127.0.0.1, never into chat. It auto-locks after 15 minutes.
 
@@ -61,6 +76,13 @@ For Claude Desktop chat, add the `mcp-config` output to
 
 To install the skills as a plugin from a Claude Code session:
 `/plugin marketplace add <repo>`, then `/plugin install llacer@llacer-local`.
+
+## Morning brief
+To show to-dos in the morning brief, add a section when you run it (or in its
+scheduled task prompt):
+```
+Sections: llacer to-dos (from the llacer MCP server's list_todos: what's due, plus the open question count)
+```
 
 ## CLI
 `brain init | doctor | tag add <slug> [--parent P] [--alias A] | tag list | index-photos | passphrase | mcp-config`

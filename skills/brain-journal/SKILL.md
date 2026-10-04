@@ -28,7 +28,7 @@ Turn what the user says into a well-structured llacer journal entry. Uses the `l
   4. Work: what they worked on and with whom — high level.
   5. Projects, hobbies, pets (health and training), fitness, anything they learned or watched or read.
   6. How they felt: mood and energy (1–5) only if they're willing.
-  7. Anything unresolved or coming up (→ `follow_ups`), decisions made and why.
+  7. Anything unresolved or still to do (→ to-dos, see section 3), decisions made and why.
   - Follow up on vague answers ("it was fine" → "anything that made it fine or not?").
   - Stop when they say they're done. Never more than ~8 questions without checking in.
 - **Nudge mode** (scheduled evening / morning):
@@ -37,6 +37,14 @@ Turn what the user says into a well-structured llacer journal entry. Uses the `l
   - Pre-fill from `list_entries` with `author: agent` for that window (what research
     already found), so you ask about gaps instead of re-asking known facts.
   - If they don't respond, do nothing (don't create an empty entry).
+  - **To-dos**: after the journal questions (not before), look at `get_context.todos`:
+    - Anything **due** (`list_todos({due_before: today})`): mention it in one line each
+      ("Due today: renew passport"). Mark it done if they say so.
+    - If there are open **questions**, offer one or two short ones
+      (`list_todos({todo_type: "question"})`). Prefer ones about the window or about
+      people who came up. Apply the answers and `resolve_todo`, as in **brain-todo**.
+    - If more are waiting, say how many and that "interview me" goes through them
+      (**llacer-interview-me**). Keep mornings to about two questions in total.
 
 ## 3. Structure it
 Build the `create_entry` arguments:
@@ -72,9 +80,21 @@ Build the `create_entry` arguments:
   5. Tags are categories and events, never people. People go in `people`.
 - **topics**: projects, pets, hobbies, orgs, media mentioned. Use `[[slug]]` wikilinks in
   the body where natural.
-- **importance** 1–5 (milestones 4–5, routine 1–2). Also fill `follow_ups`, `mood`, and
-  `energy` when known.
+- **importance** 1–5 (milestones 4–5, routine 1–2). Also fill `mood` and `energy` when
+  known.
 - **Decisions** get a body section with Context, Options, Choice, Why, and Revisit date.
+- **To-dos**: listen for things the user means to do or come back to:
+  - "I need to remember to…", "I have to…", "don't let me forget…" → a `task`.
+    Resolve any due date ("by Friday") against now.
+  - "I should write about…", "I'll fill in the rest later", "I don't remember what happened
+    between…" → a `gap`, with `gap_from`/`gap_to` when a period is named.
+  - Something you couldn't settle and they skipped ("which grandma?") → a `question`.
+  - List them in the draft under **To-dos**. Keep their wording, link them to the people
+    and topics involved, and let the user drop any.
+  - Plans that aren't things to do ("we're going to the lake next month") go in the body,
+    or in `events` when dated. They aren't to-dos.
+  - Don't use the `follow_ups` field. It's only a shortcut that creates linked tasks, and
+    `add_todo` can also set the type, due date and links.
 
 ## 4. Sensitivity check (before saving)
 - **The user's own health or finances** → private by default. Say so, and save via
@@ -91,10 +111,12 @@ Build the `create_entry` arguments:
    - itinerary
    - events, with their resolved dates
    - people, tags, body
+   - to-dos, if any
 2. Ask "Save it?" and apply any corrections.
-3. Save with `create_entry`.
+3. Save with `create_entry`. Then create each to-do with `add_todo` (`author: "me"`,
+   `origin: "journal"`, `about_entries: [<new entry id>]`).
 4. Report the result:
-   - the file path
+   - the file path, and any to-dos added
    - any `warnings`, offering to create the missing topics or places they mention
    - offer to update the summaries of topics that meaningfully changed (`upsert_topic`
      with `append_summary`)

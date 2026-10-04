@@ -21,6 +21,8 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
   - Sensitive items (the user's health or finances, or sensitive matters about others) are
     **always** saved with `create_private_entry`, `review: "pending"`.
   - Respect a budget: about 40 items per source per run. Stop cleanly.
+  - **Never wait on the user.** When something only they can settle comes up, file a
+    question (see "Questions" below) and keep going.
 
 ## Run protocol
 1. Call `research_begin` with `{ mode }`. It returns the `run_id`, per-source `windows`
@@ -42,7 +44,7 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
    - **calendar**: use the Google Calendar connector (`list_events` for the window).
      - Refs look like `calendar:<eventId>:<date>`.
      - Recurring holds and routine standups → skip unless something notable happened.
-3. For each candidate, decide **record**, **skip**, or **defer** (needs the user).
+3. For each candidate, decide **record**, **skip**, or **defer** (needs the user; file a question).
    - Before writing, call `find_by_source` with the ref. If it's already recorded,
      mark it `skipped`.
    - **Merge related signals into one entry**: a calendar event, its confirmation email,
@@ -70,26 +72,43 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
    - **Files**: record notable documents only (contracts, plans, important letters).
      Link the path; don't read or copy the contents unless needed to summarize, and
      never paste them.
-   - **Questions you can't answer alone** (who is this person, which trip was this,
-     is this the same Priya?): record them with
-     `research_add_questions({run_id, questions:[{question, context?, entry_ids?}]})`.
-     - They're stored in the vault at `.brain/research/questions/<run_id>.md`.
-     - **Never write question files or notes anywhere else**, and especially not in a
-       code repository or the current working directory.
-     - Mark entries that depend on an answer `confidence: "low"`; leave the rest of
-       the entry useful.
+   - **Questions**: when an entry hinges on something you can't tell from the sources, don't
+     guess and don't drop it. Typical cases: who an unnamed person is, which of two people,
+     whether a booking actually happened, the real date or place, or whether it's worth
+     keeping.
+     1. Write the best-effort entry with `review: "pending"` and `confidence: "low"`, leaving
+        out the uncertain part (or marking it `estimated`).
+     2. `add_todo({todo_type: "question", author: "agent", origin: "research", research_run,
+        about_entries: [id], about_events?, about_topics?, title, details, options?})`.
+        - **title**: one specific question with enough context to answer it cold
+          ("Who is 'J.' on the 2025-05-14 dinner reservation at Harbor & Vine?").
+        - **details**: what the sources say, what is uncertain, and what you'll change once
+          it's answered.
+     3. Record the ledger item as `outcome: "recorded"` with `note: "question <todo id>"`.
+     4. If you can't even write a draft (e.g. you don't know whether it's worth keeping),
+        record the item as `deferred` with the todo id in `note`, link `about_topics`
+        where possible, and put the source ref in `details`.
+     - Batch similar questions ("Who are these 4 people from the May 2025 calendar?")
+       instead of filing dozens of tiny ones.
+     - About private entries: refer to the entry id and keep sensitive detail out of the
+       question text (to-dos are not encrypted).
+     - Re-filing an identical open question is harmless: `add_todo` returns the existing one.
+     - Questions live only in the vault's To Do list. **Never write question files or notes
+       anywhere else**, especially not in a code repository or the current working directory.
+   - **Gaps**: if the backfill shows a stretch with real activity but no entries, and you
+     can't reconstruct it from the sources, file a `gap` with `gap_from`/`gap_to`.
 4. After each batch:
    - `research_record({run_id, source, items:[{ref, outcome, entry_id?}]})`
    - then `research_checkpoint({source, ...checkpoint_after_recording})`
    - For gmail and calendar, checkpoint `forward` to the window end, or `backfill` to the
      window start, once the whole window is recorded.
    - Recording before checkpointing is what makes a crashed run resume safely.
-5. Finish with `research_end({run_id, summary: {per_source_counts, auto_saved, pending, private_pending, notes}})`.
+5. Finish with `research_end({run_id, summary: {per_source_counts, auto_saved, pending, private_pending, questions, notes}})`.
 6. Report to the user:
    - what was found, auto-saved, and left pending
+   - how many questions were filed (`list_todos({research_run})`)
    - how far the backfill has reached
-   - how many open questions were added
-   - "say 'review research' to go through pending items and questions"
+   - "say 'review research' to go through questions and pending items"
 
 ## Quality bar
 - **One good entry beats five thin ones.** Skip the mundane.

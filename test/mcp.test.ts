@@ -18,7 +18,7 @@ test("MCP server: tools round-trip over stdio", async () => {
   };
   try {
     const tools = (await client.listTools()).tools.map((t) => t.name);
-    for (const t of ["create_entry", "timeline", "resolve_place", "set_role", "request_unlock", "scan_local", "merge_tags"]) assert.ok(tools.includes(t), t);
+    for (const t of ["create_entry", "timeline", "resolve_place", "set_role", "request_unlock", "scan_local", "merge_tags", "add_todo", "interview_agenda"]) assert.ok(tools.includes(t), t);
 
     await call("upsert_topic", { type: "people", slug: "jane-doe", title: "Jane Doe" });
     const created = await call("create_entry", {
@@ -31,8 +31,15 @@ test("MCP server: tools round-trip over stdio", async () => {
     const tl = await call("timeline", { from: "2000-01-01", to: "2000-12-31" });
     assert.equal(tl.total, 1);
     assert.equal(tl.items[0].entry_id, created.id);
+    const q = await call("add_todo", { todo_type: "question", title: "What was grandma's full name?", author: "agent", about_entries: [created.id], about_topics: ["jane-doe"] });
+    assert.equal((await call("read_entry", { id: created.id })).open_todos[0].id, q.id);
+    assert.equal((await call("read_topic", { slug: "jane-doe" })).open_todos.length, 1);
     const ctx = await call("get_context");
     assert.equal(ctx.counts.entries, 1);
+    assert.equal(ctx.todos.questions, 1);
+    await call("resolve_todo", { id: q.id, answer: "Mary Doe", changed: ["grandma-doe"] });
+    assert.equal((await call("list_todos", {})).total, 0);
+    assert.equal((await call("read_todo", { id: q.id })).meta.answer, "Mary Doe");
     await assert.rejects(call("read_private", { id: "x" }), /locked|not set up|Private/i);
   } finally {
     await client.close();

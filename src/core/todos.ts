@@ -1,0 +1,368 @@
+import { mkdir, readFile, readdir, rename, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { parseDoc, stringifyDoc } from "./frontmatter.ts";
+import { endKey, localIso, normalizeDate, pathStamp, startKey } from "./time.ts";
+import { atomicWrite, normName, page, slugify, toPosix, ulid, uniq, walk } from "./util.ts";
+import type { Vault } from "./vault.ts";
+
+// The To Do list: questions llacer needs answered, tasks for the user, and gaps
+// in the journal story. One markdown file per item under todos/YYYY/MM/, filed by
+// when it was created so it never moves when its status changes.
+
+export const TODO_TYPES = ["question", "task", "gap"] as const;
+export type TodoType = (typeof TODO_TYPES)[number];
+export const TODO_STATUSES = ["open", "done", "dismissed"] as const;
+export type TodoStatus = (typeof TODO_STATUSES)[number];
+
+export interface TodoMeta {
+  id: string;
+  kind: "todo";
+  todo_type: TodoType;
+  status: TodoStatus;
+  title: string;
+  created: string;
+  updated: string;
+  due?: string;
+  priority?: number; // 1 (low) .. 5 (urgent)
+  author: "me" | "agent";
+  origin?: string; // research | journal | manual | ...
+  research_run?: string;
+  about_entries?: string[];
+  about_events?: string[]; // <entry-id>#e1
+  about_topics?: string[];
+  gap_from?: string;
+  gap_to?: string;
+  options?: string[];
+  tags?: string[];
+  answer?: string;
+  resolution?: string;
+  changed?: string[];
+  resolved?: string;
+  legacy_ref?: string; // <run>:<line> when imported from .brain/research/questions
+  [key: string]: any;
+}
+
+export interface Todo {
+  meta: TodoMeta;
+  body: string;
+  path: string;
+}
+
+export interface TodoInput {
+  todo_type: TodoType;
+  title: string;
+  details?: string;
+  due?: string;
+  priority?: number;
+  author?: "me" | "agent";
+  origin?: string;
+  research_run?: string;
+  about_entries?: string[];
+  about_events?: string[];
+  about_topics?: string[];
+  gap_from?: string;
+  gap_to?: string;
+  options?: string[];
+  tags?: string[];
+}
+
+export interface TodoQuery {
+  status?: TodoStatus | "all";
+  todo_type?: TodoType;
+  about?: string; // entry id, event id or topic slug
+  research_run?: string;
+  author?: "me" | "agent";
+  due_before?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export class Todos {
+  private cache = new Map<string, { todo: Todo; mtime: number; size: number }>(); // by vault-relative path
+  private legacyChecked = false;
+  private vault: Vault;
+  constructor(vault: Vault) {
+    this.vault = vault;
+  }
+
+  get dir() { return this.vault.p("todos"); }
+
+  /** Re-reads changed files, so edits made in Obsidian are picked up. */
+  async all(): Promise<Todo[]> {
+    if (!this.legacyChecked) {
+      this.legacyChecked = true;
+      try {
+        await this.importLegacyQuestions();
+      } catch (err: any) {
+        console.error(`llacer: cannot import research questions: ${err.message}`);
+      }
+      try {
+        await this.importFollowUps();
+      } catch (err: any) {
+        console.error(`llacer: cannot import follow_ups: ${err.message}`);
+      }
+    }
+    return this.load();
+  }
+
+  private async load(): Promise<Todo[]> {
+    const files = await walk(this.dir, (n) => n.endsWith(".md"));
+    const live = new Set<string>();
+    for (const file of files) {
+      const rel = toPosix(path.relative(this.vault.root, file));
+      live.add(rel);
+      const s = await stat(file);
+      const hit = this.cache.get(rel);
+      if (hit && hit.mtime === s.mtimeMs && hit.size === s.size) continue;
+      try {
+        this.cache.set(rel, { todo: parseTodo(rel, await readFile(file, "utf8")), mtime: s.mtimeMs, size: s.size });
+      } catch (err: any) {
+        console.error(`llacer: cannot read ${rel}: ${err.message}`);
+      }
+    }
+    for (const rel of this.cache.keys()) if (!live.has(rel)) this.cache.delete(rel);
+    return [...this.cache.values()].map((c) => c.todo);
+  }
+
+  async get(id: string): Promise<Todo> {
+    const t = (await this.all()).find((x) => x.meta.id === id);
+    if (!t) throw new Error(`To-do ${id} not found.`);
+    return t;
+  }
+
+  async add(input: TodoInput): Promise<{ id: string; path: string; created: boolean; todo: TodoMeta }> {
+    if (!TODO_TYPES.includes(input.todo_type)) throw new Error(`todo_type must be one of ${TODO_TYPES.join(", ")}`);
+    if (!input.title?.trim()) throw new Error("title is required");
+    const about = {
+      about_entries: uniq(input.about_entries ?? []),
+      about_events: uniq(input.about_events ?? []),
+      about_topics: uniq(input.about_topics ?? []),
+    };
+    // Research reruns ask the same question again; keep one open copy.
+    const dupe = (await this.all()).find((t) =>
+      t.meta.status === "open" && t.meta.todo_type === input.todo_type &&
+      normName(t.meta.title) === normName(input.title) && sameLinks(t.meta, about));
+    if (dupe) return { id: dupe.meta.id, path: dupe.path, created: false, todo: dupe.meta };
+
+    const now = localIso();
+    const meta: TodoMeta = {
+      id: "",
+      kind: "todo",
+      todo_type: input.todo_type,
+      status: "open",
+      title: input.title.trim(),
+      created: now,
+      updated: now,
+      due: input.due ? normalizeDate(input.due) : undefined,
+      priority: input.priority,
+      author: input.author ?? "me",
+      origin: input.origin,
+      research_run: input.research_run,
+      ...about,
+      gap_from: input.gap_from ? normalizeDate(input.gap_from) : undefined,
+      gap_to: input.gap_to ? normalizeDate(input.gap_to) : undefined,
+      options: input.options,
+      tags: input.tags,
+    };
+    const rel = await this.create(meta, input.details ?? "");
+    return { id: meta.id, path: rel, created: true, todo: meta };
+  }
+
+  private async create(meta: TodoMeta, body: string): Promise<string> {
+    meta.id = ulid();
+    const base = `todos/${meta.created.slice(0, 4)}/${meta.created.slice(5, 7)}/${pathStamp(meta.created)}_${slugify(meta.title, 50)}`;
+    let rel = `${base}.md`;
+    for (let i = 2; existsSync(this.vault.p(rel)) || this.cache.has(rel); i++) rel = `${base}-${i}.md`;
+    await this.write({ meta, body: body.trim(), path: rel });
+    return rel;
+  }
+
+  /** Entries used to keep follow-ups in a `follow_ups` field nothing read; they become tasks. */
+  async importFollowUps(): Promise<number> {
+    let n = 0;
+    for (const e of this.vault.allEntries(false)) {
+      if (!e.meta.private && e.meta.follow_ups?.length) n += (await this.vault.migrateFollowUps(e.meta.id)).length;
+    }
+    return n;
+  }
+
+  /**
+   * Research used to keep its questions as checklists in
+   * .brain/research/questions/<run>.md. Each "- [ ]" / "- [x]" line becomes a
+   * question here (answered ones as done, with the answer), and the old file
+   * moves to questions/imported/. Safe to re-run: imported lines are skipped.
+   */
+  async importLegacyQuestions(): Promise<number> {
+    const dir = this.vault.p(".brain", "research", "questions");
+    if (!existsSync(dir)) return 0;
+    const files = (await readdir(dir)).filter((n) => n.endsWith(".md"));
+    if (!files.length) return 0;
+    const done = new Set((await this.load()).map((t) => t.meta.legacy_ref).filter(Boolean));
+    let n = 0;
+    for (const name of files) {
+      const run = name.replace(/\.md$/, "");
+      const lines = (await readFile(path.join(dir, name), "utf8")).split(/\r?\n/);
+      let section: string | undefined;
+      for (let i = 0; i < lines.length; i++) {
+        const h = /^#{2,}\s+(.+)$/.exec(lines[i]);
+        if (h) { section = h[1].trim(); continue; }
+        const m = /^- \[( |x|X)\] (.+)$/.exec(lines[i]);
+        if (!m) continue;
+        const ref = `${run}:${i + 1}`;
+        if (done.has(ref)) continue;
+        const sub: string[] = [];
+        for (let j = i + 1; j < lines.length && /^\s+\S/.test(lines[j]); j++) sub.push(lines[j].trim().replace(/^- /, ""));
+        const answerLine = sub.find((l) => /^answer:/i.test(l));
+        let title = m[2].trim();
+        const em = /\s*\(entries: ([^)]+)\)\s*$/.exec(title);
+        if (em) title = title.slice(0, em.index).trim();
+        const now = localIso();
+        const answered = m[1] !== " ";
+        const meta: TodoMeta = {
+          id: "", kind: "todo", todo_type: "question", status: answered ? "done" : "open", title,
+          created: now, updated: now, author: "agent", origin: "research", research_run: run,
+          about_entries: em ? em[1].split(",").map((x) => x.trim()).filter(Boolean) : undefined,
+          answer: answerLine?.replace(/^answer:\s*/i, ""), resolved: answered ? now : undefined, legacy_ref: ref,
+        };
+        const body = [
+          `Imported from \`.brain/research/questions/imported/${name}\`${section ? ` (${section})` : ""}.`,
+          ...sub.filter((l) => l !== answerLine).map((l) => `- ${l}`),
+        ].join("\n");
+        await this.create(meta, body);
+        n++;
+      }
+      await mkdir(path.join(dir, "imported"), { recursive: true });
+      await rename(path.join(dir, name), path.join(dir, "imported", name));
+    }
+    return n;
+  }
+
+  async list(q: TodoQuery = {}) {
+    const status = q.status ?? "open";
+    const dueBy = q.due_before ? endKey(normalizeDate(q.due_before)) : null;
+    const all = (await this.all())
+      .filter((t) => status === "all" || t.meta.status === status)
+      .filter((t) => !q.todo_type || t.meta.todo_type === q.todo_type)
+      .filter((t) => !q.about || isAbout(t.meta, q.about))
+      .filter((t) => !q.research_run || t.meta.research_run === q.research_run)
+      .filter((t) => !q.author || t.meta.author === q.author)
+      .filter((t) => !dueBy || (!!t.meta.due && startKey(t.meta.due) <= dueBy))
+      .sort(byUrgency)
+      .map((t) => ({ ...brief(t.meta), path: t.path }));
+    return page(all, q.offset ?? 0, q.limit ?? 50);
+  }
+
+  /** Open items linked to an entry, event or topic (shown when reading it). */
+  async about(ref: string) {
+    return (await this.all()).filter((t) => t.meta.status === "open" && isAbout(t.meta, ref)).sort(byUrgency).map((t) => brief(t.meta));
+  }
+
+  async counts() {
+    const open = (await this.all()).filter((t) => t.meta.status === "open");
+    const today = endKey(localIso().slice(0, 10));
+    const by = (type: TodoType) => open.filter((t) => t.meta.todo_type === type).length;
+    return {
+      open: open.length,
+      questions: by("question"),
+      tasks: by("task"),
+      gaps: by("gap"),
+      due: open.filter((t) => t.meta.due && startKey(t.meta.due) <= today).length,
+    };
+  }
+
+  async update(id: string, patch: Partial<TodoInput> & { status?: TodoStatus; append_details?: string }) {
+    const t = await this.get(id);
+    const m = t.meta;
+    for (const k of ["title", "priority", "options", "tags", "about_entries", "about_events", "about_topics"] as const) {
+      if (patch[k] !== undefined) (m as any)[k] = patch[k];
+    }
+    if (patch.todo_type) {
+      if (!TODO_TYPES.includes(patch.todo_type)) throw new Error(`todo_type must be one of ${TODO_TYPES.join(", ")}`);
+      m.todo_type = patch.todo_type;
+    }
+    if (patch.status) {
+      if (!TODO_STATUSES.includes(patch.status)) throw new Error(`status must be one of ${TODO_STATUSES.join(", ")}`);
+      m.status = patch.status;
+      if (patch.status === "open") m.resolved = undefined;
+    }
+    for (const k of ["due", "gap_from", "gap_to"] as const) {
+      if (patch[k] !== undefined) m[k] = patch[k] ? normalizeDate(patch[k]!) : undefined;
+    }
+    if (patch.details !== undefined) t.body = patch.details.trim();
+    if (patch.append_details) t.body = `${t.body.trim()}\n\n${patch.append_details.trim()}`.trim();
+    await this.write(t);
+    return { id, path: t.path, todo: m };
+  }
+
+  /** Closes an item, recording the answer and what was changed because of it. */
+  async resolve(id: string, r: { status?: "done" | "dismissed"; answer?: string; resolution?: string; changed?: string[] }) {
+    const t = await this.get(id);
+    const m = t.meta;
+    const now = localIso();
+    m.status = r.status ?? "done";
+    m.resolved = now;
+    if (r.answer !== undefined) m.answer = r.answer;
+    if (r.resolution !== undefined) m.resolution = r.resolution;
+    if (r.changed?.length) m.changed = uniq([...(m.changed ?? []), ...r.changed]);
+    const lines = [`## ${m.status === "done" ? "Resolved" : "Dismissed"} ${now}`];
+    if (r.answer) lines.push("", `**Answer:** ${r.answer}`);
+    if (r.resolution) lines.push("", r.resolution);
+    if (r.changed?.length) lines.push("", `Changed: ${r.changed.join(", ")}`);
+    t.body = `${t.body.trim()}\n\n${lines.join("\n")}`.trim();
+    await this.write(t);
+    return { id, path: t.path, todo: m };
+  }
+
+  private async write(t: Todo): Promise<void> {
+    t.meta.updated = localIso();
+    const file = this.vault.p(t.path);
+    await atomicWrite(file, stringifyDoc(t.meta, t.body));
+    const s = await stat(file);
+    this.cache.set(t.path, { todo: t, mtime: s.mtimeMs, size: s.size });
+  }
+}
+
+function parseTodo(rel: string, text: string): Todo {
+  const { meta, body } = parseDoc<TodoMeta>(text);
+  if (!meta.id) throw new Error("missing id");
+  for (const k of ["created", "updated", "due", "gap_from", "gap_to", "resolved"] as const) {
+    if (meta[k] != null) meta[k] = String(meta[k]);
+  }
+  meta.kind = "todo";
+  meta.todo_type = TODO_TYPES.includes(meta.todo_type) ? meta.todo_type : "task";
+  meta.status = TODO_STATUSES.includes(meta.status) ? meta.status : "open";
+  meta.title = String(meta.title ?? path.basename(rel, ".md"));
+  meta.author ??= "me";
+  return { meta, body: body.trim(), path: rel };
+}
+
+function isAbout(m: TodoMeta, ref: string): boolean {
+  const entry = ref.split("#")[0];
+  return (m.about_entries ?? []).includes(entry) ||
+    (m.about_events ?? []).some((e) => e === ref || e.split("#")[0] === entry) ||
+    (m.about_topics ?? []).includes(ref);
+}
+
+function sameLinks(m: TodoMeta, about: Pick<TodoMeta, "about_entries" | "about_events" | "about_topics">): boolean {
+  const key = (x?: string[]) => [...(x ?? [])].sort().join("|");
+  return key(m.about_entries) === key(about.about_entries) &&
+    key(m.about_events) === key(about.about_events) &&
+    key(m.about_topics) === key(about.about_topics);
+}
+
+/** Due items first (soonest first), then higher priority, then oldest. */
+function byUrgency(a: Todo, b: Todo): number {
+  const da = a.meta.due ? startKey(a.meta.due) : null, db = b.meta.due ? startKey(b.meta.due) : null;
+  const due = da && db ? da.localeCompare(db) : da ? -1 : db ? 1 : 0;
+  return due ||(b.meta.priority ?? 3) - (a.meta.priority ?? 3) || a.meta.created.localeCompare(b.meta.created);
+}
+
+function brief(m: TodoMeta) {
+  return {
+    id: m.id, todo_type: m.todo_type, status: m.status, title: m.title, created: m.created, due: m.due,
+    priority: m.priority, author: m.author, origin: m.origin, about_entries: m.about_entries,
+    about_events: m.about_events, about_topics: m.about_topics, gap_from: m.gap_from, gap_to: m.gap_to,
+    options: m.options, answer: m.answer, resolved: m.resolved,
+  };
+}

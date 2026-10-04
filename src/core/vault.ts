@@ -10,10 +10,13 @@ import {
   PRECISIONS, interval, localIso, normalizeDate, overlaps, pathStamp, startKey, type Precision,
 } from "./time.ts";
 import {
-  atomicWrite, distanceKm, normName, similarity, slugify, toPosix, ulid, uniq, walk, type Coords,
+  atomicWrite, distanceKm, normName, page, similarity, slugify, toPosix, ulid, uniq, walk, type Coords, type Page,
 } from "./util.ts";
+
+export { page, type Page } from "./util.ts";
 import { UnlockSession, decryptText, encryptText } from "./crypto.ts";
 import { Store, defaultIndexPath, type EntryRef } from "./store.ts";
+import { Todos } from "./todos.ts";
 import type {
   Entry, EntryEvent, EntryMeta, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
 } from "./types.ts";
@@ -55,6 +58,7 @@ export interface EntryInput {
   confidence?: "high" | "medium" | "low";
   review?: "pending" | "approved";
   research_run?: string;
+  /** Each becomes a To Do task linked to the entry (kept encrypted on private entries). */
   follow_ups?: string[];
 }
 
@@ -64,6 +68,7 @@ export interface WriteResult {
   tags_created: string[];
   warnings: string[];
   tag_warnings: TagWarning[];
+  todos_created?: string[];
 }
 
 export interface TimelineQuery {
@@ -81,20 +86,6 @@ export interface TimelineQuery {
   limit?: number;
   offset?: number;
   order?: "asc" | "desc";
-}
-
-export interface Page<T> {
-  items: T[];
-  total: number;
-  offset: number;
-  truncated: boolean;
-  next_offset?: number;
-}
-
-export function page<T>(all: T[], offset = 0, limit?: number): Page<T> {
-  const items = limit ? all.slice(offset, offset + limit) : all.slice(offset);
-  const truncated = offset + items.length < all.length;
-  return { items, total: all.length, offset, truncated, next_offset: truncated ? offset + items.length : undefined };
 }
 
 export interface TimelineItem {
@@ -127,6 +118,7 @@ export class Vault {
   tags = new TagRegistry();
   readonly session = new UnlockSession();
   readonly store: Store;
+  readonly todos: Todos = new Todos(this);
 
   private privateEntries = new Map<string, Entry>(); // by id; only while unlocked
   private tagsMtime = -1;
@@ -335,7 +327,7 @@ export class Vault {
       confidence: input.confidence,
       review: input.review,
       research_run: input.research_run,
-      follow_ups: input.follow_ups,
+      follow_ups: opts.private ? input.follow_ups : undefined, // public: tracked as to-dos instead
     };
     meta.events = this.normalizeEvents(input.events ?? [], []);
     this.resolvePlaceRefs(meta, warnings);
@@ -347,7 +339,36 @@ export class Vault {
 
     if (tagRes.created.length || split.people.length) await this.saveTags();
     const rel = opts.private ? await this.writePrivate(meta, body) : await this.writeEntry(meta, body);
-    return { id, path: rel, tags_created: tagRes.created, warnings, tag_warnings: tagRes.warnings };
+    const todos = await this.followUpTodos(meta, input.follow_ups ?? []);
+    return { id, path: rel, tags_created: tagRes.created, warnings, tag_warnings: tagRes.warnings, todos_created: todos.length ? todos : undefined };
+  }
+
+  /**
+   * Follow-ups are To Do tasks linked to their entry. A private entry keeps the text
+   * in its encrypted `follow_ups` and gets one generic to-do, since to-dos are plain text.
+   */
+  private async followUpTodos(m: EntryMeta, items: string[]): Promise<string[]> {
+    items = items.map((x) => x.trim()).filter(Boolean);
+    if (!items.length) return [];
+    const base = { todo_type: "task" as const, author: m.author ?? "me", origin: m.research_run ? "research" : "journal", research_run: m.research_run, about_entries: [m.id] };
+    if (m.private) {
+      const t = await this.todos.add({ ...base, title: `Follow up on private entry from ${m.occurred.slice(0, 10)}`, details: "The follow-ups are in the encrypted entry's `follow_ups` (read_private)." });
+      return [t.id];
+    }
+    const ids: string[] = [];
+    for (const title of items) ids.push((await this.todos.add({ ...base, todo_type: isGapFollowUp(title) ? "gap" : "task", title })).id);
+    return ids;
+  }
+
+  /** Moves a public entry's old `follow_ups` field into the To Do list. */
+  async migrateFollowUps(id: string): Promise<string[]> {
+    const entry = await this.loadEntry(id);
+    const items = entry.meta.follow_ups ?? [];
+    if (entry.meta.private || !items.length) return [];
+    const ids = await this.followUpTodos(entry.meta, items); // to-dos first, so a crash loses nothing
+    entry.meta.follow_ups = undefined;
+    await this.saveEntry(entry);
+    return ids;
   }
 
   /**
@@ -480,7 +501,7 @@ export class Vault {
     const warnings: string[] = [];
     let created: string[] = [];
     let tagWarnings: TagWarning[] = [];
-    const simple = ["title", "type", "occurred_precision", "importance", "mood", "energy", "confidence", "review", "follow_ups", "people", "sources", "written_at", "itinerary"] as const;
+    const simple = ["title", "type", "occurred_precision", "importance", "mood", "energy", "confidence", "review", "people", "sources", "written_at", "itinerary"] as const;
     for (const k of simple) if (patch[k] !== undefined) (m as any)[k] = patch[k];
     if (patch.occurred) m.occurred = normalizeDate(patch.occurred);
     if (patch.end) m.end = normalizeDate(patch.end);
@@ -497,8 +518,10 @@ export class Vault {
     if (patch.events) m.events = this.normalizeEvents(patch.events, []);
     this.resolvePlaceRefs(m, warnings);
     m.topics = this.linkedTopics(m, entry.body, uniq([...(patch.topics ?? []), ...m.topics]), warnings);
+    if (m.private && patch.follow_ups !== undefined) m.follow_ups = patch.follow_ups;
     await this.saveEntry(entry);
-    return { id, path: entry.path, tags_created: created, warnings, tag_warnings: tagWarnings };
+    const todos = await this.followUpTodos(m, patch.follow_ups ?? []);
+    return { id, path: entry.path, tags_created: created, warnings, tag_warnings: tagWarnings, todos_created: todos.length ? todos : undefined };
   }
 
   async addEvent(entryId: string, event: Omit<EntryEvent, "id">): Promise<EntryEvent> {
@@ -987,7 +1010,7 @@ export class Vault {
   // --- Init ----------------------------------------------------------------------
   static async init(root: string, opts: { recipient?: string; seedTags?: boolean; indexPath?: string } = {}): Promise<Vault> {
     const v = new Vault(root, { indexPath: opts.indexPath });
-    for (const d of ["journal", "private", "topics", ".brain", ".brain/research/ledger", ".brain/research/runs"]) {
+    for (const d of ["journal", "private", "topics", "todos", ".brain", ".brain/research/ledger", ".brain/research/runs"]) {
       await mkdir(v.p(d), { recursive: true });
     }
     if (!v.initialized) {
@@ -1017,6 +1040,11 @@ export const SEED_TAGS: Record<string, TagDef> = {
   family: { name: "Family" },
   ideas: { name: "Ideas" },
 };
+
+/** "Add details after the trip", "fill in the rest later": the story needs filling in, not a chore. */
+export function isGapFollowUp(text: string): boolean {
+  return /\b(fill (in|out)|add (more |the )?details?|more detail|write (it |this )?(up|more|about)|the rest (of the story|later)|finish (the|this) (story|entry))\b/i.test(text);
+}
 
 export function entryInterval(m: EntryMeta) {
   const iv = interval(m.occurred, m.occurred_precision);

@@ -140,3 +140,18 @@ export function distanceKm(a: Coords, b: Coords): number {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
 }
+
+// --- Paging -----------------------------------------------------------------
+export interface Page<T> {
+  items: T[];
+  total: number;
+  offset: number;
+  truncated: boolean;
+  next_offset?: number;
+}
+
+export function page<T>(all: T[], offset = 0, limit?: number): Page<T> {
+  const items = limit ? all.slice(offset, offset + limit) : all.slice(offset);
+  const truncated = offset + items.length < all.length;
+  return { items, total: all.length, offset, truncated, next_offset: truncated ? offset + items.length : undefined };
+}

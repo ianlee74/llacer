@@ -63,17 +63,3 @@ test("research: git scan, ledger dedupe, lock, resume from checkpoint", async ()
   assert.equal(status.reviewed_items.git, 2);
   assert.equal(status.lock, null);
 });
-
-test("research questions live in the vault and can be answered", async () => {
-  const v = await tempVault();
-  const r = new Research(v);
-  const rel = await r.addQuestions("r1", [{ question: "Who is Priya?", context: "36 photos", entry_ids: ["E1"] }, { question: "Which trip was this?" }]);
-  assert.equal(rel, ".brain/research/questions/r1.md");
-  assert.equal((await r.questions()).length, 2);
-  assert.equal(await r.answerQuestion("r1", "Who is Priya", "My friend"), true);
-  const open = await r.questions();
-  assert.deepEqual(open.map((q) => q.question), ["Which trip was this?"]);
-  assert.equal((await r.questions(true)).length, 2);
-  assert.equal((await r.status()).open_questions, 1);
-  v.close();
-});

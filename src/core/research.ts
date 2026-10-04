@@ -230,56 +230,6 @@ export class Research {
     return { run_id: runId, ended: true };
   }
 
-  // --- Open questions -------------------------------------------------------------
-  // Questions research can't answer alone ("who is X?") live in the vault, one
-  // markdown file per run, so they sync with the vault and never land in a code repo.
-  private questionsFile(runId: string): string {
-    return this.file("questions", `${runId}.md`);
-  }
-
-  async addQuestions(runId: string, questions: { question: string; context?: string; entry_ids?: string[] }[]): Promise<string> {
-    await mkdir(this.file("questions"), { recursive: true });
-    const f = this.questionsFile(runId);
-    const existing = existsSync(f) ? await readFile(f, "utf8") : `# Open questions from research run ${runId}\n\nAnswer inline (or just tell Claude), then say "review research".\n`;
-    const lines = questions.map((q) => {
-      const refs = q.entry_ids?.length ? ` (entries: ${q.entry_ids.join(", ")})` : "";
-      return `- [ ] ${q.question}${q.context ? ` (${q.context})` : ""}${refs}`;
-    });
-    await atomicWrite(f, `${existing.trimEnd()}\n${lines.join("\n")}\n`);
-    return toPosix(path.relative(this.vault.root, f));
-  }
-
-  /** Open questions across runs; answered ones are marked "- [x]". */
-  async questions(includeAnswered = false): Promise<{ run_id: string; path: string; question: string; answered: boolean }[]> {
-    const dir = this.file("questions");
-    if (!existsSync(dir)) return [];
-    const out = [];
-    for (const name of (await readdir(dir)).filter((n) => n.endsWith(".md")).sort()) {
-      const text = await readFile(path.join(dir, name), "utf8");
-      for (const line of text.split(/\r?\n/)) {
-        const m = /^- \[( |x|X)\] (.+)$/.exec(line);
-        if (!m) continue;
-        const answered = m[1] !== " ";
-        if (answered && !includeAnswered) continue;
-        out.push({ run_id: name.replace(/\.md$/, ""), path: toPosix(path.relative(this.vault.root, path.join(dir, name))), question: m[2], answered });
-      }
-    }
-    return out;
-  }
-
-  /** Marks a question answered (ticks its checkbox) and records the answer under it. */
-  async answerQuestion(runId: string, questionStart: string, answer: string): Promise<boolean> {
-    const f = this.questionsFile(runId);
-    if (!existsSync(f)) return false;
-    const lines = (await readFile(f, "utf8")).split(/\r?\n/);
-    const i = lines.findIndex((l) => l.startsWith("- [ ] ") && l.slice(6).startsWith(questionStart));
-    if (i < 0) return false;
-    lines[i] = lines[i].replace("- [ ] ", "- [x] ");
-    lines.splice(i + 1, 0, `  - Answer: ${answer.replace(/\s+/g, " ").trim()}`);
-    await atomicWrite(f, lines.join("\n"));
-    return true;
-  }
-
   async status() {
     await this.ensureFiles();
     const cursors = await this.cursors();
@@ -297,7 +247,6 @@ export class Research {
       lock,
       recent_runs: recent.reverse(),
       pending_review: this.vault.listEntries({ review: "pending", limit: 100000 }).length,
-      open_questions: (await this.questions()).length,
     };
   }
 
