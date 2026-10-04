@@ -308,6 +308,7 @@ export class Vault {
     const occurred = input.occurred ? normalizeDate(input.occurred) : now;
     const warnings: string[] = [];
     const tagRes = this.tags.ensure(input.tags ?? []);
+    const split = this.splitPeopleTags(tagRes.slugs, tagRes.created, warnings);
 
     const meta: EntryMeta = {
       id,
@@ -320,9 +321,9 @@ export class Vault {
       updated: now,
       title: input.title.trim(),
       type: input.type,
-      tags: tagRes.slugs,
+      tags: split.tags,
       topics: [],
-      people: input.people,
+      people: split.people.length ? uniq([...(input.people ?? []), ...split.people]) : input.people,
       written_at: input.written_at,
       itinerary: input.itinerary,
       events: undefined,
@@ -344,9 +345,27 @@ export class Vault {
       throw new Error(`occurred_precision must be one of ${PRECISIONS.join(", ")}`);
     }
 
-    if (tagRes.created.length) await this.saveTags();
+    if (tagRes.created.length || split.people.length) await this.saveTags();
     const rel = opts.private ? await this.writePrivate(meta, body) : await this.writeEntry(meta, body);
     return { id, path: rel, tags_created: tagRes.created, warnings, tag_warnings: tagRes.warnings };
+  }
+
+  /**
+   * People belong in `people`, not tags. A tag that names a person topic is moved to
+   * `people` (and dropped from the registry if this call just auto-created it).
+   */
+  private splitPeopleTags(slugs: string[], created: string[], warnings: string[]): { tags: string[]; people: string[] } {
+    const people: string[] = [];
+    const tags: string[] = [];
+    for (const slug of slugs) {
+      const person = this.getTopic(slug)?.meta.type === "people" ? slug : this.findTopic(this.tags.tags[slug]?.name ?? slug, "people").matches.find((m) => m.score === 1 && !m.via)?.slug;
+      if (person) {
+        people.push(person);
+        if (created.includes(slug)) this.tags.remove(slug);
+        warnings.push(`"${slug}" is a person, so it was added to people instead of tags.`);
+      } else tags.push(slug);
+    }
+    return { tags, people };
   }
 
   private normalizeEvents(events: (Partial<EntryEvent>)[], existing: EntryEvent[]): EntryEvent[] {
@@ -468,8 +487,10 @@ export class Vault {
     if (patch.tags || patch.add_tags || patch.remove_tags) {
       const res = this.tags.ensure([...(patch.tags ?? m.tags), ...(patch.add_tags ?? [])]);
       const remove = new Set((patch.remove_tags ?? []).map((t) => this.tags.lookup(t) ?? t));
-      m.tags = res.slugs.filter((t) => !remove.has(t));
-      created = res.created;
+      const split = this.splitPeopleTags(res.slugs.filter((t) => !remove.has(t)), res.created, warnings);
+      m.tags = split.tags;
+      if (split.people.length) m.people = uniq([...(m.people ?? []), ...split.people]);
+      created = res.created.filter((t) => !split.people.includes(t));
       tagWarnings = res.warnings;
       if (created.length) await this.saveTags();
     }

@@ -234,3 +234,17 @@ test("result caps: timeline pages instead of returning everything", async () => 
   assert.equal(v.timelinePage().items.length, 12, "default cap of 200 not hit");
   v.close();
 });
+
+test("people are never tags: a person slug in tags moves to people", async () => {
+  const v = await tempVault();
+  await v.upsertTopic({ type: "people", slug: "theo-ortiz", title: "Theo Ortiz" });
+  const res = await v.createEntry({ title: "Movie night", tags: ["movies", "theo-ortiz", "Theo Ortiz"] });
+  const m = v.getEntry(res.id)!.meta;
+  assert.deepEqual(m.tags, ["movies"]);
+  assert.deepEqual(m.people, ["theo-ortiz"]);
+  assert.ok(res.warnings.some((w) => w.includes("person")));
+  assert.equal(v.tags.has("theo-ortiz"), false, "auto-created person tag removed from the registry");
+  await v.updateEntryMeta(res.id, { add_tags: ["theo-ortiz", "family"] });
+  assert.deepEqual(v.getEntry(res.id)!.meta.tags, ["movies", "family"]);
+  v.close();
+});

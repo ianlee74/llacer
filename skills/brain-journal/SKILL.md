@@ -69,6 +69,7 @@ Build the `create_entry` arguments:
   3. Use event tags whose dates cover the entry (e.g. a trip).
   4. New tags are fine (they auto-register). If the response has `tag_warnings`, ask
      whether to use the existing tag, add an alias, or keep both.
+  5. Tags are categories and events, never people. People go in `people`.
 - **topics**: projects, pets, hobbies, orgs, media mentioned. Use `[[slug]]` wikilinks in
   the body where natural.
 - **importance** 1–5 (milestones 4–5, routine 1–2). Also fill `follow_ups`, `mood`, and

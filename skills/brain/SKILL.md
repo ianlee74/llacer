@@ -37,9 +37,15 @@ If the intent is unclear, ask one short question.
 - Cite entries by title and date. If the brain doesn't have it, say so. Don't guess.
 
 ## Review research
-1. Get the pending drafts: `list_entries({review: "pending"})`. Also include private ones
+1. **Start with open questions:** `research_questions()`. Ask them a few at a time; the
+   answers often fix many drafts at once (e.g. naming a person used across 30 photo
+   entries).
+   - For each answer: `research_answer_question({run_id, question_start, answer})`.
+   - Then apply it: `upsert_topic` for people and relationships, `update_entry_meta`
+     on the listed entries, `merge_tags` / `upsert_tag` for trips.
+2. Get the pending drafts: `list_entries({review: "pending"})`. Also include private ones
    (`list_private` after unlock) if the user wants.
-2. Present them in batches of about 5: date, title, one-line summary, sources, tags.
+3. Present them in batches of about 5: date, title, one-line summary, sources, tags.
    the user picks one of:
    - **approve** → `update_entry_meta({id, review: "approved"})`
    - **edit** → `update_entry_meta` (title, tags, people, itinerary, events), or
@@ -51,7 +57,7 @@ If the intent is unclear, ask one short question.
      reason "moved tier".
    - **reject** → `reject_entry({id, reason})`. Ask for a one-line reason; it teaches
      rules.md.
-3. Audit agent-written entries any time with `list_entries({author: "agent", research_run})`.
+4. Audit agent-written entries any time with `list_entries({author: "agent", research_run})`.
 
 ## Maintenance
 - **Moves, job changes, new roles**: `set_role`, e.g. a new home from a date. It closes

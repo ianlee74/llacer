@@ -89,11 +89,20 @@ export async function atomicWrite(file: string, data: string | Uint8Array): Prom
   await mkdir(path.dirname(file), { recursive: true });
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`);
   await writeFile(tmp, data);
-  try {
-    await rename(tmp, file);
-  } catch (err) {
-    await rm(tmp, { force: true });
-    throw err;
+  // Sync clients and antivirus briefly lock files they are reading (EPERM/EBUSY on
+  // Windows), especially right after a file is created. Retry with backoff.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await rename(tmp, file);
+      return;
+    } catch (err: any) {
+      if ((err.code === "EPERM" || err.code === "EBUSY" || err.code === "EACCES") && attempt < 10) {
+        await new Promise((r) => setTimeout(r, 50 * attempt));
+        continue;
+      }
+      await rm(tmp, { force: true });
+      throw err;
+    }
   }
 }
 

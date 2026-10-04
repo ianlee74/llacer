@@ -339,6 +339,22 @@ tool(
 
 tool("research_checkpoint", "Advance a source's cursor after its items are recorded (forward and/or backfill timestamps).", { source: z.string(), forward: z.string().optional(), backfill: z.string().optional() }, async ({ source, ...patch }) => research.checkpoint(source, patch));
 
+tool(
+  "research_add_questions",
+  "Save questions research can't answer alone (who is this person? which trip was this?). Stored in the vault at .brain/research/questions/<run_id>.md, never in a code repo. Link affected entry ids.",
+  { run_id: z.string(), questions: z.array(z.object({ question: z.string(), context: z.string().optional(), entry_ids: z.array(z.string()).optional() })) },
+  async ({ run_id, questions }) => ({ path: await research.addQuestions(run_id, questions) }),
+);
+
+tool("research_questions", "Open research questions across runs (or all, with include_answered).", { include_answered: z.boolean().optional() }, async ({ include_answered }) => research.questions(include_answered));
+
+tool(
+  "research_answer_question",
+  "Record the user's answer to a research question (ticks it and stores the answer). Then apply the answer to the affected entries/topics.",
+  { run_id: z.string(), question_start: z.string().describe("The first words of the question, enough to identify it"), answer: z.string() },
+  async ({ run_id, question_start, answer }) => ({ answered: await research.answerQuestion(run_id, question_start, answer) }),
+);
+
 tool("research_end", "Finish a run: writes the run summary and releases the lock.", { run_id: z.string(), summary: z.record(z.string(), z.any()).optional() }, async ({ run_id, summary }) => research.end(run_id, summary ?? {}));
 
 const transport = new StdioServerTransport();

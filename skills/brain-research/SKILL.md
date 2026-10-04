@@ -54,6 +54,9 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
      - people → `find_topic` (create person topics only when clearly significant)
      - tags → `resolve_tags`; event tags that cover the date (trips) are suggested
        automatically
+     - **Tags are categories and events, never people.** Put people in `people`, not
+       `tags`. The server moves a person slug out of `tags` and warns, but don't
+       rely on that.
      - dated facts about other times → `events`
    - **Photos**:
      - A cluster at a `known_place` → entry at that place.
@@ -67,6 +70,14 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
    - **Files**: record notable documents only (contracts, plans, important letters).
      Link the path; don't read or copy the contents unless needed to summarize, and
      never paste them.
+   - **Questions you can't answer alone** (who is this person, which trip was this,
+     is this the same Priya?): record them with
+     `research_add_questions({run_id, questions:[{question, context?, entry_ids?}]})`.
+     - They're stored in the vault at `.brain/research/questions/<run_id>.md`.
+     - **Never write question files or notes anywhere else**, and especially not in a
+       code repository or the current working directory.
+     - Mark entries that depend on an answer `confidence: "low"`; leave the rest of
+       the entry useful.
 4. After each batch:
    - `research_record({run_id, source, items:[{ref, outcome, entry_id?}]})`
    - then `research_checkpoint({source, ...checkpoint_after_recording})`
@@ -77,7 +88,8 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
 6. Report to the user:
    - what was found, auto-saved, and left pending
    - how far the backfill has reached
-   - "say 'review research' to go through pending items"
+   - how many open questions were added
+   - "say 'review research' to go through pending items and questions"
 
 ## Quality bar
 - **One good entry beats five thin ones.** Skip the mundane.
