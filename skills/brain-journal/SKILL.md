@@ -1,0 +1,101 @@
+---
+name: brain-journal
+description: Create a journal entry in the user's llacer second brain. Use when the user wants to journal, log, record or "remember" something that happened, describes their day, or when the evening / morning journal nudge fires. If they give no text, interview them about their day. Saves an unencrypted entry unless the content is sensitive (then hand off to brain-journal-private).
+---
+
+# brain-journal
+
+Turn what the user says into a well-structured llacer journal entry. Uses the `llacer` MCP tools.
+
+## 1. Establish when and where
+1. Call `get_context` for the current local time.
+2. **occurred** = now, unless the user names a time ("yesterday evening", "Saturday", "last spring").
+   Resolve relative phrases against *now* and pass an explicit ISO timestamp or date, plus
+   `occurred_precision` when vague (day / week / month / year / approx).
+3. **written_at**: call `current_location`.
+   - `how: "device"` with a matched place → use it.
+   - `how: "ask"` → the user is probably on their phone (Remote Control). Do NOT use the PC's
+     location. Ask "Where are you right now?" Accept a role ("home", "mom's"), a place,
+     a city, or a map link.
+   - `how: "default"` → use the default place, but confirm if the entry mentions travel.
+
+## 2. Get the content
+- **Text provided** → keep the user's voice. Fix typos and light structure only. Don't embellish.
+- **No text** → interview them, **one question at a time**, conversationally:
+  1. "What stood out today?" (highlights first)
+  2. Who they spent time with or talked to.
+  3. Where they went (for the itinerary): times are welcome but optional.
+  4. Work: what they worked on and with whom — high level.
+  5. Projects, hobbies, pets (health and training), fitness, anything they learned or watched or read.
+  6. How they felt: mood and energy (1–5) only if they're willing.
+  7. Anything unresolved or coming up (→ `follow_ups`), decisions made and why.
+  - Follow up on vague answers ("it was fine" → "anything that made it fine or not?").
+  - Stop when they say they're done. Never more than ~8 questions without checking in.
+- **Nudge mode** (scheduled evening / morning):
+  - Window: 5 PM covers today until now. 6 AM covers 5 PM yesterday until now.
+  - Pre-fill questions from their calendar for that window (Google Calendar connector).
+  - Pre-fill from `list_entries` with `author: agent` for that window (what research
+    already found), so you ask about gaps instead of re-asking known facts.
+  - If they don't respond, do nothing (don't create an empty entry).
+
+## 3. Structure it
+Build the `create_entry` arguments:
+- **title**: short and specific ("Lunch with Priya; picked up the new bike on the way home").
+- **type**: event | meeting | decision | milestone | reflection | idea | learning | health | fitness | travel | media | purchase | finance | hobby | pet | conversation.
+- **people** (slugs). For every person mentioned:
+  - Call `find_topic` (type `people`).
+  - If there's no match, offer to create the person with `upsert_topic` (fields:
+    `relationship`, `met`).
+  - Disambiguate people who aren't clear ("Which grandma? What was her name?").
+- **itinerary**: ordered stops for everywhere they went during the period, each
+  `{ as | place, from, to, arrived, activity }`.
+  - Use `as: "home"` / `as: "mom's"` for roles. llacer resolves them **at the entry's
+    date** (home was a different house before 2024).
+  - For a new venue:
+    1. `resolve_place` first.
+    2. If it's unknown, `geocode_place` (OpenStreetMap) and show the user the address.
+    3. `upsert_place` once they confirm.
+  - Ambiguous places ("the doctor's office") get one follow-up question, which they can skip.
+- **events**: every *dated fact* mentioned that happened at a different time than the
+  entry. This is critical.
+  - "Grandma was born 3/8/1941" → `{date: "1941-03-08", precision: "day", kind: "birth", people: [grandma], summary, source: {said_by: jane}}`.
+  - "Last week her bike was stolen" → resolve against occurred:
+    `{date: <occurred - 7d>, precision: "week", date_range: [..], estimated: true, kind: "incident"}`.
+  - Use `source.said_by` whenever the fact is hearsay.
+- **tags**:
+  1. Call `resolve_tags` with candidate names, `occurred`, and the text.
+  2. Use the resolved slugs. Implied parents are automatic (acme ⇒ work), so don't
+     add them separately.
+  3. Use event tags whose dates cover the entry (e.g. a trip).
+  4. New tags are fine (they auto-register). If the response has `tag_warnings`, ask
+     whether to use the existing tag, add an alias, or keep both.
+- **topics**: projects, pets, hobbies, orgs, media mentioned. Use `[[slug]]` wikilinks in
+  the body where natural.
+- **importance** 1–5 (milestones 4–5, routine 1–2). Also fill `follow_ups`, `mood`, and
+  `energy` when known.
+- **Decisions** get a body section with Context, Options, Choice, Why, and Revisit date.
+
+## 4. Sensitivity check (before saving)
+- **The user's own health or finances** → private by default. Say so, and save via
+  **brain-journal-private** unless they say otherwise.
+- **Someone else's** health, legal, safety or relationship matters (mom's doctor visit,
+  Jane's window incident) → **ask each time**: "This includes <X> about <person>. Save
+  this entry as private?"
+- **Finances**: record milestones and decisions only. Never account numbers, balances
+  or card details.
+
+## 5. Confirm and save
+1. Show a compact draft:
+   - title, when, where
+   - itinerary
+   - events, with their resolved dates
+   - people, tags, body
+2. Ask "Save it?" and apply any corrections.
+3. Save with `create_entry`.
+4. Report the result:
+   - the file path
+   - any `warnings`, offering to create the missing topics or places they mention
+   - offer to update the summaries of topics that meaningfully changed (`upsert_topic`
+     with `append_summary`)
+
+Never invent facts, times or places the user didn't give. Mark inferred times `estimated: true`.

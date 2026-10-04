@@ -1,0 +1,345 @@
+#!/usr/bin/env node
+// llacer MCP server (stdio). A thin adapter over src/core.
+import { existsSync } from "node:fs";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+import { Vault, defaultVaultPath } from "../core/vault.ts";
+import { Research, LOCAL_SOURCES } from "../core/research.ts";
+import { UnlockPrompt } from "../core/unlock.ts";
+import { currentLocation } from "../core/location.ts";
+import { Geocoder } from "../core/geocode.ts";
+import { localIso } from "../core/time.ts";
+import { PRECISIONS } from "../core/time.ts";
+
+const vault = new Vault(defaultVaultPath());
+const research = new Research(vault);
+const unlock = new UnlockPrompt(vault);
+const geocoder = new Geocoder(vault.root);
+let opened = false;
+
+async function ready(): Promise<Vault> {
+  if (!opened) {
+    await vault.open();
+    opened = true;
+  }
+  await vault.refresh();
+  return vault;
+}
+
+const INSTRUCTIONS = `llacer is the user's second brain: a chronological markdown vault (Obsidian-compatible) at ${vault.root}.
+- Journal entries: one file per entry, dated by \`occurred\` (when it happened). Body is append-only (append_to_entry).
+- Dated facts mentioned inside an entry ("grandma died 2009-11-02") go in \`events\`, each with its own date/precision, so they land in the right place on the timeline. Resolve relative dates ("last week") against the entry's occurred date.
+- People, places, projects, orgs, pets, hobbies, media, ideas are topic notes (slugs are unique). Link them via people/topics/[[wikilinks]].
+- Places: a place topic is a physical location. Names like "home"/"mom's" are time-bound roles resolved at the entry's date (resolve_place / set_role).
+- Tags are ad hoc and hierarchical (filtering by "work" includes "acme"). Unknown tags are auto-registered; heed near-duplicate warnings.
+- Private entries are age-encrypted. Writing needs no unlock; reading requires request_unlock (the user types the passphrase on the PC, never in chat).
+- Never copy source files into the vault; link them in \`sources\`.
+- Current local time: call get_context.`;
+
+const server = new McpServer({ name: "llacer", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+
+const json = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
+
+function tool<S extends z.ZodRawShape>(name: string, description: string, shape: S, handler: (args: z.infer<z.ZodObject<S>>) => Promise<unknown> | unknown) {
+  server.registerTool(name, { description, inputSchema: shape } as any, (async (args: any) => {
+    try {
+      return json(await handler(args));
+    } catch (err: any) {
+      return { isError: true, content: [{ type: "text" as const, text: `Error: ${err.message}` }] };
+    }
+  }) as any);
+}
+
+// --- Shared schemas -----------------------------------------------------------
+const precision = z.enum(PRECISIONS as [string, ...string[]]);
+const coords = z.object({ lat: z.number(), lon: z.number() });
+const placeRef = z.object({
+  place: z.string().optional().describe("Place topic slug"),
+  as: z.string().optional().describe('Role or name used, e.g. "home", "mom\'s". Resolved at the entry date when place is omitted.'),
+  address: z.string().optional(),
+  city: z.string().optional(),
+  coords: coords.optional(),
+  how: z.enum(["device", "stated", "default", "assumed", "photo"]).optional(),
+});
+const stop = placeRef.extend({
+  from: z.string().optional().describe("HH:mm"),
+  to: z.string().optional().describe("HH:mm"),
+  arrived: z.string().optional().describe("HH:mm"),
+  activity: z.string().optional(),
+  estimated: z.boolean().optional(),
+});
+const event = z.object({
+  date: z.string().describe("YYYY, YYYY-MM, YYYY-MM-DD or ISO timestamp — the date the fact happened, not the entry date"),
+  precision: precision.optional(),
+  date_range: z.tuple([z.string(), z.string()]).optional().describe("Uncertainty window, e.g. last week → [2026-09-24, 2026-09-30]"),
+  estimated: z.boolean().optional(),
+  time_of_day: z.string().optional(),
+  kind: z.string().optional().describe("birth | death | marriage | move | incident | milestone | trip | purchase | diagnosis | ..."),
+  people: z.array(z.string()).optional().describe("Person topic slugs"),
+  place: z.string().optional().describe("Place topic slug"),
+  summary: z.string(),
+  source: z.object({ said_by: z.string().optional(), ref: z.string().optional() }).optional().describe("said_by: person slug when this is hearsay"),
+  confidence: z.enum(["high", "medium", "low"]).optional(),
+});
+const source = z.object({ type: z.string().describe("file | email | calendar | drive | url | photo | git"), ref: z.string(), title: z.string().optional() });
+const entryFields = {
+  title: z.string(),
+  body: z.string().optional().describe("Markdown in the user's voice. Use [[slug]] wikilinks for topics."),
+  occurred: z.string().optional().describe("When it happened (defaults to now). ISO timestamp or date."),
+  occurred_precision: precision.optional(),
+  end: z.string().optional(),
+  type: z.string().optional().describe("event | meeting | decision | milestone | reflection | idea | learning | health | fitness | travel | media | purchase | finance | hobby | pet | conversation"),
+  tags: z.array(z.string()).optional().describe("Tag slugs or names; unknown tags are auto-created"),
+  topics: z.array(z.string()).optional(),
+  people: z.array(z.string()).optional(),
+  written_at: placeRef.optional(),
+  itinerary: z.array(stop).optional(),
+  events: z.array(event).optional(),
+  sources: z.array(source).optional(),
+  importance: z.number().int().min(1).max(5).optional(),
+  mood: z.number().int().min(1).max(5).optional(),
+  energy: z.number().int().min(1).max(5).optional(),
+  author: z.enum(["me", "agent"]).optional(),
+  confidence: z.enum(["high", "medium", "low"]).optional(),
+  review: z.enum(["pending", "approved"]).optional(),
+  research_run: z.string().optional(),
+  follow_ups: z.array(z.string()).optional(),
+};
+
+// --- Context ------------------------------------------------------------------
+tool("get_context", "Current local time, vault status, lock state and research summary. Call first in a session.", {}, async () => {
+  const v = await ready();
+  return {
+    now: localIso(),
+    vault: v.root,
+    private_tier: v.config.recipient ? (v.session.unlocked ? `unlocked (${v.session.remaining}s left)` : "locked") : "not set up",
+    default_location_role: v.config.default_location_role,
+    counts: { entries: v.allEntries(false).length, topics: v.allTopics().length, tags: Object.keys(v.tags.tags).length },
+    pending_review: v.listEntries({ review: "pending", limit: 1000 }).length,
+    role_conflicts: v.roleConflicts(),
+  };
+});
+
+// --- Journal --------------------------------------------------------------------
+tool("create_entry", "Create a journal entry (public). Put dated facts mentioned in the text into `events`; places visited into `itinerary`.", entryFields, async (args) => {
+  const v = await ready();
+  return v.createEntry(args as any);
+});
+
+tool("create_private_entry", "Create an encrypted private entry. Works while locked (encrypts to the public key).", entryFields, async (args) => {
+  const v = await ready();
+  return v.createEntry(args as any, { private: true });
+});
+
+tool("read_entry", "Read one entry (public, or private when unlocked).", { id: z.string() }, async ({ id }) => {
+  const v = await ready();
+  const e = await v.loadEntry(id);
+  return { meta: e.meta, body: e.body, path: e.path };
+});
+
+tool("append_to_entry", "Append a timestamped addendum to an entry (bodies are append-only).", { id: z.string(), text: z.string() }, async ({ id, text }) => {
+  const v = await ready();
+  const e = await v.appendToEntry(id, text);
+  return { id, path: e.path, topics: e.meta.topics };
+});
+
+tool(
+  "update_entry_meta",
+  "Change an entry's metadata (tags, review status, itinerary, events, people...). Does not change the body.",
+  { id: z.string(), ...Object.fromEntries(Object.entries(entryFields).filter(([k]) => k !== "body").map(([k, s]) => [k, (s as any).optional()])), add_tags: z.array(z.string()).optional(), remove_tags: z.array(z.string()).optional() },
+  async ({ id, ...patch }: any) => {
+    const v = await ready();
+    return v.updateEntryMeta(id, patch);
+  },
+);
+
+tool("add_event", "Add a dated fact to an existing entry.", { entry_id: z.string(), event }, async ({ entry_id, event: ev }) => {
+  const v = await ready();
+  return v.addEvent(entry_id, ev as any);
+});
+
+tool("update_event", "Correct an event, addressed as <entry-id>#e1.", { event_id: z.string(), patch: event.partial() }, async ({ event_id, patch }) => {
+  const v = await ready();
+  return v.updateEvent(event_id, patch as any);
+});
+
+tool(
+  "list_entries",
+  "List entry metadata, newest first. Tag filters include descendant tags.",
+  {
+    from: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional(), topic: z.string().optional(),
+    type: z.string().optional(), review: z.enum(["pending", "approved"]).optional(), author: z.enum(["me", "agent"]).optional(),
+    research_run: z.string().optional(), limit: z.number().int().optional(), offset: z.number().int().optional(),
+  },
+  async (q) => {
+    const v = await ready();
+    return v.listEntries(q).map((m) => ({ id: m.id, occurred: m.occurred, title: m.title, type: m.type, tags: m.tags, topics: m.topics, private: m.private, review: m.review, author: m.author, path: (m as any).path }));
+  },
+);
+
+tool(
+  "timeline",
+  "Chronological merge of entries AND events (facts dated inside entries), e.g. everything in June 2000 even if written in 2026. Filters by people, tags (hierarchical), kinds, place, city, state, country or radius. Returns up to `limit` items (default 200); page with `offset`/next_offset or narrow the dates.",
+  {
+    from: z.string().optional(), to: z.string().optional(), people: z.array(z.string()).optional(), tags: z.array(z.string()).optional(),
+    kinds: z.array(z.string()).optional(), topic: z.string().optional(), place: z.string().optional(), city: z.string().optional(),
+    state: z.string().optional(), country: z.string().optional(),
+    near: z.object({ lat: z.number(), lon: z.number(), km: z.number() }).optional(),
+    limit: z.number().int().max(1000).optional(), offset: z.number().int().optional(), order: z.enum(["asc", "desc"]).optional(),
+  },
+  async (q) => (await ready()).timelinePage(q),
+);
+
+tool("search", "Full-text search over entries and topics (private too, when unlocked).", { query: z.string(), from: z.string().optional(), to: z.string().optional(), kind: z.enum(["journal", "topic", "private"]).optional(), limit: z.number().int().optional() }, async ({ query, ...q }) => (await ready()).search(query, q));
+
+tool("find_by_source", "Find entries already linked to a source ref (dedupe before writing research entries).", { ref: z.string() }, async ({ ref }) => (await ready()).findBySource(ref));
+
+tool("reject_entry", "Move an entry to .brain/trash (recoverable), e.g. a rejected research draft. Optionally teach the research rules why.", { id: z.string(), reason: z.string().optional() }, async ({ id, reason }) => {
+  const v = await ready();
+  const e = v.getEntry(id);
+  const moved = await v.trashEntry(id);
+  if (reason && e) await research.addRejectionExample(`"${e.meta.title}" — ${reason}`);
+  return { trashed: moved };
+});
+
+// --- Topics ---------------------------------------------------------------------
+tool("list_topics", "List topic notes, optionally by type (people, places, projects, orgs, ideas, pets, hobbies, media). Paged (default 200).", { type: z.string().optional(), limit: z.number().int().optional(), offset: z.number().int().optional() }, async ({ type, limit, offset }) => (await ready()).listTopics(type, limit, offset));
+
+tool("read_topic", "Topic summary + derived facts (born/died... with conflicts) + chronological timeline of entries and events about it (latest 100 by default).", { slug: z.string(), timeline_limit: z.number().int().optional() }, async ({ slug, timeline_limit }) => (await ready()).readTopic(slug, timeline_limit));
+
+tool("find_topic", "Fuzzy-find topics by name/alias/role before creating one (avoid duplicates). With at_date, also resolves time-bound roles.", { name: z.string(), type: z.string().optional(), at_date: z.string().optional() }, async ({ name, type, at_date }) => (await ready()).findTopic(name, type, at_date));
+
+tool(
+  "upsert_topic",
+  "Create or update a topic note. `summary` replaces the body (or appends with append_summary). `fields` holds type-specific data: people {relationship, met, birthday, contact_ref}, projects {status: idea|active|paused|done|dropped, start, end}, orgs {role, start, end}, pets {breed, birthday, vet, trainer}, media {status, rating}.",
+  {
+    type: z.string(), slug: z.string().optional(), title: z.string(), summary: z.string().optional(), append_summary: z.boolean().optional(),
+    aliases: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), fields: z.record(z.string(), z.any()).optional(),
+  },
+  async (args) => (await ready()).upsertTopic(args),
+);
+
+// --- Places ----------------------------------------------------------------------
+tool("current_location", "Where the user is now: Windows Location only when they are at the PC (recent input); otherwise says to ask them (they are likely on their phone).", {}, async () => currentLocation(await ready()));
+
+tool("resolve_place", "Resolve place text at a date: time-bound roles (\"home\" in 2023 vs 2026), then names/aliases, then fuzzy candidates.", { text: z.string(), at_date: z.string().optional(), near: coords.optional() }, async ({ text, at_date, near }) => (await ready()).resolvePlace(text, at_date ?? localIso(), near));
+
+tool(
+  "upsert_place",
+  "Create/update a place topic (a physical location). Slug defaults to the address. Put time-bound names (home, mom's) in set_role, permanent ones in aliases.",
+  {
+    slug: z.string().optional(), title: z.string(), place_kind: z.string().optional(),
+    address: z.object({ street: z.string().optional(), city: z.string().optional(), state: z.string().optional(), postal: z.string().optional(), country: z.string().optional() }).optional(),
+    coords: coords.optional(), aliases: z.array(z.string()).optional(), people: z.array(z.string()).optional(),
+    precision: z.enum(["coords", "address", "city", "region", "country"]).optional(), summary: z.string().optional(), tags: z.array(z.string()).optional(),
+  },
+  async (args) => (await ready()).upsertPlace(args as any),
+);
+
+tool(
+  "set_role",
+  "Give a topic a time-bound role, e.g. a move (\"home\" from 2024-01-01) or employer (\"work\"). Closes the previous holder the day before; reports entries that may need re-pointing. Never rewrites entries.",
+  {
+    slug: z.string(), name: z.string(), aliases: z.array(z.string()).optional(), from: z.string().optional(), to: z.string().optional(),
+    from_precision: precision.optional(), to_precision: precision.optional(), multi: z.boolean().optional().describe("Allow overlap (e.g. second home)"),
+  },
+  async ({ slug, ...role }) => (await ready()).setRole(slug, role as any),
+);
+
+tool("list_places", "List place topics, filtered by city/state/country or radius. Paged (default 200).", { city: z.string().optional(), state: z.string().optional(), country: z.string().optional(), near: z.object({ lat: z.number(), lon: z.number(), km: z.number() }).optional(), limit: z.number().int().optional(), offset: z.number().int().optional() }, async (q) => (await ready()).listPlaces(q));
+
+tool("geocode_place", "Look up an address via OpenStreetMap (sends only the query text). Confirm with the user, then upsert_place.", { query: z.string(), limit: z.number().int().optional() }, async ({ query, limit }) => geocoder.search(query, limit));
+
+tool("reverse_geocode", "City-level (default) or street-level (zoom 18) name for coordinates via OpenStreetMap. Cached.", { lat: z.number(), lon: z.number(), zoom: z.number().int().optional() }, async ({ lat, lon, zoom }) => geocoder.reverse(lat, lon, zoom));
+
+// --- Tags ------------------------------------------------------------------------
+tool("list_tags", "The tag registry, as a tree (default) or flat map.", { tree: z.boolean().optional() }, async ({ tree }) => {
+  const v = await ready();
+  return tree === false ? v.tags.tags : v.tags.tree();
+});
+
+tool(
+  "upsert_tag",
+  "Create/update a tag: display name, parents (hierarchy), aliases, kind=event with start/end dates (trips), linked topic.",
+  { slug: z.string(), name: z.string().optional(), parents: z.array(z.string()).optional(), aliases: z.array(z.string()).optional(), kind: z.enum(["category", "event"]).optional(), start: z.string().optional(), end: z.string().optional(), topic: z.string().optional() },
+  async ({ slug, ...patch }) => (await ready()).upsertTag(slug, patch as any),
+);
+
+tool("resolve_tags", "Map names/aliases to tag slugs, show implied parent categories, event tags covering a date, and known tags mentioned in text.", { names: z.array(z.string()).optional(), occurred: z.string().optional(), text: z.string().optional() }, async ({ names, occurred, text }) => (await ready()).resolveTags(names ?? [], occurred, text));
+
+tool("tag_entries", "Bulk add/remove tags on entries (new tags auto-register).", { ids: z.array(z.string()), add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() }, async ({ ids, add, remove }) => (await ready()).tagEntries(ids, add, remove));
+
+tool("merge_tags", "Merge tag `from` into `into`: rewrites entries; `from` becomes an alias.", { from: z.string(), into: z.string() }, async ({ from, into }) => (await ready()).mergeTags(from, into));
+
+// --- Private tier ------------------------------------------------------------------
+tool("request_unlock", "Open the passphrase prompt on the PC (127.0.0.1 page) and wait briefly. The passphrase never goes through chat. If the user is remote they cannot unlock.", {}, async () => {
+  const v = await ready();
+  if (!existsSync(v.identityPath)) throw new Error("Private tier not set up. Run `brain init`.");
+  const res = await unlock.request();
+  return res.status === "unlocked"
+    ? { ...res, ttl_seconds: v.session.remaining }
+    : { ...res, advice: "Prompt is open on the PC. Ask the user to enter the passphrase there, then call unlock_status." };
+});
+
+tool("unlock_status", "Whether private entries are readable, and seconds until auto-lock.", {}, async () => {
+  const v = await ready();
+  if (v.session.unlocked && v.allEntries(true).length === v.allEntries(false).length) await v.loadPrivate();
+  return { unlocked: v.session.unlocked, seconds_left: v.session.remaining, prompt_open: unlock.pending };
+});
+
+tool("lock", "Lock private entries now (drops decrypted data from memory).", {}, async () => {
+  (await ready()).session.lock();
+  return { unlocked: false };
+});
+
+tool("list_private", "Private entries in a date range, newest first. Locked: ids + timestamps only. Unlocked: titles and metadata.", { from: z.string().optional(), to: z.string().optional(), limit: z.number().int().optional() }, async ({ from, to, limit }) => {
+  const v = await ready();
+  if (!v.session.unlocked) return { locked: true, entries: (await v.listPrivateStubs(from, to)).slice(0, limit ?? 100) };
+  return { locked: false, entries: v.listEntries({ from, to, limit: 100000 }).filter((m) => m.private).slice(0, limit ?? 100).map((m) => ({ id: m.id, occurred: m.occurred, title: m.title, tags: m.tags })) };
+});
+
+tool("read_private", "Read a private entry (requires unlock).", { id: z.string() }, async ({ id }) => {
+  const v = await ready();
+  v.session.key(); // throws a helpful error while locked
+  const e = v.getEntry(id);
+  if (!e?.meta.private) throw new Error(`Private entry ${id} not found.`);
+  return { meta: e.meta, body: e.body };
+});
+
+// --- Research -------------------------------------------------------------------------
+tool("research_begin", "Start a research run: takes the lock, returns per-source windows (forward + backfill), rules.md and source settings.", { mode: z.enum(["interactive", "unattended"]).optional(), force: z.boolean().optional() }, async (opts) => {
+  await ready();
+  return research.begin(opts);
+});
+
+tool("research_status", "Cursors, reviewed counts, recent runs, lock and pending-review count.", {}, async () => {
+  await ready();
+  return research.status();
+});
+
+tool(
+  "scan_local",
+  "Scan a local source (git | photos | files) for one window and return compact, not-yet-reviewed candidates plus the checkpoint to save after recording them.",
+  { source: z.enum(LOCAL_SOURCES), direction: z.enum(["forward", "backfill"]).optional(), budget: z.number().int().optional(), chunk_days: z.number().int().optional() },
+  async ({ source, ...opts }) => {
+    await ready();
+    return research.scan(source, opts);
+  },
+);
+
+tool("research_seen", "Filter refs (e.g. gmail message ids, calendar event ids) to those not yet reviewed.", { source: z.string(), refs: z.array(z.string()) }, async ({ source, refs }) => research.seen(source, refs));
+
+tool(
+  "research_record",
+  "Record reviewed items in the ledger so they are never reviewed again.",
+  { run_id: z.string(), source: z.string(), items: z.array(z.object({ ref: z.string(), outcome: z.enum(["recorded", "skipped", "deferred"]), entry_id: z.string().optional(), note: z.string().optional() })) },
+  async ({ run_id, source, items }) => ({ recorded: await research.record(run_id, source, items) }),
+);
+
+tool("research_checkpoint", "Advance a source's cursor after its items are recorded (forward and/or backfill timestamps).", { source: z.string(), forward: z.string().optional(), backfill: z.string().optional() }, async ({ source, ...patch }) => research.checkpoint(source, patch));
+
+tool("research_end", "Finish a run: writes the run summary and releases the lock.", { run_id: z.string(), summary: z.record(z.string(), z.any()).optional() }, async ({ run_id, summary }) => research.end(run_id, summary ?? {}));
+
+const transport = new StdioServerTransport();
+await server.connect(transport);

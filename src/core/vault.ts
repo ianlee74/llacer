@@ -1,0 +1,1051 @@
+import { readFile, rename, stat, mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import YAML from "yaml";
+import { parseDoc, stringifyDoc, wikilinks } from "./frontmatter.ts";
+import { TagRegistry, type TagWarning } from "./tags.ts";
+import { resolveRole, roleConflicts, setRole, type RoleResolution } from "./roles.ts";
+import {
+  PRECISIONS, interval, localIso, normalizeDate, overlaps, pathStamp, startKey, type Precision,
+} from "./time.ts";
+import {
+  atomicWrite, distanceKm, normName, similarity, slugify, toPosix, ulid, uniq, walk, type Coords,
+} from "./util.ts";
+import { UnlockSession, decryptText, encryptText } from "./crypto.ts";
+import { Store, defaultIndexPath, type EntryRef } from "./store.ts";
+import type {
+  Entry, EntryEvent, EntryMeta, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
+} from "./types.ts";
+
+export const DEFAULT_VAULT = path.join(os.homedir(), "OneDrive", "Brain");
+
+export function defaultVaultPath(): string {
+  return process.env.LLACER_VAULT || DEFAULT_VAULT;
+}
+
+const DEFAULT_CONFIG: VaultConfig = {
+  version: 1,
+  default_location_role: "home",
+  unlock_ttl_minutes: 15,
+  idle_threshold_seconds: 600,
+};
+
+const GEN_START = "<!-- llacer:generated -->";
+const GEN_END = "<!-- /llacer:generated -->";
+
+export interface EntryInput {
+  title: string;
+  body?: string;
+  occurred?: string;
+  occurred_precision?: Precision;
+  end?: string;
+  type?: string;
+  tags?: string[];
+  topics?: string[];
+  people?: string[];
+  written_at?: PlaceRef;
+  itinerary?: Stop[];
+  events?: Omit<EntryEvent, "id">[] | EntryEvent[];
+  sources?: Source[];
+  importance?: number;
+  mood?: number;
+  energy?: number;
+  author?: "me" | "agent";
+  confidence?: "high" | "medium" | "low";
+  review?: "pending" | "approved";
+  research_run?: string;
+  follow_ups?: string[];
+}
+
+export interface WriteResult {
+  id: string;
+  path: string;
+  tags_created: string[];
+  warnings: string[];
+  tag_warnings: TagWarning[];
+}
+
+export interface TimelineQuery {
+  from?: string;
+  to?: string;
+  people?: string[];
+  tags?: string[];
+  kinds?: string[];
+  place?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  near?: { lat: number; lon: number; km: number };
+  topic?: string;
+  limit?: number;
+  offset?: number;
+  order?: "asc" | "desc";
+}
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+  offset: number;
+  truncated: boolean;
+  next_offset?: number;
+}
+
+export function page<T>(all: T[], offset = 0, limit?: number): Page<T> {
+  const items = limit ? all.slice(offset, offset + limit) : all.slice(offset);
+  const truncated = offset + items.length < all.length;
+  return { items, total: all.length, offset, truncated, next_offset: truncated ? offset + items.length : undefined };
+}
+
+export interface TimelineItem {
+  item: "entry" | "event";
+  id: string;
+  date: string;
+  start: string;
+  end: string;
+  precision?: string;
+  title: string;
+  entry_id: string;
+  entry_title?: string;
+  private?: boolean;
+  kind?: string;
+  tags?: string[];
+  people?: string[];
+  place?: string;
+  said_by?: string;
+  estimated?: boolean;
+}
+
+export interface VaultOptions {
+  /** Where the persisted search/metadata index lives (default: %LOCALAPPDATA%). */
+  indexPath?: string;
+}
+
+export class Vault {
+  readonly root: string;
+  config: VaultConfig = { ...DEFAULT_CONFIG };
+  tags = new TagRegistry();
+  readonly session = new UnlockSession();
+  readonly store: Store;
+
+  private privateEntries = new Map<string, Entry>(); // by id; only while unlocked
+  private tagsMtime = -1;
+
+  constructor(root = defaultVaultPath(), opts: VaultOptions = {}) {
+    this.root = path.resolve(root);
+    this.store = new Store(this.root, opts.indexPath ?? defaultIndexPath(this.root), {
+      entry: (rel, text) => this.parseEntry(rel, text),
+      topic: (rel, text) => this.parseTopic(rel, text),
+    });
+    this.store.onParsed = (entries) => this.registerUsedTags(entries);
+    this.session.onLock = () => {
+      this.store.clearPrivate();
+      this.privateEntries.clear();
+    };
+  }
+
+  // --- Paths & setup ---------------------------------------------------------
+  p(...parts: string[]): string {
+    return path.join(this.root, ...parts);
+  }
+  get brainDir() { return this.p(".brain"); }
+  get configPath() { return this.p(".brain", "config.json"); }
+  get tagsPath() { return this.p(".brain", "tags.yaml"); }
+  get identityPath() { return this.p(".brain", "identity.age"); }
+
+  get initialized(): boolean {
+    return existsSync(this.configPath);
+  }
+
+  async open(): Promise<this> {
+    if (!this.initialized) {
+      throw new Error(`No llacer vault at ${this.root}. Run "brain init" first (or set LLACER_VAULT).`);
+    }
+    this.config = { ...DEFAULT_CONFIG, ...JSON.parse(await readFile(this.configPath, "utf8")) };
+    await this.loadTags();
+    await this.store.load();
+    await this.flushTags();
+    return this;
+  }
+
+  close(): void {
+    this.session.lock();
+    this.store.close();
+  }
+
+  async saveConfig(): Promise<void> {
+    await atomicWrite(this.configPath, JSON.stringify(this.config, null, 2) + "\n");
+  }
+
+  async saveTags(): Promise<void> {
+    const header = "# llacer tag registry. Entries store tag slugs; the hierarchy lives here.\n" +
+      "# slug: { name, parents: [..], aliases: [..], kind: category|event, start, end, topic }\n";
+    const sorted = Object.fromEntries(Object.entries(this.tags.tags).sort(([a], [b]) => a.localeCompare(b)));
+    await atomicWrite(this.tagsPath, header + YAML.stringify(sorted, { lineWidth: 0 }));
+    this.tagsMtime = (await stat(this.tagsPath)).mtimeMs;
+  }
+
+  private async loadTags(): Promise<void> {
+    try {
+      const s = await stat(this.tagsPath);
+      if (s.mtimeMs !== this.tagsMtime) {
+        this.tags = new TagRegistry(YAML.parse(await readFile(this.tagsPath, "utf8")) ?? {});
+        this.tagsMtime = s.mtimeMs;
+      }
+    } catch (err: any) {
+      if (err.code !== "ENOENT") throw err;
+    }
+  }
+
+  // --- Loading -----------------------------------------------------------------
+  private tagsToSave = false;
+
+  /** Tags typed by hand (e.g. in Obsidian) get registered automatically. */
+  private registerUsedTags(entries: EntryRef[]): void {
+    const unknown = uniq(entries.flatMap((e) => e.meta.tags)).filter((t) => !this.tags.has(t) && !this.tags.lookup(t));
+    if (unknown.length) {
+      this.tags.ensure(unknown);
+      this.tagsToSave = true;
+    }
+  }
+
+  private async flushTags(): Promise<void> {
+    if (this.tagsToSave && existsSync(this.brainDir)) {
+      this.tagsToSave = false;
+      await this.saveTags();
+    }
+  }
+
+  /** Picks up files changed outside llacer (Obsidian, OneDrive, other sessions). */
+  async refresh(): Promise<void> {
+    if (this.store.tagsDirty || !this.store.watching) {
+      this.store.tagsDirty = false;
+      await this.loadTags();
+    }
+    await this.store.refresh();
+    await this.flushTags();
+  }
+
+  private parseEntry(rel: string, text: string): Entry {
+    const { meta, body } = parseDoc<EntryMeta>(text);
+    if (!meta.id) throw new Error("missing id");
+    return { meta: this.coerceEntryMeta(meta), body: stripGenerated(body), path: rel };
+  }
+
+  private coerceEntryMeta(meta: EntryMeta): EntryMeta {
+    // YAML may turn "1932" into a number; dates are always text in llacer.
+    for (const k of ["created", "occurred", "updated", "end"] as const) {
+      if (meta[k] != null) meta[k] = String(meta[k]);
+    }
+    meta.tags = (meta.tags ?? []).map(String);
+    meta.topics = (meta.topics ?? []).map(String);
+    for (const e of meta.events ?? []) {
+      e.date = String(e.date);
+      if (e.date_range) e.date_range = e.date_range.map(String) as [string, string];
+    }
+    return meta;
+  }
+
+  private parseTopic(rel: string, text: string): Topic {
+    const { meta, body } = parseDoc<TopicMeta>(text);
+    const slug = meta.slug ?? path.basename(rel, ".md");
+    const type = meta.type ?? rel.split("/")[1];
+    for (const r of meta.roles ?? []) {
+      if (r.from != null) r.from = String(r.from);
+      if (r.to != null) r.to = String(r.to);
+    }
+    return {
+      meta: { ...meta, id: meta.id ?? `topic:${slug}`, kind: "topic", slug, type, title: meta.title ?? slug } as TopicMeta,
+      body: stripGenerated(body),
+      path: rel,
+    };
+  }
+
+  // --- Accessors -----------------------------------------------------------
+  /** Entry metadata (bodies are loaded on demand with loadEntry). */
+  allEntries(includePrivate = true): EntryRef[] {
+    const list: EntryRef[] = [...this.store.entries.values()].map((c) => c.item);
+    if (includePrivate && this.session.unlocked) list.push(...this.privateEntries.values());
+    return list;
+  }
+
+  allTopics(): Topic[] {
+    return [...this.store.topics.values()].map((c) => c.item);
+  }
+
+  topicMap(): Map<string, Topic> {
+    return new Map(this.allTopics().map((t) => [t.meta.slug, t]));
+  }
+
+  getTopic(slug: string): Topic | undefined {
+    const rel = this.store.topicBySlug.get(slug);
+    return rel ? this.store.topics.get(rel)?.item : undefined;
+  }
+
+  getEntry(id: string): EntryRef | undefined {
+    const rel = this.store.entryById.get(id);
+    if (rel) return this.store.entries.get(rel)?.item;
+    return this.session.unlocked ? this.privateEntries.get(id) : undefined;
+  }
+
+  /** Full entry including its body (read from the markdown file). */
+  async loadEntry(id: string): Promise<Entry> {
+    const ref = this.getEntry(id);
+    if (!ref) {
+      throw new Error(this.session.unlocked ? `Entry ${id} not found.` : `Entry ${id} not found. If it is a private entry, unlock first (request_unlock).`);
+    }
+    if (ref.body !== undefined) return ref as Entry;
+    const doc = this.parseEntry(ref.path, await readFile(this.p(ref.path), "utf8"));
+    return { meta: ref.meta, body: doc.body, path: ref.path };
+  }
+
+  // --- Entries ---------------------------------------------------------------
+  async createEntry(input: EntryInput, opts: { private?: boolean } = {}): Promise<WriteResult> {
+    await this.refresh();
+    if (!input.title?.trim()) throw new Error("title is required");
+    const now = localIso();
+    const id = ulid();
+    const occurred = input.occurred ? normalizeDate(input.occurred) : now;
+    const warnings: string[] = [];
+    const tagRes = this.tags.ensure(input.tags ?? []);
+
+    const meta: EntryMeta = {
+      id,
+      kind: "journal",
+      private: opts.private || undefined,
+      created: now,
+      occurred,
+      occurred_precision: input.occurred_precision,
+      end: input.end ? normalizeDate(input.end) : undefined,
+      updated: now,
+      title: input.title.trim(),
+      type: input.type,
+      tags: tagRes.slugs,
+      topics: [],
+      people: input.people,
+      written_at: input.written_at,
+      itinerary: input.itinerary,
+      events: undefined,
+      sources: input.sources,
+      importance: input.importance,
+      mood: input.mood,
+      energy: input.energy,
+      author: input.author ?? "me",
+      confidence: input.confidence,
+      review: input.review,
+      research_run: input.research_run,
+      follow_ups: input.follow_ups,
+    };
+    meta.events = this.normalizeEvents(input.events ?? [], []);
+    this.resolvePlaceRefs(meta, warnings);
+    const body = (input.body ?? "").trim();
+    meta.topics = this.linkedTopics(meta, body, input.topics ?? [], warnings);
+    if (meta.occurred_precision && !PRECISIONS.includes(meta.occurred_precision)) {
+      throw new Error(`occurred_precision must be one of ${PRECISIONS.join(", ")}`);
+    }
+
+    if (tagRes.created.length) await this.saveTags();
+    const rel = opts.private ? await this.writePrivate(meta, body) : await this.writeEntry(meta, body);
+    return { id, path: rel, tags_created: tagRes.created, warnings, tag_warnings: tagRes.warnings };
+  }
+
+  private normalizeEvents(events: (Partial<EntryEvent>)[], existing: EntryEvent[]): EntryEvent[] {
+    let n = existing.reduce((max, e) => Math.max(max, Number(e.id.slice(1)) || 0), 0);
+    const out = [...existing];
+    for (const raw of events) {
+      if (!raw.date || !raw.summary) throw new Error("Each event needs at least date and summary.");
+      if (raw.precision && !PRECISIONS.includes(raw.precision)) {
+        throw new Error(`Event precision must be one of ${PRECISIONS.join(", ")}`);
+      }
+      const ev: EntryEvent = {
+        ...raw,
+        id: raw.id && !out.some((e) => e.id === raw.id) ? raw.id : `e${++n}`,
+        date: normalizeDate(String(raw.date)),
+        summary: raw.summary,
+      };
+      if (raw.date_range) ev.date_range = [normalizeDate(String(raw.date_range[0])), normalizeDate(String(raw.date_range[1]))];
+      out.push(ev);
+    }
+    return out;
+  }
+
+  /** Fills `place` for refs given only as a role/alias ("home"), at the entry's date. */
+  private resolvePlaceRefs(meta: EntryMeta, warnings: string[]): void {
+    const refs: PlaceRef[] = [...(meta.written_at ? [meta.written_at] : []), ...(meta.itinerary ?? [])];
+    for (const ref of refs) {
+      if (ref.place) {
+        if (!this.getTopic(ref.place)) warnings.push(`Unknown place topic "${ref.place}". Create it with upsert_place.`);
+        continue;
+      }
+      if (!ref.as) continue;
+      const r = this.resolvePlace(ref.as, meta.occurred);
+      if (r.place) ref.place = r.place.slug;
+      else if (r.ambiguous) warnings.push(`"${ref.as}" is ambiguous at ${meta.occurred}: ${r.candidates.map((c) => c.slug).join(", ")}. Set place explicitly.`);
+      else warnings.push(`Could not resolve place "${ref.as}". Create a place topic or give an address.`);
+    }
+    for (const ev of meta.events ?? []) {
+      if (ev.place && !this.getTopic(ev.place)) {
+        const r = this.resolvePlace(ev.place, ev.date);
+        if (r.place) ev.place = r.place.slug;
+        else warnings.push(`Event ${ev.id}: unknown place "${ev.place}".`);
+      }
+    }
+  }
+
+  /** Every topic an entry links to: explicit, wikilinks, people, places, event refs. */
+  private linkedTopics(meta: EntryMeta, body: string, explicit: string[], warnings: string[]): string[] {
+    const fromRefs = [
+      ...(meta.people ?? []),
+      meta.written_at?.place,
+      ...(meta.itinerary ?? []).map((s) => s.place),
+      ...(meta.events ?? []).flatMap((e) => [...(e.people ?? []), e.place, e.source?.said_by]),
+    ].filter((x): x is string => !!x);
+    const all = uniq([...explicit, ...wikilinks(body), ...fromRefs]);
+    const unknown = all.filter((s) => !this.getTopic(s));
+    if (unknown.length) warnings.push(`Linked topics without a topic note yet: ${unknown.join(", ")}`);
+    return all;
+  }
+
+  private entryRel(meta: EntryMeta, ext: string, dir: string, name: string): string {
+    const day = startKey(meta.occurred);
+    const base = `${dir}/${day.slice(0, 4)}/${day.slice(5, 7)}/${pathStamp(meta.occurred)}_${name}`;
+    let rel = `${base}${ext}`;
+    for (let i = 2; existsSync(this.p(rel)); i++) rel = `${base}-${i}${ext}`;
+    return rel;
+  }
+
+  private async writeEntry(meta: EntryMeta, body: string, rel?: string): Promise<string> {
+    rel ??= this.entryRel(meta, ".md", "journal", slugify(meta.title, 50));
+    const text = stringifyDoc(meta, withGenerated(body, renderGenerated(meta, this)));
+    await atomicWrite(this.p(rel), text);
+    const s = await stat(this.p(rel));
+    this.store.putEntry({ meta, body, path: rel }, s.mtimeMs, s.size);
+    return rel;
+  }
+
+  private async writePrivate(meta: EntryMeta, body: string, rel?: string): Promise<string> {
+    if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"brain init\" to create the keypair.");
+    meta.private = true;
+    rel ??= this.entryRel(meta, ".md.age", "private", meta.id);
+    const text = stringifyDoc(meta, withGenerated(body, renderGenerated(meta, this)));
+    await atomicWrite(this.p(rel), await encryptText(text, this.config.recipient));
+    if (this.session.unlocked) {
+      const entry = { meta, body, path: rel };
+      this.privateEntries.set(meta.id, entry);
+      this.store.putPrivate(entry);
+    }
+    return rel;
+  }
+
+  private async saveEntry(entry: Entry): Promise<void> {
+    entry.meta.updated = localIso();
+    if (entry.meta.private) await this.writePrivate(entry.meta, entry.body, entry.path);
+    else await this.writeEntry(entry.meta, entry.body, entry.path);
+  }
+
+  async appendToEntry(id: string, text: string): Promise<Entry> {
+    await this.refresh();
+    const entry = await this.loadEntry(id);
+    entry.body = `${entry.body.trim()}\n\n## Addendum ${localIso()}\n\n${text.trim()}`;
+    const warnings: string[] = [];
+    entry.meta.topics = this.linkedTopics(entry.meta, entry.body, entry.meta.topics, warnings);
+    await this.saveEntry(entry);
+    return entry;
+  }
+
+  /** Metadata-only update (the body is append-only; use appendToEntry). */
+  async updateEntryMeta(id: string, patch: Partial<EntryInput> & { add_tags?: string[]; remove_tags?: string[] }): Promise<WriteResult> {
+    await this.refresh();
+    const entry = await this.loadEntry(id);
+    const m = entry.meta;
+    const warnings: string[] = [];
+    let created: string[] = [];
+    let tagWarnings: TagWarning[] = [];
+    const simple = ["title", "type", "occurred_precision", "importance", "mood", "energy", "confidence", "review", "follow_ups", "people", "sources", "written_at", "itinerary"] as const;
+    for (const k of simple) if (patch[k] !== undefined) (m as any)[k] = patch[k];
+    if (patch.occurred) m.occurred = normalizeDate(patch.occurred);
+    if (patch.end) m.end = normalizeDate(patch.end);
+    if (patch.tags || patch.add_tags || patch.remove_tags) {
+      const res = this.tags.ensure([...(patch.tags ?? m.tags), ...(patch.add_tags ?? [])]);
+      const remove = new Set((patch.remove_tags ?? []).map((t) => this.tags.lookup(t) ?? t));
+      m.tags = res.slugs.filter((t) => !remove.has(t));
+      created = res.created;
+      tagWarnings = res.warnings;
+      if (created.length) await this.saveTags();
+    }
+    if (patch.events) m.events = this.normalizeEvents(patch.events, []);
+    this.resolvePlaceRefs(m, warnings);
+    m.topics = this.linkedTopics(m, entry.body, uniq([...(patch.topics ?? []), ...m.topics]), warnings);
+    await this.saveEntry(entry);
+    return { id, path: entry.path, tags_created: created, warnings, tag_warnings: tagWarnings };
+  }
+
+  async addEvent(entryId: string, event: Omit<EntryEvent, "id">): Promise<EntryEvent> {
+    await this.refresh();
+    const entry = await this.loadEntry(entryId);
+    const before = entry.meta.events ?? [];
+    entry.meta.events = this.normalizeEvents([event], before);
+    const added = entry.meta.events[entry.meta.events.length - 1];
+    const warnings: string[] = [];
+    this.resolvePlaceRefs(entry.meta, warnings);
+    entry.meta.topics = this.linkedTopics(entry.meta, entry.body, entry.meta.topics, warnings);
+    await this.saveEntry(entry);
+    return added;
+  }
+
+  async updateEvent(eventId: string, patch: Partial<EntryEvent>): Promise<EntryEvent> {
+    const [entryId, eid] = eventId.split("#");
+    await this.refresh();
+    const entry = await this.loadEntry(entryId);
+    const ev = (entry.meta.events ?? []).find((e) => e.id === eid);
+    if (!ev) throw new Error(`Event ${eventId} not found.`);
+    Object.assign(ev, { ...patch, id: ev.id });
+    if (patch.date) ev.date = normalizeDate(String(patch.date));
+    if (patch.date_range) ev.date_range = [normalizeDate(String(patch.date_range[0])), normalizeDate(String(patch.date_range[1]))];
+    const warnings: string[] = [];
+    this.resolvePlaceRefs(entry.meta, warnings);
+    entry.meta.topics = this.linkedTopics(entry.meta, entry.body, entry.meta.topics, warnings);
+    await this.saveEntry(entry);
+    return ev;
+  }
+
+  /** Moves an entry to .brain/trash (recoverable), e.g. a rejected research draft. */
+  async trashEntry(id: string): Promise<string> {
+    await this.refresh();
+    const entry = await this.loadEntry(id);
+    const dest = this.p(".brain", "trash", path.basename(entry.path));
+    await mkdir(path.dirname(dest), { recursive: true });
+    await rename(this.p(entry.path), dest);
+    if (entry.meta.private) {
+      this.store.removePrivate(id);
+      this.privateEntries.delete(id);
+    } else this.store.removePath(entry.path);
+    return toPosix(path.relative(this.root, dest));
+  }
+
+  listEntries(q: {
+    from?: string; to?: string; tags?: string[]; topic?: string; type?: string; review?: string;
+    author?: string; research_run?: string; limit?: number; offset?: number; include_private?: boolean;
+  } = {}): EntryMeta[] {
+    const tagSet = this.expandTags(q.tags);
+    const range = this.queryRange(q.from, q.to);
+    const list = this.allEntries(q.include_private !== false)
+      .filter((e) => overlaps(entryInterval(e.meta), range))
+      .filter((e) => !tagSet || e.meta.tags.some((t) => tagSet.has(t)))
+      .filter((e) => !q.topic || e.meta.topics.includes(q.topic))
+      .filter((e) => !q.type || e.meta.type === q.type)
+      .filter((e) => !q.review || (e.meta.review ?? "approved") === q.review)
+      .filter((e) => !q.author || (e.meta.author ?? "me") === q.author)
+      .filter((e) => !q.research_run || e.meta.research_run === q.research_run)
+      .sort((a, b) => startKey(b.meta.occurred).localeCompare(startKey(a.meta.occurred)));
+    const offset = q.offset ?? 0;
+    return list.slice(offset, offset + (q.limit ?? 50)).map((e) => ({ ...e.meta, path: e.path }));
+  }
+
+  expandTags(tags?: string[]): Set<string> | null {
+    if (!tags?.length) return null;
+    return new Set(tags.flatMap((t) => this.tags.descendants(t)));
+  }
+
+  private queryRange(from?: string, to?: string) {
+    return {
+      start: from ? startKey(normalizeDate(from)) : "0000-01-01T00:00:00",
+      end: to ? interval(normalizeDate(to)).end : "9999-12-31T23:59:59",
+    };
+  }
+
+  findBySource(ref: string): { id: string; title: string; path: string; occurred: string }[] {
+    return this.allEntries()
+      .filter((e) => (e.meta.sources ?? []).some((s) => s.ref === ref))
+      .map((e) => ({ id: e.meta.id, title: e.meta.title, path: e.path, occurred: e.meta.occurred }));
+  }
+
+  // --- Timeline --------------------------------------------------------------
+  timeline(q: TimelineQuery = {}): TimelineItem[] {
+    const range = this.queryRange(q.from, q.to);
+    const tagSet = this.expandTags(q.tags);
+    const topics = this.topicMap();
+    const placeMatches = (slug?: string): boolean => {
+      if (!q.place && !q.city && !q.state && !q.country && !q.near) return true;
+      if (!slug) return false;
+      if (q.place && slug !== q.place) return false;
+      const t = topics.get(slug);
+      const a = t?.meta.address ?? {};
+      if (q.city && normName(a.city ?? "") !== normName(q.city)) return false;
+      if (q.state && normName(a.state ?? "") !== normName(q.state)) return false;
+      if (q.country && normName(a.country ?? "") !== normName(q.country)) return false;
+      if (q.near) {
+        if (!t?.meta.coords) return false;
+        if (distanceKm(t.meta.coords, q.near) > q.near.km) return false;
+      }
+      return true;
+    };
+    const people = q.people?.length ? new Set(q.people) : null;
+    const kinds = q.kinds?.length ? new Set(q.kinds) : null;
+
+    const items: TimelineItem[] = [];
+    for (const e of this.allEntries()) {
+      const m = e.meta;
+      if (tagSet && !m.tags.some((t) => tagSet.has(t))) continue;
+      const entryPlaces = [m.written_at?.place, ...(m.itinerary ?? []).map((s) => s.place)];
+      const iv = entryInterval(m);
+      if (
+        overlaps(iv, range) &&
+        (!kinds || (m.type && kinds.has(m.type))) &&
+        (!people || [...(m.people ?? []), ...m.topics].some((p) => people.has(p))) &&
+        (!q.topic || m.topics.includes(q.topic)) &&
+        entryPlaces.some((pl) => placeMatches(pl))
+      ) {
+        items.push({
+          item: "entry", id: m.id, date: m.occurred, ...iv, precision: m.occurred_precision,
+          title: m.title, entry_id: m.id, private: m.private, kind: m.type, tags: m.tags,
+          people: m.people, place: m.written_at?.place,
+        });
+      }
+      for (const ev of m.events ?? []) {
+        const evIv = interval(ev.date, ev.precision, ev.date_range);
+        const about = [...(ev.people ?? []), ev.place].filter(Boolean) as string[];
+        if (!overlaps(evIv, range)) continue;
+        if (kinds && !(ev.kind && kinds.has(ev.kind))) continue;
+        if (people && !(ev.people ?? []).some((p) => people.has(p))) continue;
+        if (q.topic && !about.includes(q.topic)) continue;
+        if (!placeMatches(ev.place)) continue;
+        items.push({
+          item: "event", id: `${m.id}#${ev.id}`, date: ev.date, ...evIv, precision: ev.precision,
+          title: ev.summary, entry_id: m.id, entry_title: m.title, private: m.private, kind: ev.kind,
+          tags: m.tags, people: ev.people, place: ev.place, said_by: ev.source?.said_by, estimated: ev.estimated,
+        });
+      }
+    }
+    items.sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+    if (q.order === "desc") items.reverse();
+    return page(items, q.offset, q.limit).items;
+  }
+
+  /** Timeline with a default cap so one query can't flood the conversation. */
+  timelinePage(q: TimelineQuery = {}): Page<TimelineItem> {
+    return page(this.timeline({ ...q, limit: undefined, offset: undefined }), q.offset ?? 0, q.limit ?? 200);
+  }
+
+  // --- Search ------------------------------------------------------------------
+  search(query: string, q: { from?: string; to?: string; kind?: "journal" | "topic" | "private"; limit?: number } = {}) {
+    const terms = query.match(/[\p{L}\p{N}]+/gu) ?? [];
+    if (!terms.length) return [];
+    const match = terms.map((t) => `"${t}"*`).join(" ");
+    const rows = this.store.search(match, this.session.unlocked);
+    const range = q.from || q.to ? this.queryRange(q.from, q.to) : null;
+    const topicsById = new Map(this.allTopics().map((t) => [t.meta.id, t]));
+    const out = [];
+    for (const r of rows) {
+      if (q.kind && r.kind !== q.kind) continue;
+      if (r.kind === "topic") {
+        if (range) continue;
+        const t = topicsById.get(r.id);
+        out.push({ kind: "topic", id: r.id, slug: t?.meta.slug, type: t?.meta.type, title: r.title, snippet: r.snippet });
+      } else {
+        const e = this.getEntry(r.id);
+        if (!e) continue;
+        if (range && !overlaps(entryInterval(e.meta), range)) continue;
+        out.push({ kind: r.kind, id: r.id, title: r.title, occurred: e.meta.occurred, tags: e.meta.tags, path: e.path, snippet: r.snippet });
+      }
+      if (out.length >= (q.limit ?? 20)) break;
+    }
+    return out;
+  }
+
+  // --- Topics ----------------------------------------------------------------
+  findTopic(name: string, type?: string, atDate?: string) {
+    const n = normName(name);
+    const scored = this.allTopics()
+      .filter((t) => !type || t.meta.type === type)
+      .map((t) => {
+        const names = [t.meta.slug, t.meta.title, ...(t.meta.aliases ?? [])];
+        let score = Math.max(...names.map((x) => (normName(x) === n ? 1 : similarity(name, x))));
+        let via: string | undefined;
+        for (const r of t.meta.roles ?? []) {
+          if ([r.name, ...(r.aliases ?? [])].some((x) => normName(x) === n)) {
+            score = Math.max(score, 0.95);
+            via = `role "${r.name}" ${r.from ?? "…"} → ${r.to ?? "now"}`;
+          }
+        }
+        return { slug: t.meta.slug, type: t.meta.type, title: t.meta.title, aliases: t.meta.aliases, score: Math.round(score * 100) / 100, via };
+      })
+      .filter((x) => x.score >= 0.6)
+      .sort((a, b) => b.score - a.score);
+    const role = atDate ? resolveRole(this.allTopics().filter((t) => !type || t.meta.type === type), name, atDate) : undefined;
+    return { matches: scored.slice(0, 10), role_at_date: role };
+  }
+
+  async upsertTopic(input: {
+    type: string; slug?: string; title: string; summary?: string; aliases?: string[]; tags?: string[];
+    fields?: Record<string, any>; append_summary?: boolean;
+  }): Promise<{ slug: string; path: string; created: boolean; warnings: string[] }> {
+    await this.refresh();
+    const type = slugify(input.type);
+    const slug = input.slug ? slugify(input.slug, 80) : slugify(input.title, 80);
+    const existing = this.getTopic(slug);
+    const warnings: string[] = [];
+    if (existing && existing.meta.type !== type) {
+      throw new Error(`Topic slug "${slug}" already exists as a ${existing.meta.type} topic. Slugs are unique across all topic types.`);
+    }
+    if (!existing) {
+      const similar = this.findTopic(input.title, type).matches.filter((m) => m.score >= 0.8);
+      if (similar.length) warnings.push(`Similar existing topics: ${similar.map((s) => s.slug).join(", ")}`);
+    }
+    const now = localIso();
+    const tagRes = this.tags.ensure(input.tags ?? []);
+    if (tagRes.created.length) await this.saveTags();
+    const reserved = new Set(["id", "kind", "type", "slug", "created", "updated"]);
+    const fields = Object.fromEntries(Object.entries(input.fields ?? {}).filter(([k]) => !reserved.has(k)));
+    const meta: TopicMeta = {
+      ...(existing?.meta ?? {}),
+      ...fields,
+      id: existing?.meta.id ?? ulid(),
+      kind: "topic",
+      type,
+      slug,
+      title: input.title,
+      aliases: uniq([...(existing?.meta.aliases ?? []), ...(input.aliases ?? [])]),
+      tags: uniq([...(existing?.meta.tags ?? []), ...tagRes.slugs]),
+      created: existing?.meta.created ?? now,
+      updated: now,
+    } as TopicMeta;
+    let body = existing?.body ?? "";
+    if (input.summary !== undefined) {
+      body = input.append_summary && body ? `${body.trim()}\n\n${input.summary.trim()}` : input.summary;
+    }
+    const rel = existing?.path ?? `topics/${type}/${slug}.md`;
+    await this.writeTopic({ meta, body, path: rel });
+    return { slug, path: rel, created: !existing, warnings: [...warnings, ...tagRes.warnings.map((w) => w.message)] };
+  }
+
+  private async writeTopic(topic: Topic): Promise<void> {
+    await atomicWrite(this.p(topic.path), stringifyDoc(topic.meta, topic.body));
+    const s = await stat(this.p(topic.path));
+    this.store.putTopic(topic, s.mtimeMs, s.size);
+  }
+
+  listTopics(type?: string, limit = 200, offset = 0) {
+    const all = this.allTopics()
+      .filter((t) => !type || t.meta.type === type)
+      .map((t) => ({ slug: t.meta.slug, type: t.meta.type, title: t.meta.title, aliases: t.meta.aliases, roles: t.meta.roles, status: t.meta.status }))
+      .sort((a, b) => a.type.localeCompare(b.type) || a.title.localeCompare(b.title));
+    return page(all, offset, limit);
+  }
+
+  /** Topic summary + derived facts + chronological timeline of everything about it. */
+  readTopic(slug: string, timelineLimit = 100) {
+    const t = this.getTopic(slug);
+    if (!t) throw new Error(`Topic "${slug}" not found.`);
+    const all = this.timeline({ topic: slug });
+    // Long histories (e.g. "home") return the most recent items; page older ones with timeline().
+    const timeline = all.slice(Math.max(0, all.length - timelineLimit));
+    const facts = this.derivedFacts(slug);
+    const nowKey = startKey(localIso());
+    const last = all.filter((i) => i.item === "entry" && i.start <= nowKey).pop();
+    return {
+      meta: t.meta,
+      summary: t.body,
+      path: t.path,
+      facts,
+      last_mentioned: last ? { id: last.id, date: last.date, title: last.title } : undefined,
+      timeline,
+      timeline_total: all.length,
+      timeline_note: all.length > timeline.length ? `Showing the latest ${timeline.length} of ${all.length}. Use timeline({topic: "${slug}", from, to}) for older items.` : undefined,
+      tag: Object.entries(this.tags.tags).find(([, d]) => d.topic && d.topic.endsWith(slug))?.[0],
+    };
+  }
+
+  /** born/died/etc. from events, keeping every claim and flagging disagreements. */
+  derivedFacts(slug: string) {
+    const claims: Record<string, { date: string; precision?: string; said_by?: string; event: string }[]> = {};
+    for (const e of this.allEntries()) {
+      for (const ev of e.meta.events ?? []) {
+        if (!ev.kind || !(ev.people ?? []).includes(slug)) continue;
+        if (!["birth", "death", "marriage", "divorce", "graduation", "adoption", "move"].includes(ev.kind)) continue;
+        (claims[ev.kind] ??= []).push({ date: ev.date, precision: ev.precision, said_by: ev.source?.said_by, event: `${e.meta.id}#${ev.id}` });
+      }
+    }
+    const out: Record<string, any> = {};
+    for (const [kind, list] of Object.entries(claims)) {
+      const dates = uniq(list.map((c) => c.date));
+      out[kind] = { value: dates.length === 1 ? dates[0] : undefined, conflict: dates.length > 1, claims: list };
+    }
+    return out;
+  }
+
+  // --- Places & roles ----------------------------------------------------------
+  async upsertPlace(input: {
+    slug?: string; title: string; address?: TopicMeta["address"]; coords?: Coords; aliases?: string[];
+    place_kind?: string; people?: string[]; precision?: string; summary?: string; tags?: string[];
+  }) {
+    const slug = input.slug ?? slugify(
+      input.address?.street ? [input.address.street, input.address.city, input.address.state].filter(Boolean).join(" ") : input.title,
+      80,
+    );
+    const existing = this.getTopic(slug)?.meta;
+    const fields: Record<string, any> = {
+      place_kind: input.place_kind ?? existing?.place_kind,
+      address: input.address ? { ...(existing?.address ?? {}), ...input.address } : existing?.address,
+      coords: input.coords ?? existing?.coords,
+      people: input.people ? uniq([...(existing?.people ?? []), ...input.people]) : existing?.people,
+      precision: input.precision ?? existing?.precision ?? (input.address?.street ? "address" : input.coords ? "coords" : input.address?.city ? "city" : undefined),
+    };
+    return this.upsertTopic({ type: "places", slug, title: input.title, aliases: input.aliases, summary: input.summary, tags: input.tags, fields });
+  }
+
+  /** Resolves place text at a date: role → alias/title → fuzzy candidates. */
+  resolvePlace(text: string, atDate: string, near?: Coords) {
+    const places = this.allTopics().filter((t) => t.meta.type === "places");
+    const n = normName(text);
+    const role: RoleResolution = resolveRole(places, text, atDate);
+    const brief = (t: Topic) => ({ slug: t.meta.slug, title: t.meta.title, address: t.meta.address, coords: t.meta.coords });
+    if (role.match && !role.ambiguous) {
+      const t = places.find((p) => p.meta.slug === role.match!.slug)!;
+      return { place: brief(t), via: `role "${role.match.role.name}"`, ambiguous: false, candidates: [] as any[] };
+    }
+    if (role.ambiguous) {
+      return {
+        place: undefined, via: "role", ambiguous: true,
+        candidates: role.candidates.map((c) => ({ slug: c.slug, title: c.title, from: c.role.from, to: c.role.to })),
+      };
+    }
+    const exact = places.find((t) => normName(t.meta.slug) === n || slugify(text) === t.meta.slug || normName(t.meta.title) === n || (t.meta.aliases ?? []).some((a) => normName(a) === n));
+    if (exact) return { place: brief(exact), via: "name", ambiguous: false, candidates: [] as any[] };
+    let candidates = places
+      .map((t) => ({ t, score: Math.max(similarity(text, t.meta.title), ...(t.meta.aliases ?? []).map((a) => similarity(text, a))) }))
+      .filter((x) => x.score >= 0.6);
+    if (near) candidates = candidates.filter((x) => !x.t.meta.coords || distanceKm(near, x.t.meta.coords) < 50);
+    candidates.sort((a, b) => b.score - a.score);
+    return { place: undefined, via: undefined, ambiguous: false, candidates: candidates.slice(0, 5).map((x) => ({ ...brief(x.t), score: x.score })) };
+  }
+
+  /** Nearest known place within `maxKm` of the coordinates. */
+  nearestPlace(coords: Coords, maxKm = 0.15) {
+    let best: { t: Topic; d: number } | undefined;
+    for (const t of this.allTopics()) {
+      if (t.meta.type !== "places" || !t.meta.coords) continue;
+      const d = distanceKm(coords, t.meta.coords);
+      if (d <= maxKm && (!best || d < best.d)) best = { t, d };
+    }
+    return best ? { slug: best.t.meta.slug, title: best.t.meta.title, distance_km: Math.round(best.d * 1000) / 1000 } : undefined;
+  }
+
+  listPlaces(q: { city?: string; state?: string; country?: string; near?: { lat: number; lon: number; km: number }; limit?: number; offset?: number } = {}) {
+    const all = this.allTopics()
+      .filter((t) => t.meta.type === "places")
+      .filter((t) => !q.city || normName(t.meta.address?.city ?? "") === normName(q.city))
+      .filter((t) => !q.state || normName(t.meta.address?.state ?? "") === normName(q.state))
+      .filter((t) => !q.country || normName(t.meta.address?.country ?? "") === normName(q.country))
+      .filter((t) => !q.near || (t.meta.coords && distanceKm(t.meta.coords, q.near) <= q.near.km))
+      .map((t) => ({ slug: t.meta.slug, title: t.meta.title, place_kind: t.meta.place_kind, address: t.meta.address, coords: t.meta.coords, roles: t.meta.roles, aliases: t.meta.aliases }));
+    return page(all, q.offset ?? 0, q.limit ?? 200);
+  }
+
+  /**
+   * Gives a topic a time-bound role (moves, job changes), closing the previous
+   * holder. Entries are never rewritten; ones whose stored place no longer matches
+   * the role at their date are reported for review.
+   */
+  async setRole(slug: string, role: Role) {
+    await this.refresh();
+    const map = this.topicMap();
+    const res = setRole(map, slug, role);
+    for (const s of res.changed) {
+      const t = map.get(s)!;
+      t.meta.updated = localIso();
+      await this.writeTopic(t);
+    }
+    const affected = [];
+    const n = normName(role.name);
+    for (const e of this.allEntries()) {
+      for (const ref of [e.meta.written_at, ...(e.meta.itinerary ?? [])]) {
+        if (!ref?.as || normName(ref.as) !== n) continue;
+        const now = resolveRole(map.values(), ref.as, e.meta.occurred);
+        if (now.match && now.match.slug !== ref.place) {
+          affected.push({ id: e.meta.id, title: e.meta.title, occurred: e.meta.occurred, stored_place: ref.place, role_now_resolves_to: now.match.slug });
+        }
+      }
+    }
+    return { ...res, affected_entries: affected };
+  }
+
+  roleConflicts() {
+    return roleConflicts(this.allTopics());
+  }
+
+  // --- Tags --------------------------------------------------------------------
+  async upsertTag(slug: string, patch: Partial<TagDef>) {
+    await this.refresh();
+    const res = this.tags.upsert(slug, patch);
+    await this.saveTags();
+    return res;
+  }
+
+  resolveTags(names: string[], occurred?: string, text?: string) {
+    const resolved = names.map((n) => ({ input: n, slug: this.tags.lookup(n), suggestions: this.tags.lookup(n) ? [] : this.tags.similar(n).map((w) => w.similar_to) }));
+    const implied = uniq(resolved.flatMap((r) => (r.slug ? this.tags.ancestors(r.slug).filter((a) => a !== r.slug) : [])));
+    return {
+      resolved,
+      implied_categories: implied,
+      event_tags_for_date: occurred ? this.tags.eventTagsFor(normalizeDate(occurred)) : [],
+      mentioned_in_text: text ? this.tags.mentionedIn(text) : [],
+    };
+  }
+
+  async tagEntries(ids: string[], add: string[] = [], remove: string[] = []) {
+    const results = [];
+    for (const id of ids) results.push(await this.updateEntryMeta(id, { add_tags: add, remove_tags: remove }));
+    return results;
+  }
+
+  /** Rewrites every entry tagged `from` to `into`; `from` becomes an alias of `into`. */
+  async mergeTags(from: string, into: string) {
+    await this.refresh();
+    const src = this.tags.lookup(from);
+    const dst = this.tags.lookup(into);
+    if (!src) throw new Error(`Unknown tag "${from}"`);
+    if (!dst) throw new Error(`Unknown tag "${into}"`);
+    if (src === dst) throw new Error("Tags are already the same.");
+    const srcDef = this.tags.tags[src];
+    let changed = 0;
+    for (const e of this.allEntries()) {
+      if (!e.meta.tags.includes(src)) continue;
+      const full = await this.loadEntry(e.meta.id);
+      full.meta.tags = uniq(full.meta.tags.map((t) => (t === src ? dst : t)));
+      await this.saveEntry(full);
+      changed++;
+    }
+    for (const def of Object.values(this.tags.tags)) {
+      if (def.parents?.includes(src)) def.parents = uniq(def.parents.map((p) => (p === src ? dst : p)));
+    }
+    this.tags.remove(src);
+    const d = this.tags.tags[dst];
+    d.aliases = uniq([...(d.aliases ?? []), srcDef.name, src, ...(srcDef.aliases ?? [])]).filter((a) => a !== dst && a !== d.name);
+    await this.saveTags();
+    return { merged: src, into: dst, entries_updated: changed };
+  }
+
+  // --- Private tier ------------------------------------------------------------
+  /** Decrypts every private entry into memory (never to disk) after unlock. */
+  async loadPrivate(): Promise<number> {
+    const key = this.session.key();
+    this.store.clearPrivate();
+    this.privateEntries.clear();
+    const files = await walk(this.p("private"), (n) => n.endsWith(".md.age"));
+    for (const file of files) {
+      const rel = toPosix(path.relative(this.root, file));
+      try {
+        const text = await decryptText(new Uint8Array(await readFile(file)), key);
+        const { meta, body } = parseDoc<EntryMeta>(text);
+        const entry = { meta: this.coerceEntryMeta({ ...meta, private: true }), body: stripGenerated(body), path: rel };
+        this.privateEntries.set(entry.meta.id, entry);
+        this.store.putPrivate(entry);
+      } catch (err: any) {
+        console.error(`llacer: cannot decrypt ${rel}: ${err.message}`);
+      }
+    }
+    return this.privateEntries.size;
+  }
+
+  /** Locked view of the private tier: timestamps and ids only, from filenames. */
+  async listPrivateStubs(from?: string, to?: string) {
+    const range = this.queryRange(from, to);
+    const files = await walk(this.p("private"), (n) => n.endsWith(".md.age"));
+    return files
+      .map((f) => {
+        const name = path.basename(f, ".md.age");
+        const [stamp, id] = name.split("_");
+        const key = `${stamp.slice(0, 10)}T${stamp.slice(11, 13)}:${stamp.slice(13, 15)}:${stamp.slice(15, 17)}`;
+        return { id, timestamp_key: key, path: toPosix(path.relative(this.root, f)) };
+      })
+      .filter((x) => x.timestamp_key >= range.start && x.timestamp_key <= range.end)
+      .sort((a, b) => b.timestamp_key.localeCompare(a.timestamp_key));
+  }
+
+  // --- Init ----------------------------------------------------------------------
+  static async init(root: string, opts: { recipient?: string; seedTags?: boolean; indexPath?: string } = {}): Promise<Vault> {
+    const v = new Vault(root, { indexPath: opts.indexPath });
+    for (const d of ["journal", "private", "topics", ".brain", ".brain/research/ledger", ".brain/research/runs"]) {
+      await mkdir(v.p(d), { recursive: true });
+    }
+    if (!v.initialized) {
+      v.config = { ...DEFAULT_CONFIG, recipient: opts.recipient, created: localIso() };
+      await v.saveConfig();
+    } else if (opts.recipient) {
+      v.config = { ...DEFAULT_CONFIG, ...JSON.parse(await readFile(v.configPath, "utf8")), recipient: opts.recipient };
+      await v.saveConfig();
+    }
+    if (!existsSync(v.tagsPath)) {
+      if (opts.seedTags !== false) v.tags = new TagRegistry(SEED_TAGS);
+      await v.saveTags();
+    }
+    return v.open();
+  }
+}
+
+export const SEED_TAGS: Record<string, TagDef> = {
+  work: { name: "Work" },
+  health: { name: "Health" },
+  fitness: { name: "Fitness", parents: ["health"] },
+  finance: { name: "Finance" },
+  hobbies: { name: "Hobbies" },
+  pets: { name: "Pets" },
+  learning: { name: "Learning" },
+  travel: { name: "Travel" },
+  family: { name: "Family" },
+  ideas: { name: "Ideas" },
+};
+
+export function entryInterval(m: EntryMeta) {
+  const iv = interval(m.occurred, m.occurred_precision);
+  if (m.end) return { start: iv.start, end: interval(m.end).end };
+  return iv;
+}
+
+// --- Generated (human-readable) section ---------------------------------------
+function stripGenerated(body: string): string {
+  const i = body.indexOf(GEN_START);
+  if (i < 0) return body.trim();
+  const j = body.indexOf(GEN_END, i);
+  return (body.slice(0, i) + (j >= 0 ? body.slice(j + GEN_END.length) : "")).trim();
+}
+
+function withGenerated(body: string, generated: string): string {
+  return generated ? `${body.trim()}\n\n${GEN_START}\n${generated}\n${GEN_END}` : body;
+}
+
+/** Renders itinerary and events as readable markdown with wikilinks (for Obsidian). */
+function renderGenerated(m: EntryMeta, vault: Vault): string {
+  const link = (slug?: string, label?: string) => {
+    if (!slug) return label ?? "";
+    const title = vault.getTopic(slug)?.meta.title;
+    const shown = label ?? title ?? slug;
+    return shown === slug ? `[[${slug}]]` : `[[${slug}|${shown}]]`;
+  };
+  const parts: string[] = [];
+  const stops = m.itinerary ?? [];
+  if (stops.length || m.written_at) {
+    parts.push("## Places");
+    if (m.written_at) {
+      parts.push(`- Written at: ${m.written_at.place ? link(m.written_at.place, m.written_at.as) : m.written_at.address ?? m.written_at.city ?? m.written_at.as ?? "unknown"}`);
+    }
+    for (const s of stops) {
+      const time = s.from || s.to ? `${s.from ?? ""}–${s.to ?? ""} ` : s.arrived ? `arrived ${s.arrived} ` : "";
+      const where = s.place ? link(s.place, s.as) : s.address ?? s.city ?? s.as ?? "unknown";
+      parts.push(`- ${time}${where}${s.activity ? ` — ${s.activity}` : ""}`);
+    }
+  }
+  const events = [...(m.events ?? [])].sort((a, b) => startKey(a.date).localeCompare(startKey(b.date)));
+  if (events.length) {
+    parts.push("", "## Events mentioned");
+    for (const e of events) {
+      const date = e.estimated || (e.precision && e.precision !== "day" && e.precision !== "exact") ? `~${e.date}` : e.date;
+      const who = (e.people ?? []).map((p) => link(p)).join(", ");
+      const per = e.source?.said_by ? `per ${link(e.source.said_by)}` : "";
+      const extra = [who, e.place ? `at ${link(e.place)}` : "", per].filter(Boolean).join("; ");
+      parts.push(`- ${date} — ${e.summary}${extra ? ` (${extra})` : ""}`);
+    }
+  }
+  return parts.join("\n").trim();
+}

@@ -1,0 +1,142 @@
+import type { Precision } from "./time.ts";
+import type { Coords } from "./util.ts";
+
+export interface Source {
+  type: "file" | "email" | "calendar" | "drive" | "url" | "photo" | "git" | string;
+  ref: string;
+  title?: string;
+}
+
+/** A dated fact mentioned inside an entry ("grandma was born 1941-03-08"). */
+export interface EntryEvent {
+  id: string; // e1, e2 ... unique within the entry
+  date: string;
+  precision?: Precision;
+  date_range?: [string, string];
+  estimated?: boolean;
+  time_of_day?: string;
+  kind?: string; // birth | death | incident | move | milestone | ...
+  people?: string[];
+  place?: string;
+  summary: string;
+  source?: { said_by?: string; ref?: string };
+  confidence?: "high" | "medium" | "low";
+}
+
+/** A reference to a place, optionally via a time-bound role ("home"). */
+export interface PlaceRef {
+  place?: string; // place topic slug
+  as?: string; // role or name used in the text
+  address?: string; // raw, until resolved to a place topic
+  city?: string;
+  coords?: Coords;
+  how?: "device" | "stated" | "default" | "assumed" | "photo";
+}
+
+export interface Stop extends PlaceRef {
+  from?: string;
+  to?: string;
+  arrived?: string;
+  activity?: string;
+  estimated?: boolean;
+}
+
+export interface EntryMeta {
+  id: string;
+  kind: "journal";
+  private?: boolean;
+  created: string;
+  occurred: string;
+  occurred_precision?: Precision;
+  end?: string;
+  updated: string;
+  title: string;
+  type?: string;
+  tags: string[];
+  topics: string[];
+  people?: string[];
+  written_at?: PlaceRef;
+  itinerary?: Stop[];
+  events?: EntryEvent[];
+  sources?: Source[];
+  importance?: number;
+  mood?: number;
+  energy?: number;
+  author?: "me" | "agent";
+  confidence?: "high" | "medium" | "low";
+  review?: "pending" | "approved";
+  research_run?: string;
+  follow_ups?: string[];
+  [key: string]: any;
+}
+
+export interface Entry {
+  meta: EntryMeta;
+  body: string;
+  path: string; // vault-relative, posix
+}
+
+export interface Role {
+  name: string;
+  aliases?: string[];
+  from?: string;
+  to?: string;
+  from_precision?: Precision;
+  to_precision?: Precision;
+  multi?: boolean;
+}
+
+export interface Address {
+  street?: string;
+  city?: string;
+  state?: string;
+  postal?: string;
+  country?: string;
+}
+
+export interface TopicMeta {
+  id: string;
+  kind: "topic";
+  type: string; // people | places | projects | orgs | ideas | pets | hobbies | media | ...
+  slug: string;
+  title: string;
+  aliases?: string[];
+  roles?: Role[];
+  tags?: string[];
+  created: string;
+  updated: string;
+  // places
+  place_kind?: string;
+  address?: Address;
+  coords?: Coords;
+  precision?: string;
+  people?: string[];
+  [key: string]: any;
+}
+
+export interface Topic {
+  meta: TopicMeta;
+  body: string;
+  path: string;
+}
+
+export interface TagDef {
+  name: string;
+  parents?: string[];
+  aliases?: string[];
+  kind?: "category" | "event";
+  start?: string;
+  end?: string;
+  topic?: string;
+}
+
+export interface VaultConfig {
+  version: number;
+  default_location_role: string;
+  recipient?: string; // age public key for private entries
+  unlock_ttl_minutes: number;
+  idle_threshold_seconds: number;
+  [key: string]: any;
+}
+
+export const TOPIC_TYPES = ["people", "places", "projects", "orgs", "ideas", "pets", "hobbies", "media", "events"];

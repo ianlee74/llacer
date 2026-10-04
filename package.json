@@ -1,0 +1,32 @@
+{
+  "name": "llacer",
+  "version": "1.0.0",
+  "description": "llacer: a chronological markdown second brain with an MCP server",
+  "scripts": {
+    "mcp": "node src/mcp/server.ts",
+    "brain": "node src/cli/brain.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc -p ."
+  },
+  "author": "Ian Lee",
+  "license": "UNLICENSED",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "age-encryption": "^0.3.1",
+    "exifr": "^7.1.3",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.4",
+    "typescript": "^7.0.2"
+  },
+  "private": true,
+  "bin": {
+    "brain": "bin/brain.mjs"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

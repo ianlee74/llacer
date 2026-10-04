@@ -1,0 +1,11 @@
+{
+  "name": "llacer-local",
+  "owner": { "name": "Ian Lee" },
+  "plugins": [
+    {
+      "name": "llacer",
+      "source": "./",
+      "description": "llacer second-brain skills (brain, brain-journal, brain-journal-private, brain-research)."
+    }
+  ]
+}
