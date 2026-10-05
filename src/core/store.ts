@@ -321,6 +321,13 @@ export class Store {
     this.privRowids.set(entry.meta.id, Number(r.lastInsertRowid));
   }
 
+  /** Indexes another decrypted document (e.g. a contact card) for private search. */
+  putPrivateDoc(id: string, kind: string, title: string, text: string): void {
+    this.removePrivate(id);
+    const r = this.privDb.prepare("INSERT INTO fts (id, kind, title, body) VALUES (?, ?, ?, ?)").run(id, kind, title, text);
+    this.privRowids.set(id, Number(r.lastInsertRowid));
+  }
+
   removePrivate(id: string): void {
     const rowid = this.privRowids.get(id);
     if (rowid !== undefined) {

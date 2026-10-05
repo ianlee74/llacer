@@ -22,6 +22,11 @@ export interface Contact {
   note?: string;
   groups: string[];
   rev?: string;
+  given?: string; // from N, to tell people from organizations
+  family?: string;
+  /** Every property, for the encrypted contact card. Never sent to the agent. */
+  props: Prop[];
+  raw: string;
 }
 
 // --- vCard parsing ------------------------------------------------------------------------
@@ -67,7 +72,7 @@ function cleanLabel(v: string | undefined): string {
   return (v ?? "").replace(/^_\$!<(.*)>!\$_$/, "$1").trim().toLowerCase();
 }
 
-interface Prop { group?: string; name: string; params: Record<string, string>; value: string }
+export interface Prop { group?: string; name: string; params: Record<string, string>; value: string }
 
 function parseLine(line: string): Prop | undefined {
   const colon = (() => {
@@ -104,25 +109,27 @@ export function parseVcards(text: string): Contact[] {
   }
   const out: Contact[] = [];
   let props: Prop[] | undefined;
+  let raw: string[] = [];
   for (const line of lines) {
-    if (/^BEGIN:VCARD$/i.test(line.trim())) { props = []; continue; }
+    if (/^BEGIN:VCARD$/i.test(line.trim())) { props = []; raw = [line]; continue; }
     if (/^END:VCARD$/i.test(line.trim())) {
-      if (props) out.push(toContact(props));
+      if (props) out.push(toContact(props, [...raw, line].join("\n")));
       props = undefined;
       continue;
     }
+    if (props) raw.push(line);
     const p = props && line.trim() ? parseLine(line) : undefined;
     if (p) props!.push(p);
   }
   return out;
 }
 
-function toContact(props: Prop[]): Contact {
+function toContact(props: Prop[], raw: string): Contact {
   const labels = new Map<string, string>();
   for (const p of props) if (p.name === "X-ABLABEL" && p.group) labels.set(p.group, cleanLabel(unescape(p.value)));
   const label = (p: Prop, fallback: string) => (p.group && labels.get(p.group)) || cleanLabel(p.params.TYPE?.split(",")[0]) || fallback;
 
-  const c: Contact = { emails: [], phones: 0, dates: [], related: [], places: [], groups: [] };
+  const c: Contact = { emails: [], phones: 0, dates: [], related: [], places: [], groups: [], props, raw };
   let structured: string[] | undefined;
   for (const p of props) {
     const v = p.value.trim();
@@ -136,6 +143,7 @@ function toContact(props: Prop[]): Contact {
       case "TEL": c.phones++; break;
       case "ORG": c.org = split(v, ";").map(unescape).filter(Boolean).join(", "); break;
       case "TITLE": c.job_title = unescape(v); break;
+      case "DEATHDATE": { const d = vcardDate(v); if (d) c.dates.push({ label: "death", date: d }); break; }
       case "BDAY": c.birthday = vcardDate(v) ?? c.birthday; break;
       case "ANNIVERSARY": case "X-ANNIVERSARY": c.anniversary = vcardDate(v) ?? c.anniversary; break;
       case "X-ABDATE": case "X-EVENT": {
@@ -160,6 +168,10 @@ function toContact(props: Prop[]): Contact {
       case "REV": c.rev = v; break;
     }
   }
+  if (structured) {
+    c.family = structured[0] || undefined;
+    c.given = structured[1] || undefined;
+  }
   if (!c.name && structured) {
     const [family, given, middle, prefix, suffix] = structured;
     c.name = [prefix, given, middle, family, suffix].filter(Boolean).join(" ") || undefined;
@@ -171,15 +183,18 @@ function toContact(props: Prop[]): Contact {
 // --- Scanning ---------------------------------------------------------------------------------
 
 /** Stable identity of a contact across exports (Google exports often carry no UID). */
-export function contactKey(c: Contact): string | undefined {
+export function contactKey(c: Contact): string {
   if (c.uid) return `uid-${slugify(c.uid, 80)}`;
   const basis = c.name || c.emails[0];
-  return basis ? slugify(basis, 80) : undefined;
+  if (basis) return slugify(basis, 80);
+  // Nothing but phone numbers etc.: identify by content.
+  const body = c.raw.split("\n").filter((l) => !/^(REV|PHOTO|VERSION)[;:]/i.test(l)).join("\n");
+  return `anon-${createHash("sha1").update(body).digest("hex").slice(0, 12)}`;
 }
 
 /** Hash of the fields worth remembering, so a changed contact is offered again. */
 function contactHash(c: Contact): string {
-  const { phones, rev, ...meaningful } = c;
+  const { phones, rev, props, raw, given, family, ...meaningful } = c;
   return createHash("sha1").update(JSON.stringify(meaningful)).digest("hex").slice(0, 10);
 }
 
@@ -202,7 +217,7 @@ function significance(c: Contact, topic: boolean): number {
   return s;
 }
 
-async function findVcards(p: string, depth = 3): Promise<string[]> {
+export async function findVcards(p: string, depth = 3): Promise<string[]> {
   let st;
   try { st = await stat(p); } catch { return []; }
   if (st.isFile()) return /\.vcf$/i.test(p) ? [p] : [];
@@ -236,14 +251,14 @@ export async function scanContacts(vault: Vault, paths: string[]): Promise<{ fil
     const [text, st] = await Promise.all([readFile(file, "utf8"), stat(file)]);
     for (const c of parseVcards(text)) {
       const key = contactKey(c);
-      if (!key) continue;
       const contactRef = `contacts:${key}`;
       const ref = `${contactRef}@${contactHash(c)}`;
       if (byRef.has(ref)) continue;
       // An existing person topic: linked by contact_ref, or an exact name/alias match.
       const linked = people.find((t) => t.meta.contact_ref === contactRef)
         ?? (c.name ? people.find((t) => [t.meta.title, t.meta.slug, ...(t.meta.aliases ?? [])].some((n) => normName(n) === normName(c.name!))) : undefined);
-      const { uid, rev, note, ...fields } = c;
+      const { uid, rev, note: rawNote, props, raw, given, family, ...fields } = c;
+      const note = rawNote ? maskIds(rawNote) : undefined;
       byRef.set(ref, {
         ref,
         contact_ref: contactRef,
@@ -258,4 +273,27 @@ export async function scanContacts(vault: Vault, paths: string[]): Promise<{ fil
     }
   }
   return { files, candidates: [...byRef.values()] };
+}
+
+/**
+ * Masks ID numbers, account numbers and codes in note text shown to the agent
+ * (SSNs, licenses, passports, KTNs...). Dates are kept. The encrypted contact
+ * card keeps the original.
+ */
+export function maskIds(text: string): string {
+  return text
+    .replace(/\b\d{3}-\d{2}-\d{4}\b/g, "[id]")
+    .replace(/\*{3}-\*{2}-\d{4}/g, "[id]")
+    .split("\n")
+    // Secrets that can be words (an alarm code like "Smith"): hide the whole value.
+    .map((line) => line.replace(/\b(code|password|passcode|passphrase|pin|combo|combination)(\s*(#|number)?\s*[:=])\s*\S.*$/i, "$1$2 [secret]"))
+    .map((line) => {
+      const sensitive = /\b(ssn|social security|license|licence|passport|ktn|pre-?check|account|acct|pin|password|passcode|code|routing)\b|#/i.test(line);
+      // Number-like tokens: dates and years stay; IDs and codes go.
+      return line.replace(/\b(?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{3,}\b/gi, (m) => {
+        if (/^(19|20)\d{2}$/.test(m) || /^\d{4}-\d{2}-\d{2}$/.test(m)) return m;
+        return sensitive || /\d{5,}/.test(m) ? "[id]" : m;
+      });
+    })
+    .join("\n");
 }

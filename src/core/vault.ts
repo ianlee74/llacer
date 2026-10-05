@@ -107,6 +107,15 @@ export interface TimelineItem {
   estimated?: boolean;
 }
 
+/** An encrypted card holding everything an address book knows about one contact. */
+export interface ContactCard {
+  meta: { id: string; kind: "contact"; key: string; contact_ref: string; topic?: string; title: string; updated: string; sources?: { type: string; ref: string; title?: string }[] };
+  body: string;
+  path: string;
+}
+
+export const CONTACTS_DIR = "private/contacts";
+
 export interface VaultOptions {
   /** Where the persisted search/metadata index lives (default: %LOCALAPPDATA%). */
   indexPath?: string;
@@ -121,6 +130,7 @@ export class Vault {
   readonly todos: Todos = new Todos(this);
 
   private privateEntries = new Map<string, Entry>(); // by id; only while unlocked
+  private contactCards = new Map<string, ContactCard>(); // by contact key; only while unlocked
   private tagsMtime = -1;
 
   constructor(root = defaultVaultPath(), opts: VaultOptions = {}) {
@@ -133,6 +143,7 @@ export class Vault {
     this.session.onLock = () => {
       this.store.clearPrivate();
       this.privateEntries.clear();
+      this.contactCards.clear();
     };
   }
 
@@ -672,7 +683,7 @@ export class Vault {
   }
 
   // --- Search ------------------------------------------------------------------
-  search(query: string, q: { from?: string; to?: string; kind?: "journal" | "topic" | "private"; limit?: number } = {}) {
+  search(query: string, q: { from?: string; to?: string; kind?: "journal" | "topic" | "private" | "contact"; limit?: number } = {}) {
     const terms = query.match(/[\p{L}\p{N}]+/gu) ?? [];
     if (!terms.length) return [];
     const match = terms.map((t) => `"${t}"*`).join(" ");
@@ -682,7 +693,11 @@ export class Vault {
     const out = [];
     for (const r of rows) {
       if (q.kind && r.kind !== q.kind) continue;
-      if (r.kind === "topic") {
+      if (r.kind === "contact") {
+        if (range) continue;
+        const card = [...this.contactCards.values()].find((c) => c.meta.id === r.id);
+        out.push({ kind: "contact", id: r.id, topic: card?.meta.topic, title: r.title, snippet: r.snippet });
+      } else if (r.kind === "topic") {
         if (range) continue;
         const t = topicsById.get(r.id);
         out.push({ kind: "topic", id: r.id, slug: t?.meta.slug, type: t?.meta.type, title: r.title, snippet: r.snippet });
@@ -797,7 +812,40 @@ export class Vault {
       timeline_total: all.length,
       timeline_note: all.length > timeline.length ? `Showing the latest ${timeline.length} of ${all.length}. Use timeline({topic: "${slug}", from, to}) for older items.` : undefined,
       tag: Object.entries(this.tags.tags).find(([, d]) => d.topic && d.topic.endsWith(slug))?.[0],
+      private_contact_cards: this.contactCardsView(t),
     };
+  }
+
+  /** Unlocked: the full encrypted contact cards for a topic. Locked: how many exist. */
+  private contactCardsView(t: Topic) {
+    const keys = (t.meta.contact_refs ?? []).map((r: string) => r.replace(/^contacts:/, ""));
+    const exists = keys.filter((k: string) => existsSync(this.p(CONTACTS_DIR, `${k}.md.age`)));
+    if (!exists.length) return undefined;
+    if (!this.session.unlocked) return { locked: true, count: exists.length, advice: "Unlock (request_unlock) to read the full contact details." };
+    return exists.map((k: string) => this.contactCards.get(k)).filter(Boolean).map((c: ContactCard | undefined) => ({ contact_ref: c!.meta.contact_ref, updated: c!.meta.updated, body: c!.body }));
+  }
+
+  /** Writes (replaces) one encrypted contact card. Works while locked. */
+  async writeContactCard(meta: ContactCard["meta"], body: string): Promise<string> {
+    if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"brain init\" to create the keypair.");
+    const rel = `${CONTACTS_DIR}/${meta.key}.md.age`;
+    await atomicWrite(this.p(rel), await encryptText(stringifyDoc(meta, body), this.config.recipient));
+    if (this.session.unlocked) {
+      const card = { meta, body, path: rel };
+      this.contactCards.set(meta.key, card);
+      this.store.putPrivateDoc(meta.id, "contact", meta.title, body);
+    }
+    return rel;
+  }
+
+  /** Unlocked only: every decrypted contact card. */
+  allContactCards(): ContactCard[] {
+    return this.session.unlocked ? [...this.contactCards.values()] : [];
+  }
+
+  /** Writes a topic as given (bulk importers; upsertTopic is the interactive path). */
+  async saveTopic(topic: Topic): Promise<void> {
+    await this.writeTopic(topic);
   }
 
   /** born/died/etc. from events, keeping every claim and flagging disagreements. */
@@ -976,11 +1024,18 @@ export class Vault {
     const key = this.session.key();
     this.store.clearPrivate();
     this.privateEntries.clear();
+    this.contactCards.clear();
     const files = await walk(this.p("private"), (n) => n.endsWith(".md.age"));
     for (const file of files) {
       const rel = toPosix(path.relative(this.root, file));
       try {
         const text = await decryptText(new Uint8Array(await readFile(file)), key);
+        if (rel.startsWith(CONTACTS_DIR + "/")) {
+          const { meta, body } = parseDoc<ContactCard["meta"]>(text);
+          this.contactCards.set(meta.key, { meta, body, path: rel });
+          this.store.putPrivateDoc(meta.id, "contact", meta.title, body);
+          continue;
+        }
         const { meta, body } = parseDoc<EntryMeta>(text);
         const entry = { meta: this.coerceEntryMeta({ ...meta, private: true }), body: stripGenerated(body), path: rel };
         this.privateEntries.set(entry.meta.id, entry);
@@ -995,7 +1050,8 @@ export class Vault {
   /** Locked view of the private tier: timestamps and ids only, from filenames. */
   async listPrivateStubs(from?: string, to?: string) {
     const range = this.queryRange(from, to);
-    const files = await walk(this.p("private"), (n) => n.endsWith(".md.age"));
+    const files = (await walk(this.p("private"), (n) => n.endsWith(".md.age")))
+      .filter((f) => !toPosix(path.relative(this.root, f)).startsWith(CONTACTS_DIR + "/"));
     return files
       .map((f) => {
         const name = path.basename(f, ".md.age");

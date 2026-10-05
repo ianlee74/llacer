@@ -12,6 +12,8 @@ import { UnlockPrompt } from "../core/unlock.ts";
 import { currentLocation } from "../core/location.ts";
 import { Geocoder } from "../core/geocode.ts";
 import { localIso } from "../core/time.ts";
+import { importContacts } from "../core/contacts-import.ts";
+import { connections } from "../core/connections.ts";
 import { PRECISIONS } from "../core/time.ts";
 
 const vault = new Vault(defaultVaultPath());
@@ -37,6 +39,8 @@ const INSTRUCTIONS = `llacer is the user's second brain: a chronological markdow
 - Places: a place topic is a physical location. Names like "home"/"mom's" are time-bound roles resolved at the entry's date (resolve_place / set_role).
 - Tags are ad hoc and hierarchical (filtering by "work" includes "acme"). Unknown tags are auto-registered; heed near-duplicate warnings.
 - Private entries are age-encrypted. Writing needs no unlock; reading requires request_unlock (the user types the passphrase on the PC, never in chat).
+- Contacts: each address-book contact has an encrypted contact card (every field) under private/contacts; its public topic holds only names, birthday, organization, labels and relationships. read_topic shows the card when unlocked. Never copy card details (phones, addresses, IDs, notes) into public entries or topics.
+- Connections: topics carry \`relations\` [{kind, with}] (spouse, parent, member-of, works-at...). \`connections\` answers how people relate and when they were together.
 - Never copy source files into the vault; link them in \`sources\`.
 - To Do list (add_todo / list_todos / resolve_todo): questions llacer needs the user to answer, tasks for the user, and gaps in the journal story. When unsure during research, file a question linked to what it's about and keep going instead of waiting or guessing. interview_agenda gathers everything worth asking the user.
 - Current local time: call get_context.`;
@@ -196,7 +200,7 @@ tool(
   async (q) => (await ready()).timelinePage(q),
 );
 
-tool("search", "Full-text search over entries and topics (private too, when unlocked).", { query: z.string(), from: z.string().optional(), to: z.string().optional(), kind: z.enum(["journal", "topic", "private"]).optional(), limit: z.number().int().optional() }, async ({ query, ...q }) => (await ready()).search(query, q));
+tool("search", "Full-text search over entries and topics (private entries and contact cards too, when unlocked).", { query: z.string(), from: z.string().optional(), to: z.string().optional(), kind: z.enum(["journal", "topic", "private", "contact"]).optional(), limit: z.number().int().optional() }, async ({ query, ...q }) => (await ready()).search(query, q));
 
 tool("find_by_source", "Find entries already linked to a source ref (dedupe before writing research entries).", { ref: z.string() }, async ({ ref }) => (await ready()).findBySource(ref));
 
@@ -217,7 +221,7 @@ tool("find_topic", "Fuzzy-find topics by name/alias/role before creating one (av
 
 tool(
   "upsert_topic",
-  "Create or update a topic note. `summary` replaces the body (or appends with append_summary). `fields` holds type-specific data: people {relationship, met, birthday, contact_ref}, projects {status: idea|active|paused|done|dropped, start, end}, orgs {role, start, end}, pets {breed, birthday, vet, trainer}, media {status, rating}.",
+  "Create or update a topic note. `summary` replaces the body (or appends with append_summary). `fields` holds type-specific data: people {relationship, met, birthday, contact_refs, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|..., with: <slug>, label?, from?, to?}]} (store each relation on one side only; the other side is derived), projects {status: idea|active|paused|done|dropped, start, end}, orgs {role, start, end}, pets {breed, birthday, vet, trainer}, media {status, rating}.",
   {
     type: z.string(), slug: z.string().optional(), title: z.string(), summary: z.string().optional(), append_summary: z.boolean().optional(),
     aliases: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), fields: z.record(z.string(), z.any()).optional(),
@@ -409,6 +413,23 @@ tool(
     await ready();
     return research.scan(source, opts);
   },
+);
+
+tool(
+  "import_contacts",
+  "Import vCard exports (contacts.paths in sources.yaml, or `paths`) into the vault: an encrypted card per contact with every field; public person/org topics with names, aliases, birthday, organization, labels and relationships; births, deaths and marriages as public timeline events and every other date as a private event. Re-running updates in place. Use dry_run first to check how contacts match existing topics; pass `links` {contact_ref: slug | \"new\"} to fix matches. Returns notes_with_dates (IDs masked) for dates written only in notes.",
+  { paths: z.array(z.string()).optional(), links: z.record(z.string(), z.string()).optional(), run_id: z.string().optional(), dry_run: z.boolean().optional() },
+  async ({ paths, ...opts }) => {
+    const v = await ready();
+    return importContacts(v, research, { ...opts, paths: paths ?? (await research.sources()).contacts.paths ?? [] });
+  },
+);
+
+tool(
+  "connections",
+  "How a person (or org) connects to others: stored relationships, shared groups/organizations, and who they appear with in entries (count, first, last). With `other`, how two topics connect: direct relations, shared connections, entries where both appear, and the shortest paths between them.",
+  { slug: z.string(), other: z.string().optional(), limit: z.number().int().optional(), max_depth: z.number().int().optional() },
+  async (q) => connections(await ready(), q),
 );
 
 tool("research_seen", "Filter refs (e.g. gmail message ids, calendar event ids) to those not yet reviewed.", { source: z.string(), refs: z.array(z.string()) }, async ({ source, refs }) => research.seen(source, refs));

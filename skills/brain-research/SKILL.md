@@ -44,12 +44,9 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
    - **calendar**: use the Google Calendar connector (`list_events` for the window).
      - Refs look like `calendar:<eventId>:<date>`.
      - Recurring holds and routine standups → skip unless something notable happened.
-   - **contacts**: `scan_local({source: "contacts", budget})`. There's no Contacts
-     connector; this reads vCard exports (contacts.google.com → Export → vCard, or Google
-     Takeout) found under `contacts.paths` in sources.yaml.
-     - It has no windows: skip forward/backfill. Each scan returns contacts that are new or
-       changed since they were reviewed, most significant first (`score`). Repeat until
-       `remaining` is 0 or the budget is spent.
+   - **contacts**: `import_contacts`. There's no Contacts connector; this reads vCard
+     exports (contacts.google.com → Export → vCard, or Google Takeout) found under
+     `contacts.paths` in sources.yaml. It has no windows: skip forward/backfill.
      - If it returns `advice` (no export found), pass the advice on to the user and move on.
      - See "Contacts" under step 3.
 3. For each candidate, decide **record**, **skip**, or **defer** (needs the user; file a question).
@@ -80,32 +77,34 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
    - **Files**: record notable documents only (contracts, plans, important letters).
      Link the path; don't read or copy the contents unless needed to summarize, and
      never paste them.
-   - **Contacts** become **person topics**, not journal entries:
-     - Keep only people in the user's life: family, friends, close colleagues, people
-       who show up in their email, calendar or journal (check `find_topic` and existing
-       entries). Skip the long tail (one-off vendors, auto-saved addresses,
-       email-only contacts) as `skipped`.
-     - A candidate with `topic` already has a person topic: update that topic, don't
-       create a new one. `changed_since_review` means the export changed since the last
-       review; update only what changed.
-     - `upsert_topic({type: "people", title, aliases (nickname), fields: {contact_ref,
-       birthday, anniversary, relationship, org, job_title}, summary})`.
-       - Always set `contact_ref` to the candidate's `contact_ref` (not `ref`).
-       - `birthday` may be `--MM-DD` when the year is unknown. Keep it that way; don't
-         guess a year.
-       - `related` names (spouse, child, parent) → find or create those topics only when
-         they're clearly significant, and mention the relationship in the summary.
-       - The summary is a line or two in your own words (how the user knows them, from
-         `note`, `org` and `groups`). Never paste the note verbatim.
-     - **Never put phone numbers, street addresses or emails in the vault.** The scan
-       leaves out phones and streets on purpose. Emails are there only to match people
-       to Gmail and Calendar.
-     - Dated facts about the user's own life (e.g. their own wedding date on a spouse's
-       contact) → a pending entry with `events`, if the journal doesn't already have it.
-     - If you can't tell who a contact is or whether they matter, batch them into one
-       question ("Who are these 6 contacts with birthdays saved?").
-     - Record each candidate's `ref` (with the `@hash`) in the ledger, with the topic slug
-       in `note`. No checkpoint needed.
+   - **Contacts**: the user keeps **everything** about everyone they know. Don't filter.
+     1. `import_contacts({dry_run: true, run_id})` first. Check `matched_existing`,
+        `merged` and `ambiguous`:
+        - A contact that should belong to an existing topic but didn't match (maiden or
+          married names, "Sr."/"Jr.", the user's own card) → pass
+          `links: {contact_ref: slug}`. `"new"` forces a separate topic.
+        - A wrong match or merge → link it to `"new"` (or the right slug).
+        - If you can't tell, ask the user (interactive) or file one batched question.
+     2. `import_contacts({run_id, links})` writes:
+        - an **encrypted contact card** per contact with every field (phones, addresses,
+          emails, notes, IDs, raw vCard). Readable only when unlocked, via `read_topic`
+          and `search`.
+        - a **public topic** per person or organization with only what links them to the
+          journal: names and aliases, birthday, job title, `relations` (spouse, parent,
+          member-of a contact label, works-at an organization). Existing summaries are kept.
+        - **timeline events**: births, deaths and marriages are public; every other date
+          (divorces, custom dates) is a private event.
+        Re-running updates in place without duplicates.
+     3. `notes_with_dates` lists dates written only in notes (IDs masked). Place each one
+        on the timeline: births and deaths → `create_entry` with a `birth`/`death`
+        event; anything else → `create_private_entry` with the event. Skip ID issue and
+        expiry dates. Relationships named in notes ("Spouse: X", "late husband Walter") →
+        add `relations` with `upsert_topic` (one side only).
+     4. **Never copy card details into public entries or topics**: no phone numbers,
+        addresses, emails, ID numbers, codes or note text. They live only in the
+        encrypted card.
+     - `connections({slug})` shows how someone relates to others and who they appear
+       with; `connections({slug, other})` finds the shortest paths between two people.
    - **Questions**: when an entry hinges on something you can't tell from the sources, don't
      guess and don't drop it. Typical cases: who an unnamed person is, which of two people,
      whether a booking actually happened, the real date or place, or whether it's worth
