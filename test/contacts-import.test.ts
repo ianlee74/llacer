@@ -145,3 +145,12 @@ test("import: duplicate cards for one person merge into their topic", async () =
   assert.deepEqual(res.merged, [{ topic: "pat-kim", contacts: ["Pat Kim", "Patricia Ann Kim"] }]);
   assert.deepEqual(v.getTopic("pat-kim")!.meta.contact_refs, ["contacts:pat-kim", "contacts:patricia-ann-kim"]);
 });
+
+test("import: an email or phone number as the name never becomes a public topic", async () => {
+  const { v, r, dir } = await setup();
+  await writeFile(path.join(dir, "contacts.vcf"), "BEGIN:VCARD\nVERSION:3.0\nFN:someone@example.com\nEMAIL:someone@example.com\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:555-555-0100\nTEL:555-555-0100\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:O'Brien\nEND:VCARD\n");
+  const res: any = await importContacts(v, r, { paths: [dir] });
+  assert.equal(res.nameless_cards_only, 2);
+  assert.deepEqual(v.allTopics().map((t) => t.meta.title), ["O'Brien"]);
+  assert.equal((await readdir(v.p("private", "contacts"))).length, 3, "all three still get encrypted cards");
+});

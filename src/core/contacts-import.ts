@@ -66,6 +66,14 @@ function mergeContacts(cards: Contact[]): Contact {
   };
 }
 
+/** A display name that is really an email address or phone number is no name: it must not become a public title. */
+export function isRealName(name: string | undefined): name is string {
+  if (!name?.trim()) return false;
+  if (/[^\s@]+@[^\s@]+\.[^\s@]+/.test(name)) return false;
+  // A phone number ("555-555-0100 ext 12") has no letters besides an extension marker.
+  return /\p{L}/u.test(name.replace(/\b(ext|x)\b/gi, ""));
+}
+
 const isOrg = (c: Contact) => !!c.org && !c.given && !c.family && (!c.name || normName(c.name) === normName(c.org));
 
 /** All dated facts on a contact, classified for the timeline. */
@@ -159,7 +167,7 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
   const ambiguous: { contact: string; contact_ref: string; candidates: string }[] = [];
   for (const g of [...groups.values()].sort((a, b) => (b.merged.groups.includes("starred") ? 1 : 0) - (a.merged.groups.includes("starred") ? 1 : 0))) {
     const c = g.merged;
-    if (!c.name) { plan.set(g.key, { via: "no name: encrypted card only", created: false }); continue; }
+    if (!isRealName(c.name)) { plan.set(g.key, { via: "no name: encrypted card only", created: false }); continue; }
     const type = isOrg(c) ? "orgs" : "people";
     const forced = opts.links?.[g.ref];
     let slug: string | undefined, via = "";
@@ -240,7 +248,7 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
     const p = plan.get(g.key)!;
     if (!p.slug) continue;
     for (const r of g.merged.related) {
-      if (!r.name || /^[0-9a-f-]{20,}$/i.test(r.name)) continue;
+      if (!isRealName(r.name) || /^[0-9a-f-]{20,}$/i.test(r.name)) continue;
       let other = lookup(r.name).slug;
       if (!other) {
         other = slugify(r.name, 80);
