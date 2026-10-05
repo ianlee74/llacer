@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Todos } from "../src/core/todos.ts";
+import { Todos, addInterval, nextDue, normalizeRepeat } from "../src/core/todos.ts";
 import { parseDoc, stringifyDoc } from "../src/core/frontmatter.ts";
 import { tempVault } from "./helpers.ts";
 
@@ -70,6 +70,34 @@ test("todos: tasks and gaps sort by due date and priority; edits in Obsidian are
   await todos.update(urgent.id, { status: "open" });
   assert.equal((await todos.get(urgent.id)).meta.resolved, undefined);
   await assert.rejects(todos.add({ todo_type: "chore" as any, title: "x" }), /todo_type/);
+});
+
+test("todos: repeating reminders open their next occurrence when resolved", async () => {
+  const v = await tempVault();
+  const todos = new Todos(v);
+  assert.equal(normalizeRepeat("every 6 months"), "6 months");
+  assert.equal(normalizeRepeat("yearly"), "1 year");
+  assert.throws(() => normalizeRepeat("fortnightly-ish"), /Invalid repeat/);
+  assert.equal(addInterval("2027-01-31", "1 month"), "2027-02-28", "month ends are clamped");
+  assert.equal(addInterval("2027-04-05", "6 months"), "2027-10-05");
+  assert.equal(nextDue("2020-04-05", "6 months", "2026-10-05"), "2026-10-05", "past occurrences are skipped");
+  await assert.rejects(todos.add({ todo_type: "task", title: "No due date", repeat: "1 year" }), /needs a `due` date/);
+
+  const first = await todos.add({ todo_type: "task", title: "Download a Google Photos export", due: "2027-04-05", repeat: "6 months", details: "Save to the backup drive." });
+  assert.equal(first.todo.repeat, "6 months");
+  const res: any = await todos.resolve(first.id, { resolution: "Downloaded 12 zip parts." });
+  assert.equal(res.next.due, "2027-10-05");
+  const next = await todos.get(res.next.id);
+  assert.equal(next.meta.status, "open");
+  assert.equal(next.meta.repeat_of, first.id);
+  assert.match(next.body, /backup drive/);
+  assert.doesNotMatch(next.body, /Downloaded 12 zip parts/, "resolution history isn't copied forward");
+  assert.equal((await todos.get(first.id)).meta.next, next.meta.id);
+
+  // Resolving an already-closed occurrence doesn't open another one; stop_repeating ends the series.
+  assert.equal((await todos.resolve(first.id, {}) as any).next, undefined);
+  assert.equal((await todos.resolve(next.meta.id, { status: "dismissed", stop_repeating: true }) as any).next, undefined);
+  assert.equal((await todos.list()).total, 0);
 });
 
 test("todos: research question lists from earlier runs are imported once", async () => {

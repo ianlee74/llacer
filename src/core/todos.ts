@@ -40,6 +40,9 @@ export interface TodoMeta {
   changed?: string[];
   resolved?: string;
   legacy_ref?: string; // <run>:<line> when imported from .brain/research/questions
+  repeat?: string; // e.g. "6 months": resolving it opens the next one, due one interval later
+  repeat_of?: string; // the earlier occurrence this one was created from
+  next?: string; // the occurrence created when this one was resolved
   [key: string]: any;
 }
 
@@ -65,6 +68,7 @@ export interface TodoInput {
   gap_to?: string;
   options?: string[];
   tags?: string[];
+  repeat?: string;
 }
 
 export interface TodoQuery {
@@ -164,7 +168,9 @@ export class Todos {
       gap_to: input.gap_to ? normalizeDate(input.gap_to) : undefined,
       options: input.options,
       tags: input.tags,
+      repeat: normalizeRepeat(input.repeat) || undefined,
     };
+    if (meta.repeat && !meta.due) throw new Error("A repeating to-do needs a `due` date to repeat from.");
     const rel = await this.create(meta, input.details ?? "");
     return { id: meta.id, path: rel, created: true, todo: meta };
   }
@@ -289,17 +295,24 @@ export class Todos {
     for (const k of ["due", "gap_from", "gap_to"] as const) {
       if (patch[k] !== undefined) m[k] = patch[k] ? normalizeDate(patch[k]!) : undefined;
     }
+    if (patch.repeat !== undefined) m.repeat = normalizeRepeat(patch.repeat) || undefined;
+    if (m.repeat && !m.due) throw new Error("A repeating to-do needs a `due` date to repeat from.");
     if (patch.details !== undefined) t.body = patch.details.trim();
     if (patch.append_details) t.body = `${t.body.trim()}\n\n${patch.append_details.trim()}`.trim();
     await this.write(t);
     return { id, path: t.path, todo: m };
   }
 
-  /** Closes an item, recording the answer and what was changed because of it. */
-  async resolve(id: string, r: { status?: "done" | "dismissed"; answer?: string; resolution?: string; changed?: string[] }) {
+  /**
+   * Closes an item, recording the answer and what was changed because of it. A repeating
+   * item (done or dismissed) opens its next occurrence, due one interval after this one's
+   * due date (skipping occurrences already in the past), unless `stop_repeating` is set.
+   */
+  async resolve(id: string, r: { status?: "done" | "dismissed"; answer?: string; resolution?: string; changed?: string[]; stop_repeating?: boolean }) {
     const t = await this.get(id);
     const m = t.meta;
     const now = localIso();
+    const wasOpen = m.status === "open";
     m.status = r.status ?? "done";
     m.resolved = now;
     if (r.answer !== undefined) m.answer = r.answer;
@@ -309,9 +322,25 @@ export class Todos {
     if (r.answer) lines.push("", `**Answer:** ${r.answer}`);
     if (r.resolution) lines.push("", r.resolution);
     if (r.changed?.length) lines.push("", `Changed: ${r.changed.join(", ")}`);
+    let next: { id: string; due: string; path: string } | undefined;
+    if (m.repeat && wasOpen && !r.stop_repeating && !m.next) {
+      const due = nextDue(m.due!, m.repeat, now.slice(0, 10));
+      const nm: TodoMeta = {
+        id: "", kind: "todo", todo_type: m.todo_type, status: "open", title: m.title, created: now, updated: now, due,
+        priority: m.priority, author: m.author, origin: m.origin, about_entries: m.about_entries, about_events: m.about_events,
+        about_topics: m.about_topics, options: m.options, tags: m.tags, repeat: m.repeat, repeat_of: m.id,
+      };
+      // Carry the original details forward, not this occurrence's resolution history.
+      const rel = await this.create(nm, t.body.split(/\n## (?:Resolved|Dismissed) /)[0]);
+      m.next = nm.id;
+      next = { id: nm.id, due, path: rel };
+      lines.push("", `Repeats every ${m.repeat}: next one due ${due} (${nm.id}).`);
+    } else if (m.repeat && r.stop_repeating) {
+      lines.push("", "Stopped repeating.");
+    }
     t.body = `${t.body.trim()}\n\n${lines.join("\n")}`.trim();
     await this.write(t);
-    return { id, path: t.path, todo: m };
+    return { id, path: t.path, todo: m, ...(next ? { next } : {}) };
   }
 
   private async write(t: Todo): Promise<void> {
@@ -335,6 +364,45 @@ function parseTodo(rel: string, text: string): Todo {
   meta.title = String(meta.title ?? path.basename(rel, ".md"));
   meta.author ??= "me";
   return { meta, body: body.trim(), path: rel };
+}
+
+const REPEAT_RE = /^(?:every\s+)?(\d+)?\s*(day|week|month|year)s?$/i;
+const REPEAT_WORDS: Record<string, string> = { daily: "1 day", weekly: "1 week", monthly: "1 month", yearly: "1 year", annually: "1 year" };
+
+/** "6 months", "every 2 weeks", "yearly" → "6 months" / "2 weeks" / "1 year". Empty clears. */
+export function normalizeRepeat(value?: string): string | undefined {
+  if (value === undefined) return undefined;
+  const v = value.trim().toLowerCase();
+  if (!v) return "";
+  const m = REPEAT_RE.exec(REPEAT_WORDS[v] ?? v);
+  if (!m) throw new Error(`Invalid repeat "${value}". Use e.g. "1 week", "6 months", "1 year", "daily", "monthly".`);
+  const n = Number(m[1] ?? 1);
+  if (n < 1) throw new Error(`Invalid repeat "${value}".`);
+  return `${n} ${m[2].toLowerCase()}${n > 1 ? "s" : ""}`;
+}
+
+/** Adds one interval to a due date (YYYY[-MM[-DD]][T...]), clamping month ends (Jan 31 + 1 month → Feb 28). */
+export function addInterval(due: string, repeat: string): string {
+  const [, n, unit] = /^(\d+) (day|week|month|year)s?$/.exec(repeat)!;
+  const date = due.slice(0, 10), time = due.slice(10);
+  const parts = date.split("-").map(Number);
+  const [y, mo = 1, d = 1] = parts;
+  let out: Date;
+  if (unit === "day" || unit === "week") out = new Date(Date.UTC(y, mo - 1, d + Number(n) * (unit === "week" ? 7 : 1)));
+  else {
+    const target = new Date(Date.UTC(y, mo - 1 + Number(n) * (unit === "year" ? 12 : 1), 1));
+    const last = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+    out = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth(), Math.min(d, last)));
+  }
+  const iso = out.toISOString().slice(0, 10);
+  return (parts.length === 1 ? iso.slice(0, 4) : parts.length === 2 ? iso.slice(0, 7) : iso) + time;
+}
+
+/** The first occurrence after `due` that isn't before `today`. */
+export function nextDue(due: string, repeat: string, today: string): string {
+  let next = addInterval(due, repeat);
+  for (let i = 0; i < 1000 && next.slice(0, 10) < today; i++) next = addInterval(next, repeat);
+  return next;
 }
 
 function isAbout(m: TodoMeta, ref: string): boolean {
@@ -363,6 +431,6 @@ function brief(m: TodoMeta) {
     id: m.id, todo_type: m.todo_type, status: m.status, title: m.title, created: m.created, due: m.due,
     priority: m.priority, author: m.author, origin: m.origin, about_entries: m.about_entries,
     about_events: m.about_events, about_topics: m.about_topics, gap_from: m.gap_from, gap_to: m.gap_to,
-    options: m.options, answer: m.answer, resolved: m.resolved,
+    options: m.options, answer: m.answer, resolved: m.resolved, repeat: m.repeat,
   };
 }

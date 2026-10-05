@@ -330,6 +330,7 @@ const todoFields = {
   gap_to: z.string().optional().describe("gap: end of the missing period"),
   options: z.array(z.string()).optional().describe("question: likely answers to choose from"),
   tags: z.array(z.string()).optional(),
+  repeat: z.string().optional().describe("Recurring reminder, e.g. \"6 months\", \"1 year\", \"monthly\" (needs `due`). Resolving it opens the next one, due one interval later. Empty string stops repeating."),
 };
 
 tool(
@@ -379,8 +380,8 @@ tool(
 
 tool(
   "resolve_todo",
-  "Close a To Do item. For a question, first apply the answer to the data it is about (update_entry_meta, update_event, append_to_entry, upsert_topic, set_role...), then record `answer`, a one-line `resolution` and the ids/slugs `changed`.",
-  { id: z.string(), status: z.enum(["done", "dismissed"]).optional(), answer: z.string().optional(), resolution: z.string().optional(), changed: z.array(z.string()).optional() },
+  "Close a To Do item. For a question, first apply the answer to the data it is about (update_entry_meta, update_event, append_to_entry, upsert_topic, set_role...), then record `answer`, a one-line `resolution` and the ids/slugs `changed`. A repeating item opens its next occurrence (returned as `next`) unless `stop_repeating`.",
+  { id: z.string(), status: z.enum(["done", "dismissed"]).optional(), answer: z.string().optional(), resolution: z.string().optional(), changed: z.array(z.string()).optional(), stop_repeating: z.boolean().optional() },
   async ({ id, ...r }) => {
     await ready();
     return todos.resolve(id, r);

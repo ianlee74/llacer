@@ -40,6 +40,14 @@ Turn what the user says into a well-structured llacer journal entry. Uses the `l
   - **To-dos**: after the journal questions (not before), look at `get_context.todos`:
     - Anything **due** (`list_todos({due_before: today})`): mention it in one line each
       ("Due today: renew passport"). Mark it done if they say so.
+      - Recurring reminders (`repeat` set) are mentioned the same way, with how often they
+        repeat ("Due: download a Google Photos export — every 6 months").
+      - When they've done it, `resolve_todo`; the next one is created automatically, so
+        just tell them when it's due next (`next.due`). If they want to skip this time,
+        resolve it as `dismissed` (it still repeats). If they want it gone for good,
+        pass `stop_repeating: true`.
+      - Not done yet → leave it open; it keeps showing as due until they do it or snooze it
+        (`update_todo({due})`).
     - If there are open **questions**, offer one or two short ones
       (`list_todos({todo_type: "question"})`). Prefer ones about the window or about
       people who came up. Apply the answers and `resolve_todo`, as in **brain-todo**.

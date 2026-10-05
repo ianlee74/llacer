@@ -25,6 +25,10 @@ Start with `get_context`. Its `todos` field shows open counts and how many are d
 3. Resolve relative dates ("Friday", "next month") against `get_context.now`.
    - Set `due` only when they give one or clearly imply it.
    - Set `priority` (1–5) only when they signal urgency.
+   - "every 6 months", "each year", "monthly" → also set `repeat` ("6 months", "1 year",
+     "1 month"). A repeating item needs a `due` date: the first time it should come up.
+     Resolving it opens the next one automatically. The daily journal catch-up announces
+     due items, so recurring reminders come up there.
 4. Link what it's about when the link is obvious:
    - `about_entries` / `about_events` (`<entry-id>#e1`)
    - `about_topics` (people, projects, places). Use `find_topic`.
@@ -67,6 +71,8 @@ Go through open questions (`list_todos({todo_type: "question"})`) **one at a tim
 ## Finish tasks and fill gaps
 - **Task done** → `resolve_todo({id, resolution})`. If it's worth remembering ("Got the
   new passport"), offer a journal entry via **brain-journal**.
+  - A repeating task returns `next`: tell them when it's due again. To end the series,
+    pass `stop_repeating: true`.
 - **Gap** → run **brain-journal** for that period, with `occurred` inside the gap and an
   honest `occurred_precision`. Then `resolve_todo` with `changed: [<new entry ids>]`.
   If they filled in only part of the gap, leave it open and append what's still missing
