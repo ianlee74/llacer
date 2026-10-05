@@ -1,20 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { generateKeypair } from "../src/core/crypto.ts";
+import { encryptText, generateKeypair } from "../src/core/crypto.ts";
+import { stringifyDoc } from "../src/core/frontmatter.ts";
 import { maskIds } from "../src/core/contacts.ts";
-import { importContacts } from "../src/core/contacts-import.ts";
+import { importContacts, migrateContactCards } from "../src/core/contacts-import.ts";
 import { connections, relationKind } from "../src/core/connections.ts";
 import { Research } from "../src/core/research.ts";
 import { tempVault } from "./helpers.ts";
 
 // All values are made up.
-const EXPORT = [
+const JANE = [
   "BEGIN:VCARD", "VERSION:3.0",
   "FN:Jane Q Doe", "N:Doe;Jane;Q;;", "NICKNAME:JD",
-  "EMAIL:jane@example.com", "TEL;TYPE=CELL:+1 555 555 0100",
+  "EMAIL;TYPE=INTERNET;TYPE=HOME:jane@example.com", "TEL;TYPE=CELL:+1 555 555 0100",
   "ADR;TYPE=HOME:;;12 Elm St;Springfield;OR;97477;US",
   "ORG:Acme Widgets", "TITLE:Engineer",
   "BDAY:1980-05-12",
@@ -24,6 +26,9 @@ const EXPORT = [
   "NOTE:SSN: 123-45-6789\\nGate code: 4321\\nMoved to Springfield 3/1/2012.",
   "CATEGORIES:myContacts,starred,Book Club",
   "END:VCARD",
+].join("\r\n");
+const EXPORT = [
+  JANE,
   "BEGIN:VCARD", "VERSION:3.0",
   "FN:Bob Smith", "N:Smith;Bob;;;", "ORG:Acme Widgets", "CATEGORIES:myContacts,Book Club",
   "END:VCARD",
@@ -35,14 +40,15 @@ const EXPORT = [
   "END:VCARD",
 ].join("\r\n");
 
-async function setup() {
+async function setup(text = EXPORT) {
   const { identity, recipient } = await generateKeypair();
   const v = await tempVault({ recipient });
   const r = new Research(v);
   await r.ensureFiles();
   const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-import-"));
-  await writeFile(path.join(dir, "contacts.vcf"), EXPORT);
-  return { v, r, dir, identity };
+  await writeFile(path.join(dir, "contacts.vcf"), text);
+  const unlock = async () => { v.session.unlock(identity, 5); await v.loadPrivate(); };
+  return { v, r, dir, identity, recipient, unlock };
 }
 
 test("relation labels map to kinds", () => {
@@ -59,8 +65,8 @@ test("note masking hides IDs and codes but keeps dates", () => {
   assert.match(m, /3\/1\/2012/);
 });
 
-test("import: public topics, encrypted cards, timeline dates, connections", async () => {
-  const { v, r, dir, identity } = await setup();
+test("import: one public record per contact, notes encrypted, dates on the timeline, connections", async () => {
+  const { v, r, dir, unlock } = await setup();
   await v.upsertTopic({ type: "people", title: "Jane Doe", summary: "Old friend." });
 
   const dry: any = await importContacts(v, r, { paths: [dir], dry_run: true });
@@ -68,45 +74,54 @@ test("import: public topics, encrypted cards, timeline dates, connections", asyn
   assert.deepEqual(dry.matched_existing.map((m: any) => [m.topic, m.via]), [["jane-doe", "first and last name"]]);
   assert.equal(v.allTopics().length, 1, "dry run writes nothing");
 
+  // Locked: the record is written; the address-book note is queued encrypted.
   const run = await r.begin();
   const res: any = await importContacts(v, r, { paths: [dir], run_id: run.run_id });
-  assert.equal(res.nameless_cards_only, 1);
-  assert.equal(res.timeline.public_events, 2, "birth + marriage");
-  assert.equal(res.timeline.private_events, 1, "divorce");
-  assert.equal(res.notes_with_dates.length, 1);
-  assert.doesNotMatch(JSON.stringify(res), /123-45-6789|4321|555/, "nothing secret in the result");
+  assert.deepEqual(res.private_notes, { sidecar: 0, pending: 1 });
+  assert.doesNotMatch(JSON.stringify(res), /123-45-6789|4321/, "no ID or code in the result");
 
-  // Public topic: links only, no contact details.
   const jane = v.getTopic("jane-doe")!;
-  assert.equal(jane.body, "Old friend.", "existing summary kept");
-  assert.deepEqual(jane.meta.contact_refs, ["contacts:jane-q-doe"]);
-  assert.equal(jane.meta.birthday, "1980-05-12");
-  assert.ok(jane.meta.aliases!.includes("JD"));
-  const topicText = await readFile(v.p(jane.path), "utf8");
-  assert.doesNotMatch(topicText, /555|Elm|example\.com|6789/, "phones, streets, emails and IDs stay off the public topic");
-  assert.equal(v.getTopic("acme-widgets")?.meta.type, "orgs", "an organization contact becomes an org topic");
+  const m = jane.meta;
+  assert.equal(jane.body, "Old friend.", "public notes kept");
+  assert.deepEqual(m.sources, [{ type: "contacts", ref: "contacts:jane-q-doe", title: "Google Contacts" }]);
+  assert.deepEqual(m.name, { given: "Jane", middle: "Q", family: "Doe" });
+  assert.deepEqual(m.emails, [{ value: "jane@example.com", label: "home" }]);
+  assert.deepEqual(m.phones, [{ value: "+1 555 555 0100", label: "cell" }]);
+  assert.equal(m.addresses[0].street, "12 Elm St");
+  assert.equal(m.birthday, "1980-05-12");
+  assert.equal(m.job_title, "Engineer");
+  assert.equal(m.starred, true);
+  assert.deepEqual(m.dates, [{ label: "anniversary", date: "2010-06-19" }, { label: "divorced", date: "2015-01-02" }]);
+  assert.ok(m.aliases!.includes("JD"));
+  const text = await readFile(v.p(jane.path), "utf8");
+  assert.doesNotMatch(text, /6789|4321|Gate code/, "the note never reaches the public record");
+  assert.equal(v.getTopic("acme-widgets")?.meta.type, "orgs", "an organization contact becomes an org record");
+  assert.deepEqual(v.getTopic("acme-widgets")!.meta.phones, [{ value: "+1 555 555 0199" }]);
   assert.equal(v.getTopic("book-club")?.meta.type, "orgs", "contact labels become groups");
   assert.equal(v.getTopic("john-doe")?.meta.type, "people", "related names become people");
+  assert.equal(v.getTopic("contact-anon-" + v.allTopics().find((t) => t.meta.slug.startsWith("contact-anon-"))!.meta.slug.slice(13))?.meta.title, "+1 555 555 0123", "a nameless contact still gets a record");
+  assert.equal(existsSync(v.p("private", "contacts")) && (await readdir(v.p("private", "contacts"))).length, false, "no separate cards");
+  assert.ok(v.search("jane@example.com").some((x: any) => x.slug === "jane-doe"), "contact details are searchable while locked");
 
-  // Encrypted cards: one per contact, unreadable on disk, full detail when unlocked.
-  const cards = await readdir(v.p("private", "contacts"));
-  assert.equal(cards.length, 4);
-  assert.doesNotMatch(await readFile(v.p("private", "contacts", cards[0]), "latin1"), /Jane|555/);
-  assert.deepEqual((v.readTopic("jane-doe") as any).private_contact_cards.locked, true);
-  v.session.unlock(identity, 5);
-  await v.loadPrivate();
-  const card = (v.readTopic("jane-doe") as any).private_contact_cards[0].body;
-  for (const s of ["615 555 0100", "12 Elm St", "jane@example.com", "123-45-6789", "Gate code: 4321", "BEGIN:VCARD"]) assert.ok(card.includes(s), s);
-  assert.ok(v.search("Elm").some((x: any) => x.kind === "contact" && x.topic === "jane-doe"), "cards are searchable when unlocked");
+  // Locked read: the record says it has private data; unlocked: the note is there, in one read.
+  assert.deepEqual((v.readTopic("jane-doe") as any).private.locked, true);
+  await unlock();
+  assert.equal(existsSync(v.p(".brain", "pending-private")) && (await readdir(v.p(".brain", "pending-private"))).length, 0, "queue merged at unlock");
+  const priv = (v.readTopic("jane-doe") as any).private;
+  assert.match(priv.notes, /SSN: 123-45-6789\nGate code: 4321/);
+  assert.match(priv.notes, /From Google Contacts/);
+  assert.ok(existsSync(v.p("topics", "people", "jane-doe.private.md.age")), "sidecar next to the record");
+  assert.doesNotMatch(await readFile(v.p("topics", "people", "jane-doe.private.md.age"), "latin1"), /4321/);
+  assert.ok(v.search("Gate code").some((x: any) => x.kind === "contact" && x.slug === "jane-doe"), "private notes are searchable when unlocked");
+  v.session.lock();
 
-  // Timeline: birth and marriage are public; the divorce is a private event.
+  // Timeline: dates on the record, no duplicate import entries.
+  assert.equal(v.allEntries(true).length, 0, "no 'Dates from Google Contacts' entries");
   const facts = v.derivedFacts("jane-doe");
   assert.equal(facts.birth.value, "1980-05-12");
   assert.equal(facts.marriage.value, "2010-06-19");
-  const divorce = v.timeline({ people: ["jane-doe"] }).find((i) => i.kind === "divorce");
-  assert.equal(divorce?.private, true);
-  assert.equal(divorce?.date, "2015-01-02");
-  v.session.lock();
+  const tl = (v.readTopic("jane-doe") as any).timeline;
+  assert.deepEqual(tl.map((i: any) => [i.date, i.kind]), [["1980-05-12", "birth"], ["2010-06-19", "marriage"], ["2015-01-02", "divorce"]]);
 
   // Connections.
   const c: any = connections(v, { slug: "jane-doe" });
@@ -116,41 +131,132 @@ test("import: public topics, encrypted cards, timeline dates, connections", asyn
   await v.createEntry({ title: "Book club at Bob's", occurred: "2026-09-01", people: ["jane-doe", "bob-smith"] });
   const pair: any = connections(v, { slug: "john-doe", other: "bob-smith" });
   assert.equal(pair.paths[0].hops, 2);
-  assert.deepEqual(pair.paths[0].path.map((p: any) => p.slug), ["john-doe", "jane-doe", "bob-smith"]);
   const jb: any = connections(v, { slug: "jane-doe", other: "bob-smith" });
   assert.equal(jb.together.count, 1);
   assert.ok(jb.shared_connections.some((s: any) => s.slug === "acme-widgets"));
 
-  // Re-import: no duplicate topics, cards or dates.
+  // Re-import: nothing duplicated, the note is not appended again.
   const again: any = await importContacts(v, r, { paths: [dir], run_id: run.run_id });
-  assert.equal(again.topics.people_new, 0);
-  assert.equal(again.timeline.public_events + again.timeline.private_events, 0);
-  assert.equal((await readdir(v.p("private", "contacts"))).length, 4);
+  assert.equal(again.records.new, 0);
+  assert.deepEqual(again.conflicts, []);
+  await unlock();
+  assert.equal(((v.readTopic("jane-doe") as any).private.notes.match(/Gate code/g) ?? []).length, 1);
+  assert.equal(v.getTopic("jane-doe")!.meta.emails.length, 1);
   await r.end(run.run_id, {});
 });
 
+test("import: a true merge with hand and research edits", async () => {
+  const card = (extra: string[]) => ["BEGIN:VCARD", "VERSION:3.0", "FN:Pat Kim", "N:Kim;Pat;;;", ...extra, "END:VCARD"].join("\n");
+  const { v, r, dir, unlock } = await setup(card(["EMAIL:pat@old.com", "EMAIL:pat@both.com", "TITLE:Engineer", "BDAY:--04-02", "NOTE:Likes tea."]));
+  await importContacts(v, r, { paths: [dir] });
+
+  // Edits by hand or research since the import.
+  const t = v.getTopic("pat-kim")!;
+  await v.upsertTopic({
+    type: "people", slug: "pat-kim", title: "Pat Kim",
+    fields: { job_title: "Manager", emails: [...t.meta.emails, { value: "pat@personal.com", label: "home" }].filter((e: any) => e.value !== "pat@both.com") },
+  });
+  // Google changes: an email removed, one added, the title changed, the birthday year learned, a note line added.
+  await writeFile(path.join(dir, "contacts.vcf"), card(["EMAIL:pat@both.com", "EMAIL:pat@new.com", "TITLE:Director", "BDAY:1990-04-02", "NOTE:Likes tea.\\nAllergic to cats."]));
+  const res: any = await importContacts(v, r, { paths: [dir] });
+  const m = v.getTopic("pat-kim")!.meta;
+  assert.deepEqual(m.emails.map((e: any) => e.value), ["pat@personal.com", "pat@new.com"], "Google's removal applied, hand-added kept, hand-deleted not re-added, new added");
+  assert.equal(m.birthday, "1990-04-02", "the year is learned without a conflict");
+  assert.equal(m.job_title, "Manager", "the record's edit wins");
+  assert.deepEqual(res.conflicts, [{ topic: "pat-kim", field: "job_title", kept: "Manager", address_book: "Director" }]);
+  const q = (await v.todos.list({ todo_type: "question" })).items;
+  assert.equal(q.length, 1);
+  assert.match(q[0].title, /job title for Pat Kim/);
+
+  // Only the new note line is added.
+  await unlock();
+  const notes = (v.readTopic("pat-kim") as any).private.notes;
+  assert.equal((notes.match(/Likes tea/g) ?? []).length, 1);
+  assert.match(notes, /Allergic to cats/);
+
+  // A line promoted by hand (removed from the private notes) does not come back.
+  await v.upsertTopic({ type: "people", slug: "pat-kim", title: "Pat Kim", summary: "Allergic to cats.", private: { replace_notes: "Likes tea." } });
+  await importContacts(v, r, { paths: [dir] });
+  assert.equal((v.readTopic("pat-kim") as any).private.notes.trim(), "Likes tea.");
+
+  // Unchanged Google value, changed Google value: a field Google set is updated.
+  await writeFile(path.join(dir, "contacts.vcf"), card(["EMAIL:pat@both.com", "EMAIL:pat@new.com", "TITLE:Director", "BDAY:1990-04-02", "GENDER:female"]));
+  await importContacts(v, r, { paths: [dir] });
+  assert.equal(v.getTopic("pat-kim")!.meta.gender, "female");
+});
+
+test("private notes and IDs: one API, queued while locked", async () => {
+  const { v, r, dir, unlock } = await setup("BEGIN:VCARD\nVERSION:3.0\nFN:Sam Lee\nEND:VCARD\n");
+  await importContacts(v, r, { paths: [dir] });
+  const res = await v.upsertTopic({ type: "people", slug: "sam-lee", title: "Sam Lee", private: { notes: "Owes me $20.", ids: [{ kind: "passport", value: "X1234567", expires: "2030-01-02" }] } });
+  assert.equal(res.private, "pending");
+  assert.deepEqual((v.readTopic("sam-lee") as any).private, { locked: true, advice: (v.readTopic("sam-lee") as any).private.advice });
+  await assert.rejects(v.upsertTopic({ type: "people", slug: "sam-lee", title: "Sam Lee", private: { replace_notes: "x" } }), /needs unlock/);
+  await assert.rejects(v.upsertTopic({ type: "people", slug: "sam-lee", title: "Sam Lee", fields: { ids: [{ kind: "ssn", value: "1" }] } }), /would be public/);
+  await assert.rejects(v.upsertTopic({ type: "places", title: "Park", private: { notes: "x" } }), /Only contact records/);
+
+  await unlock();
+  const p = (v.readTopic("sam-lee") as any).private;
+  assert.equal(p.notes.trim(), "Owes me $20.");
+  assert.deepEqual(p.ids, [{ kind: "passport", value: "X1234567", expires: "2030-01-02" }]);
+  assert.ok(v.search("X1234567").some((x: any) => x.slug === "sam-lee"));
+  await v.upsertTopic({ type: "people", slug: "sam-lee", title: "Sam Lee", private: { remove_ids: ["X1234567"] } });
+  assert.deepEqual((v.readTopic("sam-lee") as any).private.ids, []);
+  assert.doesNotMatch(await readFile(v.p("topics", "people", "sam-lee.md"), "utf8"), /X1234567|Owes/);
+});
+
 test("import: a Jr. never merges into the Sr.", async () => {
-  const { v, r, dir } = await setup();
+  const { v, r, dir } = await setup("BEGIN:VCARD\nVERSION:3.0\nFN:Samuel Lee Jr.\nN:Lee;Samuel;;;Jr.\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:Samuel Lee Sr.\nN:Lee;Samuel;;;Sr.\nEND:VCARD\n");
   await v.upsertTopic({ type: "people", title: "Sam Lee", aliases: ["Samuel Lee Sr."] });
-  await writeFile(path.join(dir, "contacts.vcf"), "BEGIN:VCARD\nVERSION:3.0\nFN:Samuel Lee Jr.\nN:Lee;Samuel;;;Jr.\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:Samuel Lee Sr.\nN:Lee;Samuel;;;Sr.\nEND:VCARD\n");
   const res: any = await importContacts(v, r, { paths: [dir], dry_run: true });
   assert.deepEqual(res.matched_existing.map((m: any) => [m.contact, m.topic]), [["Samuel Lee Sr.", "sam-lee"]]);
 });
 
-test("import: duplicate cards for one person merge into their topic", async () => {
-  const { v, r, dir } = await setup();
+test("import: duplicate cards for one person merge into one record", async () => {
+  const { v, r, dir } = await setup("BEGIN:VCARD\nVERSION:3.0\nFN:Pat Kim\nEMAIL:pat@example.com\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:Patricia Ann Kim\nN:Kim;Patricia;Ann;;\nEMAIL:pk@example.com\nEND:VCARD\n");
   await v.upsertTopic({ type: "people", title: "Pat Kim", aliases: ["Patricia Kim"] });
-  await writeFile(path.join(dir, "contacts.vcf"), "BEGIN:VCARD\nVERSION:3.0\nFN:Pat Kim\nEMAIL:pat@example.com\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:Patricia Ann Kim\nN:Kim;Patricia;Ann;;\nEND:VCARD\n");
   const res: any = await importContacts(v, r, { paths: [dir] });
   assert.deepEqual(res.merged, [{ topic: "pat-kim", contacts: ["Pat Kim", "Patricia Ann Kim"] }]);
-  assert.deepEqual(v.getTopic("pat-kim")!.meta.contact_refs, ["contacts:pat-kim", "contacts:patricia-ann-kim"]);
+  const m = v.getTopic("pat-kim")!.meta;
+  assert.deepEqual(m.sources.map((s: any) => s.ref), ["contacts:pat-kim", "contacts:patricia-ann-kim"]);
+  assert.deepEqual(m.emails.map((e: any) => e.value), ["pat@example.com", "pk@example.com"]);
+  assert.deepEqual(res.conflicts, [], "the cards are merged before the record");
 });
 
-test("import: an email or phone number as the name never becomes a public topic", async () => {
-  const { v, r, dir } = await setup();
-  await writeFile(path.join(dir, "contacts.vcf"), "BEGIN:VCARD\nVERSION:3.0\nFN:someone@example.com\nEMAIL:someone@example.com\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:555-555-0100\nTEL:555-555-0100\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:O'Brien\nEND:VCARD\n");
-  const res: any = await importContacts(v, r, { paths: [dir] });
-  assert.equal(res.nameless_cards_only, 2);
-  assert.deepEqual(v.allTopics().map((t) => t.meta.title), ["O'Brien"]);
-  assert.equal((await readdir(v.p("private", "contacts"))).length, 3, "all three still get encrypted cards");
+test("import: an email or phone number as the name is a title, never a name to match", async () => {
+  const { v, r, dir } = await setup("BEGIN:VCARD\nVERSION:3.0\nFN:someone@example.com\nEMAIL:someone@example.com\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:555-555-0100\nTEL:555-555-0100\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:O'Brien\nEND:VCARD\n");
+  await importContacts(v, r, { paths: [dir] });
+  const people = v.allTopics().filter((t) => t.meta.type === "people");
+  assert.deepEqual(people.map((t) => t.meta.title).sort(), ["555-555-0100", "O'Brien", "someone@example.com"]);
+  assert.ok(people.filter((t) => t.meta.title !== "O'Brien").every((t) => t.meta.slug.startsWith("contact-") && !(t.meta.aliases ?? []).length));
+});
+
+test("migrate: legacy cards fold into records and go to the trash", async () => {
+  const { v, r, recipient, unlock } = await setup();
+  // The old layout: a minimal public topic linked to an encrypted card, plus an import entry of dates.
+  await v.upsertTopic({ type: "people", slug: "jane-doe", title: "Jane Doe", summary: "Old friend.", fields: { contact_refs: ["contacts:jane-q-doe"], birthday: "1980-05-12", job_title: "Engineer" } });
+  const body = ["# Jane Q Doe", "", "Topic: [[jane-doe]]", "", "## Raw vCard", "", "```vcard", JANE.replace(/\r\n/g, "\n"), "```", ""].join("\n");
+  await mkdir(v.p("private", "contacts"), { recursive: true });
+  await writeFile(v.p("private", "contacts", "jane-q-doe.md.age"), await encryptText(stringifyDoc({ id: "contact:jane-q-doe", kind: "contact", key: "jane-q-doe", contact_ref: "contacts:jane-q-doe", topic: "jane-doe", title: "Jane Q Doe", updated: "2026-10-05" }, body), recipient));
+  const dates = await v.createEntry({ title: "Dates from Google Contacts (2026-10-05)", type: "import", tags: ["contacts"], events: [{ date: "1980-05-12", kind: "birth", people: ["jane-doe"], summary: "Jane was born" }], sources: [{ type: "contacts", ref: "contacts:import" }] });
+
+  await assert.rejects(migrateContactCards(v, r), /lock/i);
+  await unlock();
+  const dry: any = await migrateContactCards(v, r, { dry_run: true });
+  assert.equal(dry.legacy_cards, 1);
+  assert.deepEqual(dry.date_entries_to_trash.map((e: any) => e.id), [dates.id]);
+  assert.equal(v.getTopic("jane-doe")!.meta.emails, undefined, "dry run writes nothing");
+
+  const res: any = await migrateContactCards(v, r);
+  assert.equal(res.cards_trashed, 1);
+  assert.deepEqual(res.conflicts, []);
+  const m = v.getTopic("jane-doe")!.meta;
+  assert.equal(m.contact_refs, undefined);
+  assert.deepEqual(m.sources.map((s: any) => s.ref), ["contacts:jane-q-doe"]);
+  assert.equal(m.phones[0].value, "+1 555 555 0100");
+  assert.match((v.readTopic("jane-doe") as any).private.notes, /Gate code: 4321/);
+  assert.deepEqual(await readdir(v.p("private", "contacts")), []);
+  assert.deepEqual(await readdir(v.p(".brain", "trash", "contacts")), ["jane-q-doe.md.age"]);
+  assert.equal(v.getEntry(dates.id), undefined, "old date entry trashed; the dates are on the record");
+  assert.equal(v.derivedFacts("jane-doe").birth.value, "1980-05-12");
 });

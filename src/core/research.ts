@@ -346,7 +346,7 @@ export class Research {
       source: "contacts", files, candidates: list, truncated: fresh.length > budget,
       remaining: fresh.length - list.length, already_reviewed: candidates.length - fresh.length,
       checkpoint_after_recording: { forward: localIso() },
-      note: "Contacts become person topics, not entries. Phone numbers and street addresses are left out on purpose; keep them out of the vault.",
+      note: "Contacts become contact records (import_contacts), not entries. Notes are shown with IDs masked; the full note goes to the encrypted private notes.",
     };
   }
 }

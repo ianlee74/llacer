@@ -3,28 +3,41 @@ import { existsSync } from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { normName, slugify, toPosix } from "./util.ts";
+import { CONTACT_TYPES, type Labeled, type PostalAddress } from "./types.ts";
 import type { Vault } from "./vault.ts";
 
-/** One contact from a vCard export, reduced to what matters for a second brain. */
+/** One contact from a vCard export, with every field a contact record keeps. */
 export interface Contact {
   uid?: string;
   name?: string;
   nickname?: string;
-  emails: string[];
-  phones: number; // only counted: numbers never leave the export
+  prefix?: string;
+  given?: string; // from N, to tell people from organizations
+  middle?: string;
+  family?: string;
+  suffix?: string;
+  phonetic_given?: string;
+  phonetic_family?: string;
+  file_as?: string;
+  gender?: string;
+  emails: Labeled[];
+  phones: Labeled[];
+  addresses: PostalAddress[];
+  websites: Labeled[];
+  handles: Labeled[]; // chat, SIP and social profiles
+  custom: Labeled[]; // Google custom fields
+  photo?: string;
   org?: string;
+  department?: string;
   job_title?: string;
   birthday?: string; // YYYY-MM-DD, or --MM-DD when the year is unknown
   anniversary?: string;
   dates: { label: string; date: string }[];
   related: { label: string; name: string }[];
-  places: string[]; // "City, Region, Country" from addresses; streets are dropped
+  places: string[]; // "City, Region, Country" from addresses
   note?: string;
   groups: string[];
   rev?: string;
-  given?: string; // from N, to tell people from organizations
-  family?: string;
-  /** Every property, for the encrypted contact card. Never sent to the agent. */
   props: Prop[];
   raw: string;
 }
@@ -124,12 +137,24 @@ export function parseVcards(text: string): Contact[] {
   return out;
 }
 
+const NOT_CUSTOM = new Set(["X-ABLABEL", "X-ABDATE", "X-ABRELATEDNAMES", "X-EVENT", "X-ANNIVERSARY", "X-PHONETIC-FIRST-NAME", "X-PHONETIC-LAST-NAME", "X-FILE-AS", "X-GENDER"]);
+
 function toContact(props: Prop[], raw: string): Contact {
   const labels = new Map<string, string>();
   for (const p of props) if (p.name === "X-ABLABEL" && p.group) labels.set(p.group, cleanLabel(unescape(p.value)));
   const label = (p: Prop, fallback: string) => (p.group && labels.get(p.group)) || cleanLabel(p.params.TYPE?.split(",")[0]) || fallback;
 
-  const c: Contact = { emails: [], phones: 0, dates: [], related: [], places: [], groups: [], props, raw };
+  const c: Contact = { emails: [], phones: [], addresses: [], websites: [], handles: [], custom: [], dates: [], related: [], places: [], groups: [], props, raw };
+  // "internet", "pref" and "voice" say nothing about whose number or address it is.
+  const typeLabel = (p: Prop) => {
+    const generic = /^(internet|pref|voice|x400)$/;
+    const custom = p.group && labels.get(p.group);
+    if (custom) return custom;
+    return (p.params.TYPE ?? "").split(",").map(cleanLabel).find((l) => l && !generic.test(l));
+  };
+  const add = (list: Labeled[], value: string, l?: string) => {
+    if (!list.some((x) => x.value === value)) list.push(l ? { value, label: l } : { value });
+  };
   let structured: string[] | undefined;
   for (const p of props) {
     const v = p.value.trim();
@@ -139,9 +164,25 @@ function toContact(props: Prop[], raw: string): Contact {
       case "FN": c.name = unescape(v).trim(); break;
       case "N": structured = split(v, ";").map(unescape).map((s) => s.trim()); break;
       case "NICKNAME": c.nickname = unescape(v); break;
-      case "EMAIL": { const e = unescape(v).toLowerCase(); if (!c.emails.includes(e)) c.emails.push(e); break; }
-      case "TEL": c.phones++; break;
-      case "ORG": c.org = split(v, ";").map(unescape).filter(Boolean).join(", "); break;
+      case "X-PHONETIC-FIRST-NAME": c.phonetic_given = unescape(v); break;
+      case "X-PHONETIC-LAST-NAME": c.phonetic_family = unescape(v); break;
+      case "X-FILE-AS": case "SORT-STRING": c.file_as = unescape(v); break;
+      case "GENDER": case "X-GENDER": c.gender = unescape(split(v, ";")[0]).trim() || undefined; break;
+      case "EMAIL": add(c.emails, unescape(v).toLowerCase(), typeLabel(p)); break;
+      case "TEL": add(c.phones, unescape(v), typeLabel(p)); break;
+      case "URL": add(c.websites, unescape(v), typeLabel(p)); break;
+      case "CALURI": case "FBURL": add(c.websites, unescape(v), "calendar"); break;
+      case "IMPP": case "X-SIP": case "X-SOCIALPROFILE": case "X-AIM": case "X-JABBER": case "X-MSN": case "X-YAHOO":
+      case "X-ICQ": case "X-SKYPE": case "X-GOOGLE-TALK": case "X-QQ": case "X-TWITTER":
+        add(c.handles, unescape(v), typeLabel(p) ?? p.name.replace(/^X-/, "").toLowerCase());
+        break;
+      case "PHOTO": if (/^https?:/i.test(v)) c.photo = v; break;
+      case "ORG": {
+        const [org, ...dept] = split(v, ";").map(unescape).map((s) => s.trim());
+        c.org = org || undefined;
+        c.department = dept.filter(Boolean).join(", ") || undefined;
+        break;
+      }
       case "TITLE": c.job_title = unescape(v); break;
       case "DEATHDATE": { const d = vcardDate(v); if (d) c.dates.push({ label: "death", date: d }); break; }
       case "BDAY": c.birthday = vcardDate(v) ?? c.birthday; break;
@@ -158,7 +199,12 @@ function toContact(props: Prop[], raw: string): Contact {
         c.related.push({ label: label(p, "related"), name: unescape(v).replace(/^urn:uuid:/, "") });
         break;
       case "ADR": {
-        const [, , , city, region, , country] = split(v, ";").map(unescape).map((s) => s.trim());
+        const [po_box, extended, street, city, region, postal, country] = split(v, ";").map(unescape).map((s) => s.trim());
+        const parts = { po_box, extended, street, city, region, postal, country };
+        if (Object.values(parts).some(Boolean)) {
+          const a = Object.fromEntries(Object.entries({ label: typeLabel(p), ...parts }).filter(([, x]) => x)) as PostalAddress;
+          if (!c.addresses.some((x) => JSON.stringify(x) === JSON.stringify(a))) c.addresses.push(a);
+        }
         const place = [city, region, country].filter(Boolean).join(", ");
         if (place && !c.places.includes(place)) c.places.push(place);
         break;
@@ -166,11 +212,18 @@ function toContact(props: Prop[], raw: string): Contact {
       case "NOTE": c.note = unescape(v).trim(); break;
       case "CATEGORIES": c.groups.push(...split(v, ",").map(unescape).map((s) => s.trim()).filter(Boolean)); break;
       case "REV": c.rev = v; break;
+      default:
+        // Google custom fields: a labeled X- property ("item1.X-CUSTOM:value" + "item1.X-ABLabel:Shoe size").
+        if (p.name.startsWith("X-") && p.group && labels.has(p.group) && !NOT_CUSTOM.has(p.name)) add(c.custom, unescape(v), labels.get(p.group));
     }
   }
   if (structured) {
-    c.family = structured[0] || undefined;
-    c.given = structured[1] || undefined;
+    const [family, given, middle, prefix, suffix] = structured;
+    c.family = family || undefined;
+    c.given = given || undefined;
+    c.middle = middle || undefined;
+    c.prefix = prefix || undefined;
+    c.suffix = suffix || undefined;
   }
   if (!c.name && structured) {
     const [family, given, middle, prefix, suffix] = structured;
@@ -185,7 +238,7 @@ function toContact(props: Prop[], raw: string): Contact {
 /** Stable identity of a contact across exports (Google exports often carry no UID). */
 export function contactKey(c: Contact): string {
   if (c.uid) return `uid-${slugify(c.uid, 80)}`;
-  const basis = c.name || c.emails[0];
+  const basis = c.name || c.emails[0]?.value;
   if (basis) return slugify(basis, 80);
   // Nothing but phone numbers etc.: identify by content.
   const body = c.raw.split("\n").filter((l) => !/^(REV|PHOTO|VERSION)[;:]/i.test(l)).join("\n");
@@ -194,7 +247,7 @@ export function contactKey(c: Contact): string {
 
 /** Hash of the fields worth remembering, so a changed contact is offered again. */
 function contactHash(c: Contact): string {
-  const { phones, rev, props, raw, given, family, ...meaningful } = c;
+  const { rev, props, raw, ...meaningful } = c;
   return createHash("sha1").update(JSON.stringify(meaningful)).digest("hex").slice(0, 10);
 }
 
@@ -235,7 +288,7 @@ export async function findVcards(p: string, depth = 3): Promise<string[]> {
 
 export interface ContactCandidate {
   ref: string; // contacts:<key>@<hash>, changes when the contact changes
-  contact_ref: string; // contacts:<key>, stable: store it on the person topic
+  contact_ref: string; // contacts:<key>, stable: the contact record lists it in `sources`
   date: string;
   title: string;
   score: number;
@@ -246,7 +299,7 @@ export interface ContactCandidate {
 export async function scanContacts(vault: Vault, paths: string[]): Promise<{ files: string[]; candidates: ContactCandidate[] }> {
   const files = [...new Set((await Promise.all(paths.filter((p) => existsSync(p)).map((p) => findVcards(p)))).flat())];
   const byRef = new Map<string, ContactCandidate>();
-  const people = vault.allTopics().filter((t) => t.meta.type === "people");
+  const records = vault.allTopics().filter((t) => CONTACT_TYPES.includes(t.meta.type));
   for (const file of files) {
     const [text, st] = await Promise.all([readFile(file, "utf8"), stat(file)]);
     for (const c of parseVcards(text)) {
@@ -254,16 +307,16 @@ export async function scanContacts(vault: Vault, paths: string[]): Promise<{ fil
       const contactRef = `contacts:${key}`;
       const ref = `${contactRef}@${contactHash(c)}`;
       if (byRef.has(ref)) continue;
-      // An existing person topic: linked by contact_ref, or an exact name/alias match.
-      const linked = people.find((t) => t.meta.contact_ref === contactRef)
-        ?? (c.name ? people.find((t) => [t.meta.title, t.meta.slug, ...(t.meta.aliases ?? [])].some((n) => normName(n) === normName(c.name!))) : undefined);
-      const { uid, rev, note: rawNote, props, raw, given, family, ...fields } = c;
+      // An existing contact record: linked by its sources, or an exact name/alias match.
+      const linked = records.find((t) => (t.meta.sources ?? []).some((s: { ref: string }) => s.ref === contactRef))
+        ?? (c.name ? records.find((t) => [t.meta.title, t.meta.slug, ...(t.meta.aliases ?? [])].some((n) => normName(n) === normName(c.name!))) : undefined);
+      const { uid, rev, note: rawNote, props, raw, ...fields } = c;
       const note = rawNote ? maskIds(rawNote) : undefined;
       byRef.set(ref, {
         ref,
         contact_ref: contactRef,
         date: vcardDate(rev ?? "") ?? st.mtime.toISOString().slice(0, 10),
-        title: c.name ?? c.emails[0],
+        title: c.name ?? c.emails[0]?.value ?? c.phones[0]?.value ?? "Unnamed contact",
         score: significance(c, !!linked),
         ...fields,
         note: note && note.length > 500 ? note.slice(0, 500) + "…" : note,
@@ -277,8 +330,8 @@ export async function scanContacts(vault: Vault, paths: string[]): Promise<{ fil
 
 /**
  * Masks ID numbers, account numbers and codes in note text shown to the agent
- * (SSNs, licenses, passports, KTNs...). Dates are kept. The encrypted contact
- * card keeps the original.
+ * (SSNs, licenses, passports, KTNs...). Dates are kept. The encrypted private
+ * notes keep the original.
  */
 export function maskIds(text: string): string {
   return text

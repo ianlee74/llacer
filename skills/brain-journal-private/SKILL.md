@@ -7,7 +7,7 @@ description: Create an encrypted private journal entry in the user's llacer seco
 
 This follows **exactly the same flow as `brain-journal`**: when and where, the interview
 if needed, events, itinerary, people, tags, and confirmation. The only difference is that
-it saves with **`create_private_entry`**.
+it saves with **`create_entry({..., private: true})`**.
 
 ## Key facts
 - **Writing never needs an unlock.** The entry is encrypted to the vault's public key.
@@ -17,7 +17,7 @@ it saves with **`create_private_entry`**.
 - Tell the user once, briefly, the first time it comes up in a conversation: "Note: what you
   tell me still passes through this conversation; encryption protects it on disk and from
   other agents."
-- If `create_private_entry` fails with "Private tier is not set up", tell them to run
+- If saving fails with "Private tier is not set up", tell them to run
   `brain init` in a terminal.
 
 ## Reading private entries (when asked)
@@ -30,8 +30,9 @@ it saves with **`create_private_entry`**.
 4. **Remote (phone)**: they can't unlock from the phone. Offer to write new private entries
    now and read them back when they're at the PC.
 5. Once unlocked:
-   - `list_private`, `read_private`, `search` and `timeline` include private data
-     for about 15 minutes.
+   - The usual tools (`list_entries`, `read_entry`, `read_topic`, `search`, `timeline`)
+     include private data for about 15 minutes. There are no separate private tools.
+     Locked, they leave private data out and say so.
    - Call `lock` when they're done.
 
 ## To-dos from a private entry

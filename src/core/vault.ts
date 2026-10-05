@@ -1,5 +1,5 @@
-import { readFile, rename, stat, mkdir } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { readFile, rename, stat, mkdir, unlink } from "node:fs/promises";
+import { existsSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
@@ -17,9 +17,11 @@ export { page, type Page } from "./util.ts";
 import { UnlockSession, decryptText, encryptText } from "./crypto.ts";
 import { Store, defaultIndexPath, type EntryRef } from "./store.ts";
 import { Todos } from "./todos.ts";
+import { CONTACT_TYPES } from "./types.ts";
 import type {
-  Entry, EntryEvent, EntryMeta, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
+  ContactId, ContactPrivate, ContactPrivatePatch, Entry, EntryEvent, EntryMeta, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
 } from "./types.ts";
+import { applyPrivatePatch, dateKind, emptyPrivate, privateSearchText } from "./contact-record.ts";
 
 export const DEFAULT_VAULT = path.join(os.homedir(), "OneDrive", "Brain");
 
@@ -96,7 +98,8 @@ export interface TimelineItem {
   end: string;
   precision?: string;
   title: string;
-  entry_id: string;
+  entry_id?: string; // absent for dates kept on a contact record
+  topic?: string; // the contact record a date comes from
   entry_title?: string;
   private?: boolean;
   kind?: string;
@@ -107,14 +110,23 @@ export interface TimelineItem {
   estimated?: boolean;
 }
 
-/** An encrypted card holding everything an address book knows about one contact. */
-export interface ContactCard {
+/** A contact card from before contact records (one encrypted file per address-book contact). Read only to migrate. */
+export interface LegacyContactCard {
   meta: { id: string; kind: "contact"; key: string; contact_ref: string; topic?: string; title: string; updated: string; sources?: { type: string; ref: string; title?: string }[] };
   body: string;
   path: string;
 }
 
-export const CONTACTS_DIR = "private/contacts";
+/** Where legacy contact cards were kept. */
+export const LEGACY_CONTACTS_DIR = "private/contacts";
+/** Sidecar changes made while locked, encrypted, waiting for the next unlock. */
+export const PENDING_PRIVATE_DIR = ".brain/pending-private";
+const SIDECAR_EXT = ".private.md.age";
+
+/** The encrypted sidecar next to a contact record: topics/people/theo-ortiz.md → topics/people/theo-ortiz.private.md.age. */
+export function sidecarPath(topicPath: string): string {
+  return topicPath.replace(/\.md$/, SIDECAR_EXT);
+}
 
 export interface VaultOptions {
   /** Where the persisted search/metadata index lives (default: %LOCALAPPDATA%). */
@@ -130,7 +142,8 @@ export class Vault {
   readonly todos: Todos = new Todos(this);
 
   private privateEntries = new Map<string, Entry>(); // by id; only while unlocked
-  private contactCards = new Map<string, ContactCard>(); // by contact key; only while unlocked
+  private contactPrivate = new Map<string, ContactPrivate>(); // by topic slug; only while unlocked
+  private legacyCards = new Map<string, LegacyContactCard>(); // by contact key; only while unlocked
   private tagsMtime = -1;
 
   constructor(root = defaultVaultPath(), opts: VaultOptions = {}) {
@@ -143,7 +156,8 @@ export class Vault {
     this.session.onLock = () => {
       this.store.clearPrivate();
       this.privateEntries.clear();
-      this.contactCards.clear();
+      this.contactPrivate.clear();
+      this.legacyCards.clear();
     };
   }
 
@@ -363,7 +377,7 @@ export class Vault {
     if (!items.length) return [];
     const base = { todo_type: "task" as const, author: m.author ?? "me", origin: m.research_run ? "research" : "journal", research_run: m.research_run, about_entries: [m.id] };
     if (m.private) {
-      const t = await this.todos.add({ ...base, title: `Follow up on private entry from ${m.occurred.slice(0, 10)}`, details: "The follow-ups are in the encrypted entry's `follow_ups` (read_private)." });
+      const t = await this.todos.add({ ...base, title: `Follow up on private entry from ${m.occurred.slice(0, 10)}`, details: "The follow-ups are in the encrypted entry's `follow_ups` (read_entry, after unlock)." });
       return [t.id];
     }
     const ids: string[] = [];
@@ -672,6 +686,17 @@ export class Vault {
         });
       }
     }
+    // Dates kept on contact records (birthdays, anniversaries, deaths...) are on the timeline too.
+    if (!tagSet && !q.place && !q.city && !q.state && !q.country && !q.near) {
+      for (const d of this.contactDates()) {
+        const iv = interval(d.date, "day");
+        if (!overlaps(iv, range)) continue;
+        if (kinds && !kinds.has(d.kind)) continue;
+        if (people && !people.has(d.topic)) continue;
+        if (q.topic && q.topic !== d.topic) continue;
+        items.push({ item: "event", id: d.id, date: d.date, ...iv, precision: "day", title: d.title, topic: d.topic, kind: d.kind, people: [d.topic] });
+      }
+    }
     items.sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
     if (q.order === "desc") items.reverse();
     return page(items, q.offset, q.limit).items;
@@ -695,8 +720,9 @@ export class Vault {
       if (q.kind && r.kind !== q.kind) continue;
       if (r.kind === "contact") {
         if (range) continue;
-        const card = [...this.contactCards.values()].find((c) => c.meta.id === r.id);
-        out.push({ kind: "contact", id: r.id, topic: card?.meta.topic, title: r.title, snippet: r.snippet });
+        // A match in a contact's private notes or ID numbers: point at the contact record.
+        const slug = r.id.replace(/^contact:/, "");
+        out.push({ kind: "contact", id: r.id, slug, type: this.getTopic(slug)?.meta.type, title: r.title, snippet: r.snippet });
       } else if (r.kind === "topic") {
         if (range) continue;
         const t = topicsById.get(r.id);
@@ -738,7 +764,9 @@ export class Vault {
   async upsertTopic(input: {
     type: string; slug?: string; title: string; summary?: string; aliases?: string[]; tags?: string[];
     fields?: Record<string, any>; append_summary?: boolean;
-  }): Promise<{ slug: string; path: string; created: boolean; warnings: string[] }> {
+    /** Contact records only: ID numbers and private notes, kept in the encrypted sidecar. */
+    private?: Omit<ContactPrivatePatch, "topic" | "google_note" | "google_note_label">;
+  }): Promise<{ slug: string; path: string; created: boolean; private?: "sidecar" | "pending"; warnings: string[] }> {
     await this.refresh();
     const type = slugify(input.type);
     const slug = input.slug ? slugify(input.slug, 80) : slugify(input.title, 80);
@@ -755,6 +783,10 @@ export class Vault {
     const tagRes = this.tags.ensure(input.tags ?? []);
     if (tagRes.created.length) await this.saveTags();
     const reserved = new Set(["id", "kind", "type", "slug", "created", "updated"]);
+    for (const k of ["ids", "private_notes", "notes"]) {
+      if (input.fields?.[k] !== undefined) throw new Error(`"${k}" would be public. Put ID numbers and private notes in \`private\` (encrypted).`);
+    }
+    if (input.private && !CONTACT_TYPES.includes(type)) throw new Error(`Only contact records (${CONTACT_TYPES.join(", ")}) have private notes and ID numbers.`);
     const fields = Object.fromEntries(Object.entries(input.fields ?? {}).filter(([k]) => !reserved.has(k)));
     const meta: TopicMeta = {
       ...(existing?.meta ?? {}),
@@ -775,7 +807,12 @@ export class Vault {
     }
     const rel = existing?.path ?? `topics/${type}/${slug}.md`;
     await this.writeTopic({ meta, body, path: rel });
-    return { slug, path: rel, created: !existing, warnings: [...warnings, ...tagRes.warnings.map((w) => w.message)] };
+    let privateWrite: "sidecar" | "pending" | undefined;
+    if (input.private) privateWrite = (await this.updateContactPrivate({ ...input.private, topic: slug })).written;
+    return {
+      slug, path: rel, created: !existing, private: privateWrite,
+      warnings: [...warnings, ...tagRes.warnings.map((w) => w.message), ...(privateWrite === "pending" ? ["Locked: the private change is queued (encrypted) and merges at the next unlock."] : [])],
+    };
   }
 
   private async writeTopic(topic: Topic): Promise<void> {
@@ -812,35 +849,93 @@ export class Vault {
       timeline_total: all.length,
       timeline_note: all.length > timeline.length ? `Showing the latest ${timeline.length} of ${all.length}. Use timeline({topic: "${slug}", from, to}) for older items.` : undefined,
       tag: Object.entries(this.tags.tags).find(([, d]) => d.topic && d.topic.endsWith(slug))?.[0],
-      private_contact_cards: this.contactCardsView(t),
+      private: this.privateView(t),
     };
   }
 
-  /** Unlocked: the full encrypted contact cards for a topic. Locked: how many exist. */
-  private contactCardsView(t: Topic) {
-    const keys = (t.meta.contact_refs ?? []).map((r: string) => r.replace(/^contacts:/, ""));
-    const exists = keys.filter((k: string) => existsSync(this.p(CONTACTS_DIR, `${k}.md.age`)));
-    if (!exists.length) return undefined;
-    if (!this.session.unlocked) return { locked: true, count: exists.length, advice: "Unlock (request_unlock) to read the full contact details." };
-    return exists.map((k: string) => this.contactCards.get(k)).filter(Boolean).map((c: ContactCard | undefined) => ({ contact_ref: c!.meta.contact_ref, updated: c!.meta.updated, body: c!.body }));
-  }
-
-  /** Writes (replaces) one encrypted contact card. Works while locked. */
-  async writeContactCard(meta: ContactCard["meta"], body: string): Promise<string> {
-    if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"brain init\" to create the keypair.");
-    const rel = `${CONTACTS_DIR}/${meta.key}.md.age`;
-    await atomicWrite(this.p(rel), await encryptText(stringifyDoc(meta, body), this.config.recipient));
+  // --- Contact records: the encrypted sidecar ------------------------------------------
+  /** Unlocked: ID numbers and private notes. Locked: only whether there are any. */
+  private privateView(t: Topic) {
+    if (!CONTACT_TYPES.includes(t.meta.type)) return undefined;
     if (this.session.unlocked) {
-      const card = { meta, body, path: rel };
-      this.contactCards.set(meta.key, card);
-      this.store.putPrivateDoc(meta.id, "contact", meta.title, body);
+      const p = this.contactPrivate.get(t.meta.slug);
+      return p && (p.ids.length || p.notes.trim()) ? { ids: p.ids, notes: p.notes } : undefined;
     }
-    return rel;
+    const pending = this.pendingPrivateFiles(t.meta.slug).length;
+    if (!existsSync(this.p(sidecarPath(t.path))) && !pending) return undefined;
+    return { locked: true, advice: "This contact has ID numbers or private notes. Unlock (request_unlock) to include them." };
   }
 
-  /** Unlocked only: every decrypted contact card. */
-  allContactCards(): ContactCard[] {
-    return this.session.unlocked ? [...this.contactCards.values()] : [];
+  private pendingPrivateFiles(slug?: string): string[] {
+    const dir = this.p(PENDING_PRIVATE_DIR);
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir).filter((n) => n.endsWith(".age") && (!slug || n.startsWith(`${slug}.`))).sort((a, b) => a.split(".")[1].localeCompare(b.split(".")[1]));
+  }
+
+  /**
+   * Changes a contact's ID numbers or private notes. Unlocked: written to the sidecar.
+   * Locked: queued encrypted and merged at the next unlock (appending notes and adding IDs
+   * work; replacing the notes needs unlock, since they can't be read).
+   */
+  async updateContactPrivate(patch: ContactPrivatePatch): Promise<{ written: "sidecar" | "pending" }> {
+    if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"brain init\" to create the keypair.");
+    const t = this.getTopic(patch.topic);
+    if (!t || !CONTACT_TYPES.includes(t.meta.type)) throw new Error(`"${patch.topic}" is not a contact record (${CONTACT_TYPES.join(", ")}).`);
+    if (!this.session.unlocked) {
+      if (patch.replace_notes !== undefined) throw new Error("Replacing private notes needs unlock (request_unlock). Appending works while locked.");
+      const rel = `${PENDING_PRIVATE_DIR}/${t.meta.slug}.${ulid()}.age`;
+      await mkdir(this.p(PENDING_PRIVATE_DIR), { recursive: true });
+      await atomicWrite(this.p(rel), await encryptText(JSON.stringify(patch), this.config.recipient));
+      return { written: "pending" };
+    }
+    const now = localIso();
+    await this.writeSidecar(t, applyPrivatePatch(this.contactPrivate.get(t.meta.slug) ?? emptyPrivate(t.meta.slug, now), patch, now));
+    return { written: "sidecar" };
+  }
+
+  private async writeSidecar(t: Topic, p: ContactPrivate): Promise<void> {
+    const { notes, ...meta } = p;
+    await atomicWrite(this.p(sidecarPath(t.path)), await encryptText(stringifyDoc({ kind: "contact-private", ...meta }, notes), this.config.recipient!));
+    this.contactPrivate.set(t.meta.slug, p);
+    this.store.putPrivateDoc(`contact:${t.meta.slug}`, "contact", t.meta.title, privateSearchText(p));
+  }
+
+  /** Dates kept on contact records, as timeline items (only dates with a year). */
+  contactDates(): { id: string; topic: string; date: string; kind: string; title: string }[] {
+    const out: { id: string; topic: string; date: string; kind: string; title: string }[] = [];
+    for (const t of this.allTopics()) {
+      if (!CONTACT_TYPES.includes(t.meta.type)) continue;
+      const { slug, title } = t.meta;
+      const birthday = t.meta.birthday ? String(t.meta.birthday) : "";
+      if (/^\d{4}-\d{2}-\d{2}$/.test(birthday)) out.push({ id: `${slug}#birthday`, topic: slug, date: birthday, kind: "birth", title: `${title} was born` });
+      for (const [i, d] of ((t.meta.dates ?? []) as { label: string; date: string }[]).entries()) {
+        const date = String(d.date ?? "");
+        if (!/^\d{4}(-\d{2}(-\d{2})?)?$/.test(date)) continue;
+        const kind = dateKind(d.label ?? "");
+        out.push({ id: `${slug}#date-${i + 1}`, topic: slug, date, kind, title: kind === "death" ? `${title} died` : `${title}: ${d.label}` });
+      }
+    }
+    return out;
+  }
+
+  /** Unlocked only: every legacy contact card, to migrate. */
+  legacyContactCards(): LegacyContactCard[] {
+    return this.session.unlocked ? [...this.legacyCards.values()] : [];
+  }
+
+  /** Moves every legacy contact card to .brain/trash/contacts (recoverable). */
+  async trashLegacyContactCards(): Promise<number> {
+    const files = await walk(this.p(LEGACY_CONTACTS_DIR), (n) => n.endsWith(".md.age"));
+    const dest = this.p(".brain", "trash", "contacts");
+    await mkdir(dest, { recursive: true });
+    for (const f of files) await rename(f, path.join(dest, path.basename(f)));
+    this.legacyCards.clear();
+    return files.length;
+  }
+
+  /** Unlocked only: a contact's sidecar. */
+  getContactPrivate(slug: string): ContactPrivate | undefined {
+    return this.session.unlocked ? this.contactPrivate.get(slug) : undefined;
   }
 
   /** Writes a topic as given (bulk importers; upsertTopic is the interactive path). */
@@ -857,6 +952,10 @@ export class Vault {
         if (!["birth", "death", "marriage", "divorce", "graduation", "adoption", "move"].includes(ev.kind)) continue;
         (claims[ev.kind] ??= []).push({ date: ev.date, precision: ev.precision, said_by: ev.source?.said_by, event: `${e.meta.id}#${ev.id}` });
       }
+    }
+    for (const d of this.contactDates()) {
+      if (d.topic !== slug || !["birth", "death", "marriage", "divorce", "graduation", "adoption"].includes(d.kind)) continue;
+      (claims[d.kind] ??= []).push({ date: d.date, precision: "day", event: d.id });
     }
     const out: Record<string, any> = {};
     for (const [kind, list] of Object.entries(claims)) {
@@ -1024,16 +1123,17 @@ export class Vault {
     const key = this.session.key();
     this.store.clearPrivate();
     this.privateEntries.clear();
-    this.contactCards.clear();
+    this.contactPrivate.clear();
+    this.legacyCards.clear();
+    await this.loadContactPrivate(key);
     const files = await walk(this.p("private"), (n) => n.endsWith(".md.age"));
     for (const file of files) {
       const rel = toPosix(path.relative(this.root, file));
       try {
         const text = await decryptText(new Uint8Array(await readFile(file)), key);
-        if (rel.startsWith(CONTACTS_DIR + "/")) {
-          const { meta, body } = parseDoc<ContactCard["meta"]>(text);
-          this.contactCards.set(meta.key, { meta, body, path: rel });
-          this.store.putPrivateDoc(meta.id, "contact", meta.title, body);
+        if (rel.startsWith(LEGACY_CONTACTS_DIR + "/")) {
+          const { meta, body } = parseDoc<LegacyContactCard["meta"]>(text);
+          this.legacyCards.set(meta.key, { meta, body, path: rel });
           continue;
         }
         const { meta, body } = parseDoc<EntryMeta>(text);
@@ -1047,11 +1147,46 @@ export class Vault {
     return this.privateEntries.size;
   }
 
+  /** Decrypts contact sidecars, then merges changes queued while locked into them. */
+  private async loadContactPrivate(key: string): Promise<void> {
+    const bySidecar = new Map(this.allTopics().filter((t) => CONTACT_TYPES.includes(t.meta.type)).map((t) => [sidecarPath(t.path), t]));
+    for (const file of await walk(this.p("topics"), (n) => n.endsWith(SIDECAR_EXT))) {
+      const rel = toPosix(path.relative(this.root, file));
+      try {
+        const { meta, body } = parseDoc<Omit<ContactPrivate, "notes">>(await decryptText(new Uint8Array(await readFile(file)), key));
+        const t = bySidecar.get(rel);
+        const slug = t?.meta.slug ?? meta.topic;
+        const p: ContactPrivate = { topic: slug, ids: (meta.ids ?? []) as ContactId[], notes: body, imported_note_lines: meta.imported_note_lines ?? [], updated: String(meta.updated ?? "") };
+        this.contactPrivate.set(slug, p);
+        this.store.putPrivateDoc(`contact:${slug}`, "contact", t?.meta.title ?? slug, privateSearchText(p));
+      } catch (err: any) {
+        console.error(`llacer: cannot decrypt ${rel}: ${err.message}`);
+      }
+    }
+    const touched = new Set<string>();
+    const applied: string[] = [];
+    const now = localIso();
+    for (const name of this.pendingPrivateFiles()) {
+      const file = this.p(PENDING_PRIVATE_DIR, name);
+      try {
+        const patch = JSON.parse(await decryptText(new Uint8Array(await readFile(file)), key)) as ContactPrivatePatch;
+        if (!this.getTopic(patch.topic)) continue; // kept until the record exists again
+        this.contactPrivate.set(patch.topic, applyPrivatePatch(this.contactPrivate.get(patch.topic) ?? emptyPrivate(patch.topic, now), patch, now));
+        touched.add(patch.topic);
+        applied.push(file);
+      } catch (err: any) {
+        console.error(`llacer: cannot apply ${name}: ${err.message}`);
+      }
+    }
+    for (const slug of touched) await this.writeSidecar(this.getTopic(slug)!, this.contactPrivate.get(slug)!);
+    for (const file of applied) await unlink(file);
+  }
+
   /** Locked view of the private tier: timestamps and ids only, from filenames. */
   async listPrivateStubs(from?: string, to?: string) {
     const range = this.queryRange(from, to);
     const files = (await walk(this.p("private"), (n) => n.endsWith(".md.age")))
-      .filter((f) => !toPosix(path.relative(this.root, f)).startsWith(CONTACTS_DIR + "/"));
+      .filter((f) => !toPosix(path.relative(this.root, f)).startsWith(LEGACY_CONTACTS_DIR + "/"));
     return files
       .map((f) => {
         const name = path.basename(f, ".md.age");

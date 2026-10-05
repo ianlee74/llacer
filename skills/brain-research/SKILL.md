@@ -19,7 +19,7 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
     high confidence, not sensitive, and clearly matches rules.md "Always capture".
   - Everything else is saved with `review: "pending"`, `author: "agent"`.
   - Sensitive items (the user's health or finances, or sensitive matters about others) are
-    **always** saved with `create_private_entry`, `review: "pending"`.
+    **always** saved with `create_entry({private: true})`, `review: "pending"`.
   - Respect a budget: about 40 items per source per run. Stop cleanly.
   - **Never wait on the user.** When something only they can settle comes up, file a
     question (see "Questions" below) and keep going.
@@ -93,24 +93,26 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
           `links: {contact_ref: slug}`. `"new"` forces a separate topic.
         - A wrong match or merge → link it to `"new"` (or the right slug).
         - If you can't tell, ask the user (interactive) or file one batched question.
-     2. `import_contacts({run_id, links})` writes:
-        - an **encrypted contact card** per contact with every field (phones, addresses,
-          emails, notes, IDs, raw vCard). Readable only when unlocked, via `read_topic`
-          and `search`.
-        - a **public topic** per person or organization with only what links them to the
-          journal: names and aliases, birthday, job title, `relations` (spouse, parent,
-          member-of a contact label, works-at an organization). Existing summaries are kept.
-        - **timeline events**: births, deaths and marriages are public; every other date
-          (divorces, custom dates) is a private event.
-        Re-running updates in place without duplicates.
-     3. `notes_with_dates` lists dates written only in notes (IDs masked). Place each one
-        on the timeline: births and deaths → `create_entry` with a `birth`/`death`
-        event; anything else → `create_private_entry` with the event. Skip ID issue and
-        expiry dates. Relationships named in notes ("Spouse: X", "late husband Walter") →
-        add `relations` with `upsert_topic` (one side only).
-     4. **Never copy card details into public entries or topics**: no phone numbers,
-        addresses, emails, ID numbers, codes or note text. They live only in the
-        encrypted card.
+     2. `import_contacts({run_id, links})` writes one **contact record** per person or
+        organization (its topic). The record is the single starting point for everything
+        about them: names, emails, phones, addresses, websites, dates (birthday,
+        anniversary, death, custom; they show on the timeline from the record),
+        organization, labels and `relations`. It merges field by field: what the user or
+        research changed since the last import is kept, and real disagreements become
+        To Do questions (`conflicts`). Existing public notes (the body) are kept.
+        The address book's **notes** go to the encrypted **private notes** (queued while
+        locked, merged at the next unlock). Re-running never duplicates anything.
+     3. `notes_with_dates` lists dates written only in notes (IDs masked). Add each one
+        to the record's `dates` (`upsert_topic` `fields.dates`, the whole list) or to
+        `birthday`. Skip ID issue and expiry dates. Relationships named in notes
+        ("Spouse: X", "late husband Walter") → add `relations` with `upsert_topic` (one
+        side only).
+     4. **Only ID numbers and private notes are private.** Never copy them into public
+        fields, entries or titles. ID numbers go in `upsert_topic` `private.ids`; private
+        remarks in `private.notes`. Everything else about a contact belongs on the record.
+     5. Old installs with encrypted contact cards under `private/contacts`: after unlock,
+        run `migrate_contact_cards({dry_run: true})`, show the user the result, then run
+        it without `dry_run`.
      - `connections({slug})` shows how someone relates to others and who they appear
        with; `connections({slug, other})` finds the shortest paths between two people.
    - **Questions**: when an entry hinges on something you can't tell from the sources, don't

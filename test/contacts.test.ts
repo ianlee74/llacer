@@ -51,10 +51,12 @@ test("parses a Google Contacts vCard export", () => {
   const [jane, bob, anon] = parseVcards(GOOGLE_EXPORT);
   assert.equal(jane.name, "Jane Doe");
   assert.equal(jane.nickname, "JD");
-  assert.deepEqual(jane.emails, ["jane@example.com"]);
-  assert.equal(jane.phones, 1);
-  assert.deepEqual(jane.places, ["Springfield, TN, US"], "street dropped");
-  assert.equal(jane.org, "Acme, Inc., Research");
+  assert.deepEqual(jane.emails, [{ value: "jane@example.com", label: "home" }]);
+  assert.deepEqual(jane.phones, [{ value: "+1 555 555 0100", label: "cell" }]);
+  assert.deepEqual(jane.addresses, [{ label: "home", street: "12 Elm St", city: "Springfield", region: "TN", postal: "97477", country: "US" }]);
+  assert.deepEqual(jane.places, ["Springfield, TN, US"]);
+  assert.equal(jane.org, "Acme, Inc.");
+  assert.equal(jane.department, "Research");
   assert.equal(jane.birthday, "--05-12");
   assert.equal(jane.anniversary, "2010-06-19");
   assert.deepEqual(jane.related, [{ label: "spouse", name: "John Doe" }]);
@@ -90,8 +92,7 @@ test("research: contacts scan ranks, dedupes, and resurfaces changed contacts", 
   assert.equal(scan.candidates[0].title, "Jane Doe", "most significant first");
   assert.equal(scan.candidates[1].topic, "bob-smith", "existing person topic found by alias");
   assert.equal(scan.candidates[0].contact_ref, "contacts:jane-doe");
-  assert.equal(JSON.stringify(scan).includes("555"), false, "phone numbers never leave the export");
-  assert.equal(JSON.stringify(scan).includes("Elm"), false, "street addresses never leave the export");
+  assert.deepEqual(scan.candidates[0].phones, [{ value: "+1 555 555 0100", label: "cell" }], "contact details are public now");
   await r.record(run.run_id, "contacts", scan.candidates.map((c: any) => ({ ref: c.ref, outcome: "recorded" })));
 
   const rest: any = await r.scan("contacts", {});

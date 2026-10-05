@@ -40,6 +40,11 @@ export function searchText(meta: any, body: string): string {
     ...(meta.aliases ?? []),
     ...(meta.roles ?? []).map((r: Role) => r.name),
     meta.address ? Object.values(meta.address).join(" ") : "",
+    // Contact records: every reachable detail is searchable.
+    ...["emails", "phones", "websites", "handles", "custom"].flatMap((f) => (meta[f] ?? []).map((x: { value: string }) => x.value)),
+    ...(meta.addresses ?? []).map((a: Record<string, string>) => Object.entries(a).filter(([k]) => k !== "label").map(([, v]) => v).join(" ")),
+    meta.name && typeof meta.name === "object" ? Object.values(meta.name).join(" ") : "",
+    [meta.job_title, meta.department].filter(Boolean).join(" "),
   ].join("\n");
 }
 
@@ -321,7 +326,7 @@ export class Store {
     this.privRowids.set(entry.meta.id, Number(r.lastInsertRowid));
   }
 
-  /** Indexes another decrypted document (e.g. a contact card) for private search. */
+  /** Indexes another decrypted document (e.g. a contact's private notes) for private search. */
   putPrivateDoc(id: string, kind: string, title: string, text: string): void {
     this.removePrivate(id);
     const r = this.privDb.prepare("INSERT INTO fts (id, kind, title, body) VALUES (?, ?, ?, ?)").run(id, kind, title, text);

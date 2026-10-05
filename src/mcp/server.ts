@@ -12,7 +12,7 @@ import { UnlockPrompt } from "../core/unlock.ts";
 import { currentLocation } from "../core/location.ts";
 import { Geocoder } from "../core/geocode.ts";
 import { localIso } from "../core/time.ts";
-import { importContacts } from "../core/contacts-import.ts";
+import { importContacts, migrateContactCards } from "../core/contacts-import.ts";
 import { connections } from "../core/connections.ts";
 import { PRECISIONS } from "../core/time.ts";
 
@@ -38,8 +38,8 @@ const INSTRUCTIONS = `llacer is the user's second brain: a chronological markdow
 - People, places, projects, orgs, pets, hobbies, media, ideas are topic notes (slugs are unique). Link them via people/topics/[[wikilinks]].
 - Places: a place topic is a physical location. Names like "home"/"mom's" are time-bound roles resolved at the entry's date (resolve_place / set_role).
 - Tags are ad hoc and hierarchical (filtering by "work" includes "acme"). Unknown tags are auto-registered; heed near-duplicate warnings.
-- Private entries are age-encrypted. Writing needs no unlock; reading requires request_unlock (the user types the passphrase on the PC, never in chat).
-- Contacts: each address-book contact has an encrypted contact card (every field) under private/contacts; its public topic holds only names, birthday, organization, labels and relationships. read_topic shows the card when unlocked. Never copy card details (phones, addresses, IDs, notes) into public entries or topics.
+- Private data is age-encrypted: private entries, and each contact's ID numbers and private notes. Writing needs no unlock. Reads use the same tools as public data and include private data only while unlocked; locked results say when something is hidden. Unlocking takes request_unlock (the user types the passphrase on the PC, never in chat).
+- Contacts: every person, organization and pet has one contact record (its topic), the starting point for everything about them: names, emails, phones, addresses, dates, organization, relations and public notes (the body). Only ID numbers and private notes are encrypted (upsert_topic \`private\`). read_topic returns the whole record plus its timeline. Never put ID numbers or private-note content in public fields, entries or titles.
 - Connections: topics carry \`relations\` [{kind, with}] (spouse, parent, member-of, works-at...). \`connections\` answers how people relate and when they were together.
 - Never copy source files into the vault; link them in \`sources\`.
 - To Do list (add_todo / list_todos / resolve_todo): questions llacer needs the user to answer, tasks for the user, and gaps in the journal story. When unsure during research, file a question linked to what it's about and keep going instead of waiting or guessing. interview_agenda gathers everything worth asking the user.
@@ -131,17 +131,13 @@ tool("get_context", "Current local time, vault status, lock state and research s
 });
 
 // --- Journal --------------------------------------------------------------------
-tool("create_entry", "Create a journal entry (public). Put dated facts mentioned in the text into `events`; places visited into `itinerary`.", entryFields, async (args) => {
+tool("create_entry", "Create a journal entry. Put dated facts mentioned in the text into `events`; places visited into `itinerary`. `private: true` encrypts it (works while locked).", { ...entryFields, private: z.boolean().optional().describe("Encrypt: the user's own health or finances, or sensitive matters about others they chose to keep private") }, async ({ private: isPrivate, ...args }) => {
   const v = await ready();
+  if (isPrivate) return v.createEntry(args as any, { private: true });
   return v.createEntry(args as any);
 });
 
-tool("create_private_entry", "Create an encrypted private entry. Works while locked (encrypts to the public key).", entryFields, async (args) => {
-  const v = await ready();
-  return v.createEntry(args as any, { private: true });
-});
-
-tool("read_entry", "Read one entry (public, or private when unlocked).", { id: z.string() }, async ({ id }) => {
+tool("read_entry", "Read one entry (private entries need unlock).", { id: z.string() }, async ({ id }) => {
   const v = await ready();
   const e = await v.loadEntry(id);
   return { meta: e.meta, body: e.body, path: e.path, open_todos: await todos.about(id) };
@@ -175,7 +171,7 @@ tool("update_event", "Correct an event, addressed as <entry-id>#e1.", { event_id
 
 tool(
   "list_entries",
-  "List entry metadata, newest first. Tag filters include descendant tags.",
+  "List entry metadata, newest first. Private entries are included while unlocked (locked: `private_hidden` counts them). Tag filters include descendant tags.",
   {
     from: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional(), topic: z.string().optional(),
     type: z.string().optional(), review: z.enum(["pending", "approved"]).optional(), author: z.enum(["me", "agent"]).optional(),
@@ -183,7 +179,10 @@ tool(
   },
   async (q) => {
     const v = await ready();
-    return v.listEntries(q).map((m) => ({ id: m.id, occurred: m.occurred, title: m.title, type: m.type, tags: m.tags, topics: m.topics, private: m.private, review: m.review, author: m.author, path: (m as any).path }));
+    const entries = v.listEntries(q).map((m) => ({ id: m.id, occurred: m.occurred, title: m.title, type: m.type, tags: m.tags, topics: m.topics, private: m.private, review: m.review, author: m.author, path: (m as any).path }));
+    if (v.session.unlocked || !v.config.recipient) return { entries };
+    const hidden = (await v.listPrivateStubs(q.from, q.to)).length;
+    return hidden ? { entries, private_hidden: hidden, advice: "Unlock (request_unlock) to include private entries." } : { entries };
   },
 );
 
@@ -200,7 +199,7 @@ tool(
   async (q) => (await ready()).timelinePage(q),
 );
 
-tool("search", "Full-text search over entries and topics (private entries and contact cards too, when unlocked).", { query: z.string(), from: z.string().optional(), to: z.string().optional(), kind: z.enum(["journal", "topic", "private", "contact"]).optional(), limit: z.number().int().optional() }, async ({ query, ...q }) => (await ready()).search(query, q));
+tool("search", "Full-text search over entries and topics, including contact details. While unlocked, also private entries and contacts' private notes and ID numbers (kind \"contact\", with the record's slug).", { query: z.string(), from: z.string().optional(), to: z.string().optional(), kind: z.enum(["journal", "topic", "private", "contact"]).optional(), limit: z.number().int().optional() }, async ({ query, ...q }) => (await ready()).search(query, q));
 
 tool("find_by_source", "Find entries already linked to a source ref (dedupe before writing research entries).", { ref: z.string() }, async ({ ref }) => (await ready()).findBySource(ref));
 
@@ -215,16 +214,21 @@ tool("reject_entry", "Move an entry to .brain/trash (recoverable), e.g. a reject
 // --- Topics ---------------------------------------------------------------------
 tool("list_topics", "List topic notes, optionally by type (people, places, projects, orgs, ideas, pets, hobbies, media). Paged (default 200).", { type: z.string().optional(), limit: z.number().int().optional(), offset: z.number().int().optional() }, async ({ type, limit, offset }) => (await ready()).listTopics(type, limit, offset));
 
-tool("read_topic", "Topic summary + derived facts (born/died... with conflicts) + chronological timeline of entries and events about it (latest 100 by default).", { slug: z.string(), timeline_limit: z.number().int().optional() }, async ({ slug, timeline_limit }) => ({ ...(await ready()).readTopic(slug, timeline_limit), open_todos: await todos.about(slug) }));
+tool("read_topic", "The whole record for a topic: every field (for contacts: names, emails, phones, addresses, dates, relations...), its public notes (summary), derived facts (born/died... with conflicts), open to-dos and a chronological timeline of entries and events about it (latest 100 by default). For contacts, `private` holds ID numbers and private notes while unlocked; locked, it says whether there are any.", { slug: z.string(), timeline_limit: z.number().int().optional() }, async ({ slug, timeline_limit }) => ({ ...(await ready()).readTopic(slug, timeline_limit), open_todos: await todos.about(slug) }));
 
 tool("find_topic", "Fuzzy-find topics by name/alias/role before creating one (avoid duplicates). With at_date, also resolves time-bound roles.", { name: z.string(), type: z.string().optional(), at_date: z.string().optional() }, async ({ name, type, at_date }) => (await ready()).findTopic(name, type, at_date));
 
 tool(
   "upsert_topic",
-  "Create or update a topic note. `summary` replaces the body (or appends with append_summary). `fields` holds type-specific data: people {relationship, met, birthday, contact_refs, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|..., with: <slug>, label?, from?, to?}]} (store each relation on one side only; the other side is derived), projects {status: idea|active|paused|done|dropped, start, end}, orgs {role, start, end}, pets {breed, birthday, vet, trainer}, media {status, rating}.",
+  "Create or update a topic note. `summary` (the public notes) replaces the body, or appends with append_summary. `fields` holds type-specific data: contact records (people, orgs, pets) {relationship, met, birthday (YYYY-MM-DD or --MM-DD), gender, pronouns, name: {prefix, given, middle, family, suffix, phonetic_given, phonetic_family, file_as}, emails/phones/websites/handles/custom: [{value, label?}], addresses: [{label?, street, po_box?, extended?, city, region, postal, country}], dates: [{label, date}] (anniversary, death, graduation...; shown on the timeline), job_title, department, photo, starred, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|..., with: <slug>, label?, from?, to?}]} (a list replaces the whole list; store each relation on one side only, the other side is derived); pets also {species, breed, vet, trainer}; orgs also {role, start, end}; projects {status: idea|active|paused|done|dropped, start, end}; media {status, rating}. `private` (contact records only, encrypted): {notes: text to append, replace_notes (unlocked only), ids: [{kind: ssn|passport|license|ktn|..., value, issued?, expires?, note?}], remove_ids: [value]}; works while locked (queued until the next unlock).",
   {
     type: z.string(), slug: z.string().optional(), title: z.string(), summary: z.string().optional(), append_summary: z.boolean().optional(),
     aliases: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), fields: z.record(z.string(), z.any()).optional(),
+    private: z.object({
+      notes: z.string().optional(), replace_notes: z.string().optional(),
+      ids: z.array(z.object({ kind: z.string(), value: z.string(), issued: z.string().optional(), expires: z.string().optional(), note: z.string().optional() })).optional(),
+      remove_ids: z.array(z.string()).optional(),
+    }).optional(),
   },
   async (args) => (await ready()).upsertTopic(args),
 );
@@ -291,29 +295,15 @@ tool("request_unlock", "Open the passphrase prompt on the PC (127.0.0.1 page) an
     : { ...res, advice: "Prompt is open on the PC. Ask the user to enter the passphrase there, then call unlock_status." };
 });
 
-tool("unlock_status", "Whether private entries are readable, and seconds until auto-lock.", {}, async () => {
+tool("unlock_status", "Whether private data is readable, and seconds until auto-lock.", {}, async () => {
   const v = await ready();
   if (v.session.unlocked && v.allEntries(true).length === v.allEntries(false).length) await v.loadPrivate();
   return { unlocked: v.session.unlocked, seconds_left: v.session.remaining, prompt_open: unlock.pending };
 });
 
-tool("lock", "Lock private entries now (drops decrypted data from memory).", {}, async () => {
+tool("lock", "Lock private data now (drops decrypted data from memory).", {}, async () => {
   (await ready()).session.lock();
   return { unlocked: false };
-});
-
-tool("list_private", "Private entries in a date range, newest first. Locked: ids + timestamps only. Unlocked: titles and metadata.", { from: z.string().optional(), to: z.string().optional(), limit: z.number().int().optional() }, async ({ from, to, limit }) => {
-  const v = await ready();
-  if (!v.session.unlocked) return { locked: true, entries: (await v.listPrivateStubs(from, to)).slice(0, limit ?? 100) };
-  return { locked: false, entries: v.listEntries({ from, to, limit: 100000 }).filter((m) => m.private).slice(0, limit ?? 100).map((m) => ({ id: m.id, occurred: m.occurred, title: m.title, tags: m.tags })) };
-});
-
-tool("read_private", "Read a private entry (requires unlock).", { id: z.string() }, async ({ id }) => {
-  const v = await ready();
-  v.session.key(); // throws a helpful error while locked
-  const e = v.getEntry(id);
-  if (!e?.meta.private) throw new Error(`Private entry ${id} not found.`);
-  return { meta: e.meta, body: e.body };
 });
 
 // --- To Do ---------------------------------------------------------------------------
@@ -418,12 +408,19 @@ tool(
 
 tool(
   "import_contacts",
-  "Import vCard exports (contacts.paths in sources.yaml, or `paths`) into the vault: an encrypted card per contact with every field; public person/org topics with names, aliases, birthday, organization, labels and relationships; births, deaths and marriages as public timeline events and every other date as a private event. Re-running updates in place. Use dry_run first to check how contacts match existing topics; pass `links` {contact_ref: slug | \"new\"} to fix matches. Returns notes_with_dates (IDs masked) for dates written only in notes.",
+  "Import vCard exports (contacts.paths in sources.yaml, or `paths`) into contact records: one record per person or organization with every field (names, emails, phones, addresses, dates, organization, labels, relationships). Merges field by field: values changed in the record since the last import (by hand or research) are kept, and real disagreements become To Do questions (`conflicts`). The address book's notes are appended to the encrypted private notes (queued while locked). Use dry_run first to check how contacts match existing records; pass `links` {contact_ref: slug | \"new\"} to fix matches. Returns notes_with_dates (IDs masked) for dates written only in notes.",
   { paths: z.array(z.string()).optional(), links: z.record(z.string(), z.string()).optional(), run_id: z.string().optional(), dry_run: z.boolean().optional() },
   async ({ paths, ...opts }) => {
     const v = await ready();
     return importContacts(v, research, { ...opts, paths: paths ?? (await research.sources()).contacts.paths ?? [] });
   },
+);
+
+tool(
+  "migrate_contact_cards",
+  "One-time move from the old encrypted contact cards (private/contacts) to contact records: merges each card's fields into its record, appends card notes to the private notes, and moves the cards and the old \"Dates from Google Contacts\" entries to .brain/trash. Needs unlock. Run with dry_run first.",
+  { dry_run: z.boolean().optional() },
+  async ({ dry_run }) => migrateContactCards(await ready(), research, { dry_run }),
 );
 
 tool(

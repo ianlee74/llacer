@@ -50,8 +50,8 @@ If the intent is unclear, ask one short question.
      `update_entry_meta` on the linked entries, `merge_tags` / `upsert_tag` for trips.
    - Then `resolve_todo({id, answer, resolution, changed})`. See **brain-todo**,
      "Review questions".
-2. Get the pending drafts: `list_entries({review: "pending"})`. Also include private ones
-   (`list_private` after unlock) if the user wants.
+2. Get the pending drafts: `list_entries({review: "pending"})`. While locked, private
+   drafts are only counted (`private_hidden`); unlock first if the user wants them too.
 3. Present them in batches of about 5: date, title, one-line summary, sources, tags.
    the user picks one of:
    - **approve** → `update_entry_meta({id, review: "approved"})`
@@ -59,8 +59,8 @@ If the intent is unclear, ask one short question.
      `append_to_entry` for body text, then approve
    - **retag** → `tag_entries`
    - **make private / public** → private items about other people: ask. Moving tiers
-     means creating the entry in the other tier (`create_private_entry` /
-     `create_entry` with the same content), then `reject_entry` on the original with
+     means creating the entry in the other tier (`create_entry` with the same content
+     and `private: true` / `false`), then `reject_entry` on the original with
      reason "moved tier".
    - **reject** → `reject_entry({id, reason})`. Ask for a one-line reason; it teaches
      rules.md.

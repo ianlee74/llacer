@@ -139,4 +139,60 @@ export interface VaultConfig {
   [key: string]: any;
 }
 
-export const TOPIC_TYPES = ["people", "places", "projects", "orgs", "ideas", "pets", "hobbies", "media", "events"];
+/** Topic types that are contact records: one record per person, organization or pet. */
+export const CONTACT_TYPES = ["people", "orgs", "pets"];
+
+/** A value with its address-book label ("home", "work", "mobile"...). */
+export interface Labeled {
+  value: string;
+  label?: string;
+}
+
+/** A postal address on a contact record. */
+export interface PostalAddress {
+  label?: string;
+  po_box?: string;
+  extended?: string;
+  street?: string;
+  city?: string;
+  region?: string;
+  postal?: string;
+  country?: string;
+}
+
+/** An ID number kept in a contact's encrypted sidecar (SSN, passport, license, KTN...). */
+export interface ContactId {
+  kind: string;
+  value: string;
+  issued?: string;
+  expires?: string;
+  note?: string;
+}
+
+/** A contact's encrypted sidecar: the only private part of a contact record. */
+export interface ContactPrivate {
+  topic: string; // slug of the contact record
+  ids: ContactId[];
+  notes: string; // markdown
+  /** Hashes of Google Contacts note lines already merged, so a re-import never re-adds them. */
+  imported_note_lines: string[];
+  updated: string;
+}
+
+/** A change to a sidecar, applied directly when unlocked or queued encrypted while locked. */
+export interface ContactPrivatePatch {
+  topic: string;
+  /** Appended to the private notes. */
+  notes?: string;
+  /** Replaces the private notes (unlocked only). */
+  replace_notes?: string;
+  /** Added, or updated when kind + value already exist. */
+  ids?: ContactId[];
+  /** ID values to remove. */
+  remove_ids?: string[];
+  /** The Google Contacts note: only lines not merged before are appended. */
+  google_note?: string;
+  google_note_label?: string;
+}
+
+export const TOPIC_TYPES =["people", "places", "projects", "orgs", "ideas", "pets", "hobbies", "media", "events"];

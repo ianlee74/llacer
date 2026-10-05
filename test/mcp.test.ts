@@ -40,7 +40,8 @@ test("MCP server: tools round-trip over stdio", async () => {
     await call("resolve_todo", { id: q.id, answer: "Mary Doe", changed: ["grandma-doe"] });
     assert.equal((await call("list_todos", {})).total, 0);
     assert.equal((await call("read_todo", { id: q.id })).meta.answer, "Mary Doe");
-    await assert.rejects(call("read_private", { id: "x" }), /locked|not set up|Private/i);
+    for (const t of ["read_private", "list_private", "create_private_entry"]) assert.ok(!tools.includes(t), `${t} is folded into the regular tools`);
+    assert.deepEqual((await call("list_entries", {})).entries.map((e: any) => e.id), [created.id]);
   } finally {
     await client.close();
   }

@@ -20,6 +20,7 @@ llacer\
   journal/YYYY/MM/<occurred-stamp>_<slug>.md      one file per entry, dated by when it happened
   private/YYYY/MM/<occurred-stamp>_<id>.md.age    age-encrypted entries
   topics/<type>/<slug>.md                          people, places, projects, orgs, pets, hobbies, media, ideas
+  topics/<type>/<slug>.private.md.age              a contact's ID numbers and private notes (encrypted)
   todos/YYYY/MM/<created-stamp>_<slug>.md          To Do items: questions, tasks, journal gaps
   .brain/config.json                               settings + age public key
   .brain/identity.age                              private key, passphrase-encrypted
@@ -57,6 +58,10 @@ llacer\
   questions, due tasks and gaps, plus months with no entries, people whose relationship
   to you is unknown, and low-confidence entries. It writes each answer back as it goes.
   The journal nudges mention due tasks and offer a question or two.
+- **Contact records.** Every person, organization and pet has one record (its topic note):
+  names, emails, phones, addresses, dates, organization, relations and public notes.
+  Only ID numbers and private notes are encrypted, in a sidecar next to the note. Google
+  Contacts imports merge field by field; edits made by hand or by research win.
 - **Private tier.** Writing works without unlocking. Reading needs the passphrase,
   typed into a page on 127.0.0.1, never into chat. It auto-locks after 15 minutes.
 
