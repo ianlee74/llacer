@@ -26,18 +26,26 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
 
 ## Run protocol
 1. Call `research_begin` with `{ mode }`. It returns the `run_id`, per-source `windows`
-   (`forward`: new since last run; `backfill`: walks backward toward the 1-year limit),
-   `rules`, and `sources`.
+   (`forward`: new since last run; `backfill`: walks from the most recent to the oldest,
+   with no lower date limit), `rules`, and `sources`.
+   - **Always work newest → oldest.** Backfill keeps going back until the source has nothing
+     older left; there is no cutoff date.
    - Read `rules` carefully. It is the user's guidance and grows from their rejections.
    - If the lock is held, report it and stop. Use `force` only if the user confirms a crash.
 2. For each enabled source, do the **forward** window first, then one **backfill** chunk.
    - **git / photos / files** use `scan_local({source, direction, budget})`:
      - It returns candidates that aren't in the ledger yet, plus
        `checkpoint_after_recording`.
+     - Backfill returns every unreviewed item older than the forward window, newest first,
+       however old. `done: true` means this batch is the last; otherwise call it again in a
+       later batch (`remaining` says how many are left).
      - Photos may return `indexing` instead of candidates: the metadata index is still
        building. Don't checkpoint; just move on.
    - **gmail**: use the Gmail connector (e.g. `search_threads`) with date-bounded
      queries for the window (`after:YYYY/MM/DD before:YYYY/MM/DD`).
+     - The backfill window is the next 30 days back from the cursor. Work newest first.
+       When a `before:<cursor>` query finds nothing older at all, checkpoint
+       `backfill_done: true`. The same applies to calendar.
      - Skip promotions, social, newsletters and receipts unless they're notable.
      - Refs look like `gmail:<threadId>`.
      - Call `research_seen` before reading threads in detail.
@@ -140,7 +148,7 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
 6. Report to the user:
    - what was found, auto-saved, and left pending
    - how many questions were filed (`list_todos({research_run})`)
-   - how far the backfill has reached
+   - how far back the backfill has reached (oldest date reviewed per source)
    - "say 'review research' to go through questions and pending items"
 
 ## Quality bar

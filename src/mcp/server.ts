@@ -395,7 +395,7 @@ tool(
 );
 
 // --- Research -------------------------------------------------------------------------
-tool("research_begin", "Start a research run: takes the lock, returns per-source windows (forward + backfill), rules.md and source settings.", { mode: z.enum(["interactive", "unattended"]).optional(), force: z.boolean().optional() }, async (opts) => {
+tool("research_begin", "Start a research run: takes the lock, returns per-source windows (forward: new since the last run; backfill: walks from the most recent to the oldest, with no lower limit), rules.md and source settings.", { mode: z.enum(["interactive", "unattended"]).optional(), force: z.boolean().optional() }, async (opts) => {
   await ready();
   return research.begin(opts);
 });
@@ -407,8 +407,8 @@ tool("research_status", "Cursors, reviewed counts, recent runs, lock and pending
 
 tool(
   "scan_local",
-  "Scan a local source (git | photos | files | contacts) for one window and return compact, not-yet-reviewed candidates plus the checkpoint to save after recording them. contacts ignores direction: it rereads the vCard exports and offers new or changed contacts, most significant first.",
-  { source: z.enum(LOCAL_SOURCES), direction: z.enum(["forward", "backfill"]).optional(), budget: z.number().int().optional(), chunk_days: z.number().int().optional() },
+  "Scan a local source (git | photos | files | contacts) and return compact, not-yet-reviewed candidates plus the checkpoint to save after recording them. forward: new since the last run. backfill: every unreviewed item older than that, newest first, with no lower date limit; `done` is true when this batch is the last. contacts ignores direction: it rereads the vCard exports and offers new or changed contacts, most significant first.",
+  { source: z.enum(LOCAL_SOURCES), direction: z.enum(["forward", "backfill"]).optional(), budget: z.number().int().optional() },
   async ({ source, ...opts }) => {
     await ready();
     return research.scan(source, opts);
@@ -441,7 +441,7 @@ tool(
   async ({ run_id, source, items }) => ({ recorded: await research.record(run_id, source, items) }),
 );
 
-tool("research_checkpoint", "Advance a source's cursor after its items are recorded (forward and/or backfill timestamps).", { source: z.string(), forward: z.string().optional(), backfill: z.string().optional() }, async ({ source, ...patch }) => research.checkpoint(source, patch));
+tool("research_checkpoint", "Advance a source's cursor after its items are recorded (forward and/or backfill timestamps). For gmail/calendar, set backfill_done once a backfill query finds nothing older.", { source: z.string(), forward: z.string().optional(), backfill: z.string().optional(), backfill_done: z.boolean().optional() }, async ({ source, ...patch }) => research.checkpoint(source, patch));
 
 tool("research_end", "Finish a run: writes the run summary and releases the lock.", { run_id: z.string(), summary: z.record(z.string(), z.any()).optional() }, async ({ run_id, summary }) => research.end(run_id, summary ?? {}));
 

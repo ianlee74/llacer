@@ -20,8 +20,8 @@ export type LocalSource = (typeof LOCAL_SOURCES)[number];
 
 export interface Cursor {
   forward?: string; // everything up to here (going forward) has been reviewed
-  backfill?: string; // backfill has reached back to here
-  backfill_limit?: string; // backfill stops here
+  backfill?: string; // backfill has reached back to here (it walks newest → oldest, with no lower limit)
+  backfill_done?: boolean; // gmail/calendar: nothing older is left to review
   updated?: string;
 }
 
@@ -81,7 +81,6 @@ function defaultSources() {
   const downloads = path.join(home, "Downloads");
   const codeRoots = ["~/code", path.join(home, "code"), path.join(home, "source", "repos")].filter((p) => existsSync(p));
   return {
-    backfill_days: 365,
     gmail: { enabled: true },
     calendar: { enabled: true },
     git: {
@@ -137,6 +136,7 @@ export class Research {
   async sources(): Promise<SourcesConfig> {
     await this.ensureFiles();
     const loaded = YAML.parse(await readFile(this.file("sources.yaml"), "utf8")) ?? {};
+    delete loaded.backfill_days; // retired: backfill now walks back through everything, newest first
     const d = defaultSources();
     return { ...d, ...loaded, git: { ...d.git, ...loaded.git }, photos: { ...d.photos, ...loaded.photos }, files: { ...d.files, ...loaded.files }, contacts: { ...d.contacts, ...loaded.contacts } };
   }
@@ -210,7 +210,6 @@ export class Research {
 
     const cfg = await this.sources();
     const cursors = await this.cursors();
-    const limit = new Date(Date.now() - cfg.backfill_days * 86400_000);
     const windows: Record<string, any> = {};
     for (const s of ["gmail", "calendar", ...LOCAL_SOURCES]) {
       if (!(cfg as any)[s]?.enabled) continue;
@@ -220,12 +219,16 @@ export class Research {
         continue;
       }
       let c = cursors[s];
-      if (!c?.forward) c = await this.checkpoint(s, { forward: started, backfill: started, backfill_limit: localIso(limit) });
-      windows[s] = {
-        forward: { from: c.forward, to: started },
-        backfill: c.backfill! > c.backfill_limit! ? { from: c.backfill_limit, to: c.backfill, done: false } : { done: true },
-        cursor: c,
-      };
+      if (!c?.forward) c = await this.checkpoint(s, { forward: started, backfill: started });
+      // Backfill always walks from the most recent to the oldest, with no lower limit.
+      // Local sources: scan_local returns every unreviewed item older than the forward
+      // window, newest first. Connector sources (gmail, calendar): the agent reviews the
+      // next 30-day chunk back from the cursor and sets backfill_done once nothing older is left.
+      let backfill: Record<string, any>;
+      if ((LOCAL_SOURCES as readonly string[]).includes(s)) backfill = { to: c.forward, reached: c.backfill, done: false, newest_first: true };
+      else if (c.backfill_done) backfill = { reached: c.backfill, done: true };
+      else backfill = { from: localIso(new Date(Date.parse(c.backfill!) - 30 * 86400_000)), to: c.backfill, done: false, newest_first: true };
+      windows[s] = { forward: { from: c.forward, to: started }, backfill, cursor: c };
     }
     return { run_id: runId, started, windows, rules: await this.rules(), sources: cfg };
   }
@@ -267,7 +270,7 @@ export class Research {
    * Scans one local source for a window and returns compact candidates that are
    * not yet in the ledger. Raw data stays here; only summaries go to the agent.
    */
-  async scan(source: LocalSource, opts: { direction?: "forward" | "backfill"; budget?: number; chunk_days?: number } = {}) {
+  async scan(source: LocalSource, opts: { direction?: "forward" | "backfill"; budget?: number } = {}) {
     const cfg = await this.sources();
     if (source === "contacts") return this.scanContacts(cfg.contacts, opts.budget ?? 40);
     const cursors = await this.cursors();
@@ -280,9 +283,11 @@ export class Research {
       from = new Date(c.forward);
       to = new Date();
     } else {
-      if (!(c.backfill! > c.backfill_limit!)) return { source, direction, done: true, candidates: [] };
-      to = new Date(c.backfill!);
-      from = new Date(Math.max(Date.parse(c.backfill_limit!), to.getTime() - (opts.chunk_days ?? 30) * 86400_000));
+      // Everything older than the forward window that isn't in the ledger, newest first.
+      // No lower limit: the ledger, not the cursor, decides what is left, so items that
+      // show up later with old dates (an imported photo library) are still found.
+      from = new Date(0);
+      to = new Date(c.forward);
     }
 
     let candidates: Candidate[];
@@ -308,11 +313,17 @@ export class Research {
     const windowFrom = localIso(from), windowTo = localIso(to);
     let checkpoint: Cursor;
     if (direction === "forward") checkpoint = { forward: truncated ? list[list.length - 1].date.slice(0, 10) + "T00:00:00" + windowTo.slice(19) : windowTo };
-    else checkpoint = { backfill: truncated ? list[list.length - 1].date.slice(0, 10) + "T23:59:59" + windowFrom.slice(19) : windowFrom };
+    else {
+      // For local sources the backfill cursor only reports how far back review has reached.
+      const oldest = list.length ? list[list.length - 1].date.slice(0, 10) + "T00:00:00" + windowTo.slice(19) : c.backfill!;
+      checkpoint = { backfill: c.backfill && c.backfill < oldest ? c.backfill : oldest };
+    }
 
     return {
-      source, direction, window: { from: windowFrom, to: windowTo },
+      source, direction, window: { from: direction === "backfill" ? null : windowFrom, to: windowTo },
       candidates: list, truncated, already_reviewed: candidates.length - fresh.size,
+      // Backfill is done once this batch is recorded and nothing older is left.
+      ...(direction === "backfill" ? { done: !truncated, remaining: Math.max(0, fresh.size - list.length) } : {}),
       checkpoint_after_recording: checkpoint, ...extra,
     };
   }
@@ -458,7 +469,10 @@ async function scanFiles(cfg: SourcesConfig["files"], from: Date, to: Date): Pro
 // --- photos -----------------------------------------------------------------------------
 const PHOTO_EXTS = [".jpg", ".jpeg", ".heic", ".heif", ".png", ".dng", ".tif", ".tiff", ".webp"];
 
-interface PhotoMeta { s: number; m: string; t?: string; lat?: number; lon?: number; src: "exif" | "name" | "mtime" | "takeout"; cloud?: boolean; photo?: string }
+interface PhotoMeta { s: number; m: string; t?: string; lat?: number; lon?: number; src: "exif" | "name" | "mtime" | "takeout"; cloud?: boolean; photo?: string; v?: number }
+
+/** Bump to re-read every file (v2: GPS was being dropped by the EXIF pick list). */
+const PHOTO_INDEX_VERSION = 2;
 
 function photoCachePath(): string {
   const base = process.env.LOCALAPPDATA || path.join(os.homedir(), ".cache");
@@ -494,10 +508,12 @@ export async function indexPhotos(cfg: SourcesConfig["photos"], maxNew = 3000, o
     const all = [...photos.map((f) => ({ f, kind: "photo" as const })), ...sidecars.map((f) => ({ f, kind: "sidecar" as const }))];
     const live = new Set(all.map((x) => x.f.path));
     for (const k of Object.keys(cache)) if (!live.has(k)) delete cache[k];
-    const todo = all.filter(({ f }) => { const c = cache[f.path]; return !c || c.s !== f.size || c.m !== f.mtime; });
+    // Re-read a file that was online-only when indexed and is now on disk: its size and
+    // mtime don't change when OneDrive downloads it, but its EXIF (date, GPS) is now readable.
+    const todo = all.filter(({ f }) => { const c = cache[f.path]; return !c || c.v !== PHOTO_INDEX_VERSION || c.s !== f.size || c.m !== f.mtime || (!!c.cloud && !f.cloud); });
     let n = 0;
     for (const { f, kind } of todo.slice(0, maxNew)) {
-      let meta: PhotoMeta = { s: f.size, m: f.mtime, src: "mtime", cloud: f.cloud };
+      let meta: PhotoMeta = { s: f.size, m: f.mtime, src: "mtime", cloud: f.cloud, v: PHOTO_INDEX_VERSION };
       try {
         if (kind === "sidecar") {
           if (f.cloud) continue;
@@ -509,7 +525,9 @@ export async function indexPhotos(cfg: SourcesConfig["photos"], maxNew = 3000, o
           if (g && (g.latitude || g.longitude)) { meta.lat = g.latitude; meta.lon = g.longitude; }
         } else if (!f.cloud) {
           // Only local files are read; cloud-only files would be downloaded by OneDrive.
-          const exif = await exifr.parse(f.path, { pick: ["DateTimeOriginal", "CreateDate", "latitude", "longitude"], gps: true, reviveValues: true });
+          // latitude/longitude are computed from the raw GPS tags, so those must be picked too.
+          const pick = ["DateTimeOriginal", "CreateDate", "GPSLatitude", "GPSLatitudeRef", "GPSLongitude", "GPSLongitudeRef"];
+          const exif = await exifr.parse(f.path, { pick, gps: true, reviveValues: true });
           const taken = exif?.DateTimeOriginal ?? exif?.CreateDate;
           if (taken instanceof Date && !isNaN(+taken)) meta = { ...meta, src: "exif", t: localStamp(taken) };
           if (typeof exif?.latitude === "number" && typeof exif?.longitude === "number") { meta.lat = exif.latitude; meta.lon = exif.longitude; }
