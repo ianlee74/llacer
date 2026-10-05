@@ -9,12 +9,13 @@ import YAML from "yaml";
 import exifr from "exifr";
 import { atomicWrite, distanceKm, toPosix, ulid, type Coords } from "./util.ts";
 import { localIso } from "./time.ts";
+import { scanContacts } from "./contacts.ts";
 import type { Vault } from "./vault.ts";
 
 const run = promisify(execFile);
 const LIST_FILES = fileURLToPath(new URL("./ps/list-files.ps1", import.meta.url));
 
-export const LOCAL_SOURCES = ["git", "photos", "files"] as const;
+export const LOCAL_SOURCES = ["git", "photos", "files", "contacts"] as const;
 export type LocalSource = (typeof LOCAL_SOURCES)[number];
 
 export interface Cursor {
@@ -77,6 +78,7 @@ function defaultSources() {
   const home = os.homedir();
   const oneDrive = path.join(home, "OneDrive");
   const docs = existsSync(oneDrive) ? oneDrive : home;
+  const downloads = path.join(home, "Downloads");
   const codeRoots = ["~/code", path.join(home, "code"), path.join(home, "source", "repos")].filter((p) => existsSync(p));
   return {
     backfill_days: 365,
@@ -100,6 +102,11 @@ function defaultSources() {
       extensions: [".pdf", ".docx", ".doc", ".xlsx", ".pptx", ".md", ".txt", ".odt", ".pages", ".key", ".numbers"],
       exclude: ["node_modules", ".git", "AppData", "My Games", "WindowsPowerShell"],
       work_paths: [] as string[],
+    },
+    contacts: {
+      enabled: true,
+      // vCard (.vcf) exports from contacts.google.com or Google Takeout: files or folders.
+      paths: existsSync(downloads) ? [downloads] : ([] as string[]),
     },
   };
 }
@@ -131,7 +138,7 @@ export class Research {
     await this.ensureFiles();
     const loaded = YAML.parse(await readFile(this.file("sources.yaml"), "utf8")) ?? {};
     const d = defaultSources();
-    return { ...d, ...loaded, git: { ...d.git, ...loaded.git }, photos: { ...d.photos, ...loaded.photos }, files: { ...d.files, ...loaded.files } };
+    return { ...d, ...loaded, git: { ...d.git, ...loaded.git }, photos: { ...d.photos, ...loaded.photos }, files: { ...d.files, ...loaded.files }, contacts: { ...d.contacts, ...loaded.contacts } };
   }
 
   async rules(): Promise<string> {
@@ -207,6 +214,11 @@ export class Research {
     const windows: Record<string, any> = {};
     for (const s of ["gmail", "calendar", ...LOCAL_SOURCES]) {
       if (!(cfg as any)[s]?.enabled) continue;
+      if (s === "contacts") {
+        // An address book is a snapshot, not a timeline: every scan rereads the exports.
+        windows[s] = { snapshot: true, paths: cfg.contacts.paths };
+        continue;
+      }
       let c = cursors[s];
       if (!c?.forward) c = await this.checkpoint(s, { forward: started, backfill: started, backfill_limit: localIso(limit) });
       windows[s] = {
@@ -257,6 +269,7 @@ export class Research {
    */
   async scan(source: LocalSource, opts: { direction?: "forward" | "backfill"; budget?: number; chunk_days?: number } = {}) {
     const cfg = await this.sources();
+    if (source === "contacts") return this.scanContacts(cfg.contacts, opts.budget ?? 40);
     const cursors = await this.cursors();
     const c = cursors[source];
     if (!c?.forward) throw new Error(`Call research_begin first so "${source}" has cursors.`);
@@ -301,6 +314,28 @@ export class Research {
       source, direction, window: { from: windowFrom, to: windowTo },
       candidates: list, truncated, already_reviewed: candidates.length - fresh.size,
       checkpoint_after_recording: checkpoint, ...extra,
+    };
+  }
+
+  /** Contacts not yet reviewed in their current form, most significant first. */
+  private async scanContacts(cfg: SourcesConfig["contacts"], budget: number) {
+    const { files, candidates } = await scanContacts(this.vault, cfg.paths ?? []);
+    if (!files.length) {
+      return {
+        source: "contacts", candidates: [], files,
+        advice: "No vCard export found. Export from contacts.google.com (Export → vCard) or Google Takeout (Contacts), then put the .vcf under a folder listed in contacts.paths in .brain/research/sources.yaml.",
+      };
+    }
+    const ledger = await this.ledger("contacts");
+    const reviewedKeys = new Set([...ledger].map((r) => r.split("@")[0]));
+    const fresh = candidates.filter((x) => !ledger.has(x.ref));
+    fresh.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title));
+    const list = fresh.slice(0, budget).map((x) => (reviewedKeys.has(x.contact_ref) ? { ...x, changed_since_review: true } : x));
+    return {
+      source: "contacts", files, candidates: list, truncated: fresh.length > budget,
+      remaining: fresh.length - list.length, already_reviewed: candidates.length - fresh.length,
+      checkpoint_after_recording: { forward: localIso() },
+      note: "Contacts become person topics, not entries. Phone numbers and street addresses are left out on purpose; keep them out of the vault.",
     };
   }
 }

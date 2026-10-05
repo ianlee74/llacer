@@ -403,7 +403,7 @@ tool("research_status", "Cursors, reviewed counts, recent runs, lock and pending
 
 tool(
   "scan_local",
-  "Scan a local source (git | photos | files) for one window and return compact, not-yet-reviewed candidates plus the checkpoint to save after recording them.",
+  "Scan a local source (git | photos | files | contacts) for one window and return compact, not-yet-reviewed candidates plus the checkpoint to save after recording them. contacts ignores direction: it rereads the vCard exports and offers new or changed contacts, most significant first.",
   { source: z.enum(LOCAL_SOURCES), direction: z.enum(["forward", "backfill"]).optional(), budget: z.number().int().optional(), chunk_days: z.number().int().optional() },
   async ({ source, ...opts }) => {
     await ready();

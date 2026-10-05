@@ -1,6 +1,6 @@
 ---
 name: brain-research
-description: Mine the user's data sources (Gmail, Google Calendar, git repos, photo metadata, documents) for events worth remembering and write summarized, linked journal entries into their llacer second brain. Resumable; remembers what it has reviewed. Use when the user asks to research, backfill, catch up, scan their email/calendar/photos/repos, or when the nightly research task fires.
+description: Mine the user's data sources (Gmail, Google Calendar, git repos, photo metadata, documents, Google Contacts exports) for events worth remembering and write summarized, linked journal entries into their llacer second brain. Resumable; remembers what it has reviewed. Use when the user asks to research, backfill, catch up, scan their email/calendar/photos/repos/contacts, or when the nightly research task fires.
 ---
 
 # brain-research
@@ -44,6 +44,14 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
    - **calendar**: use the Google Calendar connector (`list_events` for the window).
      - Refs look like `calendar:<eventId>:<date>`.
      - Recurring holds and routine standups → skip unless something notable happened.
+   - **contacts**: `scan_local({source: "contacts", budget})`. There's no Contacts
+     connector; this reads vCard exports (contacts.google.com → Export → vCard, or Google
+     Takeout) found under `contacts.paths` in sources.yaml.
+     - It has no windows: skip forward/backfill. Each scan returns contacts that are new or
+       changed since they were reviewed, most significant first (`score`). Repeat until
+       `remaining` is 0 or the budget is spent.
+     - If it returns `advice` (no export found), pass the advice on to the user and move on.
+     - See "Contacts" under step 3.
 3. For each candidate, decide **record**, **skip**, or **defer** (needs the user; file a question).
    - Before writing, call `find_by_source` with the ref. If it's already recorded,
      mark it `skipped`.
@@ -72,6 +80,32 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
    - **Files**: record notable documents only (contracts, plans, important letters).
      Link the path; don't read or copy the contents unless needed to summarize, and
      never paste them.
+   - **Contacts** become **person topics**, not journal entries:
+     - Keep only people in the user's life: family, friends, close colleagues, people
+       who show up in their email, calendar or journal (check `find_topic` and existing
+       entries). Skip the long tail (one-off vendors, auto-saved addresses,
+       email-only contacts) as `skipped`.
+     - A candidate with `topic` already has a person topic: update that topic, don't
+       create a new one. `changed_since_review` means the export changed since the last
+       review; update only what changed.
+     - `upsert_topic({type: "people", title, aliases (nickname), fields: {contact_ref,
+       birthday, anniversary, relationship, org, job_title}, summary})`.
+       - Always set `contact_ref` to the candidate's `contact_ref` (not `ref`).
+       - `birthday` may be `--MM-DD` when the year is unknown. Keep it that way; don't
+         guess a year.
+       - `related` names (spouse, child, parent) → find or create those topics only when
+         they're clearly significant, and mention the relationship in the summary.
+       - The summary is a line or two in your own words (how the user knows them, from
+         `note`, `org` and `groups`). Never paste the note verbatim.
+     - **Never put phone numbers, street addresses or emails in the vault.** The scan
+       leaves out phones and streets on purpose. Emails are there only to match people
+       to Gmail and Calendar.
+     - Dated facts about the user's own life (e.g. their own wedding date on a spouse's
+       contact) → a pending entry with `events`, if the journal doesn't already have it.
+     - If you can't tell who a contact is or whether they matter, batch them into one
+       question ("Who are these 6 contacts with birthdays saved?").
+     - Record each candidate's `ref` (with the `@hash`) in the ledger, with the topic slug
+       in `note`. No checkpoint needed.
    - **Questions**: when an entry hinges on something you can't tell from the sources, don't
      guess and don't drop it. Typical cases: who an unnamed person is, which of two people,
      whether a booking actually happened, the real date or place, or whether it's worth
