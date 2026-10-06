@@ -1,11 +1,15 @@
 ---
-name: brain-journal
-description: Create a journal entry in the user's llacer second brain. Use when the user wants to journal, log, record or "remember" something that happened, describes their day, or when the evening / morning journal nudge fires. If they give no text, interview them about their day. Saves an unencrypted entry unless the content is sensitive (then hand off to brain-journal-private).
+name: journal
+description: Create a journal entry in the user's llacer second brain. Use when the user wants to journal, log, record or "remember" something that happened, describes their day, or when the evening / morning journal nudge fires. If they give no text, interview them about their day. Saves an unencrypted entry unless it starts with "private" or the content is sensitive (then hand off to journal-private).
 ---
 
-# brain-journal
+# journal
 
 Turn what the user says into a well-structured llacer journal entry. Uses the `llacer` MCP tools.
+
+**Starts with "private"?** If the entry text begins with the word "private" ("private: …",
+"private - …", "Private …"), switch to the **journal-private** skill now, without asking,
+and drop that leading word from the content.
 
 ## 1. Establish when and where
 1. Call `get_context` for the current local time.
@@ -50,9 +54,9 @@ Turn what the user says into a well-structured llacer journal entry. Uses the `l
         (`update_todo({due})`).
     - If there are open **questions**, offer one or two short ones
       (`list_todos({todo_type: "question"})`). Prefer ones about the window or about
-      people who came up. Apply the answers and `resolve_todo`, as in **brain-todo**.
+      people who came up. Apply the answers and `resolve_todo`, as in **todo**.
     - If more are waiting, say how many and that "interview me" goes through them
-      (**llacer-interview-me**). Keep mornings to about two questions in total.
+      (**interview-me**). Keep mornings to about two questions in total.
 
 ## 3. Structure it
 Build the `create_entry` arguments:
@@ -106,7 +110,7 @@ Build the `create_entry` arguments:
 
 ## 4. Sensitivity check (before saving)
 - **The user's own health or finances** → private by default. Say so, and save via
-  **brain-journal-private** unless they say otherwise.
+  **journal-private** unless they say otherwise.
 - **Someone else's** health, legal, safety or relationship matters (mom's doctor visit,
   Jane's window incident) → **ask each time**: "This includes <X> about <person>. Save
   this entry as private?"

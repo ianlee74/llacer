@@ -1,13 +1,16 @@
 ---
-name: brain-journal-private
-description: Create an encrypted private journal entry in the user's llacer second brain. Use when the user says private, personal, confidential or "just for me", or when an entry covers their own health or finances, or sensitive matters about other people that they chose to keep private.
+name: journal-private
+description: Create an encrypted private journal entry in the user's llacer second brain. Always use when a journal entry starts with the word "private" (e.g. "/journal private: ...", "journal: private ..."). Also use when the user says private, personal, confidential or "just for me", or when an entry covers their own health or finances, or sensitive matters about other people that they chose to keep private.
 ---
 
-# brain-journal-private
+# journal-private
 
-This follows **exactly the same flow as `brain-journal`**: when and where, the interview
+This follows **exactly the same flow as `journal`**: when and where, the interview
 if needed, events, itinerary, people, tags, and confirmation. The only difference is that
 it saves with **`create_entry({..., private: true})`**.
+
+If the entry text starts with "private" (followed by a colon, dash, comma or just a space),
+that word is the instruction, not content: strip it before writing the entry.
 
 ## Key facts
 - **Writing never needs an unlock.** The entry is encrypted to the vault's public key.

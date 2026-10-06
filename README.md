@@ -48,13 +48,13 @@ llacer\
   - **questions**: llacer needs your answer. Research files these instead of waiting on
     you or guessing. Each one links to the entries, events and topics it's about, so once
     you answer, the answer is applied there and recorded on the question.
-  - **tasks**: things you need to do (`brain-todo`, or "I need to remember to…" in a
+  - **tasks**: things you need to do (`todo`, or "I need to remember to…" in a
     journal entry).
   - **gaps**: parts of the journal story to fill in later.
 
   Items are plain markdown, so you can also tick them off in Obsidian (`status: done`).
   Older `follow_ups` fields and research question lists are imported automatically.
-- **Interviews.** Say "interview me" (`llacer-interview-me`) and llacer works through its
+- **Interviews.** Say "interview me" (`interview-me`) and llacer works through its
   questions, due tasks and gaps, plus months with no entries, people whose relationship
   to you is unknown, and low-confidence entries. It writes each answer back as it goes.
   The journal nudges mention due tasks and offer a question or two.

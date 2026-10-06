@@ -1,9 +1,9 @@
 ---
-name: brain-todo
+name: todo
 description: The To Do list in the user's llacer second brain - questions llacer needs answered, tasks the user gives themselves, and gaps in the journal story to fill in later. Use when the user says "remind me to...", "add a to-do", "I need to remember to...", "what's on my list", "what do you need from me", "review questions", "answer your questions", or wants to mark something done.
 ---
 
-# brain-todo
+# todo
 
 The To Do list holds three kinds of item. Each one is a markdown file under `todos/`,
 using the `llacer` MCP tools.
@@ -37,7 +37,7 @@ Start with `get_context`. Its `todos` field shows open counts and how many are d
 6. If the result says `created: false`, the item already existed. Say so.
 
 For a longer session that also explores empty stretches of the timeline and people with
-no known relationship, use **llacer-interview-me**.
+no known relationship, use **interview-me**.
 
 ## Show the list
 - `list_todos` returns open items: due ones first, then by priority, then oldest.
@@ -70,10 +70,10 @@ Go through open questions (`list_todos({todo_type: "question"})`) **one at a tim
 
 ## Finish tasks and fill gaps
 - **Task done** → `resolve_todo({id, resolution})`. If it's worth remembering ("Got the
-  new passport"), offer a journal entry via **brain-journal**.
+  new passport"), offer a journal entry via **journal**.
   - A repeating task returns `next`: tell them when it's due again. To end the series,
     pass `stop_repeating: true`.
-- **Gap** → run **brain-journal** for that period, with `occurred` inside the gap and an
+- **Gap** → run **journal** for that period, with `occurred` inside the gap and an
   honest `occurred_precision`. Then `resolve_todo` with `changed: [<new entry ids>]`.
   If they filled in only part of the gap, leave it open and append what's still missing
   with `update_todo({append_details})`.

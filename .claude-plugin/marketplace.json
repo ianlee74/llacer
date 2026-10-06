@@ -1,11 +1,12 @@
 {
   "name": "llacer-local",
   "owner": { "name": "Ian Lee" },
+  "metadata": { "description": "Llacer: a chronological markdown second brain for Claude." },
   "plugins": [
     {
       "name": "llacer",
       "source": "./",
-      "description": "llacer second-brain skills (brain, brain-journal, brain-journal-private, brain-research, brain-todo, llacer-interview-me)."
+      "description": "Llacer second-brain skills (tellme, journal, journal-private, research, todo, interview-me)."
     }
   ]
 }

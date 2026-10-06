@@ -1,9 +1,9 @@
 ---
-name: brain-research
+name: research
 description: Mine the user's data sources (Gmail, Google Calendar, git repos, photo metadata, documents, Google Contacts exports) for events worth remembering and write summarized, linked journal entries into their llacer second brain. Resumable; remembers what it has reviewed. Use when the user asks to research, backfill, catch up, scan their email/calendar/photos/repos/contacts, or when the nightly research task fires.
 ---
 
-# brain-research
+# research
 
 Turn raw activity into a timeline of **summaries that link to originals**. Never copy
 email bodies, documents or photos into the vault. Summarize, then put pointers in

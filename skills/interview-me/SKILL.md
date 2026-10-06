@@ -1,14 +1,14 @@
 ---
-name: llacer-interview-me
+name: interview-me
 description: Interview the user to fill in their llacer second brain. Asks llacer's open questions, goes through due tasks and gaps in the journal story, and explores whatever looks thin or uncertain (empty stretches of the timeline, people with no known relationship, low-confidence entries), then applies the answers. Use when the user says "interview me", "ask me your questions", "what do you need to know", "let's fill in the gaps", "catch up my brain", or has time to talk about their past.
 ---
 
-# llacer-interview-me
+# interview-me
 
 A conversation, not a form. Pick the most valuable things to ask, ask them one at a time,
 write each answer back into the vault right away, and stop when the user wants to.
-Uses the `llacer` MCP tools. Follow the **brain-todo** skill for resolving to-dos and
-**brain-journal** for writing new entries.
+Uses the `llacer` MCP tools. Follow the **todo** skill for resolving to-dos and
+**journal** for writing new entries.
 
 ## 1. Build the agenda
 1. Call `get_context` for the current time.
@@ -56,7 +56,7 @@ about the 2017 Madison trip. What was the occasion, and who went?").
   - For "ask my mom", add a task ("Ask Mom when grandpa retired").
   - Otherwise leave it open.
 - Sensitive answers (their health or finances, other people's private matters) go into a
-  private entry (see **brain-journal-private**). Keep the to-do's `answer` generic.
+  private entry (see **journal-private**). Keep the to-do's `answer` generic.
 - Check in about every 8 questions or 15 minutes: "Keep going, or stop here?"
 
 ## 4. Apply every answer immediately
@@ -64,7 +64,7 @@ Write each answer into the vault before asking the next question, so stopping at
 point loses nothing.
 - Corrections to existing data: `update_entry_meta`, `update_event`, `append_to_entry`,
   `upsert_topic`, `set_role`, `upsert_tag`, `merge_tags`.
-- New memories (a gap or an empty month): create entries through the **brain-journal** flow,
+- New memories (a gap or an empty month): create entries through the **journal** flow,
   with `occurred` in the period and honest `occurred_precision` (`month`, `year`, `approx`).
   Put dated facts in `events`. A short confirm ("Save these two entries?") is enough here.
 - Confirmed research drafts: `update_entry_meta({review: "approved"})`. Unwanted ones:

@@ -1,9 +1,9 @@
 ---
-name: brain
-description: Entry point for the user's llacer second brain (chronological markdown journal + topics + private tier + To Do list). Use for anything about their journal, memories, timeline, people, places, tags, to-dos or second brain - "what did I do...", "when did...", "remember that...", "review research", "I moved...", "tag these as...", "what's on my list" - and route to brain-journal, brain-journal-private, brain-research or brain-todo when appropriate.
+name: tellme
+description: Tell me about my life - entry point for the user's llacer second brain (chronological markdown journal + topics + private tier + To Do list). Use for anything about their journal, memories, timeline, people, places, tags, to-dos or second brain - "what did I do...", "when did...", "remember that...", "review research", "I moved...", "tag these as...", "what's on my list" - and route to journal, journal-private, research or todo when appropriate.
 ---
 
-# brain (router)
+# tellme (router)
 
 The user's second brain is the **llacer** MCP server. It holds journal entries (dated by when
 things happened), events (dated facts mentioned inside entries), topic notes (people,
@@ -15,12 +15,12 @@ field shows what's open.
 ## Route
 | The user wants to… | Do |
 |---|---|
-| record something / journal / "remember that…" / tell about their day | **brain-journal** skill |
-| record something private, or their own health/finance | **brain-journal-private** skill |
-| scan, research, backfill, catch up from email/calendar/photos/repos | **brain-research** skill |
+| record something / journal / "remember that…" / tell about their day | **journal** skill |
+| record something private (including any entry that starts with "private"), or their own health/finance | **journal-private** skill |
+| scan, research, backfill, catch up from email/calendar/photos/repos | **research** skill |
 | review what research found | "Review research" below |
-| add a to-do, "remind me to…", "what's on my list", mark something done | **brain-todo** skill |
-| "interview me", "ask me your questions", fill in gaps, has time to talk about the past | **llacer-interview-me** skill |
+| add a to-do, "remind me to…", "what's on my list", mark something done | **todo** skill |
+| "interview me", "ask me your questions", fill in gaps, has time to talk about the past | **interview-me** skill |
 | ask about the past | "Answering questions" below |
 | change structure (tags, roles, topics) | "Maintenance" below |
 
@@ -48,7 +48,7 @@ If the intent is unclear, ask one short question.
    person who appears in 30 photo entries).
    - Apply each answer first: `upsert_topic` for people and relationships,
      `update_entry_meta` on the linked entries, `merge_tags` / `upsert_tag` for trips.
-   - Then `resolve_todo({id, answer, resolution, changed})`. See **brain-todo**,
+   - Then `resolve_todo({id, answer, resolution, changed})`. See **todo**,
      "Review questions".
 2. Get the pending drafts: `list_entries({review: "pending"})`. While locked, private
    drafts are only counted (`private_hidden`); unlock first if the user wants them too.
