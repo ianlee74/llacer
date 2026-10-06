@@ -18,7 +18,7 @@ test("MCP server: tools round-trip over stdio", async () => {
   };
   try {
     const tools = (await client.listTools()).tools.map((t) => t.name);
-    for (const t of ["create_entry", "timeline", "resolve_place", "set_role", "request_unlock", "scan_local", "merge_tags", "add_todo", "interview_agenda"]) assert.ok(tools.includes(t), t);
+    for (const t of ["create_entry", "timeline", "resolve_place", "set_role", "request_unlock", "scan_local", "merge_tags", "merge_topics", "delete_topic", "add_todo", "interview_agenda"]) assert.ok(tools.includes(t), t);
 
     await call("upsert_topic", { type: "people", slug: "jane-doe", title: "Jane Doe" });
     const created = await call("create_entry", {

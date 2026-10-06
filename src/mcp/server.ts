@@ -233,6 +233,20 @@ tool(
   async (args) => (await ready()).upsertTopic(args),
 );
 
+tool(
+  "merge_topics",
+  "Merge topic `from` into `into` when they are the same thing under different names (e.g. \"acme-corp\" and \"acme\", or a nickname topic for a person). `from`'s fields, notes and names (as aliases) fold into `into`; where both have a different value `into`'s is kept and reported in `conflicts`. Every entry (metadata and [[wikilinks]] in the body), topic relation, to-do and tag that pointed at `from` is re-pointed to `into`, contacts' private notes and ID numbers are combined, and `from` moves to .brain/trash. While locked, private entries and private data are re-pointed at the next unlock. Run with dry_run first to see what would change.",
+  { from: z.string().describe("Slug of the duplicate topic, removed after the merge"), into: z.string().describe("Slug of the topic to keep"), dry_run: z.boolean().optional() },
+  async ({ from, into, dry_run }) => (await ready()).mergeTopics(from, into, { dry_run }),
+);
+
+tool(
+  "delete_topic",
+  "Delete a topic that should not exist (a mistake, or not worth tracking), moving it and any private sidecar to .brain/trash. If anything still refers to it, nothing is deleted and the references are returned: use merge_topics when it is another name for an existing topic, or pass force to delete it anyway (leaving those references pointing at nothing). dry_run lists the references.",
+  { slug: z.string(), force: z.boolean().optional(), dry_run: z.boolean().optional() },
+  async ({ slug, ...opts }) => (await ready()).deleteTopic(slug, opts),
+);
+
 // --- Places ----------------------------------------------------------------------
 tool("current_location", "Where the user is now: Windows Location only when they are at the PC (recent input); otherwise says to ask them (they are likely on their phone).", {}, async () => currentLocation(await ready()));
 

@@ -79,6 +79,9 @@ If the intent is unclear, ask one short question.
   - Tags are data. The user can add them any time, here, in Obsidian, or with
     `brain tag add`.
 - **Topics**: `upsert_topic`.
+  - `merge_topics` when two topics are the same thing under different names: the
+    duplicate's fields, notes and names fold into the kept one and every reference is
+    re-pointed. `delete_topic` for one that shouldn't exist (refuses while referenced).
   - people: `relationship`, `met`, `birthday`, `contact_ref`
   - projects: `status` (idea | active | paused | done | dropped)
   - pets: `breed`, `vet`, `trainer`

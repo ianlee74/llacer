@@ -67,6 +67,13 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
      - `author: "agent"`, `confidence`, `research_run: run_id`, `sources: [{type, ref, title}]`
      - `itinerary` from calendar locations, booking emails and photo clusters
      - people → `find_topic` (create person topics only when clearly significant)
+     - **Duplicate topics**: when two topics turn out to be the same person, place or
+       thing under different names ("Bobby" and "Bob Smith", "acme-corp" and "acme"),
+       `merge_topics` the newer or thinner one into the better one. Run it with
+       `dry_run: true` first and check `conflicts` (fields where the two disagree;
+       the kept topic's value wins). Only merge when the evidence is clear (same email,
+       phone, or the source says so); otherwise file a question with both slugs in
+       `about_topics`. A topic that should not exist at all → `delete_topic`.
      - tags → `resolve_tags`; event tags that cover the date (trips) are suggested
        automatically
      - **Tags are categories and events, never people.** Put people in `people`, not

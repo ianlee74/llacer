@@ -22,6 +22,7 @@ import type {
   ContactId, ContactPrivate, ContactPrivatePatch, Entry, EntryEvent, EntryMeta, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
 } from "./types.ts";
 import { applyPrivatePatch, dateKind, emptyPrivate, privateSearchText } from "./contact-record.ts";
+import { entryRefs, mergeBodies, type MergeConflict, mergeTopicMeta, redirectEntry, redirectTopic, resolveRedirect } from "./topic-merge.ts";
 
 export const DEFAULT_VAULT = path.join(os.homedir(), "OneDrive", "Brain");
 
@@ -121,11 +122,37 @@ export interface LegacyContactCard {
 export const LEGACY_CONTACTS_DIR = "private/contacts";
 /** Sidecar changes made while locked, encrypted, waiting for the next unlock. */
 export const PENDING_PRIVATE_DIR = ".brain/pending-private";
+/** Sidecars of contacts merged while locked into a contact that has its own, waiting for the next unlock. */
+export const PENDING_MERGE_DIR = ".brain/pending-merge";
 const SIDECAR_EXT = ".private.md.age";
 
 /** The encrypted sidecar next to a contact record: topics/people/theo-ortiz.md → topics/people/theo-ortiz.private.md.age. */
 export function sidecarPath(topicPath: string): string {
   return topicPath.replace(/\.md$/, SIDECAR_EXT);
+}
+
+type TopicReferences = ReturnType<typeof briefReferences>;
+
+export interface TopicMergeResult extends TopicReferences {
+  dry_run: boolean;
+  merged: string;
+  into: string;
+  title: string;
+  aliases?: string[];
+  conflicts: MergeConflict[];
+  warnings: string[];
+  /** Where the merged topic's file went. */
+  trashed?: string;
+  /** What happened to the merged contact's ID numbers and private notes. */
+  private?: "merged" | "moved" | "pending" | "queued";
+  advice?: string;
+}
+
+export interface TopicDeleteResult extends TopicReferences {
+  deleted: boolean;
+  slug: string;
+  trashed?: string;
+  advice?: string;
 }
 
 export interface VaultOptions {
@@ -807,6 +834,14 @@ export class Vault {
     }
     const rel = existing?.path ?? `topics/${type}/${slug}.md`;
     await this.writeTopic({ meta, body, path: rel });
+    if (!existing) {
+      // A new topic reusing a merged-away slug stops redirecting it.
+      const redirects = await this.topicRedirects();
+      if (redirects[slug]) {
+        delete redirects[slug];
+        await this.saveRedirects(redirects);
+      }
+    }
     let privateWrite: "sidecar" | "pending" | undefined;
     if (input.private) privateWrite = (await this.updateContactPrivate({ ...input.private, topic: slug })).written;
     return {
@@ -819,6 +854,172 @@ export class Vault {
     await atomicWrite(this.p(topic.path), stringifyDoc(topic.meta, topic.body));
     const s = await stat(this.p(topic.path));
     this.store.putTopic(topic, s.mtimeMs, s.size);
+  }
+
+  // --- Merging & deleting topics -----------------------------------------------------------
+  get redirectsPath() { return this.p(".brain", "topic-redirects.json"); }
+
+  /** Merged-away slug → the topic it was merged into. Private entries are re-pointed with it at unlock. */
+  async topicRedirects(): Promise<Record<string, string>> {
+    try {
+      return JSON.parse(await readFile(this.redirectsPath, "utf8"));
+    } catch (err: any) {
+      if (err.code === "ENOENT") return {};
+      throw err;
+    }
+  }
+
+  private async saveRedirects(redirects: Record<string, string>): Promise<void> {
+    const sorted = Object.fromEntries(Object.entries(redirects).sort(([a], [b]) => a.localeCompare(b)));
+    await atomicWrite(this.redirectsPath, JSON.stringify(sorted, null, 2) + "\n");
+  }
+
+  /** Everything that points at a topic: entries (body wikilinks too), other topics, to-dos and tags. */
+  private async collectReferences(slug: string) {
+    const link = new RegExp(`\\[\\[\\s*${slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*(\\]\\]|\\||#)`, "i");
+    const entries: Entry[] = [];
+    for (const e of this.allEntries()) {
+      if (entryRefs(e.meta, e.body ?? "").includes(slug)) entries.push(await this.loadEntry(e.meta.id));
+      else if (e.body === undefined && link.test(await readFile(this.p(e.path), "utf8").catch(() => ""))) entries.push(await this.loadEntry(e.meta.id));
+    }
+    const points = (s: string) => (s === slug ? "\0" : s);
+    const topics = this.allTopics().filter((t) => t.meta.slug !== slug && redirectTopic(structuredClone(t.meta), points));
+    const todos = (await this.todos.all()).filter((t) => (t.meta.about_topics ?? []).includes(slug));
+    const tags = Object.entries(this.tags.tags).filter(([, d]) => tagTopicIs(d.topic, slug)).map(([s]) => s);
+    // Locked: private entries can't be read. Merges re-point them at the next unlock.
+    const privateUnchecked = !this.session.unlocked && !!this.config.recipient && (await this.listPrivateStubs()).length > 0;
+    return { entries, topics, todos, tags, privateUnchecked };
+  }
+
+  /** What points at a topic, briefly. */
+  async topicReferences(slug: string) {
+    await this.refresh();
+    if (!this.getTopic(slug)) throw new Error(`Topic "${slug}" not found.`);
+    return briefReferences(await this.collectReferences(slug));
+  }
+
+  /**
+   * Merges topic `from` into `into` when they turn out to be the same thing: `from`'s
+   * fields, notes, aliases and private data fold into `into` (which wins disagreements,
+   * reported as conflicts), every entry, topic, to-do and tag that pointed at `from` is
+   * re-pointed (entry bodies' [[wikilinks]] too), and `from` moves to .brain/trash.
+   */
+  async mergeTopics(from: string, into: string, opts: { dry_run?: boolean } = {}): Promise<TopicMergeResult> {
+    await this.refresh();
+    const src = this.getTopic(from);
+    const dst = this.getTopic(into);
+    if (!src) throw new Error(`Topic "${from}" not found.`);
+    if (!dst) throw new Error(`Topic "${into}" not found.`);
+    if (src === dst) throw new Error("Those are the same topic.");
+    const warnings: string[] = [];
+    if (src.meta.type !== dst.meta.type) warnings.push(`"${from}" is a ${src.meta.type} topic and "${into}" is a ${dst.meta.type} topic; the merged topic stays ${dst.meta.type}.`);
+    const srcPrivate = existsSync(this.p(sidecarPath(src.path))) || this.pendingPrivateFiles(from).length > 0;
+    if (srcPrivate && !CONTACT_TYPES.includes(dst.meta.type)) {
+      throw new Error(`"${from}" has ID numbers or private notes, but "${into}" is not a contact record (${CONTACT_TYPES.join(", ")}), so they would have nowhere to go.`);
+    }
+
+    const meta = structuredClone(dst.meta);
+    const conflicts = mergeTopicMeta(meta, src.meta);
+    const body = mergeBodies(dst.body, src.body, src.meta.title);
+    const map = (s: string) => (s === from ? into : s);
+    redirectTopic(meta, map);
+    const refs = await this.collectReferences(from);
+    const topics = refs.topics.filter((t) => t.meta.slug !== into);
+    const result = {
+      merged: from, into, title: meta.title, aliases: meta.aliases, conflicts, warnings,
+      ...briefReferences({ ...refs, topics }),
+    };
+    if (opts.dry_run) return { dry_run: true, ...result };
+
+    meta.updated = localIso();
+    await this.writeTopic({ meta, body, path: dst.path });
+    const redirects = await this.topicRedirects();
+    for (const [k, v] of Object.entries(redirects)) if (v === from) redirects[k] = into;
+    redirects[from] = into;
+    await this.saveRedirects(redirects);
+    for (const e of refs.entries) {
+      e.body = redirectEntry(e.meta, e.body, map).body;
+      await this.saveEntry(e);
+    }
+    for (const t of topics) {
+      redirectTopic(t.meta, map);
+      t.meta.updated = localIso();
+      await this.writeTopic(t);
+    }
+    for (const t of refs.todos) await this.todos.update(t.meta.id, { about_topics: uniq(t.meta.about_topics!.map(map)) });
+    if (refs.tags.length) {
+      for (const s of refs.tags) this.tags.tags[s].topic = this.tags.tags[s].topic!.slice(0, -from.length) + into;
+      await this.saveTags();
+    }
+    const privateData = srcPrivate ? await this.mergeContactPrivate(src, dst) : undefined;
+    const trashed = await this.trashFile(src.path, "topics");
+    this.store.removePath(src.path);
+    return {
+      dry_run: false, ...result, trashed, private: privateData,
+      advice: conflicts.length ? `Kept ${into}'s values where the two disagreed (conflicts). Fix any that are wrong with upsert_topic.` : undefined,
+    };
+  }
+
+  /**
+   * Moves a topic (and a contact's encrypted sidecar) to .brain/trash. A topic something
+   * still points at is not deleted unless `force` (the references are then left dangling);
+   * a duplicate should be merged (mergeTopics) instead.
+   */
+  async deleteTopic(slug: string, opts: { force?: boolean; dry_run?: boolean } = {}): Promise<TopicDeleteResult> {
+    await this.refresh();
+    const t = this.getTopic(slug);
+    if (!t) throw new Error(`Topic "${slug}" not found.`);
+    const refs = briefReferences(await this.collectReferences(slug));
+    const referenced = refs.entries.length + refs.topics.length + refs.todos.length + refs.tags.length > 0;
+    if (opts.dry_run || (referenced && !opts.force)) {
+      return {
+        deleted: false, slug, ...refs,
+        advice: referenced && !opts.dry_run ? `"${slug}" is still referenced. If it is another name for an existing topic, use merge_topics instead; to delete it anyway (leaving those references pointing at nothing), pass force.` : undefined,
+      };
+    }
+    const trashed = await this.trashFile(t.path, "topics");
+    if (existsSync(this.p(sidecarPath(t.path)))) await this.trashFile(sidecarPath(t.path), "topics");
+    for (const name of this.pendingPrivateFiles(slug)) await this.trashFile(`${PENDING_PRIVATE_DIR}/${name}`, "pending-private");
+    this.store.removePath(t.path);
+    this.contactPrivate.delete(slug);
+    this.store.removePrivate(`contact:${slug}`);
+    return { deleted: true, slug, trashed, ...refs };
+  }
+
+  /** A merged contact's sidecar folds into the target's (unlocked), or follows it until the next unlock. */
+  private async mergeContactPrivate(src: Topic, dst: Topic): Promise<"merged" | "moved" | "pending" | "queued"> {
+    const pendingDir = this.p(PENDING_PRIVATE_DIR);
+    const queued = this.pendingPrivateFiles(src.meta.slug);
+    for (const name of queued) await rename(path.join(pendingDir, name), path.join(pendingDir, dst.meta.slug + name.slice(src.meta.slug.length)));
+    const from = sidecarPath(src.path);
+    if (!existsSync(this.p(from))) return "queued";
+    const theirs = this.session.unlocked ? this.contactPrivate.get(src.meta.slug) : undefined;
+    if (theirs) {
+      const now = localIso();
+      await this.writeSidecar(dst, foldPrivate(this.contactPrivate.get(dst.meta.slug) ?? emptyPrivate(dst.meta.slug, now), theirs, now));
+      this.contactPrivate.delete(src.meta.slug);
+      this.store.removePrivate(`contact:${src.meta.slug}`);
+      await this.trashFile(from, "topics");
+      return "merged";
+    }
+    const to = sidecarPath(dst.path);
+    if (!existsSync(this.p(to))) {
+      await rename(this.p(from), this.p(to));
+      return "moved";
+    }
+    await mkdir(this.p(PENDING_MERGE_DIR), { recursive: true });
+    await rename(this.p(from), this.p(PENDING_MERGE_DIR, `${dst.meta.slug}.${ulid()}.age`));
+    return "pending";
+  }
+
+  /** Moves a vault file to .brain/trash/<dir> (recoverable), never overwriting what's there. */
+  private async trashFile(rel: string, dir: string): Promise<string> {
+    const base = path.basename(rel);
+    let dest = this.p(".brain", "trash", dir, base);
+    if (existsSync(dest)) dest = this.p(".brain", "trash", dir, base.replace(/^([^.]+)/, `$1-${ulid()}`));
+    await mkdir(path.dirname(dest), { recursive: true });
+    await rename(this.p(rel), dest);
+    return toPosix(path.relative(this.root, dest));
   }
 
   listTopics(type?: string, limit = 200, offset = 0) {
@@ -1144,7 +1345,20 @@ export class Vault {
         console.error(`llacer: cannot decrypt ${rel}: ${err.message}`);
       }
     }
+    await this.redirectPrivateEntries();
     return this.privateEntries.size;
+  }
+
+  /** Topics merged while locked: re-point the private entries that still name the old slug. */
+  private async redirectPrivateEntries(): Promise<void> {
+    const redirects = await this.topicRedirects();
+    if (!Object.keys(redirects).length) return;
+    const map = (s: string) => resolveRedirect(redirects, s);
+    for (const e of this.privateEntries.values()) {
+      if (!entryRefs(e.meta, e.body).some((s) => redirects[s])) continue;
+      e.body = redirectEntry(e.meta, e.body, map).body;
+      await this.saveEntry(e);
+    }
   }
 
   /** Decrypts contact sidecars, then merges changes queued while locked into them. */
@@ -1166,10 +1380,27 @@ export class Vault {
     const touched = new Set<string>();
     const applied: string[] = [];
     const now = localIso();
+    const redirects = await this.topicRedirects();
+    const mergeDir = this.p(PENDING_MERGE_DIR);
+    for (const name of existsSync(mergeDir) ? readdirSync(mergeDir).filter((n) => n.endsWith(".age")) : []) {
+      const file = path.join(mergeDir, name);
+      try {
+        const slug = resolveRedirect(redirects, name.split(".")[0]);
+        if (!this.getTopic(slug)) continue; // kept until the record exists again
+        const { meta, body } = parseDoc<Omit<ContactPrivate, "notes">>(await decryptText(new Uint8Array(await readFile(file)), key));
+        const theirs = { ids: (meta.ids ?? []) as ContactId[], notes: body, imported_note_lines: meta.imported_note_lines ?? [] };
+        this.contactPrivate.set(slug, foldPrivate(this.contactPrivate.get(slug) ?? emptyPrivate(slug, now), theirs, now));
+        touched.add(slug);
+        applied.push(file);
+      } catch (err: any) {
+        console.error(`llacer: cannot merge ${name}: ${err.message}`);
+      }
+    }
     for (const name of this.pendingPrivateFiles()) {
       const file = this.p(PENDING_PRIVATE_DIR, name);
       try {
         const patch = JSON.parse(await decryptText(new Uint8Array(await readFile(file)), key)) as ContactPrivatePatch;
+        patch.topic = resolveRedirect(redirects, patch.topic); // queued before its contact was merged
         if (!this.getTopic(patch.topic)) continue; // kept until the record exists again
         this.contactPrivate.set(patch.topic, applyPrivatePatch(this.contactPrivate.get(patch.topic) ?? emptyPrivate(patch.topic, now), patch, now));
         touched.add(patch.topic);
@@ -1217,6 +1448,28 @@ export class Vault {
     }
     return v.open();
   }
+}
+
+/** A tag's linked topic is stored as a slug or a path ending in it. */
+function tagTopicIs(topic: string | undefined, slug: string): boolean {
+  return !!topic && (topic === slug || topic.endsWith(`/${slug}`));
+}
+
+function briefReferences(refs: { entries: Entry[]; topics: Topic[]; todos: { meta: { id: string; title: string; status: string } }[]; tags: string[]; privateUnchecked: boolean }) {
+  return {
+    entries: refs.entries.map((e) => ({ id: e.meta.id, title: e.meta.title, occurred: e.meta.occurred, private: e.meta.private })),
+    topics: refs.topics.map((t) => t.meta.slug),
+    todos: refs.todos.map((t) => ({ id: t.meta.id, title: t.meta.title, status: t.meta.status })),
+    tags: refs.tags,
+    private_unchecked: refs.privateUnchecked ? "Locked: private entries were not checked. Merges re-point them at the next unlock." : undefined,
+  };
+}
+
+/** One contact's sidecar folded into another's: ID numbers added, notes appended. */
+function foldPrivate(into: ContactPrivate, from: Pick<ContactPrivate, "ids" | "notes" | "imported_note_lines">, now: string): ContactPrivate {
+  const next = applyPrivatePatch(into, { topic: into.topic, ids: from.ids, notes: from.notes }, now);
+  next.imported_note_lines = uniq([...next.imported_note_lines, ...from.imported_note_lines]);
+  return next;
 }
 
 export const SEED_TAGS: Record<string, TagDef> = {
