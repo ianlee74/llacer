@@ -231,6 +231,16 @@ test("import: an email or phone number as the name is a title, never a name to m
   assert.ok(people.filter((t) => t.meta.title !== "O'Brien").every((t) => t.meta.slug.startsWith("contact-") && !(t.meta.aliases ?? []).length));
 });
 
+test("import: a company card with only ORG is named by its organization", async () => {
+  const { v, r, dir } = await setup("BEGIN:VCARD\nVERSION:3.0\nORG:Acme Widgets\nTEL:+1 555 555 0199\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nORG:Bolt Plumbing\nEMAIL:info@bolt.example\nEND:VCARD\n");
+  await v.upsertTopic({ type: "orgs", title: "Acme Widgets", summary: "Where Jane works." });
+  const res: any = await importContacts(v, r, { paths: [dir] });
+  assert.deepEqual(res.matched_existing.map((m: any) => m.topic), ["acme-widgets"], "joins the existing org record");
+  assert.deepEqual(v.getTopic("acme-widgets")!.meta.phones, [{ value: "+1 555 555 0199" }]);
+  assert.equal(v.getTopic("bolt-plumbing")?.meta.title, "Bolt Plumbing");
+  assert.equal(v.getTopic("bolt-plumbing")?.meta.type, "orgs");
+});
+
 test("migrate: legacy cards fold into records and go to the trash", async () => {
   const { v, r, recipient, unlock } = await setup();
   // The old layout: a minimal public topic linked to an encrypted card, plus an import entry of dates.

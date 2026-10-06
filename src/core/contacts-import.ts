@@ -153,28 +153,29 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
   const ambiguous: { contact: string; contact_ref: string; candidates: string }[] = [];
   for (const g of [...groups.values()].sort((a, b) => (b.merged.groups.includes("starred") ? 1 : 0) - (a.merged.groups.includes("starred") ? 1 : 0))) {
     const c = g.merged;
-    const named = isRealName(c.name);
+    // A company card often has only ORG: the organization is its name.
+    const name = isRealName(c.name) ? c.name : isRealName(c.org) ? c.org : undefined;
     const type = isOrg(c) ? "orgs" : "people";
     const forced = opts.links?.[g.ref];
     let slug: string | undefined, via = "";
     if (forced && forced !== "new") { slug = forced; via = "link"; }
     else if (!forced && byRef.has(g.ref)) { slug = byRef.get(g.ref); via = "contact_ref"; }
-    else if (!forced && named) {
-      const hit = lookup(c.name!);
+    else if (!forced && name) {
+      const hit = lookup(name);
       if (hit.slug && topics.get(hit.slug)?.meta.type === type) { slug = hit.slug; via = hit.via!; }
-      else if (hit.via?.startsWith("ambiguous")) ambiguous.push({ contact: c.name!, contact_ref: g.ref, candidates: hit.via.slice(11) });
+      else if (hit.via?.startsWith("ambiguous")) ambiguous.push({ contact: name, contact_ref: g.ref, candidates: hit.via.slice(11) });
     }
     // No name: a record titled by its email or phone, kept out of name matching.
-    const title = named ? c.name! : c.emails[0]?.value ?? c.phones[0]?.value ?? "Unnamed contact";
+    const title = name ?? c.emails[0]?.value ?? c.phones[0]?.value ?? "Unnamed contact";
     let created = false;
     if (!slug) {
-      const base = named ? slugify(c.name!, 80) : `contact-${slugify(g.key, 70)}`;
+      const base = name ? slugify(name, 80) : `contact-${slugify(g.key, 70)}`;
       slug = base;
       for (let n = 2; topics.has(slug) || claimed.has(slug); n++) slug = `${base}-${n}`;
       via = "new";
       created = true;
       claimed.add(slug);
-      if (named) indexName(slug, c.name!);
+      if (name) indexName(slug, name);
     }
     plan.set(g.key, { slug, type: topics.get(slug)?.meta.type ?? type, title, via, created });
   }
