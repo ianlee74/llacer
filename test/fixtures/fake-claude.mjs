@@ -1,0 +1,71 @@
+// Stands in for `claude -p --input-format stream-json --output-format stream-json` in tests.
+// It connects to the MCP server named in --mcp-config (HTTP, with its headers), like Claude Code.
+// Per user message:
+//   "tools"              lists the MCP tools it can see
+//   "call <tool> <json>" calls a tool and replies with the result (or the error)
+//   "crash"              exits with code 3
+//   "authfail"           fails the way an expired claude.ai login does
+//   anything else        calls get_context and echoes the message and some of its flags
+// `--version` and `auth status` answer too (FAKE_CLAUDE_SIGNED_OUT=1: signed out).
+import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+
+const args = process.argv.slice(2);
+if (args.includes("--version")) {
+  console.log("0.0.0-fake (Claude Code)");
+  process.exit(0);
+}
+if (args[0] === "auth" && args[1] === "status") {
+  console.log(JSON.stringify({ loggedIn: process.env.FAKE_CLAUDE_SIGNED_OUT !== "1", authMethod: "claude.ai" }));
+  process.exit(0);
+}
+const flag = (name) => args[args.indexOf(name) + 1];
+const out = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
+const say = (text) => out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+
+const config = JSON.parse(readFileSync(flag("--mcp-config"), "utf8")).mcpServers.llacer;
+let client;
+async function mcp() {
+  if (!client) {
+    client = new Client({ name: "fake-claude", version: "1" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(config.url), { requestInit: { headers: config.headers } }));
+  }
+  return client;
+}
+async function call(name, input) {
+  out({ type: "assistant", message: { content: [{ type: "tool_use", name: `mcp__llacer__${name}`, input }] } });
+  const res = await (await mcp()).callTool({ name, arguments: input });
+  return res.isError ? `error: ${res.content[0].text}` : res.content[0].text;
+}
+
+let turns = 0;
+let queue = Promise.resolve();
+out({ type: "system", subtype: "init", session_id: "fake" });
+createInterface({ input: process.stdin }).on("line", (line) => {
+  queue = queue.then(() => turn(JSON.parse(line).message.content[0].text));
+});
+
+async function turn(text) {
+  turns++;
+  if (text === "crash") process.exit(3);
+  if (text === "authfail") {
+    out({ type: "result", subtype: "success", is_error: true, num_turns: 1, duration_ms: 5, result: "Failed to authenticate: OAuth session expired and could not be refreshed" });
+    return;
+  }
+  try {
+    if (text === "tools") {
+      say(((await (await mcp()).listTools()).tools.map((t) => t.name)).join(","));
+    } else if (text.startsWith("call ")) {
+      const [, name, json] = /^call (\S+)\s*(.*)$/s.exec(text);
+      say(await call(name, json ? JSON.parse(json) : {}));
+    } else {
+      const ctx = JSON.parse(await call("get_context", {}));
+      for (const chunk of [`turn ${turns}: `, text, ` | entries=${ctx.counts.entries}`, ` | allowed=${flag("--allowedTools")}`, ` | persist=${!args.includes("--no-session-persistence")}`]) say(chunk);
+    }
+    out({ type: "result", subtype: "success", is_error: false, num_turns: 2, duration_ms: 5, result: "ok" });
+  } catch (err) {
+    out({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 1, duration_ms: 5, result: String(err.message ?? err) });
+  }
+}

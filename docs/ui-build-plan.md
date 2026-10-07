@@ -229,6 +229,15 @@ set it up for themselves. For now it stays private.
   this repository's pull-request refs.
 
 ### Phase 0: foundations
+Built. Notes from building it:
+- `/mcp` is stateless (a fresh MCP server per request on one shared `McpContext`), so there are
+  no MCP sessions to lose. Tokens live in memory, are revoked when the engine closes the
+  conversation, and expire after 2 hours unused.
+- The server enforces the policy by registering only the mode's tools. Private mode also forces
+  `create_entry` to encrypt, whatever the model passes.
+- Availability also uses `claude auth status` (no model call): a signed-out CLI shows up before
+  the first turn, not only after a failed one.
+- The browser API needs an `x-llacer: 1` header on state-changing calls (CSRF), on top of the cookie.
 - Bring the PoC's `jobs.ts`, `prompts.ts` and `worker.ts` onto this branch under `src/agent/` and `src/server/`.
   Drop its `index.html`.
 - Refactor `src/mcp/server.ts`: `createMcpServer(vault, { policy })`, used by both stdio and HTTP.

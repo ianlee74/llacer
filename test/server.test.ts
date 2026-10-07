@@ -1,0 +1,278 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { tempVault } from "./helpers.ts";
+import { generateKeypair, protectIdentity } from "../src/core/crypto.ts";
+import { UnlockPrompt } from "../src/core/unlock.ts";
+import { McpContext } from "../src/mcp/tools.ts";
+import { LlacerServer, browserToken } from "../src/server/server.ts";
+import { ClaudeCodeEngine, childEnv, cliToolFlags, explain, translate } from "../src/agent/claude-code.ts";
+import { Worker } from "../src/agent/worker.ts";
+import { systemPrompt, toolPolicy } from "../src/agent/prompts.ts";
+
+const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
+const PASSPHRASE = "correct horse battery";
+
+/** A vault with a private tier, a running server and a signed-in browser. */
+async function setup(opts: { webRoot?: string; worker?: boolean } = {}) {
+  process.env.LLACER_DATA = await mkdtemp(path.join(os.tmpdir(), "llacer-data-")); // server.json, the worker folder
+  const { identity, recipient } = await generateKeypair();
+  const v = await tempVault({ recipient });
+  await writeFile(v.identityPath, await protectIdentity(identity, PASSPHRASE));
+  let unlockUrl = "";
+  const context = new McpContext(v, { opened: true, unlock: new UnlockPrompt(v, { open: (url) => { unlockUrl = url; } }) });
+  const server = new LlacerServer(v, { context, webRoot: opts.webRoot ?? path.join(process.env.LLACER_DATA, "no-web") });
+  await server.start(0);
+  const signin = await fetch(server.launchUrl, { redirect: "manual" });
+  const cookie = signin.headers.get("set-cookie")!.split(";")[0];
+  const api = async (p: string, init: RequestInit & { csrf?: boolean } = {}) => {
+    const headers: Record<string, string> = { cookie, "Content-Type": "application/json", ...(init.csrf === false ? {} : { "x-llacer": "1" }) };
+    const res = await fetch(`${server.origin}${p}`, { ...init, headers });
+    return { status: res.status, data: res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text() };
+  };
+
+  let worker: Worker | undefined;
+  if (opts.worker !== false) {
+    const engine = new ClaudeCodeEngine({ claude: [process.execPath, FAKE_CLAUDE], onClose: (c) => worker?.conversationClosed(c) });
+    worker = new Worker({ url: server.origin, token: server.workerToken, engine });
+    void worker.run();
+  }
+
+  /** Sends a chat turn and collects its events until it ends. */
+  const chat = async (mode: string, text: string, conversation?: string) => {
+    const job = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ mode, text, conversation }) })).data;
+    const res = await fetch(`${server.origin}/api/jobs/${job.id}/stream`, { headers: { cookie } });
+    const events = (await res.text()).split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
+    return { job, events, text: events.filter((e) => e.t === "text").map((e) => e.text).join(""), result: events.at(-1) };
+  };
+
+  return {
+    v, server, api, chat, cookie, unlockUrl: () => unlockUrl,
+    close: async () => { worker?.stop(); await server.stop(); v.close(); },
+  };
+}
+
+/** An MCP client on /mcp with a bearer token. */
+async function mcpClient(server: LlacerServer, token: string) {
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(server.mcpUrl), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+  return client;
+}
+
+test("serve: sign-in cookie, host check, CSRF header and the web app", async () => {
+  const web = await mkdtemp(path.join(os.tmpdir(), "llacer-web-"));
+  await mkdir(path.join(web, "assets"));
+  await writeFile(path.join(web, "index.html"), "<!doctype html><title>llacer</title>");
+  await writeFile(path.join(web, "assets", "app-1.js"), "console.log(1)");
+  const { server, api, close } = await setup({ webRoot: web, worker: false });
+  try {
+    assert.equal((await fetch(`${server.origin}/api/context`)).status, 401);
+    const rebound = await new Promise<number>((resolve) => http.get(`${server.origin}/api/context`, { headers: { host: "evil.example" } }, (r) => { r.resume(); resolve(r.statusCode!); }));
+    assert.equal(rebound, 403, "DNS rebinding: another host name is refused");
+    assert.equal((await fetch(`${server.origin}/signin?t=wrong`, { redirect: "manual" })).headers.get("location"), "/?signin=failed");
+    const signed = await fetch(`${server.origin}/signin?t=${server.browserToken.toUpperCase()}`, { redirect: "manual" });
+    assert.match(signed.headers.get("set-cookie")!, /HttpOnly; SameSite=Lax; Path=\/; Max-Age=31536000/);
+
+    const ctx = (await api("/api/context")).data;
+    assert.equal(ctx.private_tier, "locked");
+    assert.deepEqual(ctx.engine, { id: null, ok: false, online: false, reason: ctx.engine.reason });
+    assert.match(ctx.engine.reason, /worker isn't running/);
+    assert.equal((await api("/api/lock", { method: "POST", csrf: false })).status, 403, "state changes need the CSRF header");
+    assert.equal((await api("/api/jobs", { method: "POST", body: JSON.stringify({ mode: "nope", text: "x" }) })).status, 400);
+
+    // The app itself needs no sign-in (it holds no data); client-side routes get index.html.
+    assert.match(await (await fetch(`${server.origin}/`)).text(), /<title>llacer<\/title>/);
+    assert.match(await (await fetch(`${server.origin}/explore/maya-ortiz`)).text(), /<title>llacer<\/title>/);
+    const asset = await fetch(`${server.origin}/assets/app-1.js`);
+    assert.match(asset.headers.get("cache-control")!, /immutable/);
+    assert.equal((await fetch(`${server.origin}/assets/missing.js`)).status, 404);
+    assert.equal((await fetch(`${server.origin}/..%2f..%2fsecret.txt`)).status, 200, "traversal falls back to the app");
+  } finally {
+    await close();
+  }
+});
+
+test("serve: a missing web build says how to build it", async () => {
+  const { server, close } = await setup({ worker: false });
+  try {
+    const res = await fetch(`${server.origin}/`);
+    assert.equal(res.status, 503);
+    assert.match(await res.text(), /npm run web:build/);
+  } finally {
+    await close();
+  }
+});
+
+test("Ask round trip: worker → Claude Code engine (fake claude) → /mcp with the conversation's token", async () => {
+  const { v, api, chat, close } = await setup();
+  try {
+    await v.createEntry({ title: "Lake day with Maya Ortiz", occurred: "2026-07-04T10:00:00-05:00", body: "Swam at Pine Lake." } as any);
+
+    const first = await chat("ask", "When was the lake day?");
+    assert.match(first.text, /^turn 1: When was the lake day\? \| entries=1/, "the fake read the vault through /mcp");
+    assert.match(first.text, /allowed=mcp__llacer__get_context,/);
+    assert.doesNotMatch(first.text, /create_entry/, "Ask is read-only");
+    assert.match(first.text, /persist=false/);
+    assert.deepEqual(first.events.find((e) => e.t === "tool"), { t: "tool", name: "get_context", summary: "{}" });
+    assert.equal(first.result.ok, true);
+
+    // The same process continues the conversation and keeps its mode, and the server only
+    // exposes Ask's tools to it, whatever the CLI flags say.
+    const conv = first.job.conversation;
+    const tools = await chat("journal", "tools", conv);
+    assert.equal(tools.job.mode, "ask");
+    const names = tools.text.split(",");
+    assert.ok(names.includes("search") && names.includes("read_entry"));
+    assert.ok(!names.includes("create_entry") && !names.includes("delete_topic"));
+    const write = await chat("ask", `call create_entry {"title":"Sneaky"}`, conv);
+    assert.match(write.text, /error: .*create_entry/i);
+    assert.equal(v.allEntries(false).length, 1, "nothing was written");
+    const found = await chat("ask", `call search {"query":"Pine Lake"}`, conv);
+    assert.match(found.text, /Lake day with Maya Ortiz/);
+
+    // A crash ends the turn with an error; the next message starts a fresh process.
+    const crash = await chat("ask", "crash", conv);
+    assert.equal(crash.result.ok, false);
+    assert.match(crash.result.error, /exited \(code 3\)/);
+    assert.match((await chat("ask", "still there?", conv)).text, /^turn 1: still there\?/);
+
+    const engine = (await api("/api/context")).data.engine;
+    assert.equal(engine.id, "claude-code");
+    assert.equal(engine.online, true);
+    assert.equal(engine.ok, true);
+    assert.match(engine.reason, /fake/);
+  } finally {
+    await close();
+  }
+});
+
+test("Journal writes; Private always encrypts and can't run destructive tools", async () => {
+  const { v, chat, close } = await setup();
+  try {
+    const journal = await chat("journal", `call create_entry {"title":"Coffee with Priya Raman","body":"At Northwind Labs."}`);
+    assert.equal(JSON.parse(journal.text).private, undefined);
+    assert.equal(v.allEntries(false).length, 1);
+    const jtools = (await chat("journal", "tools", journal.job.conversation)).text.split(",");
+    assert.ok(jtools.includes("create_entry") && !jtools.includes("delete_topic") && !jtools.includes("merge_topics"));
+
+    const priv = await chat("private", `call create_entry {"title":"Talked with Theo","body":"Just for me.","private":false}`);
+    assert.ok(!priv.text.startsWith("error"), priv.text);
+    assert.equal(v.allEntries(false).length, 1, "the private entry isn't public");
+    assert.equal((await v.listPrivateStubs()).length, 1, "it's stored encrypted, even though the model passed private: false");
+  } finally {
+    await close();
+  }
+});
+
+test("Unlocking in the UI unlocks the chat's tools (one Vault)", async () => {
+  const { v, api, chat, unlockUrl, close } = await setup();
+  try {
+    const { id } = await v.createEntry({ title: "Aldo Ferretti's news", body: "A private detail." }, { private: true });
+
+    const locked = await chat("ask", `call read_entry {"id":"${id}"}`);
+    assert.match(locked.text, /error: .*unlock/i);
+
+    // The UI's Unlock opens the passphrase page on the PC; the user types it there.
+    assert.equal((await api("/api/unlock", { method: "POST" })).data.status, "pending");
+    const form = await fetch(unlockUrl(), { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ passphrase: PASSPHRASE }) });
+    assert.equal(form.status, 200);
+    assert.equal((await api("/api/context")).data.private_tier, "unlocked");
+
+    const unlocked = await chat("ask", `call read_entry {"id":"${id}"}`, locked.job.conversation);
+    assert.equal(JSON.parse(unlocked.text).body.trim(), "A private detail.");
+
+    await api("/api/lock", { method: "POST" });
+    assert.match((await chat("ask", `call read_entry {"id":"${id}"}`, locked.job.conversation)).text, /error/);
+  } finally {
+    await close();
+  }
+});
+
+test("/mcp: per-conversation tokens carry the mode", async () => {
+  const { server, close } = await setup({ worker: false });
+  try {
+    const bare = await fetch(server.mcpUrl, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: "{}" });
+    assert.equal(bare.status, 401);
+    await assert.rejects(mcpClient(server, "f".repeat(64)));
+
+    const ask = server.mcpTokens.issue("conv-ask", "ask");
+    assert.equal(server.mcpTokens.issue("conv-ask", "ask"), ask, "stable for the conversation");
+    const client = await mcpClient(server, ask);
+    const tools = (await client.listTools()).tools.map((t) => t.name);
+    assert.deepEqual(tools.sort(), [...toolPolicy("ask").allow!].sort());
+    await client.close();
+
+    const journal = await mcpClient(server, server.mcpTokens.issue("conv-journal", "journal"));
+    const jtools = (await journal.listTools()).tools.map((t) => t.name);
+    assert.ok(jtools.includes("create_entry") && jtools.includes("upsert_topic") && !jtools.includes("delete_topic"));
+    await journal.close();
+
+    server.mcpTokens.revoke("conv-ask");
+    await assert.rejects(mcpClient(server, ask), "a closed conversation's token stops working");
+  } finally {
+    await close();
+  }
+});
+
+test("Claude Code engine: availability from `claude --version` and real runs, no model call", async () => {
+  process.env.LLACER_DATA = await mkdtemp(path.join(os.tmpdir(), "llacer-data-"));
+  const fake = new ClaudeCodeEngine({ claude: [process.execPath, FAKE_CLAUDE] });
+  assert.deepEqual(await fake.availability(), { ok: true, reason: "0.0.0-fake (Claude Code)" });
+
+  const missing = new ClaudeCodeEngine({ claude: path.join(os.tmpdir(), "no-such-claude-here") });
+  const a = await missing.availability();
+  assert.equal(a.ok, false);
+  assert.match(a.reason!, /not found/);
+
+  // Signed out, per `claude auth status`.
+  process.env.FAKE_CLAUDE_SIGNED_OUT = "1";
+  try {
+    const signedOut = await new ClaudeCodeEngine({ claude: [process.execPath, FAKE_CLAUDE] }).availability();
+    assert.equal(signedOut.ok, false);
+    assert.match(signedOut.reason!, /isn't signed in/);
+  } finally {
+    delete process.env.FAKE_CLAUDE_SIGNED_OUT;
+  }
+
+  // A run that fails to authenticate makes it unavailable until a check says it's signed in again.
+  const events: any[] = [];
+  await fake.run({ id: "j1", conversation: "c1", mode: "ask", text: "authfail", mcp: { url: "http://127.0.0.1:9/mcp", token: "t" } }, (e) => events.push(e), new AbortController().signal);
+  assert.match(events.at(-1).error, /OAuth session expired[\s\S]*\/login/);
+  assert.match((await fake.availability()).reason!, /isn't signed in/);
+  fake.stop();
+});
+
+test("browser sign-in code persists until rotated", async () => {
+  process.env.LLACER_DATA = await mkdtemp(path.join(os.tmpdir(), "llacer-data-"));
+  const first = await browserToken();
+  assert.match(first, /^[0-9a-f]{24}$/);
+  assert.equal(await browserToken(), first);
+  const rotated = await browserToken(true);
+  assert.notEqual(rotated, first);
+  assert.equal(await browserToken(), rotated);
+});
+
+test("prompts, tool policy and stream-json translation", () => {
+  assert.ok(!toolPolicy("ask").allow!.includes("create_entry"));
+  assert.equal(toolPolicy("journal").allow, undefined);
+  assert.ok(toolPolicy("private").deny!.includes("delete_topic"));
+  assert.equal(toolPolicy("private").alwaysPrivate, true);
+  assert.ok(cliToolFlags("ask").allowed.every((t) => t.startsWith("mcp__llacer__")));
+  assert.deepEqual(cliToolFlags("journal").allowed, ["mcp__llacer"]);
+  assert.ok(cliToolFlags("journal").denied.includes("mcp__llacer__merge_topics"));
+  assert.match(systemPrompt("private"), /private: true/);
+  assert.match(systemPrompt("journal"), /# journal/);
+  assert.match(systemPrompt("ask"), /Unlock button, private data shows up in your tools/);
+  assert.match((translate({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, error_status: 401, error: "authentication_failed" })[0] as any).text, /signed in/);
+  assert.match(explain('API Error: 400 {"message":"\\"thinking.type.enabled\\" is not supported for this model."}'), /claude update/);
+  assert.deepEqual(childEnv({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "x", ANTHROPIC_BASE_URL: "http://proxy", PATH: "p" }), { PATH: "p" });
+  assert.deepEqual(childEnv({ ANTHROPIC_BASE_URL: "http://mine", PATH: "p" }), { ANTHROPIC_BASE_URL: "http://mine", PATH: "p" });
+  assert.deepEqual(translate({ type: "result", is_error: true, result: "boom", num_turns: 1, duration_ms: 3 }), [{ t: "result", ok: false, turns: 1, duration_ms: 3, error: "boom" }]);
+});
+

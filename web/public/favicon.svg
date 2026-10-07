@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" role="img" aria-label="llacer logo">
+  <title>llacer</title>
+  <!-- a counter-clockwise stitched loop: recall, spelled backwards -->
+  <path d="M146 54 A65 65 0 1 0 165 104" fill="none" stroke="#E8547A" stroke-width="8"
+        stroke-linecap="round" stroke-dasharray="15 9"/>
+  <!-- arrowhead pointing in the direction of travel (counter-clockwise) -->
+  <path d="M148 120 L165 100 L178 124" fill="none" stroke="#E8547A" stroke-width="8"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- loose thread tail -->
+  <path d="M146 54 C156 40 170 46 176 32" fill="none" stroke="#E8547A" stroke-width="4" stroke-linecap="round"/>
+  <!-- a moment in time -->
+  <circle cx="100" cy="100" r="38" fill="#23264F"/>
+  <path d="M100 100 V76 M100 100 L84 110" stroke="#F7F4EE" stroke-width="6" stroke-linecap="round"/>
+  <circle cx="100" cy="100" r="4.5" fill="#27A99A"/>
+</svg>

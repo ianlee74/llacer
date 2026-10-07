@@ -98,8 +98,20 @@ If you run a scheduled daily-brief task in Claude, you can add llacer's to-dos t
 Sections: llacer to-dos (from the llacer MCP server's list_todos: what's due, plus the open question count)
 ```
 
+## Web app (in progress)
+`brain serve` runs the web app on http://127.0.0.1:4823 and prints a sign-in link. It's one
+process that owns the vault: the app's API, the chat's job queue, and llacer's MCP tools over
+HTTP at `/mcp` all share it, so unlocking in the app also unlocks the chat's tools. Chat turns
+run in Claude Code (`claude -p`) on your Claude subscription, so the `claude` CLI must be
+installed and signed in. See [docs/ui-build-plan.md](docs/ui-build-plan.md) for the plan.
+```bash
+npm run web:install   # once
+npm run web:build     # builds web/dist, which brain serve serves
+npm run serve
+```
+
 ## CLI
-`brain setup | init | doctor | tag add <slug> [--parent P] [--alias A] | tag list | index-photos | passphrase | mcp-config`
+`brain setup | init | doctor | tag add <slug> [--parent P] [--alias A] | tag list | index-photos | passphrase | mcp-config | serve | worker`
 (`node src/cli/brain.ts …`, or `npm link` to get the `brain` command)
 
 ## Development
@@ -108,6 +120,12 @@ Node ≥ 24 runs the TypeScript directly, so there's no build step.
 npm test
 npm run typecheck
 ```
+Tests never call the real Claude: a fake `claude` (`test/fixtures/fake-claude.mjs`) stands in.
+
+The web app (`web/`, React + Vite + TypeScript) has its own `package.json`. For hot reload, run
+`npm run serve` and `npm run web:dev` side by side, then sign in once through the dev server at
+`http://localhost:5173/signin?t=<code>` (the code from `brain serve`'s link); it forwards `/api` to
+`brain serve`.
 
 ## License
 MIT. See [LICENSE](LICENSE).

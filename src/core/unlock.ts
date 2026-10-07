@@ -15,9 +15,14 @@ export class UnlockPrompt {
   private url: string | null = null;
   private waiters: ((ok: boolean) => void)[] = [];
   private closeTimer: NodeJS.Timeout | null = null;
+  /** Private entries loaded by the last unlock. */
+  private loaded = 0;
   private vault: Vault;
-  constructor(vault: Vault) {
+  private open: (url: string) => void;
+  /** `open` shows the prompt page (default: the system browser; tests capture the URL instead). */
+  constructor(vault: Vault, opts: { open?: (url: string) => void } = {}) {
     this.vault = vault;
+    this.open = opts.open ?? openBrowser;
   }
 
   get pending(): boolean {
@@ -32,7 +37,7 @@ export class UnlockPrompt {
       const t = setTimeout(() => resolve(false), waitMs);
       this.waiters.push((v) => { clearTimeout(t); resolve(v); });
     });
-    if (ok) return { status: "unlocked", private_entries: await this.vault.loadPrivate() };
+    if (ok) return { status: "unlocked", private_entries: this.loaded };
     return { status: "pending", url: this.url ?? undefined };
   }
 
@@ -57,6 +62,9 @@ export class UnlockPrompt {
         try {
           const identity = await openIdentity(identityFile, passphrase);
           this.vault.session.unlock(identity, this.vault.config.unlock_ttl_minutes ?? 15);
+          // Load private data now, even if nobody is still waiting on request() (it timed out,
+          // or the unlock came from the web UI), so every reader of this vault sees it.
+          this.loaded = await this.vault.loadPrivate();
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page(`Unlocked for ${this.vault.config.unlock_ttl_minutes ?? 15} minutes. You can close this tab and return to Claude.`, true));
           this.finish(true);
         } catch {
@@ -71,7 +79,7 @@ export class UnlockPrompt {
     await new Promise<void>((resolve) => this.server!.listen(0, "127.0.0.1", resolve));
     const port = (this.server.address() as any).port;
     this.url = `http://127.0.0.1:${port}/${token}`;
-    openBrowser(this.url);
+    this.open(this.url);
     this.closeTimer = setTimeout(() => this.finish(false), 5 * 60_000); // prompt expires
     this.closeTimer.unref();
   }

@@ -46,3 +46,17 @@ test("MCP server: tools round-trip over stdio", async () => {
     await client.close();
   }
 });
+
+test("MCP server: --vault picks the vault, and every tool is there", async () => {
+  const v = await tempVault();
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER, "--vault", v.root], env: { ...process.env, LLACER_VAULT: "", LLACER_INDEX: indexPathOf(v) } as any }));
+  try {
+    const res: any = await client.callTool({ name: "get_context", arguments: {} });
+    assert.equal(JSON.parse(res.content[0].text).vault, v.root);
+    const tools = (await client.listTools()).tools.map((t) => t.name);
+    assert.ok(tools.includes("delete_topic") && tools.includes("research_begin"), "stdio has no policy");
+  } finally {
+    await client.close();
+  }
+});

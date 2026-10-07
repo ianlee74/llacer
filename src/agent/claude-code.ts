@@ -1,0 +1,265 @@
+// The Claude Code engine: each conversation runs in one `claude -p` process, so the work uses
+// the user's Claude subscription rather than API credits. The process keeps running between
+// messages (stream-json in and out), so follow-ups continue it. Sessions aren't persisted, so
+// no transcript is written to disk. llacer's tools come from the server's /mcp endpoint,
+// reached with the conversation's bearer token.
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { appDataDir } from "../core/app-config.ts";
+import type { Availability, JobEvent, JobMode } from "../shared/api.ts";
+import type { Engine, EngineJob } from "./engine.ts";
+import { systemPrompt, toolPolicy } from "./prompts.ts";
+
+export interface ClaudeCodeOptions {
+  /** The Claude Code command; a list adds leading arguments (tests use a fake). */
+  claude?: string | string[];
+  model?: string;
+  /** Close a conversation's Claude process after this long without a message. */
+  idleMs?: number;
+  /** Where Claude runs: an empty folder, so no project CLAUDE.md or settings leak in. */
+  workDir?: string;
+  /** Called when a conversation's process is gone (idle, crashed or stopped). */
+  onClose?: (conversation: string) => void;
+  log?: (msg: string) => void;
+}
+
+interface Conversation {
+  proc: ChildProcess;
+  mode: JobMode;
+  token: string;
+  configFile: string;
+  idle?: NodeJS.Timeout;
+  /** Handles stdout lines for the turn in progress. */
+  onLine?: (msg: any) => void;
+  onExit?: (why: string) => void;
+  stderr: string;
+}
+
+const VERSION_TTL_MS = 60_000;
+const SIGNED_OUT = "Claude Code isn't signed in. Run `claude` in a terminal and /login, then try again.";
+const AUTH_ERROR = /Failed to authenticate|OAuth|\/login|\b401\b/i;
+
+export class ClaudeCodeEngine implements Engine {
+  readonly id = "claude-code" as const;
+  private opts: ClaudeCodeOptions & { idleMs: number; workDir: string };
+  private conversations = new Map<string, Conversation>();
+  private version: { result: Availability; at: number } | null = null;
+  /** Set by a run that hit a 401; cleared by the next successful turn. */
+  private authFailure: string | null = null;
+
+  constructor(opts: ClaudeCodeOptions = {}) {
+    this.opts = { ...opts, idleMs: opts.idleMs ?? 15 * 60_000, workDir: opts.workDir ?? path.join(appDataDir(), "worker") };
+    mkdirSync(this.opts.workDir, { recursive: true });
+  }
+
+  private get command(): [string, string[]] {
+    const [cmd, ...pre] = Array.isArray(this.opts.claude) ? this.opts.claude : [this.opts.claude ?? "claude"];
+    return [cmd, pre];
+  }
+
+  /**
+   * `claude --version` and `claude auth status` (cached for a minute), plus what the last real
+   * runs showed. Never a model call.
+   */
+  async availability(): Promise<Availability> {
+    if (!this.version || Date.now() - this.version.at > VERSION_TTL_MS) {
+      const version = await this.checkVersion();
+      const signedIn = version.ok ? await this.checkSignIn() : undefined;
+      if (signedIn === true) this.authFailure = null; // signed in again since the failed run
+      this.version = { result: signedIn === false ? { ok: false, reason: SIGNED_OUT } : version, at: Date.now() };
+    }
+    if (!this.version.result.ok) return this.version.result;
+    if (this.authFailure) return { ok: false, reason: this.authFailure };
+    return this.version.result;
+  }
+
+  private async checkVersion(): Promise<Availability> {
+    const [cmd] = this.command;
+    const r = await this.exec(["--version"]);
+    if (r.error) return { ok: false, reason: r.error.code === "ENOENT" ? notFound(cmd) : r.error.message };
+    if (r.code !== 0) return { ok: false, reason: `\`${cmd} --version\` failed (exit code ${r.code}).` };
+    return { ok: true, reason: r.out.trim() || undefined };
+  }
+
+  /** Whether `claude auth status` says it's signed in; undefined when it can't tell (e.g. an older CLI). */
+  private async checkSignIn(): Promise<boolean | undefined> {
+    const r = await this.exec(["auth", "status"]);
+    try {
+      const loggedIn = JSON.parse(r.out).loggedIn;
+      return typeof loggedIn === "boolean" ? loggedIn : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private exec(args: string[]): Promise<{ code: number | null; out: string; error?: NodeJS.ErrnoException }> {
+    const [cmd, pre] = this.command;
+    return new Promise((resolve) => {
+      let out = "";
+      const proc = spawn(cmd, [...pre, ...args], { env: childEnv(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 15_000 });
+      proc.stdout!.on("data", (d) => { out += d; });
+      proc.on("error", (error) => resolve({ code: null, out, error }));
+      proc.on("exit", (code) => resolve({ code, out }));
+    });
+  }
+
+  async run(job: EngineJob, emit: (e: JobEvent) => void, signal: AbortSignal): Promise<void> {
+    const conv = this.conversation(job, emit);
+    clearTimeout(conv.idle);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => { this.close(job.conversation); reject(new Error("Stopped.")); };
+        if (signal.aborted) return abort();
+        signal.addEventListener("abort", abort, { once: true });
+        conv.onExit = (why) => { signal.removeEventListener("abort", abort); reject(new Error(why)); };
+        conv.onLine = (msg) => {
+          if ((msg.type === "system" && msg.subtype === "api_retry" && msg.error_status === 401)
+            || (msg.type === "result" && msg.is_error && AUTH_ERROR.test(String(msg.result)))) {
+            this.authFailure = SIGNED_OUT;
+          }
+          for (const e of translate(msg)) emit(e);
+          if (msg.type === "result") {
+            if (!msg.is_error) this.authFailure = null;
+            signal.removeEventListener("abort", abort);
+            resolve();
+          }
+        };
+        conv.proc.stdin!.write(JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: job.text }] } }) + "\n");
+      });
+    } finally {
+      conv.onLine = conv.onExit = undefined;
+    }
+    if (this.conversations.get(job.conversation) === conv) {
+      conv.idle = setTimeout(() => this.close(job.conversation), this.opts.idleMs);
+      conv.idle.unref();
+    }
+  }
+
+  /** The conversation's Claude process, started on its first message (or when its token changed). */
+  private conversation(job: EngineJob, emit: (e: JobEvent) => void): Conversation {
+    if (!/^[\w-]{1,100}$/.test(job.conversation)) throw new Error("Bad conversation id.");
+    const existing = this.conversations.get(job.conversation);
+    if (existing && existing.token === job.mcp.token) return existing;
+    if (existing) this.close(job.conversation); // the server restarted and issued a new token
+
+    // The token goes in a file only this user can read, removed with the process.
+    const configFile = path.join(this.opts.workDir, `mcp-${job.conversation}.json`);
+    writeFileSync(configFile, JSON.stringify({
+      mcpServers: { llacer: { type: "http", url: job.mcp.url, headers: { Authorization: `Bearer ${job.mcp.token}` } } },
+    }, null, 2), { mode: 0o600 });
+
+    const flags = cliToolFlags(job.mode);
+    const args = [
+      "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+      "--no-session-persistence", "--permission-mode", "dontAsk",
+      "--strict-mcp-config", "--mcp-config", configFile,
+      "--tools", "", // no built-in tools (files, shell, web): llacer's tools only
+      "--allowedTools", flags.allowed.join(","),
+      ...(flags.denied.length ? ["--disallowedTools", flags.denied.join(",")] : []),
+      ...(this.opts.model ? ["--model", this.opts.model] : []),
+      "--append-system-prompt", systemPrompt(job.mode),
+    ];
+    const [cmd, pre] = this.command;
+    emit({ t: "status", text: "Starting Claude…" });
+    const proc = spawn(cmd, [...pre, ...args], { cwd: this.opts.workDir, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const conv: Conversation = { proc, mode: job.mode, token: job.mcp.token, configFile, stderr: "" };
+    this.conversations.set(job.conversation, conv);
+    proc.stdin!.on("error", () => {}); // a write after the process died surfaces through "exit"
+    proc.stderr!.on("data", (d) => { conv.stderr = (conv.stderr + d).slice(-2000); });
+    createInterface({ input: proc.stdout! }).on("line", (line) => {
+      if (!line.trim()) return;
+      let msg: any;
+      try { msg = JSON.parse(line); } catch { return; }
+      conv.onLine?.(msg);
+    });
+    let ended = false;
+    const end = (why: string) => {
+      if (ended) return;
+      ended = true;
+      this.forget(job.conversation, conv);
+      conv.onExit?.(`${why}${conv.stderr.trim() ? `: ${conv.stderr.trim()}` : ""}`);
+    };
+    proc.on("error", (err: any) => {
+      if (err.code === "ENOENT") this.version = { result: { ok: false, reason: notFound(cmd) }, at: Date.now() };
+      end(err.code === "ENOENT" ? notFound(cmd) : err.message);
+    });
+    proc.on("exit", (code) => end(`Claude exited (code ${code})`));
+    return conv;
+  }
+
+  /** Removes a conversation's bookkeeping once its process is gone or going. */
+  private forget(conversation: string, conv: Conversation): void {
+    clearTimeout(conv.idle);
+    rmSync(conv.configFile, { force: true });
+    if (this.conversations.get(conversation) !== conv) return;
+    this.conversations.delete(conversation);
+    this.opts.onClose?.(conversation);
+  }
+
+  close(conversation: string): void {
+    const conv = this.conversations.get(conversation);
+    if (!conv) return;
+    this.forget(conversation, conv);
+    conv.proc.stdin!.end();
+    setTimeout(() => conv.proc.kill(), 5_000).unref();
+  }
+
+  stop(): void {
+    for (const id of [...this.conversations.keys()]) this.close(id);
+  }
+}
+
+function notFound(cmd: string): string {
+  return `Claude Code (${cmd}) not found. Install it, or pass --claude <path>.`;
+}
+
+/** The mode's tool policy as Claude Code flags (the /mcp endpoint enforces it as well). */
+export function cliToolFlags(mode: JobMode): { allowed: string[]; denied: string[] } {
+  const policy = toolPolicy(mode);
+  const prefix = (t: string) => `mcp__llacer__${t}`;
+  return { allowed: policy.allow ? policy.allow.map(prefix) : ["mcp__llacer"], denied: (policy.deny ?? []).map(prefix) };
+}
+
+/**
+ * The environment without a parent Claude Code session's variables. When `brain serve` is
+ * started from inside Claude Code, those would point the child at the parent's session (its
+ * API proxy and tokens) instead of the CLI's own claude.ai login.
+ */
+export function childEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const nested = !!env.CLAUDECODE;
+  return Object.fromEntries(Object.entries(env).filter(([k]) =>
+    !(k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_") || k.startsWith("CLAUDE_AGENT_SDK_") || (nested && k === "ANTHROPIC_BASE_URL"))));
+}
+
+/** Adds what to do about errors with a known cause. */
+export function explain(error: string): string {
+  if (AUTH_ERROR.test(error)) return `${error}\n\n${SIGNED_OUT}`;
+  if (/thinking\.type\.enabled\\?" is not supported/.test(error)) {
+    return `${error}\n\nYour Claude Code CLI is too old for the current model. Run \`claude update\`, then restart \`brain serve\`.`;
+  }
+  return error;
+}
+
+/** Claude Code's stream-json messages → the few events the UI shows. */
+export function translate(msg: any): JobEvent[] {
+  if (msg.type === "stream_event" && msg.event?.type === "content_block_delta" && msg.event.delta?.type === "text_delta") {
+    return [{ t: "text", text: msg.event.delta.text }];
+  }
+  if (msg.type === "assistant") {
+    return (msg.message?.content ?? []).filter((c: any) => c.type === "tool_use").map((c: any) => ({
+      t: "tool" as const,
+      name: String(c.name).replace(/^mcp__llacer__/, ""),
+      summary: JSON.stringify(c.input ?? {}).slice(0, 160),
+    }));
+  }
+  if (msg.type === "system" && msg.subtype === "api_retry") {
+    const auth = msg.error_status === 401 ? " Is Claude Code signed in? Run `claude` in a terminal and /login." : "";
+    return [{ t: "status", text: `Claude API error (${msg.error ?? msg.error_status}), retry ${msg.attempt} of ${msg.max_retries}.${auth}` }];
+  }
+  if (msg.type === "result") {
+    return [{ t: "result", ok: !msg.is_error, turns: msg.num_turns, duration_ms: msg.duration_ms, error: msg.is_error ? explain(String(msg.result ?? msg.subtype)) : undefined }];
+  }
+  return [];
+}

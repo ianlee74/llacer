@@ -1,0 +1,61 @@
+/* llacer's design tokens, from the "llacer Interface Design" doc. Dark first; light follows the
+   system unless data-theme on <html> says otherwise. Topic-type hues are checked for
+   colorblind safety in both themes. */
+:root {
+  /* brand, from assets/logo.svg */
+  --rose: #E8547A;   /* the stitched loop: accent, recall */
+  --teal: #27A99A;   /* the moment-in-time dot: live, now */
+  --navy: #23264F;
+  --cream: #F7F4EE;
+
+  --bg: #0D0F22;
+  --bg-2: #141734;
+  --surface: rgba(38, 42, 86, .55);
+  --surface-solid: #1B1E40;
+  --line: rgba(170, 176, 255, .14);
+  --line-strong: rgba(170, 176, 255, .28);
+  --fg: #ECEAF4;
+  --fg-2: #A9AACB;
+  --fg-3: #6E7099;
+  --accent: var(--rose);
+  --accent-soft: rgba(232, 84, 122, .16);
+  --live: var(--teal);
+  --danger: #F08A5D;
+
+  /* topic-type hues */
+  --t-people: #D9577C;
+  --t-places: #1FA393;
+  --t-orgs: #BA8526;
+  --t-projects: #7F75E6;
+  --t-pets: #5F9C4E;
+  --t-private: #8A8CB0;
+
+  --f-display: "Unbounded", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Figtree", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  --r-sm: 8px;
+  --r-md: 14px;
+  --r-lg: 22px;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #F4F1EC; --bg-2: #ECE8F2; --surface: rgba(255, 255, 255, .7); --surface-solid: #FFFFFF;
+    --line: rgba(35, 38, 79, .12); --line-strong: rgba(35, 38, 79, .24);
+    --fg: #1C1F44; --fg-2: #4E5179; --fg-3: #85879F;
+    --accent: #C9365F; --accent-soft: rgba(201, 54, 95, .1); --live: #17877A; --danger: #B5501F;
+    --t-people: #C9365F; --t-places: #008B78; --t-orgs: #9A7712; --t-projects: #5D52C9; --t-pets: #4C8F3B; --t-private: #6B6E92;
+    color-scheme: light;
+  }
+}
+
+:root[data-theme="light"] {
+  --bg: #F4F1EC; --bg-2: #ECE8F2; --surface: rgba(255, 255, 255, .7); --surface-solid: #FFFFFF;
+  --line: rgba(35, 38, 79, .12); --line-strong: rgba(35, 38, 79, .24);
+  --fg: #1C1F44; --fg-2: #4E5179; --fg-3: #85879F;
+  --accent: #C9365F; --accent-soft: rgba(201, 54, 95, .1); --live: #17877A; --danger: #B5501F;
+  --t-people: #C9365F; --t-places: #008B78; --t-orgs: #9A7712; --t-projects: #5D52C9; --t-pets: #4C8F3B; --t-private: #6B6E92;
+  color-scheme: light;
+}

@@ -5,6 +5,10 @@
   "scripts": {
     "mcp": "node src/mcp/server.ts",
     "brain": "node src/cli/brain.ts",
+    "serve": "node src/cli/brain.ts serve",
+    "web:install": "npm --prefix web ci",
+    "web:dev": "npm --prefix web run dev",
+    "web:build": "npm --prefix web run build",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc -p .",
     "check:private": "node scripts/check-private.ts --all",

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// brain — llacer command line: setup, init, doctor, tag, index-photos, passphrase.
-import { spawnSync } from "node:child_process";
+// brain — llacer command line: setup, init, doctor, tag, index-photos, passphrase, serve, worker.
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import os from "node:os";
@@ -13,6 +13,9 @@ import { Research, indexPhotos } from "../core/research.ts";
 import { generateKeypair, openIdentity, protectIdentity } from "../core/crypto.ts";
 import { atomicWrite } from "../core/util.ts";
 import { appConfigPath, writeAppConfig } from "../core/app-config.ts";
+import { LlacerServer, browserToken, serverInfoPath, type ServerInfo } from "../server/server.ts";
+import { ClaudeCodeEngine } from "../agent/claude-code.ts";
+import { Worker } from "../agent/worker.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER = path.join(REPO, "src", "mcp", "server.ts");
@@ -28,6 +31,11 @@ Usage:
   brain index-photos                   Build the photo metadata index (EXIF / Takeout)
   brain passphrase                     Change the private-tier passphrase
   brain mcp-config                     Print the MCP server config for Claude
+  brain serve [--port N] [--no-worker] [--no-open] [--new-token] [--claude <path>] [--model M]
+                                       The web app and its API on 127.0.0.1:4823, with a Claude Code
+                                       worker unless --no-worker. --new-token signs every browser out
+  brain worker [--claude <path>] [--model M]
+                                       Run chat turns for a running "brain serve --no-worker"
 
 Vault: --vault, else $LLACER_VAULT, else the one saved by brain setup, else ~/llacer
 (now: ${defaultVaultPath()})`;
@@ -41,6 +49,12 @@ const { values, positionals } = parseArgs({
     parent: { type: "string", multiple: true },
     alias: { type: "string", multiple: true },
     help: { type: "boolean", short: "h" },
+    port: { type: "string" },
+    "no-worker": { type: "boolean" },
+    "no-open": { type: "boolean" },
+    "new-token": { type: "boolean" },
+    claude: { type: "string" },
+    model: { type: "string" },
   },
 });
 const root = values.vault ?? defaultVaultPath();
@@ -216,6 +230,48 @@ function mcpConfig() {
   console.log(JSON.stringify({ mcpServers: { llacer: { command: "node", args: [SERVER, "--vault", path.resolve(root)] } } }, null, 2));
 }
 
+/** A worker running chat turns with Claude Code (the user's subscription). */
+function startWorker(info: ServerInfo): Worker {
+  let worker: Worker | undefined = undefined;
+  const engine = new ClaudeCodeEngine({
+    claude: values.claude, model: values.model,
+    onClose: (conversation) => worker?.conversationClosed(conversation),
+    log: (msg) => console.log(`[worker] ${msg}`),
+  });
+  worker = new Worker({ url: info.url, token: info.worker_token, engine, log: (msg) => console.log(`[worker] ${msg}`) });
+  void worker.run();
+  return worker;
+}
+
+async function serve() {
+  const v = await new Vault(root).open();
+  const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]) });
+  await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
+  console.log(`llacer: ${server.launchUrl}`);
+  console.log("This browser link signs you in and stays signed in across restarts. Ctrl+C to stop.");
+  const worker = values["no-worker"] ? null : startWorker({ url: server.origin, worker_token: server.workerToken, pid: process.pid });
+  if (!values["no-open"]) {
+    const [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", '""', server.launchUrl]] : [process.platform === "darwin" ? "open" : "xdg-open", [server.launchUrl]];
+    spawn(cmd as string, args as string[], { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true }).unref();
+  }
+  await new Promise<void>((resolve) => process.once("SIGINT", resolve));
+  worker?.stop();
+  await server.stop();
+  v.close();
+}
+
+async function worker() {
+  let info: ServerInfo;
+  try {
+    info = JSON.parse(await readFile(serverInfoPath(), "utf8"));
+  } catch {
+    throw new Error(`No running server found (${serverInfoPath()}). Start it with "brain serve --no-worker" first.`);
+  }
+  const w = startWorker(info);
+  await new Promise<void>((resolve) => process.once("SIGINT", resolve));
+  w.stop();
+}
+
 try {
   if (values.help || !cmd) console.log(HELP);
   else if (cmd === "setup") await setup();
@@ -225,6 +281,8 @@ try {
   else if (cmd === "index-photos") await photos();
   else if (cmd === "passphrase") await passphrase();
   else if (cmd === "mcp-config") mcpConfig();
+  else if (cmd === "serve") await serve();
+  else if (cmd === "worker") await worker();
   else { console.log(HELP); process.exitCode = 1; }
 } catch (err: any) {
   console.error(`brain: ${err.message}`);
