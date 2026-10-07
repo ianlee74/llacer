@@ -14,10 +14,12 @@ import type { Vault } from "../core/vault.ts";
 import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
 import { appDataDir } from "../core/app-config.ts";
-import { McpContext } from "../mcp/tools.ts";
+import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
 import { CSRF_HEADER, type ContextResponse, type EngineId, type JobCreated, type JobEvent } from "../shared/api.ts";
 import { JobQueue } from "./jobs.ts";
-import { McpTokens, handleMcp } from "./mcp-http.ts";
+import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
+import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
+import { peek, refs, suggestions } from "./converse.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WEB_DIST = path.join(REPO, "web", "dist");
@@ -147,7 +149,7 @@ export class LlacerServer {
     const url = new URL(req.url ?? "/", this.origin);
     const p = url.pathname;
 
-    if (p === "/mcp") return handleMcp(req, res, this.mcpTokens, this.context);
+    if (p === "/mcp") return handleMcp(req, res, this.mcpTokens, this.context, (grant) => this.mcpHooks(grant));
     if (p.startsWith("/worker/")) return this.handleWorker(req, res, p);
     if (p === "/signin" && req.method === "GET") {
       const t = url.searchParams.get("t")?.trim().toLowerCase() ?? "";
@@ -161,10 +163,36 @@ export class LlacerServer {
     if (p.startsWith("/api/")) {
       if (!this.authorized(req)) throw new HttpError(401, "Not signed in. Open the link `brain serve` printed.");
       if (req.method !== "GET" && req.headers[CSRF_HEADER] !== "1") throw new HttpError(403, `Missing the ${CSRF_HEADER} header.`);
-      return this.handleApi(req, res, p);
+      return this.handleApi(req, res, url);
     }
     if (req.method === "GET" || req.method === "HEAD") return this.serveStatic(res, p);
     throw new HttpError(404, "Not found.");
+  }
+
+  /**
+   * What a conversation's tool calls tell the web app: what each tool wrote, and when private
+   * data was left out. request_unlock shows the web app's unlock dialog (through the
+   * conversation's running job) instead of opening a page on the PC.
+   */
+  private mcpHooks(grant: Grant): Pick<McpServerOptions, "unlock" | "onResult"> {
+    const { conversation } = grant;
+    const unlock = this.context.unlock;
+    return {
+      unlock: {
+        get pending() { return unlock.waiting > 0; },
+        request: async () => {
+          this.jobs.note(conversation, { t: "unlock_needed", tool: "request_unlock", waiting: true });
+          const res = await unlock.wait(45_000);
+          return res.status === "unlocked" ? res : { ...res, advice: "llacer's web app is showing the user an Unlock dialog. Ask them to unlock there, then try again." };
+        },
+      },
+      onResult: (tool, args, outcome) => {
+        this.jobs.note(conversation, toolResultEvent(this.vault, tool, args, outcome));
+        void hidesPrivate(this.vault, tool, args, outcome).then((hidden) => {
+          if (hidden) this.jobs.note(conversation, { t: "unlock_needed", tool });
+        }, () => {});
+      },
+    };
   }
 
   private authorized(req: IncomingMessage): boolean {
@@ -193,8 +221,9 @@ export class LlacerServer {
   }
 
   // --- Browser API ------------------------------------------------------------------
-  private async handleApi(req: IncomingMessage, res: ServerResponse, p: string): Promise<void> {
+  private async handleApi(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const v = this.vault;
+    const p = url.pathname;
     const GET = req.method === "GET", POST = req.method === "POST";
     let m: RegExpExecArray | null;
 
@@ -210,11 +239,34 @@ export class LlacerServer {
       };
       return send(res, 200, ctx);
     }
-    // Unlock opens the passphrase page on this PC. It unlocks the one Vault, which the chat's
-    // tools (/mcp) read too.
+    // Unlock takes the passphrase from the web app's dialog (the server only listens on this PC
+    // for now; remote unlock will need a fresh passkey check first). Without one, it opens the
+    // passphrase page on this PC. Either way it unlocks the one Vault, which the chat's tools
+    // (/mcp) read too, and a request_unlock waiting in a conversation carries on.
     if (POST && p === "/api/unlock") {
       if (!existsSync(v.identityPath)) throw new HttpError(400, "Private tier not set up. Run `brain init`.");
-      return send(res, 200, await this.context.unlock.request(1_000));
+      const { passphrase } = await body(req);
+      if (typeof passphrase !== "string") return send(res, 200, await this.context.unlock.request(1_000));
+      const r = await this.context.unlock.submit(passphrase);
+      if (!r.ok) throw new HttpError(403, r.error);
+      return send(res, 200, { status: "unlocked", private_entries: r.private_entries, ttl_minutes: r.ttl_minutes });
+    }
+
+    // Converse: suggested prompts, and what a reply's llacer: links point to.
+    if (GET && p === "/api/suggestions") {
+      await v.refresh();
+      return send(res, 200, { items: await suggestions(v) });
+    }
+    if (GET && p === "/api/refs") {
+      await v.refresh();
+      const list = (k: string) => (url.searchParams.get(k) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      return send(res, 200, refs(v, list("topics"), list("entries")));
+    }
+    if (GET && p === "/api/peek") {
+      await v.refresh();
+      const found = await peek(v, url.searchParams.get("ref") ?? "");
+      if (!found) throw new HttpError(404, "Not found.");
+      return send(res, 200, found);
     }
     if (POST && p === "/api/lock") {
       v.session.lock();
@@ -251,7 +303,7 @@ export class LlacerServer {
       if (gone && job) return this.jobs.requeue(job); // the worker hung up while we waited
       if (!job) { res.writeHead(204).end(); return; }
       const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation, job.mode) };
-      return send(res, 200, { id: job.id, conversation: job.conversation, mode: job.mode, text: job.text, mcp });
+      return send(res, 200, { id: job.id, conversation: job.conversation, mode: job.mode, text: job.text, voice: job.voice, mcp });
     }
     if (req.method === "POST" && p === "/worker/status") {
       const b = await body(req);

@@ -67,12 +67,26 @@ export interface McpServerOptions {
   policy?: ToolPolicy;
   /** Share one context between servers on the same vault (the HTTP endpoint makes one server per request). */
   context?: McpContext;
+  /**
+   * How request_unlock asks for the passphrase. Default: the passphrase page on the PC. The web
+   * app's conversations show their own unlock dialog instead.
+   */
+  unlock?: UnlockRequester;
+  /** Told about every tool call once it has finished (the web app reports what tools did). */
+  onResult?: (tool: string, args: any, outcome: { ok: true; result: unknown } | { ok: false; error: string }) => void;
+}
+
+/** Asks the user to unlock and waits briefly. UnlockPrompt is one. */
+export interface UnlockRequester {
+  request(): Promise<{ status: "unlocked" | "pending"; url?: string; private_entries?: number; advice?: string }>;
+  readonly pending: boolean;
 }
 
 export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpServer {
   const ctx = opts.context ?? new McpContext(vault);
   const policy = opts.policy ?? {};
-  const { research, unlock, geocoder } = ctx;
+  const { research, geocoder } = ctx;
+  const unlock: UnlockRequester = opts.unlock ?? ctx.unlock;
   const todos = vault.todos;
   const ready = () => ctx.ready();
 
@@ -83,11 +97,15 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
   function tool<S extends z.ZodRawShape>(name: string, description: string, shape: S, handler: (args: z.infer<z.ZodObject<S>>) => Promise<unknown> | unknown) {
     if (!permits(policy, name)) return;
     server.registerTool(name, { description, inputSchema: shape } as any, (async (args: any) => {
+      let result: unknown;
       try {
-        return json(await handler(args));
+        result = await handler(args);
       } catch (err: any) {
+        opts.onResult?.(name, args, { ok: false, error: err.message });
         return { isError: true, content: [{ type: "text" as const, text: `Error: ${err.message}` }] };
       }
+      opts.onResult?.(name, args, { ok: true, result });
+      return json(result);
     }) as any);
   }
 
@@ -332,13 +350,13 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
   tool("merge_tags", "Merge tag `from` into `into`: rewrites entries; `from` becomes an alias.", { from: z.string(), into: z.string() }, async ({ from, into }) => (await ready()).mergeTags(from, into));
 
   // --- Private tier ------------------------------------------------------------------
-  tool("request_unlock", "Open the passphrase prompt on the PC (127.0.0.1 page) and wait briefly. The passphrase never goes through chat. If the user is remote they cannot unlock.", {}, async () => {
+  tool("request_unlock", "Ask the user to unlock and wait briefly: a passphrase page opens on the PC (127.0.0.1), or, in llacer's web app, its unlock dialog. The passphrase never goes through chat.", {}, async () => {
     const v = await ready();
     if (!existsSync(v.identityPath)) throw new Error("Private tier not set up. Run `brain init`.");
     const res = await unlock.request();
     return res.status === "unlocked"
       ? { ...res, ttl_seconds: v.session.remaining }
-      : { ...res, advice: "Prompt is open on the PC. Ask the user to enter the passphrase there, then call unlock_status." };
+      : { advice: "Prompt is open on the PC. Ask the user to enter the passphrase there, then call unlock_status.", ...res };
   });
 
   tool("unlock_status", "Whether private data is readable, and seconds until auto-lock.", {}, async () => {

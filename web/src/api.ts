@@ -1,7 +1,9 @@
 // The browser side of the llacer API (src/server/server.ts).
-import { CSRF_HEADER, type ContextResponse, type JobCreated, type JobEvent, type JobRequest } from "../../src/shared/api.ts";
+import {
+  CSRF_HEADER, type ContextResponse, type JobCreated, type JobEvent, type JobRequest, type Peek, type RefsResponse, type Suggestion,
+} from "../../src/shared/api.ts";
 
-export type { ContextResponse, JobEvent, JobMode } from "../../src/shared/api.ts";
+export type { ContextResponse, JobEvent, JobMode, Peek, Suggestion, VaultRef } from "../../src/shared/api.ts";
 
 export class NotSignedIn extends Error {}
 
@@ -19,9 +21,14 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   context: () => call<ContextResponse>("/api/context"),
-  unlock: () => call<{ status: "unlocked" | "pending" }>("/api/unlock", { method: "POST" }),
+  /** Unlocks with the vault passphrase typed into the web app. */
+  unlock: (passphrase: string) => call<{ status: "unlocked"; ttl_minutes: number }>("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase }) }),
   lock: () => call<{ unlocked: false }>("/api/lock", { method: "POST" }),
   send: (req: JobRequest) => call<JobCreated>("/api/jobs", { method: "POST", body: JSON.stringify(req) }),
+  suggestions: () => call<{ items: Suggestion[] }>("/api/suggestions"),
+  refs: (topics: string[], entries: string[]) =>
+    call<RefsResponse>(`/api/refs?topics=${topics.map(encodeURIComponent).join(",")}&entries=${entries.map(encodeURIComponent).join(",")}`),
+  peek: (ref: string) => call<Peek>(`/api/peek?ref=${encodeURIComponent(ref)}`),
 };
 
 /** Follows a job's events until it ends. Returns a function that stops listening. */

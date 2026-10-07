@@ -17,6 +17,9 @@ export class UnlockPrompt {
   private closeTimer: NodeJS.Timeout | null = null;
   /** Private entries loaded by the last unlock. */
   private loaded = 0;
+  /** Wrong passphrases in a row in the web app's dialog, and the lockout they caused. */
+  private failures = 0;
+  private lockedOutUntil = 0;
   private vault: Vault;
   private open: (url: string) => void;
   /** `open` shows the prompt page (default: the system browser; tests capture the URL instead). */
@@ -41,6 +44,62 @@ export class UnlockPrompt {
     return { status: "pending", url: this.url ?? undefined };
   }
 
+  /** request() and wait() calls still waiting for an unlock. */
+  get waiting(): number {
+    return this.waiters.length;
+  }
+
+  /**
+   * Waits up to `waitMs` for an unlock by any route (the web app's dialog, or a page someone
+   * else opened), without opening the page. For conversations in the web app, which shows its
+   * own dialog.
+   */
+  async wait(waitMs = 45_000): Promise<{ status: "unlocked" | "pending"; private_entries?: number }> {
+    if (this.vault.session.unlocked) return { status: "unlocked" };
+    const ok = await new Promise<boolean>((resolve) => {
+      const t = setTimeout(() => {
+        this.waiters = this.waiters.filter((w) => w !== done);
+        resolve(false);
+      }, waitMs);
+      const done = (v: boolean) => { clearTimeout(t); resolve(v); };
+      this.waiters.push(done);
+    });
+    return ok ? { status: "unlocked", private_entries: this.loaded } : { status: "pending" };
+  }
+
+  /**
+   * The web app's unlock dialog. The passphrase comes over the local connection straight to
+   * this process, like the page's form. Five wrong tries in a row lock it out for a minute.
+   */
+  async submit(passphrase: string): Promise<{ ok: true; private_entries: number; ttl_minutes: number } | { ok: false; error: string }> {
+    if (Date.now() < this.lockedOutUntil) return { ok: false, error: "Too many wrong passphrases. Try again in a minute." };
+    try {
+      await this.unlockWith(new Uint8Array(await readFile(this.vault.identityPath)), passphrase);
+    } catch {
+      if (++this.failures >= 5) {
+        this.failures = 0;
+        this.lockedOutUntil = Date.now() + 60_000;
+        return { ok: false, error: "Too many wrong passphrases. Try again in a minute." };
+      }
+      return { ok: false, error: "That isn't the vault passphrase." };
+    }
+    this.failures = 0;
+    this.finish(true);
+    return { ok: true, private_entries: this.loaded, ttl_minutes: this.ttlMinutes };
+  }
+
+  private get ttlMinutes(): number {
+    return this.vault.config.unlock_ttl_minutes ?? 15;
+  }
+
+  private async unlockWith(identityFile: Uint8Array, passphrase: string): Promise<void> {
+    const identity = await openIdentity(identityFile, passphrase);
+    this.vault.session.unlock(identity, this.ttlMinutes);
+    // Load private data now, even if nobody is still waiting on request() (it timed out,
+    // or the unlock came from the web UI), so every reader of this vault sees it.
+    this.loaded = await this.vault.loadPrivate();
+  }
+
   private async start(): Promise<void> {
     const token = randomBytes(16).toString("hex");
     const identityFile = new Uint8Array(await readFile(this.vault.identityPath));
@@ -60,12 +119,8 @@ export class UnlockPrompt {
         for await (const chunk of req) body += chunk;
         const passphrase = new URLSearchParams(body).get("passphrase") ?? "";
         try {
-          const identity = await openIdentity(identityFile, passphrase);
-          this.vault.session.unlock(identity, this.vault.config.unlock_ttl_minutes ?? 15);
-          // Load private data now, even if nobody is still waiting on request() (it timed out,
-          // or the unlock came from the web UI), so every reader of this vault sees it.
-          this.loaded = await this.vault.loadPrivate();
-          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page(`Unlocked for ${this.vault.config.unlock_ttl_minutes ?? 15} minutes. You can close this tab and return to Claude.`, true));
+          await this.unlockWith(identityFile, passphrase);
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page(`Unlocked for ${this.ttlMinutes} minutes. You can close this tab and return to Claude.`, true));
           this.finish(true);
         } catch {
           failures++;
