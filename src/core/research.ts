@@ -76,10 +76,15 @@ function gitIdentity(): string[] {
 /** First-run defaults. Personal settings live in the vault's .brain/research/sources.yaml. */
 function defaultSources() {
   const home = os.homedir();
+  // Windows can move Documents and Pictures into OneDrive (known-folder backup).
   const oneDrive = path.join(home, "OneDrive");
   const docs = existsSync(oneDrive) ? oneDrive : home;
   const downloads = path.join(home, "Downloads");
-  const codeRoots = ["~/code", path.join(home, "code"), path.join(home, "source", "repos")].filter((p) => existsSync(p));
+  // Common places for git checkouts; anything else goes in sources.yaml.
+  const seen = new Set<string>();
+  const codeRoots = ["code", "src", "projects", path.join("source", "repos")]
+    .map((d) => path.join(home, d))
+    .filter((p) => existsSync(p) && !seen.has(p.toLowerCase()) && seen.add(p.toLowerCase()));
   return {
     gmail: { enabled: true },
     calendar: { enabled: true },

@@ -16,7 +16,9 @@ import { importContacts, migrateContactCards } from "../core/contacts-import.ts"
 import { connections } from "../core/connections.ts";
 import { PRECISIONS } from "../core/time.ts";
 
-const vault = new Vault(defaultVaultPath());
+// --vault <path> wins over $LLACER_VAULT and the saved default.
+const vaultArg = process.argv.includes("--vault") ? process.argv[process.argv.indexOf("--vault") + 1] : undefined;
+const vault = new Vault(vaultArg || defaultVaultPath());
 const research = new Research(vault);
 const todos = vault.todos;
 const unlock = new UnlockPrompt(vault);

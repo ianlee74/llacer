@@ -59,10 +59,10 @@ test("events: grandma example lands in three different places on the timeline", 
     ],
   });
 
-  const june2000 = v.timeline({ from: "2000-06-01", to: "2000-06-30" });
-  assert.equal(june2000.length, 1);
-  assert.equal(june2000[0].id, `${id}#e2`);
-  assert.equal(june2000[0].entry_title, "Talked with Jane about grandma");
+  const nov2009 = v.timeline({ from: "2009-11-01", to: "2009-11-30" });
+  assert.equal(nov2009.length, 1);
+  assert.equal(nov2009[0].id, `${id}#e2`);
+  assert.equal(nov2009[0].entry_title, "Talked with Jane about grandma");
 
   const lastWeek = v.timeline({ from: "2026-09-29", to: "2026-09-29" });
   assert.ok(lastWeek.some((i) => i.id === `${id}#e3`), "week-precision event overlaps a day inside its window");
@@ -70,7 +70,7 @@ test("events: grandma example lands in three different places on the timeline", 
   const grandma = v.readTopic("grandma-doe");
   assert.equal(grandma.facts.birth.value, "1941-03-08");
   assert.equal(grandma.facts.death.value, "2009-11-02");
-  assert.deepEqual(grandma.timeline.map((i) => i.date.slice(0, 4)), ["1932", "2000", "2026"]);
+  assert.deepEqual(grandma.timeline.map((i) => i.date.slice(0, 4)), ["1941", "2009", "2026"]);
 
   // A second source disagrees about the birth date: both claims kept, conflict flagged.
   await v.createEntry({
@@ -88,14 +88,14 @@ test("events: grandma example lands in three different places on the timeline", 
 
 test("locations: Hillview itinerary, roles that change over time", async () => {
   const v = await tempVault();
-  await v.upsertPlace({ title: "88 Oak Ave., Lakeside, TN", address: { street: "88 Oak Ave.", city: "Lakeside", state: "TN", country: "US" } });
-  await v.upsertPlace({ title: "12 Maple St., Riverton, TN", address: { street: "12 Maple St.", city: "Riverton", state: "TN", country: "US" }, coords: { lat: 44.05, lon: -123.09 } });
-  await v.upsertPlace({ title: "45 Pine Ct., Hillview, TN", address: { street: "45 Pine Ct.", city: "Hillview", state: "TN", country: "US" }, place_kind: "family-home" });
-  await v.upsertPlace({ slug: "moonlight-creamery", title: "Moonlight Creamery", address: { street: "9 Mill Rd", city: "Millbrook", state: "TN", postal: "00000", country: "US" }, place_kind: "business" });
+  await v.upsertPlace({ title: "88 Oak Ave., Lakeside, OR", address: { street: "88 Oak Ave.", city: "Lakeside", state: "OR", country: "US" } });
+  await v.upsertPlace({ title: "12 Maple St., Riverton, OR", address: { street: "12 Maple St.", city: "Riverton", state: "OR", country: "US" }, coords: { lat: 44.05, lon: -123.09 } });
+  await v.upsertPlace({ title: "45 Pine Ct., Hillview, OR", address: { street: "45 Pine Ct.", city: "Hillview", state: "OR", country: "US" }, place_kind: "family-home" });
+  await v.upsertPlace({ slug: "moonlight-creamery", title: "Moonlight Creamery", address: { street: "9 Mill Rd", city: "Millbrook", state: "OR", postal: "00000", country: "US" }, place_kind: "business" });
 
-  const oldHome = "88-oak-ave-lakeside-tn";
-  const newHome = "12-maple-st-riverton-tn";
-  const moms = "45-pine-ct-hillview-tn";
+  const oldHome = "88-oak-ave-lakeside-or";
+  const newHome = "12-maple-st-riverton-or";
+  const moms = "45-pine-ct-hillview-or";
   await v.setRole(oldHome, { name: "home", from: "2018-06-01", from_precision: "month" });
   const moved = await v.setRole(newHome, { name: "home", from: "2024-01-01" });
   assert.deepEqual(moved.closed, [{ slug: oldHome, to: "2023-12-31" }]);
@@ -110,11 +110,11 @@ test("locations: Hillview itinerary, roles that change over time", async () => {
   const { id, warnings } = await v.createEntry({
     title: "Hillview trip with mom",
     occurred: "2026-10-04T18:00:00-05:00",
-    body: "Worked from home, then took mom to a doctor's appointment.",
+    body: "Worked from home, then took mom to the garden show.",
     written_at: { as: "home", how: "default" },
     itinerary: [
       { as: "home", from: "05:00", to: "07:00", activity: "worked from home" },
-      { as: "mom's", activity: "picked up mom for doctor's appointment" },
+      { as: "mom's", activity: "picked up mom for the garden show" },
       { place: "moonlight-creamery", activity: "ice cream stop on the way back" },
       { as: "home", arrived: "16:00" },
     ],

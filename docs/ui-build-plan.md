@@ -1,0 +1,294 @@
+# llacer UI: build plan
+
+Status: draft, 2026-10-07. The visual design lives in the published design doc
+("llacer Interface Design" artifact). This document covers how to build it.
+
+## Decisions so far
+
+| Topic | Decision |
+|---|---|
+| Hosting | The home PC runs everything. The PC must be on for remote use. Packaging stays Azure-compatible (container, env config). |
+| Remote access | A VPN into the home network (the reference setup uses WireGuard on the home router), split-tunnel. llacer itself is never exposed to the internet. It's served over HTTPS at a hostname on the user's own domain (for example `llacer.example.com`) that resolves to the PC's local IP. |
+| Sign-in | Passkeys (WebAuthn), built into llacer. |
+| Private tier | Unlockable remotely, but only right after a fresh passkey check, with a shorter unlock window. |
+| AI engine | Claude Code (`claude -p`) on the user's subscription, as in the PoC. Fallback: the Claude API with an API key, only when Claude Code is unavailable, and only after the user approves it for that conversation. |
+| Frontend | React + Vite + TypeScript. |
+| First view | Converse (chat + voice), then API fallback, remote access, Explore, Work. |
+| Run mode | Background task at Windows sign-in. |
+| License | MIT (already in `package.json`/`LICENSE`). |
+
+## What we keep from the PoC (`custom-ui-claude-subscription-poc`)
+
+Only the Claude plumbing, not its page:
+
+- **Worker pattern.** Jobs go on an in-memory queue. The worker long-polls it (`/worker/next`), so the
+  worker only makes outbound HTTP calls. It runs one job at a time and costs nothing while idle. Keep this:
+  it also lets a worker run on another machine later.
+- **One `claude` process per conversation**, with stream-json in and out:
+  `-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
+  --no-session-persistence --permission-mode dontAsk --strict-mcp-config --mcp-config … --tools ""
+  --allowedTools … --append-system-prompt …`, an empty working folder, and an idle timeout.
+- `childEnv()`, which strips a parent Claude Code session's variables so the child uses its own
+  claude.ai login. `translate()`, which turns stream-json into a few UI events. `explain()` for known errors.
+- **Per-mode tool policy and system prompts** built from the skills (`prompts.ts`): Ask is read-only,
+  Journal can write but not run destructive or bulk tools, and Private always saves encrypted.
+- The fake `claude` fixture for tests.
+
+What changes:
+
+1. **One process owns the vault.** In the PoC, the UI server and every `claude` process's stdio
+   MCP server each open their own `Vault`. So unlock state, caches and the index are duplicated, and
+   "the UI's Unlock button doesn't unlock the chat". Instead, the llacer server also serves MCP over
+   **Streamable HTTP** at `/mcp` from the same `Vault`. Each `claude` process gets an HTTP
+   `--mcp-config` entry with a **per-conversation bearer token**. The token carries the conversation's
+   mode, so the server enforces the tool policy itself rather than relying only on CLI flags.
+   The stdio server stays for Claude Desktop and Claude Code.
+2. **The engine sits behind an interface**, so the API-key path plugs in next to Claude Code.
+3. `request_unlock` gets a UI path. When a conversation needs private data, the job emits an
+   `unlock_needed` event and the user's own UI shows the passkey + passphrase dialog. Opening a
+   browser on the PC remains for local CLI use.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Phone["Phone / laptop browser"]
+    WEB["React app (PWA)<br/>Converse · Explore · Work"]
+  end
+  VPN["WireGuard VPN<br/>(home router, split tunnel)"]
+  subgraph PC["Home PC (one Node process: brain serve)"]
+    API["HTTPS API + SSE<br/>llacer.example.com · passkeys"]
+    Q["Job queue"]
+    MCPH["MCP over HTTP (/mcp)<br/>per-job token + tool policy"]
+    V[("Vault<br/>markdown + SQLite index")]
+    R{"Engine router"}
+    CC["Claude Code engine<br/>claude -p (subscription)"]
+    AK["API engine<br/>@anthropic-ai/sdk (API key)"]
+  end
+  WEB <-- "HTTPS (at home: LAN; away: via VPN)" --> VPN <--> API
+  API --> V
+  API --> Q --> R
+  R -- "available" --> CC
+  R -- "unavailable + user approved" --> AK
+  CC -- tools --> MCPH
+  AK -- tools --> MCPH
+  MCPH --> V
+  AK -. "HTTPS" .-> ANT["Claude API"]
+  CC -. "HTTPS" .-> ANT
+```
+
+### Repository layout
+
+```
+src/core/        existing vault logic (+ new model features, see Work phase)
+src/mcp/         stdio MCP server; tool registration moves into createMcpServer(vault, policy)
+src/server/      HTTP API, SSE, static hosting, auth (passkeys), job queue, MCP-over-HTTP
+src/agent/       Engine interface, ClaudeCodeEngine (from the PoC worker), ApiEngine, router, prompts
+src/shared/      API types and zod schemas shared by server and web
+web/             React + Vite app (builds to web/dist, served by src/server)
+```
+
+npm workspaces aren't needed yet. `web/` gets its own `package.json`, and the root keeps running
+TypeScript directly (Node 24, no build) as it does today.
+
+### Engine interface
+
+```ts
+interface Engine {
+  readonly id: "claude-code" | "api";
+  availability(): Promise<{ ok: boolean; reason?: string }>;
+  // One conversation turn. Emits JobEvents: text, tool, status, unlock_needed, usage, result.
+  run(job: Job, emit: (e: JobEvent) => void, signal: AbortSignal): Promise<void>;
+  close(conversation: string): void;
+}
+```
+
+- **ClaudeCodeEngine.** This is the PoC worker, with the MCP config switched to the HTTP endpoint plus
+  a token. It's unavailable when `claude` isn't found (ENOENT), when it reports an auth failure (the
+  `api_retry` 401 path in `translate()`), or when the worker isn't polling. Availability is learned from
+  real runs and a cheap `claude --version` check, never by spending a model call.
+- **ApiEngine** uses the official `@anthropic-ai/sdk`. Tools are the same llacer MCP tools, listed and
+  called through an MCP client connected to `/mcp` with the same per-conversation token. That way
+  both engines see identical tools and policy.
+  - The loop: the SDK's beta tool runner with JSON-schema tools, or a small manual loop if per-turn
+    streaming of tool events is easier that way. Both are documented SDK patterns; pick one at build time.
+  - **Model:** `claude-sonnet-5-5` by default, with adaptive thinking and effort `medium` (Sonnet 5.5's
+    default is `high`; `medium` is the recommended start for multi-step tool use). Both are
+    configurable (`LLACER_API_MODEL`, `LLACER_API_EFFORT`).
+  - **Streaming** always. Prompt caching on the stable prefix (system prompt + tool list, which are
+    deterministic per mode). Server-side refusal fallbacks are on by default (`fallbacks: "default"`).
+  - **Conversation history** is kept in memory, append-only, and never written to disk (same privacy
+    stance as the PoC). It's dropped after the idle timeout.
+  - **Cost visibility:** each API reply emits a `usage` event (tokens and estimated $), which the
+    chat shows under the reply.
+- **Router.** Prefers ClaudeCodeEngine. If it's unavailable and `ANTHROPIC_API_KEY` is configured,
+  the job doesn't start. The UI instead shows "Claude Code isn't available (reason). Use API credits for
+  this conversation?" Approval is per conversation and is never remembered across conversations.
+  Without a key, it explains how to fix Claude Code.
+
+### Auth and private data
+
+- **Library:** `@simplewebauthn/server` + `@simplewebauthn/browser`. The relying-party ID is the public
+  hostname (configurable: `LLACER_PUBLIC_ORIGIN`).
+- **Enrollment** happens only from the PC. `brain passkey add` prints a one-time link valid for
+  10 minutes.
+- **Sessions** use an HttpOnly, Secure, SameSite=Strict cookie, with idle and absolute expiry.
+  State-changing requests also require a custom header, as CSRF defense on top of SameSite.
+- **Localhost** keeps the PoC's launch-link cookie, so the PC works without a passkey. The host check
+  allows `127.0.0.1`, `localhost` and the configured public host only (DNS-rebinding protection).
+- **Remote unlock:**
+  1. A passkey assertion with user verification, less than 60 seconds old.
+  2. Then the passphrase in a UI dialog over TLS, decrypted in the server's memory.
+  3. The remote unlock window is shorter (default 5 minutes, configurable).
+  4. "Lock now" is always visible.
+  5. Every unlock and lock is logged with its origin.
+- **Credentials and server state** (passkeys, settings) live in the app data folder
+  (`%LOCALAPPDATA%\llacer`, override `LLACER_DATA`), never in the vault.
+- **API key:** an environment variable or the app data config. On Azure: App Settings or Key Vault.
+
+### Remote access and run mode
+
+- `brain service install` registers a Windows scheduled task at sign-in that runs `brain serve`
+  (server + Claude Code worker). There's also `brain service remove|status`. The Claude Code login is the
+  user's own, so the task runs as the user, not as SYSTEM.
+- **Reaching it from away: a VPN, not a public endpoint.** The reference setup is the home router's
+  WireGuard server, with the phone's WireGuard client in **split-tunnel** mode (Allowed IPs = the home
+  subnet only, so other traffic goes straight to the internet). It's set to connect automatically when
+  the phone is off home Wi-Fi. Any VPN into the home network works the same way (Tailscale, OpenVPN, …).
+  `docs/remote-access.md` also describes Cloudflare Tunnel as an alternative for people without a VPN,
+  noting that a tunnel decrypts traffic at Cloudflare's edge.
+- **HTTPS everywhere, even on the LAN.** Voice (microphone), passkeys and the PWA need a secure
+  context, and a bare `http://192.168…` address isn't one.
+  - **Name:** a hostname on the user's domain (`llacer.example.com`) resolves to the PC's local IP.
+    Use a public DNS record pointing at the private address, or a local DNS record on the router if
+    its DNS-rebinding protection blocks that. The same name works at home and over the VPN, so passkeys
+    (bound to that name) work in both places.
+  - **Certificate:** a free Let's Encrypt certificate obtained with the **DNS-01 challenge**, through
+    the domain's DNS provider API. Nothing has to be reachable from the internet.
+  - **Serving:** `brain serve` listens on HTTPS using a certificate and key from disk
+    (`LLACER_TLS_CERT`, `LLACER_TLS_KEY`) and reloads them when they change. Renewal is left to a
+    standard ACME client (for example win-acme, certbot or lego with the DNS provider plugin), which
+    the setup doc shows. A built-in ACME client for common DNS providers can come later.
+- The app keeps working on `localhost` without a certificate (a secure context by definition).
+- **PWA:** the manifest plus a service worker that caches only the app shell. Data is never cached,
+  so an offline phone shows "can't reach llacer" (the design doc's offline state).
+
+### Azure compatibility (not deployed now)
+
+- The server reads all config from the environment (`PORT`, `LLACER_VAULT`, `LLACER_DATA`,
+  `LLACER_PUBLIC_ORIGIN`, `ANTHROPIC_API_KEY`, …). Windows-only bits (opening a browser,
+  scheduled tasks) live in the CLI, not the server.
+- A `Dockerfile` (`node:24-slim`) builds `web/` and runs `brain serve`. In a container the API engine
+  is the norm, since the Claude Code engine needs a signed-in CLI.
+- `/healthz`, structured logs to stdout, a single instance (the in-memory queue and sessions are
+  fine for one user).
+- Hosting there later would need the vault somewhere Azure can reach (for example Azure Files), and a
+  public HTTPS endpoint, either App Service's own or a private endpoint reached over a VPN. That's out
+  of scope while "the PC must be on".
+
+### Open-source hygiene
+
+- No personal data in the repo. Fixtures and screenshots use the invented sample people from the design doc.
+- `CONTRIBUTING.md`, a configuration reference, a threat model section (what's encrypted, what the
+  server sees, what goes to Anthropic), and `SECURITY.md`.
+- Tests run without Claude: the fake `claude` fixture, plus a fake Anthropic client for ApiEngine.
+
+## Phases
+
+Each phase ends with passing `npm test` and `npm run typecheck`, and is verified in the browser.
+
+### Phase -1: open-source readiness
+The whole repository is meant to become public eventually, and anyone should be able to clone it and
+set it up for themselves. For now it stays private.
+- **Fictional examples everywhere.** Replace every real-life example in tests, skills, README and
+  code comments with the invented cast from the design doc: Maya Ortiz, Theo, June, Priya Raman,
+  Aldo Ferretti, Northwind Labs, Pine Lake lodge and so on. That covers names, places, dates, trips,
+  file and drive paths and coordinates. Use neutral photo and file names.
+- **Neutral defaults.** No hard-coded personal folders (cloud-sync folders, code roots). `brain setup` asks for the vault path,
+  suggesting `~/llacer`. Research roots are detected or asked for, never hard-coded. Personal routines
+  (journal nudge times, the morning brief) become configurable examples.
+- **`brain setup`, a guided first run:**
+  1. Choose the vault folder and passphrase (the current `init`).
+  2. Write the app config (`%LOCALAPPDATA%\llacer` / `~/.config/llacer`).
+  3. Register the MCP server with Claude Code (`claude mcp add …`) and/or print the Claude Desktop config.
+  4. Install the skills plugin.
+  5. Optionally install the background service, then print next steps (VPN, HTTPS name and certificate, passkey).
+
+  The MCP server also accepts `--vault`.
+- **Docs:** README quick start with placeholders (`<repo>`, `<vault>`); `docs/setup.md`;
+  `docs/remote-access.md` (VPN + local HTTPS name + DNS-01 certificate, with Cloudflare Tunnel as
+  an alternative, all using `example.com`); a
+  configuration reference. Windows-only features (location, file and photo scanning) are marked as such.
+- **Guard against regressions:** a local pre-commit hook scans staged changes against a denylist of
+  personal terms. The denylist lives outside the repo, in the user's config folder, since it is
+  itself personal. Add `.claude/` to `.gitignore`.
+- **Clean this repository, and keep it private.** Clean HEAD first. Then rewrite the history of the
+  branches being kept with `git filter-repo --replace-text`, using the same denylist, and force-push.
+  Delete stale `claude/*` and feature branches. Nothing goes public yet. If it does later, publish to a
+  **new** repository from the cleaned history, because GitHub keeps old commits reachable through
+  this repository's pull-request refs.
+
+### Phase 0: foundations
+- Bring the PoC's `jobs.ts`, `prompts.ts` and `worker.ts` onto this branch under `src/agent/` and `src/server/`.
+  Drop its `index.html`.
+- Refactor `src/mcp/server.ts`: `createMcpServer(vault, { policy })`, used by both stdio and HTTP.
+- Add `/mcp` (Streamable HTTP) to the server, with per-conversation tokens and policy enforcement.
+- Engine interface. ClaudeCodeEngine runs against `/mcp`.
+- Scaffold `web/` (Vite, React, TS), using the design doc's theme tokens and fonts as CSS variables.
+- Add `brain serve`, which serves `web/dist` and the API. Use `vite dev` with a proxy during development.
+- **Verify:** an Ask round trip with the fake `claude` and with the real CLI. The UI's Unlock now also
+  unlocks the chat's tools (the same `Vault`).
+
+### Phase 1: Converse + voice
+- Chat with streaming text, tool-activity lines, Ask / Journal / Private modes, the "Journal this"
+  draft flow, and suggested prompts from `interview_agenda`/to-dos.
+- **Citation chips:** the system prompt asks Claude to link vault items as `llacer:` links
+  (`[Maya Ortiz](llacer:topic/maya-ortiz)`, `[…](llacer:entry/<id>)`). The UI renders them as
+  type-colored chips, so no extra model call is needed.
+- **Voice:** Web Speech API recognition (interim results into the transcript line) and
+  `speechSynthesis` for spoken replies. Feature-detected with a text fallback. HTTPS (the local
+  hostname with its certificate) or localhost is required.
+- **Voice mode** (full screen, turn taking, interrupting, pocket mode, screen wake lock, end-of-call
+  summary from the job's tool calls).
+- Locked-private banner and `unlock_needed` dialog (local passphrase only, until Phase 3).
+- **Verify:** on the PC and on a phone over the LAN (voice needs HTTPS, so test voice on localhost
+  until HTTPS arrives in Phase 3).
+
+### Phase 2: API-key fallback
+- Add the ApiEngine, router, approval prompt, usage events, and config for model and effort.
+- **Verify:** rename `claude` on PATH (or point `--claude` at a missing file). The UI asks before using
+  the key, the conversation works with the same tools, and usage shows under each reply.
+  Tests use a fake Anthropic client.
+
+### Phase 3: remote access
+- HTTPS in `brain serve` (certificate files and reload), passkeys (enroll, sign in, sessions), the
+  host check for the configured hostname, passkey-gated remote unlock, the service task, the
+  remote-access doc, and the PWA manifest and service worker.
+- Reference setup: router WireGuard server, phone WireGuard client in split tunnel with connect-on-demand
+  when off home Wi-Fi, a DNS record for the hostname, and a DNS-01 certificate with automatic renewal.
+- **Verify:** from a phone on cellular with the VPN on. Sign in with a passkey, use voice, chat,
+  unlock (passkey + passphrase), and confirm auto-lock after 5 minutes. Confirm other apps still use
+  the phone's own connection (split tunnel), that llacer is unreachable with the VPN off, and that
+  the service survives a reboot.
+
+### Phase 4: Explore
+- Timeline river (overview streamgraph by topic type, year/month detail), constellation graph
+  (`ConnectionGraph` from `src/core/connections.ts`, with relation and together edges and path mode
+  via `paths()`), record panel (`readTopic`), Ctrl K search, and deep links from chat chips.
+- New read endpoints: per-year counts by topic type, and graph nodes and edges.
+
+### Phase 5: Work
+- Vault model changes, which must also be reflected in the MCP tools and skills:
+  - Entries become editable, with version history (the previous body kept under `.brain/history/`).
+    Today the body is append-only.
+  - Drafts (`.brain/drafts/`, autosaved) become an entry on Append, with start and end times.
+  - Entry `type` (Meeting, 1:1, …) and one `project` per work entry.
+  - Templates as Markdown files (`templates/`).
+  - Project pages: a project topic owns ordered pages (`topics/projects/<slug>/<page>.md`).
+  - To-dos gain `priority`, `due` and a manual `order`.
+- UI: Today log (inline editing, drafts, side panel, templates), project hub (Overview, History,
+  To-dos, pages with Mermaid), and the reminders and to-dos panel.
+
+### Phase 6: packaging
+- `Dockerfile`, the env reference, `/healthz`, and the open-source docs listed above.
+  An Azure deployment guide is optional.

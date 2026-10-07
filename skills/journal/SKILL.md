@@ -1,6 +1,6 @@
 ---
 name: journal
-description: Create a journal entry in the user's llacer second brain. Use when the user wants to journal, log, record or "remember" something that happened, describes their day, or when the evening / morning journal nudge fires. If they give no text, interview them about their day. Saves an unencrypted entry unless it starts with "private" or the content is sensitive (then hand off to journal-private).
+description: Create a journal entry in the user's llacer second brain. Use when the user wants to journal, log, record or "remember" something that happened, describes their day, or when a scheduled journal nudge fires. If they give no text, interview them about their day. Saves an unencrypted entry unless it starts with "private" or the content is sensitive (then hand off to journal-private).
 ---
 
 # journal
@@ -35,8 +35,8 @@ and drop that leading word from the content.
   7. Anything unresolved or still to do (→ to-dos, see section 3), decisions made and why.
   - Follow up on vague answers ("it was fine" → "anything that made it fine or not?").
   - Stop when they say they're done. Never more than ~8 questions without checking in.
-- **Nudge mode** (scheduled evening / morning):
-  - Window: 5 PM covers today until now. 6 AM covers 5 PM yesterday until now.
+- **Nudge mode** (a scheduled nudge; times are up to the user, e.g. early evening and the next morning):
+  - Window: from the previous nudge (or the start of today) until now.
   - Pre-fill questions from their calendar for that window (Google Calendar connector).
   - Pre-fill from `list_entries` with `author: agent` for that window (what research
     already found), so you ask about gaps instead of re-asking known facts.
@@ -70,7 +70,7 @@ Build the `create_entry` arguments:
 - **itinerary**: ordered stops for everywhere they went during the period, each
   `{ as | place, from, to, arrived, activity }`.
   - Use `as: "home"` / `as: "mom's"` for roles. llacer resolves them **at the entry's
-    date** (home was a different house before 2024).
+    date** (home may have been a different house back then).
   - For a new venue:
     1. `resolve_place` first.
     2. If it's unknown, `geocode_place` (OpenStreetMap) and show the user the address.

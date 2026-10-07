@@ -28,7 +28,7 @@ If the intent is unclear, ask one short question.
 
 ## Answering questions
 - **"When did…" / "What happened in…"**: use `timeline`. It includes events dated inside
-  later entries (grandma's death in 2000 shows up even though it was written in 2026).
+  later entries (grandma's death in 2009 shows up even though it was written in 2026).
   Filter with `from`/`to`, `people`, `tags` (`work` includes `acme`), `kinds`,
   `place`, `city`, `near`.
 - **"What do I know about X"**: `find_topic`, then `read_topic`. That gives the summary,
@@ -73,7 +73,7 @@ If the intent is unclear, ask one short question.
   the previous holder and lists entries to double-check. It never rewrites history.
   Create the new place first with `upsert_place` (plus `geocode_place` if needed).
 - **Tags**:
-  - `upsert_tag` for parents, aliases, and event date ranges (e.g. "2026 Rome, Italy
+  - `upsert_tag` for parents, aliases, and event date ranges (e.g. "2026 Lisbon, Portugal
     trip" under `travel`, May 10–20).
   - `merge_tags` for duplicates.
   - Tags are data. The user can add them any time, here, in Obsidian, or with

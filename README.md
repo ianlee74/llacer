@@ -10,13 +10,12 @@
 *llacer* is "recall" spelled backwards.
 
 A personal second brain that keeps everything in time order. It's a folder of plain
-markdown files (by default `%USERPROFILE%\llacer`; set `LLACER_VAULT` to change it)
-that Obsidian can open as a vault. An MCP
-server lets Claude read and write it, and six skills drive it.
+markdown files (the *vault*, wherever you choose; `brain setup` asks) that Obsidian can
+open as a vault. An MCP server lets Claude read and write it, and six skills drive it.
 
 ## Layout
 ```
-llacer\
+<vault>/
   journal/YYYY/MM/<occurred-stamp>_<slug>.md      one file per entry, dated by when it happened
   private/YYYY/MM/<occurred-stamp>_<id>.md.age    age-encrypted entries
   topics/<type>/<slug>.md                          people, places, projects, orgs, pets, hobbies, media, ideas
@@ -28,15 +27,15 @@ llacer\
   .brain/research/                                 sources.yaml, rules.md, cursors, ledger, runs
   .brain/trash/                                    rejected entries (recoverable)
 ```
-- The markdown files are the source of truth. The search index is rebuilt in memory from
-  them, so no database files are synced by OneDrive.
+- The markdown files are the source of truth. The search index is a cache kept outside the
+  vault, so a sync client (OneDrive, Dropbox, iCloud Drive) never syncs database files.
 - **Decrypted private content is never written to disk.**
 
 ## Concepts
 - **occurred vs created.** An entry is filed and sorted by when the thing happened.
   `created` records when it was written.
 - **events.** Dated facts mentioned inside an entry, each with its own date and
-  precision. "Grandma was born 1941-03-08", written in 2026, appears in 1932 on the
+  precision. "Grandma was born 1941-03-08", written in 2026, appears in 1941 on the
   timeline.
 - **Places and roles.** A place topic is a physical location. "Home" and "mom's" are
   *roles* with date ranges, resolved at the entry's date, so "home" in 2023 and "home"
@@ -66,31 +65,41 @@ llacer\
   typed into a page on 127.0.0.1, never into chat. It auto-locks after 15 minutes.
 
 ## Setup
+Needs Node.js 24 or later and [Claude Code](https://claude.com/claude-code) (or Claude Desktop).
 ```bash
-cd <repo>
+git clone <this repository> llacer
+cd llacer
 npm install
-node src/cli/brain.ts init        # creates the vault and asks for the private-tier passphrase
-node src/cli/brain.ts mcp-config  # MCP server JSON for Claude
+node src/cli/brain.ts setup
 ```
-Register the MCP server for Claude Code (user scope):
+`brain setup` asks where to keep the vault, creates it with a private-tier passphrase,
+saves it as this computer's default, registers the MCP server with Claude Code, and prints
+the steps for the skills plugin and Claude Desktop. Run `npm link` to get a `brain` command.
+See [docs/setup.md](docs/setup.md) for the details and the optional research sources.
+
+### Manual setup
 ```bash
-claude mcp add -s user llacer -e LLACER_VAULT=%USERPROFILE%\llacer -- node <repo>\src\mcp\server.ts
+node src/cli/brain.ts init --vault <vault>
+claude mcp add -s user llacer -- node <repo>/src/mcp/server.ts --vault <vault>
 ```
-For Claude Desktop chat, add the `mcp-config` output to
-`%APPDATA%\Claude\claude_desktop_config.json`.
+For Claude Desktop, add the output of `node src/cli/brain.ts mcp-config` to its
+`claude_desktop_config.json` (Settings → Developer → Edit Config). To install the skills,
+run `/plugin marketplace add <repo>`, then `/plugin install llacer@llacer-local`, in a
+Claude Code session.
 
-To install the skills as a plugin from a Claude Code session:
-`/plugin marketplace add <repo>`, then `/plugin install llacer@llacer-local`.
+### Which vault is used
+`--vault <path>`, else `$LLACER_VAULT`, else the vault saved by `brain setup`
+(in `%LOCALAPPDATA%\llacer\config.json` on Windows, `~/.config/llacer/` on Linux,
+`~/Library/Application Support/llacer/` on macOS), else `~/llacer`.
 
-## Morning brief
-To show to-dos in the morning brief, add a section when you run it (or in its
-scheduled task prompt):
+## Example: to-dos in a daily brief
+If you run a scheduled daily-brief task in Claude, you can add llacer's to-dos to it:
 ```
 Sections: llacer to-dos (from the llacer MCP server's list_todos: what's due, plus the open question count)
 ```
 
 ## CLI
-`brain init | doctor | tag add <slug> [--parent P] [--alias A] | tag list | index-photos | passphrase | mcp-config`
+`brain setup | init | doctor | tag add <slug> [--parent P] [--alias A] | tag list | index-photos | passphrase | mcp-config`
 (`node src/cli/brain.ts …`, or `npm link` to get the `brain` command)
 
 ## Development

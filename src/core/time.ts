@@ -1,5 +1,5 @@
 // Dates in llacer are stored as text, in the writer's local wall-clock time:
-//   "1932", "1932-01", "1941-03-08", "2026-10-04T14:32", "2026-10-04T14:32:00-05:00"
+//   "1941", "1941-03", "1941-03-08", "2026-10-04T14:32", "2026-10-04T14:32:00-05:00"
 // Ordering and range checks use "keys": zero-padded local wall-clock strings
 // ("YYYY-MM-DDTHH:mm:ss") so partial dates and timestamps sort together.
 

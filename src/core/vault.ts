@@ -17,6 +17,7 @@ export { page, type Page } from "./util.ts";
 import { UnlockSession, decryptText, encryptText } from "./crypto.ts";
 import { Store, defaultIndexPath, type EntryRef } from "./store.ts";
 import { Todos } from "./todos.ts";
+import { readAppConfig } from "./app-config.ts";
 import { CONTACT_TYPES } from "./types.ts";
 import type {
   ContactId, ContactPrivate, ContactPrivatePatch, Entry, EntryEvent, EntryMeta, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
@@ -24,10 +25,11 @@ import type {
 import { applyPrivatePatch, dateKind, emptyPrivate, privateSearchText } from "./contact-record.ts";
 import { entryRefs, mergeBodies, type MergeConflict, mergeTopicMeta, redirectEntry, redirectTopic, resolveRedirect } from "./topic-merge.ts";
 
-export const DEFAULT_VAULT = path.join(os.homedir(), "OneDrive", "Brain");
+export const DEFAULT_VAULT = path.join(os.homedir(), "llacer");
 
+/** $LLACER_VAULT, else the vault saved by `brain setup`, else ~/llacer. */
 export function defaultVaultPath(): string {
-  return process.env.LLACER_VAULT || DEFAULT_VAULT;
+  return process.env.LLACER_VAULT || readAppConfig().vault || DEFAULT_VAULT;
 }
 
 const DEFAULT_CONFIG: VaultConfig = {
@@ -126,7 +128,7 @@ export const PENDING_PRIVATE_DIR = ".brain/pending-private";
 export const PENDING_MERGE_DIR = ".brain/pending-merge";
 const SIDECAR_EXT = ".private.md.age";
 
-/** The encrypted sidecar next to a contact record: topics/people/theo-ortiz.md → topics/people/theo-ortiz.private.md.age. */
+/** The encrypted sidecar next to a contact record: topics/people/jane-doe.md → topics/people/jane-doe.private.md.age. */
 export function sidecarPath(topicPath: string): string {
   return topicPath.replace(/\.md$/, SIDECAR_EXT);
 }

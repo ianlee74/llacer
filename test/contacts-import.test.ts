@@ -206,10 +206,10 @@ test("private notes and IDs: one API, queued while locked", async () => {
 });
 
 test("import: a Jr. never merges into the Sr.", async () => {
-  const { v, r, dir } = await setup("BEGIN:VCARD\nVERSION:3.0\nFN:Samuel Lee Jr.\nN:Lee;Samuel;;;Jr.\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:Samuel Lee Sr.\nN:Lee;Samuel;;;Sr.\nEND:VCARD\n");
-  await v.upsertTopic({ type: "people", title: "Sam Lee", aliases: ["Samuel Lee Sr."] });
+  const { v, r, dir } = await setup("BEGIN:VCARD\nVERSION:3.0\nFN:Samuel Ortiz Jr.\nN:Ortiz;Samuel;;;Jr.\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:Samuel Ortiz Sr.\nN:Ortiz;Samuel;;;Sr.\nEND:VCARD\n");
+  await v.upsertTopic({ type: "people", title: "Sam Ortiz", aliases: ["Samuel Ortiz Sr."] });
   const res: any = await importContacts(v, r, { paths: [dir], dry_run: true });
-  assert.deepEqual(res.matched_existing.map((m: any) => [m.contact, m.topic]), [["Samuel Lee Sr.", "sam-lee"]]);
+  assert.deepEqual(res.matched_existing.map((m: any) => [m.contact, m.topic]), [["Samuel Ortiz Sr.", "sam-ortiz"]]);
 });
 
 test("import: duplicate cards for one person merge into one record", async () => {

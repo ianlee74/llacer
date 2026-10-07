@@ -53,8 +53,8 @@ test("parses a Google Contacts vCard export", () => {
   assert.equal(jane.nickname, "JD");
   assert.deepEqual(jane.emails, [{ value: "jane@example.com", label: "home" }]);
   assert.deepEqual(jane.phones, [{ value: "+1 555 555 0100", label: "cell" }]);
-  assert.deepEqual(jane.addresses, [{ label: "home", street: "12 Elm St", city: "Springfield", region: "TN", postal: "97477", country: "US" }]);
-  assert.deepEqual(jane.places, ["Springfield, TN, US"]);
+  assert.deepEqual(jane.addresses, [{ label: "home", street: "12 Elm St", city: "Springfield", region: "OR", postal: "97477", country: "US" }]);
+  assert.deepEqual(jane.places, ["Springfield, OR, US"]);
   assert.equal(jane.org, "Acme, Inc.");
   assert.equal(jane.department, "Research");
   assert.equal(jane.birthday, "--05-12");

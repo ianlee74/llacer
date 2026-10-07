@@ -1,18 +1,26 @@
 #!/usr/bin/env node
-// brain — llacer command line: init, doctor, tag, index-photos, passphrase.
+// brain — llacer command line: setup, init, doctor, tag, index-photos, passphrase.
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Vault, defaultVaultPath } from "../core/vault.ts";
 import { Research, indexPhotos } from "../core/research.ts";
 import { generateKeypair, openIdentity, protectIdentity } from "../core/crypto.ts";
 import { atomicWrite } from "../core/util.ts";
+import { appConfigPath, writeAppConfig } from "../core/app-config.ts";
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const SERVER = path.join(REPO, "src", "mcp", "server.ts");
 
 const HELP = `brain — llacer second brain
 
 Usage:
+  brain setup [--vault <path>] [--yes] Guided first run: vault, passphrase, Claude registration
   brain init [--vault <path>]          Create the vault, private-tier keypair and passphrase
   brain doctor                         Check the vault (counts, broken links, role conflicts)
   brain tag add <slug> [--name N] [--parent P]... [--alias A]...
@@ -21,12 +29,14 @@ Usage:
   brain passphrase                     Change the private-tier passphrase
   brain mcp-config                     Print the MCP server config for Claude
 
-Vault: --vault, else $LLACER_VAULT, else ${defaultVaultPath()}`;
+Vault: --vault, else $LLACER_VAULT, else the one saved by brain setup, else ~/llacer
+(now: ${defaultVaultPath()})`;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     vault: { type: "string" },
+    yes: { type: "boolean", short: "y" },
     name: { type: "string" },
     parent: { type: "string", multiple: true },
     alias: { type: "string", multiple: true },
@@ -75,8 +85,70 @@ async function newPassphrase(): Promise<string> {
   }
 }
 
-async function init() {
-  const vault = new Vault(root);
+/** Asks a question on the terminal; with --yes or without a terminal, takes the default. */
+async function ask(question: string, fallback: string): Promise<string> {
+  if (values.yes || !process.stdin.isTTY) return fallback;
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const a = (await rl.question(`${question} [${fallback}]: `)).trim();
+    return a || fallback;
+  } finally {
+    rl.close();
+  }
+}
+
+async function confirm(question: string, fallback = true): Promise<boolean> {
+  const a = await ask(`${question} (y/n)`, fallback ? "y" : "n");
+  return /^y/i.test(a);
+}
+
+const quote = (s: string) => (/[\s"]/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
+
+/** Runs a command line through the shell (so `claude.cmd` resolves on Windows). */
+function run(cmd: string, args: string[]): { ok: boolean; out: string } {
+  const r = spawnSync([cmd, ...args.map(quote)].join(" "), { shell: true, encoding: "utf8" });
+  return { ok: r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
+}
+
+async function setup() {
+  console.log("llacer setup\n");
+  console.log("1. Vault: the folder of markdown files that holds your second brain.");
+  console.log("   Pick a folder you back up. A synced folder (OneDrive, Dropbox, iCloud Drive) works well.\n");
+  const answer = await ask("Vault folder", values.vault ?? defaultVaultPath());
+  const vaultPath = path.resolve(answer.replace(/^~(?=$|[\\/])/, os.homedir()));
+  await init(vaultPath);
+  await writeAppConfig({ vault: vaultPath });
+  console.log(`Saved as this computer's default vault (${appConfigPath()}).\n`);
+
+  console.log("2. Claude Code");
+  const add = ["mcp", "add", "-s", "user", "llacer", "--", "node", SERVER, "--vault", vaultPath];
+  if (!run("claude", ["--version"]).ok) {
+    console.log("   Claude Code isn't installed (or not on PATH). After installing it, run:");
+    console.log(`   claude ${add.map(quote).join(" ")}\n`);
+  } else if (await confirm("   Register the llacer MCP server with Claude Code (user scope)?")) {
+    if (run("claude", ["mcp", "get", "llacer"]).ok) {
+      if (await confirm("   An llacer server is already registered. Replace it?")) run("claude", ["mcp", "remove", "-s", "user", "llacer"]);
+      else console.log("   Kept the existing registration.");
+    }
+    if (!run("claude", ["mcp", "get", "llacer"]).ok) {
+      const r = run("claude", add);
+      console.log(r.ok ? "   Registered." : `   Registration failed:\n   ${r.out}`);
+    }
+    console.log();
+  }
+
+  console.log("3. Skills: in a Claude Code session, run");
+  console.log(`   /plugin marketplace add ${quote(REPO)}`);
+  console.log("   /plugin install llacer@llacer-local\n");
+
+  console.log("4. Claude Desktop (optional): add this to claude_desktop_config.json");
+  console.log("   (Settings → Developer → Edit Config):");
+  console.log(JSON.stringify({ mcpServers: { llacer: { command: "node", args: [SERVER, "--vault", vaultPath] } } }, null, 2).replace(/^/gm, "   "));
+  console.log("\nDone. See docs/setup.md for optional research sources and remote access.");
+}
+
+async function init(target = root) {
+  const vault = new Vault(target);
   console.log(`Vault: ${vault.root}`);
   let recipient: string | undefined;
   if (existsSync(vault.identityPath)) {
@@ -89,10 +161,10 @@ async function init() {
     await atomicWrite(vault.identityPath, await protectIdentity(kp.identity, pass));
     recipient = kp.recipient;
   }
-  const v = await Vault.init(root, { recipient });
+  const v = await Vault.init(target, { recipient });
   await new Research(v).ensureFiles();
   console.log(`\nReady. ${v.allEntries(false).length} entries, ${v.allTopics().length} topics, ${Object.keys(v.tags.tags).length} tags.`);
-  console.log("Next: register the MCP server (brain mcp-config) and open the vault folder in Obsidian if you like.");
+  if (cmd === "init") console.log("Next: brain setup (registers llacer with Claude), or brain mcp-config. Open the vault folder in Obsidian if you like.");
 }
 
 async function doctor() {
@@ -141,12 +213,12 @@ async function passphrase() {
 }
 
 function mcpConfig() {
-  const server = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "mcp", "server.ts");
-  console.log(JSON.stringify({ mcpServers: { llacer: { command: "node", args: [server], env: { LLACER_VAULT: root } } } }, null, 2));
+  console.log(JSON.stringify({ mcpServers: { llacer: { command: "node", args: [SERVER, "--vault", path.resolve(root)] } } }, null, 2));
 }
 
 try {
   if (values.help || !cmd) console.log(HELP);
+  else if (cmd === "setup") await setup();
   else if (cmd === "init") await init();
   else if (cmd === "doctor") await doctor();
   else if (cmd === "tag") await tag();

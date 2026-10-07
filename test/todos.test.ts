@@ -115,14 +115,14 @@ test("todos: research question lists from earlier runs are imported once", async
   const todos = new Todos(v);
   const all = (await todos.list({ status: "all" })).items;
   assert.equal(all.length, 3);
-  const eliz = all.find((t) => t.title.startsWith("Who is **Priya**"))!;
-  assert.equal(eliz.title, "Who is **Priya**? (36 photos)");
-  assert.deepEqual(eliz.about_entries, ["E1", "E2"]);
-  assert.equal(eliz.status, "open");
-  assert.equal(eliz.author, "agent");
+  const priya = all.find((t) => t.title.startsWith("Who is **Priya**"))!;
+  assert.equal(priya.title, "Who is **Priya**? (36 photos)");
+  assert.deepEqual(priya.about_entries, ["E1", "E2"]);
+  assert.equal(priya.status, "open");
+  assert.equal(priya.author, "agent");
   const home = all.find((t) => t.status === "done")!;
   assert.equal(home.answer, "Yes, 2019-06-01 → Mar 2024.");
-  assert.match((await todos.get(eliz.id)).body, /imported\/r1\.md` \(People\)/);
+  assert.match((await todos.get(priya.id)).body, /imported\/r1\.md` \(People\)/);
   assert.equal(existsSync(path.join(dir, "r1.md")), false, "old list moved aside");
   assert.equal(existsSync(path.join(dir, "imported", "r1.md")), true);
 

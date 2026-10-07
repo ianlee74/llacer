@@ -6,7 +6,9 @@
     "mcp": "node src/mcp/server.ts",
     "brain": "node src/cli/brain.ts",
     "test": "node --test \"test/**/*.test.ts\"",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "check:private": "node scripts/check-private.ts --all",
+    "hooks": "git config core.hooksPath .githooks"
   },
   "author": "Ian Lee",
   "license": "MIT",

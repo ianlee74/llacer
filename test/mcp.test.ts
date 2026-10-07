@@ -28,7 +28,7 @@ test("MCP server: tools round-trip over stdio", async () => {
       people: ["jane-doe"],
       events: [{ date: "2009-11-02", precision: "day", kind: "death", summary: "Grandma died", source: { said_by: "jane-doe" } }],
     });
-    const tl = await call("timeline", { from: "2000-01-01", to: "2000-12-31" });
+    const tl = await call("timeline", { from: "2009-01-01", to: "2009-12-31" });
     assert.equal(tl.total, 1);
     assert.equal(tl.items[0].entry_id, created.id);
     const q = await call("add_todo", { todo_type: "question", title: "What was grandma's full name?", author: "agent", about_entries: [created.id], about_topics: ["jane-doe"] });

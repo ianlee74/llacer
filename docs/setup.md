@@ -1,0 +1,82 @@
+# Setting up llacer
+
+This guide covers a fresh install, what lives where, and the optional extras. The short
+version is in the README: `npm install`, then `node src/cli/brain.ts setup`.
+
+## Requirements
+- **Node.js 24 or later.** llacer runs its TypeScript directly, so there's no build step.
+- **Claude Code** (CLI) and/or **Claude Desktop**, signed in to your Claude account.
+- **Windows** for two features: device location (`current_location`) and local file and photo
+  scanning during research. Everything else works on macOS and Linux.
+
+## First run: `brain setup`
+```bash
+npm install
+node src/cli/brain.ts setup        # or `npm link` once, then: brain setup
+```
+1. **Vault folder.** This is where your markdown files go. Choose a folder you back up. A synced
+   folder (OneDrive, Dropbox, iCloud Drive) works well, because llacer keeps its database outside
+   the vault and writes files atomically. The default suggestion is `~/llacer`.
+2. **Private tier passphrase.** It protects the key that encrypts private entries and contacts'
+   ID numbers and private notes. It's never stored and can't be recovered, so keep it in a
+   password manager. Use 12 or more characters; a few random words works well.
+3. **Default vault.** The folder is saved as this computer's default (see *What lives where*), so
+   the `brain` commands and the MCP server find it without extra flags.
+4. **Claude Code.** If the `claude` command is available, setup offers to register the MCP server
+   at user scope. This runs `claude mcp add -s user llacer -- node <repo>/src/mcp/server.ts --vault <vault>`.
+5. **Skills.** In a Claude Code session, run `/plugin marketplace add <repo>`, then
+   `/plugin install llacer@llacer-local`.
+6. **Claude Desktop** (optional). Setup prints a snippet for `claude_desktop_config.json`
+   (Settings → Developer → Edit Config).
+
+Run `brain setup` again at any time. It keeps an existing vault and private key, and asks
+before replacing an existing Claude registration. Pass `--vault <path>` to skip the first question.
+
+## What lives where
+| What | Where |
+|---|---|
+| Your data | The vault folder: `journal/`, `private/`, `topics/`, `todos/`, `.brain/` |
+| Private key | `<vault>/.brain/identity.age`, encrypted with your passphrase |
+| Research settings | `<vault>/.brain/research/sources.yaml` and `rules.md` |
+| This computer's settings | `config.json` in `%LOCALAPPDATA%\llacer` (Windows), `~/.config/llacer` (Linux) or `~/Library/Application Support/llacer` (macOS). Override the folder with `LLACER_DATA`. |
+| Search index (a cache) | The same app folder on Windows (`index-<hash>.sqlite`), `~/.cache/llacer` elsewhere. Override with `LLACER_INDEX`. Safe to delete; it's rebuilt. |
+
+The vault is chosen in this order: `--vault <path>`, then `$LLACER_VAULT`, then the saved
+default, then `~/llacer`.
+
+## Optional: research sources
+The `research` skill mines your own sources for things worth remembering and writes linked
+journal entries. Edit `<vault>/.brain/research/sources.yaml` to choose what it looks at:
+- **Gmail and Google Calendar.** Connect the Gmail and Google Calendar connectors in Claude
+  (claude.ai → Settings → Connectors). llacer has no Google credentials of its own; Claude reads
+  these through your connectors.
+- **Git repositories** (`git.roots`). Folders that contain your checkouts. Only commits by your
+  `git config` identity count. List employer repositories under `work_paths` to keep their
+  summaries high-level.
+- **Photos** (`photos.roots`, `photos.takeout_roots`). Your Pictures folder and any Google Photos
+  Takeout exports. Run `brain index-photos` once to build the metadata index.
+- **Files** (`files.roots`). Documents to scan for dated events (Windows).
+- **Contacts** (`contacts.paths`). vCard (`.vcf`) exports, for example from contacts.google.com.
+
+Nothing in `sources.yaml` is uploaded. Claude reads what it needs through llacer's tools.
+
+## Optional: scheduled tasks
+llacer ships no schedules, but the skills are designed for them. Common ones, created as
+scheduled tasks in Claude:
+- **Journal nudges**, for example early evening and the next morning: "journal nudge".
+- **Nightly research**: "run llacer research unattended".
+- **A daily brief** that includes llacer's to-dos (see the README).
+
+## Updating
+```bash
+git pull
+npm install
+```
+Then restart Claude so it reloads the MCP server.
+
+## Removing llacer
+```bash
+claude mcp remove -s user llacer
+```
+Remove the skills plugin from Claude Code's `/plugin` menu, and delete the app folder
+listed above. Your vault is just a folder of markdown files, so keep it or delete it as you like.
