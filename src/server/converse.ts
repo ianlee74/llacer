@@ -1,0 +1,87 @@
+// Read-only helpers behind the Converse view: suggested prompts, and what `llacer:` links in
+// a reply point to (for citation chips). None of this calls the model.
+import type { Vault } from "../core/vault.ts";
+import { interviewAgenda } from "../core/interview.ts";
+import type { Peek, RefsResponse, Suggestion } from "../shared/api.ts";
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthName = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1] ?? ""} ${ym.slice(0, 4)}`.trim();
+
+/**
+ * Suggested prompts from the To Do list and the interview agenda: questions llacer has for the
+ * user, gaps in the story, due tasks, and people with no known relationship. One of each kind
+ * in turn, so a long list of one kind doesn't crowd out the rest. Ends with "Journal this".
+ */
+export async function suggestions(vault: Vault, limit = 6): Promise<Suggestion[]> {
+  const a = await interviewAgenda(vault, { limit: 3 });
+  const seen = new Set<string>();
+  const once = <T extends { id: string }>(items: T[]) => items.filter((t) => !seen.has(t.id) && seen.add(t.id));
+
+  const groups: Suggestion[][] = [
+    once(a.due_tasks.items).map((t) => ({
+      label: "Due · to-do", title: t.title, mode: "journal",
+      text: `Let's go over my to-do "${t.title}" (${t.id}).`,
+    })),
+    once(a.questions.items).map((t) => ({
+      label: "Question · to-do", title: t.title, mode: "journal",
+      text: `You have a question for me (to-do ${t.id}): "${t.title}" Ask me, then record my answer.`,
+    })),
+    once(a.gaps.items).map((t) => ({
+      label: "Gap · to-do", title: t.title, mode: "journal",
+      text: `Help me fill in a gap in my story (to-do ${t.id}): "${t.title}" Interview me about it.`,
+    })),
+    a.timeline_gaps.items.map((g) => {
+      const span = g.from === g.to ? `in ${monthName(g.from)}` : `between ${monthName(g.from)} and ${monthName(g.to)}`;
+      return { label: "Gap · timeline", title: `What happened ${span}?`, mode: "journal", text: `My journal has nothing ${span}. Interview me about that time.` };
+    }),
+    a.people_missing_relationship.items.map((p) => ({
+      label: "Explore", title: `Who is ${p.title}?`, mode: "ask", text: `Who is ${p.title}?`,
+    })),
+  ];
+  const out: Suggestion[] = [];
+  for (let i = 0; out.length < limit - 1 && groups.some((g) => g.length > i); i++) {
+    for (const g of groups) if (g[i] && out.length < limit - 1) out.push(g[i]);
+  }
+  out.push({ label: "Journal this", title: "How was today?", mode: "journal", text: "Journal about my day. Interview me." });
+  return out;
+}
+
+/** Titles and types for the topics and entries a reply links to. Private entries only while unlocked. */
+export function refs(vault: Vault, topics: string[], entries: string[]): RefsResponse {
+  const out: RefsResponse = { topics: {}, entries: {} };
+  for (const slug of topics.slice(0, 200)) {
+    const t = vault.getTopic(slug);
+    if (t) out.topics[slug] = { title: t.meta.title, type: t.meta.type };
+  }
+  for (const id of entries.slice(0, 200)) {
+    const e = vault.getEntry(id);
+    if (e) out.entries[id] = { title: e.meta.title, occurred: e.meta.occurred, private: e.meta.private || undefined };
+  }
+  return out;
+}
+
+const excerpt = (text: string, max = 700) => {
+  const t = text.trim();
+  return t.length > max ? `${t.slice(0, max).replace(/\s+\S*$/, "")}…` : t;
+};
+
+/** A quick look at a chip's target: `topic/<slug>` or `entry/<id>`. Null when it doesn't exist. */
+export async function peek(vault: Vault, ref: string): Promise<Peek | null> {
+  const m = /^(topic|entry)\/(.+)$/.exec(ref);
+  if (!m) return null;
+  const [, kind, id] = m;
+  if (kind === "topic") {
+    const t = vault.getTopic(id);
+    if (!t) return null;
+    const meta = t.meta.aliases?.length ? `also ${t.meta.aliases.join(", ")}` : undefined;
+    return { kind: "topic", id, title: t.meta.title, type: t.meta.type, meta, text: excerpt(t.body) || undefined };
+  }
+  if (!vault.getEntry(id)) {
+    // A private entry can't be read while locked; say so rather than "not found".
+    const locked = !vault.session.unlocked && !!vault.config.recipient && (await vault.listPrivateStubs()).some((s) => s.id === id);
+    return locked ? { kind: "entry", id, title: "Private entry", private: true, locked: true } : null;
+  }
+  const e = await vault.loadEntry(id);
+  const meta = [e.meta.occurred.slice(0, 10), ...(e.meta.tags ?? []).map((t) => `#${t}`)].join(" · ");
+  return { kind: "entry", id, title: e.meta.title, type: e.meta.type, meta, text: excerpt(e.body) || undefined, private: e.meta.private || undefined };
+}

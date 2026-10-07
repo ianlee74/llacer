@@ -7,11 +7,11 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { createMcpServer, type McpContext } from "../mcp/tools.ts";
+import { createMcpServer, type McpContext, type McpServerOptions } from "../mcp/tools.ts";
 import { toolPolicy } from "../agent/prompts.ts";
 import type { JobMode } from "../shared/api.ts";
 
-interface Grant {
+export interface Grant {
   token: string;
   conversation: string;
   mode: JobMode;
@@ -61,15 +61,21 @@ export class McpTokens {
   }
 }
 
-/** Handles one request to /mcp, statelessly: a fresh MCP server per request, on the shared context. */
-export async function handleMcp(req: IncomingMessage, res: ServerResponse, tokens: McpTokens, context: McpContext): Promise<void> {
+/**
+ * Handles one request to /mcp, statelessly: a fresh MCP server per request, on the shared context.
+ * `options` adds per-conversation hooks (how to ask for an unlock, what to do with tool results).
+ */
+export async function handleMcp(
+  req: IncomingMessage, res: ServerResponse, tokens: McpTokens, context: McpContext,
+  options?: (grant: Grant) => Pick<McpServerOptions, "unlock" | "onResult">,
+): Promise<void> {
   const grant = tokens.check(/^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1]);
   if (!grant) {
     res.writeHead(401, { "Content-Type": "application/json", "WWW-Authenticate": "Bearer" })
       .end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: "Missing or expired llacer MCP token." }, id: null }));
     return;
   }
-  const server = createMcpServer(context.vault, { policy: toolPolicy(grant.mode), context });
+  const server = createMcpServer(context.vault, { policy: toolPolicy(grant.mode), context, ...options?.(grant) });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on("close", () => {
     void transport.close();

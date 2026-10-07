@@ -11,6 +11,8 @@ export interface Job {
   conversation: string;
   mode: JobMode;
   text: string;
+  /** Spoken; the reply will be read aloud. */
+  voice?: boolean;
   status: "queued" | "running" | "done" | "error";
   created: number;
   finished?: number;
@@ -40,14 +42,14 @@ export class JobQueue {
   }
 
   /** Queues a message. A conversation keeps the mode it started with. */
-  add(input: { conversation?: string; mode: string; text: string }): Job {
+  add(input: { conversation?: string; mode: string; text: string; voice?: boolean }): Job {
     if (!JOB_MODES.includes(input.mode as JobMode)) throw new Error(`mode must be one of ${JOB_MODES.join(", ")}`);
     if (!input.text?.trim()) throw new Error("text is required");
     if (input.conversation && !/^[\w-]{1,100}$/.test(input.conversation)) throw new Error("Bad conversation id.");
     const conversation = input.conversation || randomUUID();
     const mode = this.conversations.get(conversation) ?? (input.mode as JobMode);
     this.conversations.set(conversation, mode);
-    const job: Job = { id: randomUUID(), conversation, mode, text: input.text.trim(), status: "queued", created: Date.now(), events: [] };
+    const job: Job = { id: randomUUID(), conversation, mode, text: input.text.trim(), voice: input.voice === true || undefined, status: "queued", created: Date.now(), events: [] };
     this.jobs.set(job.id, job);
     this.prune();
     const poller = this.pollers.shift();
@@ -96,10 +98,24 @@ export class JobQueue {
   push(id: string, events: JobEvent[]): void {
     const job = this.mustGet(id);
     this.workerSeen = Date.now();
-    for (const e of events) {
-      job.events.push(e);
-      for (const res of this.streams.get(id) ?? []) res.write(`data: ${JSON.stringify(e)}\n\n`);
-    }
+    for (const e of events) this.emit(job, e);
+  }
+
+  private emit(job: Job, e: JobEvent): void {
+    job.events.push(e);
+    for (const res of this.streams.get(job.id) ?? []) res.write(`data: ${JSON.stringify(e)}\n\n`);
+  }
+
+  /**
+   * Adds an event from the server itself (what /mcp saw a tool do) to the conversation's
+   * running job. Nothing happens when no job of the conversation is running.
+   */
+  note(conversation: string, event: JobEvent): void {
+    const job = [...this.jobs.values()].find((j) => j.conversation === conversation && j.status === "running");
+    if (!job) return;
+    // One "private data was left out" per turn is enough; requests to unlock always go through.
+    if (event.t === "unlock_needed" && !event.waiting && job.events.some((e) => e.t === "unlock_needed" && !e.waiting)) return;
+    this.emit(job, event);
   }
 
   finish(id: string, ok: boolean, error?: string): void {

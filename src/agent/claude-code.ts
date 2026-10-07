@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { appDataDir } from "../core/app-config.ts";
 import type { Availability, JobEvent, JobMode } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
-import { systemPrompt, toolPolicy } from "./prompts.ts";
+import { systemPrompt, toolPolicy, userMessage } from "./prompts.ts";
 
 export interface ClaudeCodeOptions {
   /** The Claude Code command; a list adds leading arguments (tests use a fake). */
@@ -114,19 +114,20 @@ export class ClaudeCodeEngine implements Engine {
         if (signal.aborted) return abort();
         signal.addEventListener("abort", abort, { once: true });
         conv.onExit = (why) => { signal.removeEventListener("abort", abort); reject(new Error(why)); };
+        const turn: TurnState = {};
         conv.onLine = (msg) => {
           if ((msg.type === "system" && msg.subtype === "api_retry" && msg.error_status === 401)
             || (msg.type === "result" && msg.is_error && AUTH_ERROR.test(String(msg.result)))) {
             this.authFailure = SIGNED_OUT;
           }
-          for (const e of translate(msg)) emit(e);
+          for (const e of translate(msg, turn)) emit(e);
           if (msg.type === "result") {
             if (!msg.is_error) this.authFailure = null;
             signal.removeEventListener("abort", abort);
             resolve();
           }
         };
-        conv.proc.stdin!.write(JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: job.text }] } }) + "\n");
+        conv.proc.stdin!.write(JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: userMessage(job.text, job.voice) }] } }) + "\n");
       });
     } finally {
       conv.onLine = conv.onExit = undefined;
@@ -242,10 +243,31 @@ export function explain(error: string): string {
   return error;
 }
 
-/** Claude Code's stream-json messages → the few events the UI shows. */
-export function translate(msg: any): JobEvent[] {
+/** What translate() remembers within one turn. */
+export interface TurnState {
+  /** Some text has been shown. */
+  text?: boolean;
+  /** A text block started after earlier text: its first words start a new paragraph. */
+  newBlock?: boolean;
+}
+
+/**
+ * Claude Code's stream-json messages → the few events the UI shows. Text blocks (a new one
+ * follows each tool call) are separated by a paragraph break, so "I'll look that up." and the
+ * answer after it don't run together.
+ */
+export function translate(msg: any, turn: TurnState = {}): JobEvent[] {
+  if (msg.type === "stream_event" && msg.event?.type === "content_block_start" && msg.event.content_block?.type === "text") {
+    if (turn.text) turn.newBlock = true;
+    return [];
+  }
   if (msg.type === "stream_event" && msg.event?.type === "content_block_delta" && msg.event.delta?.type === "text_delta") {
-    return [{ t: "text", text: msg.event.delta.text }];
+    const text = String(msg.event.delta.text ?? "");
+    if (!text) return [];
+    const lead = turn.newBlock ? "\n\n" : "";
+    turn.text = true;
+    turn.newBlock = false;
+    return [{ t: "text", text: lead + text }];
   }
   if (msg.type === "assistant") {
     return (msg.message?.content ?? []).filter((c: any) => c.type === "tool_use").map((c: any) => ({

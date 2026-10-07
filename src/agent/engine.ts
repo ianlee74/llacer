@@ -10,6 +10,8 @@ export interface EngineJob {
   conversation: string;
   mode: JobMode;
   text: string;
+  /** Spoken, and the reply will be read aloud. */
+  voice?: boolean;
   /** The MCP endpoint and this conversation's bearer token (which carries the mode). */
   mcp: { url: string; token: string };
 }

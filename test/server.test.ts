@@ -45,11 +45,11 @@ async function setup(opts: { webRoot?: string; worker?: boolean } = {}) {
   }
 
   /** Sends a chat turn and collects its events until it ends. */
-  const chat = async (mode: string, text: string, conversation?: string) => {
-    const job = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ mode, text, conversation }) })).data;
+  const chat = async (mode: string, text: string, conversation?: string, opts: { voice?: boolean } = {}) => {
+    const job = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ mode, text, conversation, ...opts }) })).data;
     const res = await fetch(`${server.origin}/api/jobs/${job.id}/stream`, { headers: { cookie } });
     const events = (await res.text()).split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
-    return { job, events, text: events.filter((e) => e.t === "text").map((e) => e.text).join(""), result: events.at(-1) };
+    return { job, events, text: events.filter((e) => e.t === "text").map((e) => e.text).join(""), result: events.findLast((e) => e.t === "result") };
   };
 
   return {
@@ -269,6 +269,11 @@ test("prompts, tool policy and stream-json translation", () => {
   assert.match(systemPrompt("private"), /private: true/);
   assert.match(systemPrompt("journal"), /# journal/);
   assert.match(systemPrompt("ask"), /Unlock button, private data shows up in your tools/);
+  assert.match(systemPrompt("ask"), /\[Maya Ortiz\]\(llacer:topic\/maya-ortiz\)/, "replies link vault items for citation chips");
+  assert.match(systemPrompt("ask"), /starts with \[voice\] was spoken/);
+  assert.match(systemPrompt("journal"), /tagged `draft`/);
+  assert.match(systemPrompt("private"), /tagged `draft`/);
+  assert.doesNotMatch(systemPrompt("ask"), /tagged `draft`/);
   assert.match((translate({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, error_status: 401, error: "authentication_failed" })[0] as any).text, /signed in/);
   assert.match(explain('API Error: 400 {"message":"\\"thinking.type.enabled\\" is not supported for this model."}'), /claude update/);
   assert.deepEqual(childEnv({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "x", ANTHROPIC_BASE_URL: "http://proxy", PATH: "p" }), { PATH: "p" });
@@ -276,3 +281,130 @@ test("prompts, tool policy and stream-json translation", () => {
   assert.deepEqual(translate({ type: "result", is_error: true, result: "boom", num_turns: 1, duration_ms: 3 }), [{ t: "result", ok: false, turns: 1, duration_ms: 3, error: "boom" }]);
 });
 
+
+test("text blocks around a tool call get a paragraph break", async () => {
+  const { chat, close } = await setup();
+  try {
+    assert.equal((await chat("ask", "blocks")).text, "I'll look that up.\n\n**Pine Lake** it is.");
+  } finally {
+    await close();
+  }
+  // Without earlier text, a new block adds nothing.
+  const turn = {};
+  assert.deepEqual(translate({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "text" } } }, turn), []);
+  assert.deepEqual(translate({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "Hi" } } }, turn), [{ t: "text", text: "Hi" }]);
+  translate({ type: "stream_event", event: { type: "content_block_start", index: 1, content_block: { type: "tool_use" } } }, turn);
+  assert.deepEqual(translate({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "there" } } }, turn), [{ t: "text", text: "there" }], "only text blocks start a paragraph");
+});
+
+test("spoken messages reach Claude marked [voice]", async () => {
+  const { chat, close } = await setup();
+  try {
+    assert.match((await chat("ask", "what's on my list?", undefined, { voice: true })).text, /^turn 1: \[voice\] what's on my list\?/);
+    assert.match((await chat("ask", "typed")).text, /^turn 1: typed \|/);
+  } finally {
+    await close();
+  }
+});
+
+test("tool results: what was written, for the chat and the voice summary", async () => {
+  const { chat, close } = await setup();
+  try {
+    const entry = await chat("journal", `call create_entry {"title":"Coffee with Priya Raman","body":"At Northwind Labs."}`);
+    const id = JSON.parse(entry.text).id;
+    const searched = await chat("journal", `call search {"query":"Priya"}`, entry.job.conversation);
+    assert.ok(!searched.events.some((e) => e.t === "unlock_needed"), "nothing private to leave out yet");
+    const created = entry.events.find((e) => e.t === "tool_result");
+    assert.deepEqual(created, { t: "tool_result", name: "create_entry", ok: true, change: "created", ref: { kind: "entry", id, title: "Coffee with Priya Raman" } });
+
+    const todo = await chat("journal", `call add_todo {"todo_type":"task","title":"Call Theo about Pine Lake"}`, entry.job.conversation);
+    const added = todo.events.find((e) => e.t === "tool_result");
+    assert.equal(added.change, "created");
+    assert.deepEqual({ ...added.ref, id: undefined }, { kind: "todo", id: undefined, title: "Call Theo about Pine Lake", type: "task" });
+
+    const priv = await chat("private", `call create_entry {"title":"Just for me","body":"…"}`);
+    assert.equal(priv.events.find((e) => e.t === "tool_result").ref.private, true);
+
+    const failed = await chat("ask", `call read_topic {"slug":"nobody"}`);
+    assert.deepEqual(failed.events.find((e) => e.t === "tool_result"), { t: "tool_result", name: "read_topic", ok: false });
+  } finally {
+    await close();
+  }
+});
+
+test("unlock_needed: when a result hides private data, and when Claude asks to unlock", async () => {
+  const { v, api, chat, unlockUrl, server, close } = await setup();
+  try {
+    const { id } = await v.createEntry({ title: "Aldo Ferretti's news", body: "A private detail." }, { private: true });
+    await v.createEntry({ title: "Lake day", body: "Swam at Pine Lake." } as any);
+
+    const listed = await chat("ask", `call list_entries {}`);
+    assert.deepEqual(listed.events.filter((e) => e.t === "unlock_needed"), [{ t: "unlock_needed", tool: "list_entries" }]);
+    const read = await chat("ask", `call read_entry {"id":"${id}"}`, listed.job.conversation);
+    assert.ok(read.events.some((e) => e.t === "unlock_needed" && e.tool === "read_entry"), "a private entry that can't be read");
+    const context = await chat("ask", `call get_context {}`, listed.job.conversation);
+    assert.ok(!context.events.some((e) => e.t === "unlock_needed"));
+    // Search can't tell which private entries would match, so while locked it counts as leaving them out.
+    const searched = await chat("ask", `call search {"query":"Aldo"}`, listed.job.conversation);
+    assert.ok(searched.events.some((e) => e.t === "unlock_needed" && e.tool === "search"));
+    const before = await chat("ask", `call timeline {"to":"2001-01-01"}`, listed.job.conversation);
+    assert.ok(!before.events.some((e) => e.t === "unlock_needed"), "no private entries in that range");
+
+    // The dialog: the passphrase goes to the server; wrong ones are refused.
+    const wrong = await api("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase: "nope" }) });
+    assert.equal(wrong.status, 403);
+    assert.match(wrong.data.error, /isn't the vault passphrase/);
+
+    // request_unlock in a web conversation asks the web app (no page opens on the PC) and waits.
+    const waiting = chat("ask", `call request_unlock {}`, listed.job.conversation);
+    for (let i = 0; i < 200 && server.context.unlock.waiting === 0; i++) await new Promise((r) => setTimeout(r, 25));
+    assert.equal(server.context.unlock.waiting, 1);
+    const ok = await api("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase: PASSPHRASE }) });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.data.status, "unlocked");
+    const asked = await waiting;
+    assert.ok(asked.events.some((e) => e.t === "unlock_needed" && e.waiting === true));
+    assert.equal(JSON.parse(asked.text).status, "unlocked");
+    assert.equal(unlockUrl(), "", "no passphrase page was opened");
+
+    const after = await chat("ask", `call list_entries {}`, listed.job.conversation);
+    assert.ok(!after.events.some((e) => e.t === "unlock_needed"));
+    assert.equal(JSON.parse(after.text).entries.length, 2);
+  } finally {
+    await close();
+  }
+});
+
+test("Converse API: suggestions, chip refs and peeks", async () => {
+  const { v, api, close } = await setup({ worker: false });
+  try {
+    await v.upsertTopic({ type: "people", title: "Maya Ortiz" });
+    await v.upsertTopic({ type: "places", title: "Pine Lake lodge" });
+    const { id } = await v.createEntry({ title: "Weekend at Pine Lake", occurred: "2026-08-14", body: "Theo caught a perch.", people: ["maya-ortiz"], tags: ["family"] } as any);
+    const { id: secret } = await v.createEntry({ title: "Private", body: "x" }, { private: true });
+    await v.todos.add({ todo_type: "question", title: "When did Theo start at Northwind Labs?" });
+    await v.todos.add({ todo_type: "gap", title: "What happened in spring 2011?" });
+
+    const items = (await api("/api/suggestions")).data.items;
+    const labels = items.map((s: any) => s.label);
+    assert.deepEqual(labels.slice(0, 2), ["Question · to-do", "Gap · to-do"]);
+    assert.ok(items.some((s: any) => s.label === "Explore" && s.title === "Who is Maya Ortiz?" && s.mode === "ask"));
+    assert.equal(items.at(-1).label, "Journal this");
+    assert.ok(items.filter((s: any) => s.label.endsWith("to-do")).every((s: any) => s.mode === "journal"));
+
+    const refs = (await api(`/api/refs?topics=maya-ortiz,pine-lake-lodge,nobody&entries=${id},${secret}`)).data;
+    assert.deepEqual(refs.topics, { "maya-ortiz": { title: "Maya Ortiz", type: "people" }, "pine-lake-lodge": { title: "Pine Lake lodge", type: "places" } });
+    assert.deepEqual(Object.keys(refs.entries), [id], "private entries only while unlocked");
+
+    const topic = (await api("/api/peek?ref=topic/maya-ortiz")).data;
+    assert.equal(topic.title, "Maya Ortiz");
+    assert.equal(topic.type, "people");
+    const entry = (await api(`/api/peek?ref=entry/${id}`)).data;
+    assert.match(entry.meta, /^2026-08-14 · #family/);
+    assert.match(entry.text, /perch/);
+    assert.deepEqual((await api(`/api/peek?ref=entry/${secret}`)).data, { kind: "entry", id: secret, title: "Private entry", private: true, locked: true });
+    assert.equal((await api("/api/peek?ref=topic/nobody")).status, 404);
+  } finally {
+    await close();
+  }
+});

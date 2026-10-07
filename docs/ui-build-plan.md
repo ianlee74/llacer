@@ -249,6 +249,33 @@ Built. Notes from building it:
   unlocks the chat's tools (the same `Vault`).
 
 ### Phase 1: Converse + voice
+Built. Notes from building it:
+- **What tools did comes from the server, not the engine.** `/mcp` reports each finished call
+  (`createMcpServer`'s `onResult` hook), and the server adds `tool_result` (with the entry, topic
+  or to-do written) and `unlock_needed` events to the conversation's running job. Both engines
+  get them for free. The chat's "Saved entry" cards and voice mode's end-of-call summary use them.
+- **`unlock_needed`** fires when a result says private data was hidden (`private_hidden`,
+  `locked: true`, advice naming request_unlock, "unlock first"), and, while locked with private
+  entries present, for tools that read across entries and can't tell (search, timeline,
+  read_topic, connections, find_by_source). In web conversations `request_unlock` doesn't open the
+  PC page: it sends `unlock_needed` with `waiting: true`, the app opens its dialog, and the tool
+  carries on once unlocked (45 s wait). The CLI and stdio paths still open the PC page.
+- **Unlock dialog:** `POST /api/unlock {passphrase}` unlocks in process (`UnlockPrompt.submit`);
+  five wrong tries lock it out for a minute. Local only until passkeys (Phase 3).
+- **Spoken turns** reach Claude prefixed `[voice]`; the system prompt's "Spoken turns" section
+  asks for short, ear-friendly answers and never reading private content aloud.
+- **Drafts:** Journal and Private show the draft in a ```` ```draft ```` block, which the app turns
+  into a card with Save (sends "save") and Change.
+- **Chips:** `llacer:topic/<slug>`, `llacer:entry/<id>`, `llacer:date/<date>` and `[[wikilinks]]`.
+  `GET /api/refs` gives titles and types for colors; `GET /api/peek` backs the chip's sheet
+  (the full record view is Explore, Phase 4). Suggestions: `GET /api/suggestions`.
+- **Markdown:** react-markdown + remark-gfm, raw HTML skipped, images shown as their alt text,
+  only `llacer:` and http(s) links.
+- `translate()` puts a paragraph break between text blocks of a turn.
+- Not done here: confirming a save by 3 s of silence (say "yes"), interrupting by voice with
+  headphones (tap to interrupt), and the orb's long-press into voice mode (a Voice mode button
+  instead; the orb's hold is push-to-talk). Voice on a phone needs Phase 3's HTTPS.
+
 - Chat with streaming text, tool-activity lines, Ask / Journal / Private modes, the "Journal this"
   draft flow, and suggested prompts from `interview_agenda`/to-dos.
 - **Citation chips:** the system prompt asks Claude to link vault items as `llacer:` links

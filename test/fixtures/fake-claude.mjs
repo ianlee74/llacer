@@ -3,9 +3,14 @@
 // Per user message:
 //   "tools"              lists the MCP tools it can see
 //   "call <tool> <json>" calls a tool and replies with the result (or the error)
+//   "blocks"             two text blocks around a tool call, like a real "I'll look that up." turn
+//   "demo"               a Markdown reply with llacer: links to the vault's topics and entries,
+//                        unsafe HTML and links that must not render, and a journal draft block
+//                        (for trying the web app without spending model calls)
 //   "crash"              exits with code 3
 //   "authfail"           fails the way an expired claude.ai login does
 //   anything else        calls get_context and echoes the message and some of its flags
+// Spoken messages ("[voice] …") run the same commands.
 // `--version` and `auth status` answer too (FAKE_CLAUDE_SIGNED_OUT=1: signed out).
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -24,6 +29,12 @@ if (args[0] === "auth" && args[1] === "status") {
 const flag = (name) => args[args.indexOf(name) + 1];
 const out = (msg) => process.stdout.write(JSON.stringify(msg) + "\n");
 const say = (text) => out({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+/** A whole text block, the way the CLI streams one. */
+const block = (index, text) => {
+  out({ type: "stream_event", event: { type: "content_block_start", index, content_block: { type: "text", text: "" } } });
+  say(text);
+  out({ type: "stream_event", event: { type: "content_block_stop", index } });
+};
 
 const config = JSON.parse(readFileSync(flag("--mcp-config"), "utf8")).mcpServers.llacer;
 let client;
@@ -47,8 +58,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   queue = queue.then(() => turn(JSON.parse(line).message.content[0].text));
 });
 
-async function turn(text) {
+async function turn(message) {
   turns++;
+  // Spoken messages arrive marked "[voice] "; commands work spoken too. The echo keeps the mark.
+  const text = message.replace(/^\[voice\] /, "");
   if (text === "crash") process.exit(3);
   if (text === "authfail") {
     out({ type: "result", subtype: "success", is_error: true, num_turns: 1, duration_ms: 5, result: "Failed to authenticate: OAuth session expired and could not be refreshed" });
@@ -57,12 +70,31 @@ async function turn(text) {
   try {
     if (text === "tools") {
       say(((await (await mcp()).listTools()).tools.map((t) => t.name)).join(","));
+    } else if (text === "blocks") {
+      block(0, "I'll look that up.");
+      await call("get_context", {});
+      block(0, "**Pine Lake** it is.");
+    } else if (text === "demo") {
+      const topics = JSON.parse(await call("list_topics", {})).items;
+      const entries = JSON.parse(await call("list_entries", { limit: 2 })).entries;
+      const links = [...topics.slice(0, 4).map((t) => `[${t.title}](llacer:topic/${t.slug})`), ...entries.map((e) => `[${e.title}](llacer:entry/${e.id})`)];
+      const reply = [
+        `Here's what I found: ${links.join(", ") || "nothing yet"}, around [Aug 14, 2026](llacer:date/2026-08-14).\n\n`,
+        "- a **bold** point\n- a [web link](https://example.com/pine-lake)\n\n",
+        "| Who | Where |\n|---|---|\n| Theo | Pine Lake lodge |\n\n",
+        `Unsafe bits that must not work: <img src=x onerror="alert(1)"> [a script link](javascript:alert(1)) [a data link](data:text/html,hi).\n\n`,
+        "```draft\n# Coffee with Priya Raman\n**When:** today · **Tags:** #friends\n\nWe talked about her move to Northwind Labs.\n```\n\nSave it?",
+      ].join("");
+      for (const chunk of reply.match(/[\s\S]{1,24}/g)) {
+        say(chunk);
+        await new Promise((r) => setTimeout(r, 20)); // so the browser shows it streaming
+      }
     } else if (text.startsWith("call ")) {
       const [, name, json] = /^call (\S+)\s*(.*)$/s.exec(text);
       say(await call(name, json ? JSON.parse(json) : {}));
     } else {
       const ctx = JSON.parse(await call("get_context", {}));
-      for (const chunk of [`turn ${turns}: `, text, ` | entries=${ctx.counts.entries}`, ` | allowed=${flag("--allowedTools")}`, ` | persist=${!args.includes("--no-session-persistence")}`]) say(chunk);
+      for (const chunk of [`turn ${turns}: `, message, ` | entries=${ctx.counts.entries}`, ` | allowed=${flag("--allowedTools")}`, ` | persist=${!args.includes("--no-session-persistence")}`]) say(chunk);
     }
     out({ type: "result", subtype: "success", is_error: false, num_turns: 2, duration_ms: 5, result: "ok" });
   } catch (err) {
