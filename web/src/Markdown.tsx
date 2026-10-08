@@ -51,7 +51,7 @@ interface Refs {
 
 const RefsContext = createContext<Refs | null>(null);
 
-/** Looks up chips' titles and types (one request for a burst of chips) and opens their peek. */
+/** Looks up chips' titles and types (one request for a burst of chips) and opens them (a peek, or Explore). */
 export function RefsProvider({ children, onOpen }: { children: ReactNode; onOpen: (target: LinkTarget, label: string) => void }) {
   const [known, setKnown] = useState<Record<string, RefInfo | null>>({});
   const asked = useRef(new Set<string>());
@@ -99,7 +99,9 @@ export function Chip({ target, label }: { target: LinkTarget; label: ReactNode }
   useEffect(() => {
     if (lookup) refs?.want(lookup, target.id);
   }, [refs, lookup, target.id]);
-  if (target.kind === "date") return <span className="chip date">{label}</span>;
+  if (target.kind === "date") {
+    return <button type="button" className="chip date" title="Open in Explore" onClick={() => refs?.open(target, plainText(label) ?? target.id)}>{label}</button>;
+  }
   const info = refs?.get(target.kind, target.id);
   const cls = target.kind === "entry"
     ? info?.private ? "c-private entry" : "c-entry entry"

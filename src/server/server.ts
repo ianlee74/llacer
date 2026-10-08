@@ -23,6 +23,7 @@ import { JobQueue } from "./jobs.ts";
 import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
 import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
+import * as explore from "./explore.ts";
 import { AuthError, FRESH_MS, RemoteAuth, SESSION_COOKIE, type Session } from "./auth.ts";
 import { AuditLog, type AuditEvent } from "./audit.ts";
 import type { RemoteSettings } from "./settings.ts";
@@ -347,7 +348,8 @@ export class LlacerServer {
     if (!file.startsWith(path.resolve(this.webRoot) + path.sep)) file = path.join(this.webRoot, "index.html");
     const isFile = await stat(file).then((s) => s.isFile(), () => false);
     if (!isFile) {
-      if (path.extname(p)) throw new HttpError(404, "Not found.");
+      // A missing file is a 404, but Explore's routes are the app's even with a dot in them (/explore/st.-louis).
+      if (path.extname(p) && !p.startsWith("/explore/")) throw new HttpError(404, "Not found.");
       file = path.join(this.webRoot, "index.html");
     }
     const immutable = /[\\/]assets[\\/]/.test(file.slice(this.webRoot.length));
@@ -426,6 +428,33 @@ export class LlacerServer {
       const found = await peek(v, url.searchParams.get("ref") ?? "");
       if (!found) throw new HttpError(404, "Not found.");
       return send(res, 200, found);
+    }
+    // Explore: read-only views of the vault. Private entries only while unlocked (see explore.ts).
+    if (GET && p.startsWith("/api/explore/")) {
+      await v.refresh();
+      const q = (k: string) => url.searchParams.get(k) ?? "";
+      const id = (raw: string) => {
+        try { return decodeURIComponent(raw); } catch { throw new HttpError(400, "Bad address."); }
+      };
+      const found = <T>(x: T | null): T => {
+        if (!x) throw new HttpError(404, "Not found.");
+        return x;
+      };
+      if (p === "/api/explore/river") return send(res, 200, await explore.river(v));
+      if ((m = /^\/api\/explore\/river\/(\d{4})$/.exec(p))) return send(res, 200, await explore.riverYear(v, Number(m[1])));
+      if (p === "/api/explore/date") {
+        try {
+          return send(res, 200, explore.onDate(v, q("d")));
+        } catch (err: any) {
+          throw new HttpError(400, err.message);
+        }
+      }
+      if (p === "/api/explore/graph") return send(res, 200, await explore.graph(v, Math.min(1000, Math.max(1, Number(q("limit")) || 250))));
+      if (p === "/api/explore/path") return send(res, 200, found(await explore.path(v, q("from"), q("to"))));
+      if ((m = /^\/api\/explore\/topic\/([^/]+)$/.exec(p))) return send(res, 200, found(await explore.topicRecord(v, id(m[1]))));
+      if ((m = /^\/api\/explore\/entry\/([^/]+)$/.exec(p))) return send(res, 200, found(await explore.entryRecord(v, id(m[1]))));
+      if (p === "/api/explore/search") return send(res, 200, explore.search(v, q("q")));
+      throw new HttpError(404, "Not found.");
     }
     if (POST && p === "/api/lock") {
       this.lockOrigin = who.where === "local" ? { origin: "local" } : { origin: "remote", ip: who.ip, passkey: who.session!.passkeyName };

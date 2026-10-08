@@ -354,6 +354,29 @@ test("remote unlock: a fresh passkey check, then the passphrase; a shorter windo
   }
 });
 
+test("Explore over HTTPS: behind the passkey session, and nothing private while locked", async () => {
+  const { v, remote, enroll, close } = await setup();
+  try {
+    await v.createEntry({ title: "Aldo Ferretti's surprise", occurred: "2025-02-14", body: "Quillfeather cake.", people: [] }, { private: true });
+    for (const p of ["/api/explore/river", "/api/explore/graph", "/api/explore/search?q=room", "/api/explore/date?d=2025-02-14"]) {
+      assert.equal((await remote(p)).status, 401, p);
+    }
+    const { cookie } = await enroll();
+    const river = await remote("/api/explore/river", { cookie });
+    assert.equal(river.status, 200);
+    assert.equal(river.headers["cache-control"], "no-store");
+    assert.deepEqual(river.data.years.map((y: any) => y.year), [2026], "the private 2025 entry isn't counted");
+    assert.equal(river.data.hidden_private, 1);
+    const graph = await remote("/api/explore/graph", { cookie });
+    const found = await remote("/api/explore/search?q=quillfeather", { cookie });
+    assert.deepEqual([found.data.hits, found.data.private_skipped], [[], true]);
+    assert.deepEqual((await remote("/api/explore/date?d=2025-02-14", { cookie })).data.items, []);
+    assert.doesNotMatch(JSON.stringify([river.data, graph.data, found.data.hits]), /surprise|Quillfeather|2025-02-14/);
+  } finally {
+    await close();
+  }
+});
+
 test("service: a sign-in task that runs brain serve as the user, with no time limit", () => {
   const cmd = { node: "C:\\Program Files\\nodejs\\node.exe", brain: "C:\\Users\\Maya Ortiz\\llacer\\src\\cli\\brain.ts", args: ["--no-open", "--vault", "C:\\Users\\Maya Ortiz\\llacer-vault"], cwd: "C:\\Users\\Maya Ortiz\\llacer" };
   const script = runnerScript(cmd, "C:\\Users\\Maya Ortiz\\AppData\\Local\\llacer\\service");

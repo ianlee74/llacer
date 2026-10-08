@@ -368,6 +368,43 @@ Built. Notes from building it:
   the service survives a reboot.
 
 ### Phase 4: Explore
+Built. Notes from building it:
+- **Endpoints** (`src/server/explore.ts`, types in `src/shared/api.ts`), all `GET`, behind the
+  same sign-in as the rest of `/api`: `/api/explore/river` (per-year counts by stream),
+  `/api/explore/river/<year>` (per-month counts, items dated only to the year as "undated", and the
+  year's items), `/api/explore/date?d=`, `/api/explore/graph` (nodes and edges, the 250
+  best-connected topics by default, `?limit=` up to 1000), `/api/explore/path?from=&to=`
+  (`ConnectionGraph.paths`, up to six hops), `/api/explore/topic/<slug>`, `/api/explore/entry/<id>`
+  and `/api/explore/search?q=`.
+- **Streams** are people, orgs, places, projects, pets and "other" (any other topic type, or none),
+  in the design's validated order. An item counts once per stream it involves, so the river's
+  thickness isn't an entry count (the table view says so). Items are entries, their dated events
+  and contact records' dates (birthdays…), placed at their interval's start.
+- **Graph edges:** relations as the stored side records them (deduplicated per pair and kind,
+  with a job title as the label) and "together" from `ConnectionGraph` (people in the same
+  entries, with the count). Layout is d3-force, run for a fixed number of ticks so it doesn't wobble;
+  panning, wheel and pinch zoom are hand-rolled pointer events.
+- **Private data:** everything reads through the vault, which leaves private entries out while
+  locked, so no count, node, edge, title, date or search hit can include them. Responses carry
+  only `hidden_private` (how many there are, from the file names) and Explore offers Unlock with
+  the existing dialog (the remote passkey step included). A private entry opened by link while
+  locked returns only `{locked: true}`. Explore reloads when the tier locks or unlocks.
+- **Routes:** `/explore`, `/explore/river/<year>`, `/explore/graph`, `/explore/<slug>`,
+  `/explore/entry/<id>`, `/explore/date/<date>`, `/explore/path/<a>/<b>`, with `?lens=` when the
+  lens isn't the selection's own. The server answers anything under `/explore/` with the app,
+  dots included (a slug like `st.-louis`).
+- **Chips:** a topic or entry chip still opens the peek sheet, which gains "Open in Explore"; a
+  date chip opens Explore at that date. Ctrl K (⌘K) works from Converse too.
+- **Layout:** at 1180 px and up, Converse docks in a 380 px column beside Explore (its header now
+  uses container queries). Below that, Converse and Explore are tabs; under 900 px the record panel
+  is a bottom sheet (half or full height).
+- **Libraries:** `d3-shape` 3.2.0 (stack, silhouette offset, monotone areas) and `d3-force` 3.0.0.
+  Scales and zoom are a few lines each, so `d3-scale`/`d3-zoom` (and their transitive modules)
+  aren't needed.
+- Not done here: the design's milestone pins and fuzzy bars under the river, gap to-dos from
+  the hatched gaps, the day-level zoom (a month opens its list in the record panel instead), and
+  Converse's orb floating over Explore in voice mode.
+
 - Timeline river (overview streamgraph by topic type, year/month detail), constellation graph
   (`ConnectionGraph` from `src/core/connections.ts`, with relation and together edges and path mode
   via `paths()`), record panel (`readTopic`), Ctrl K search, and deep links from chat chips.
