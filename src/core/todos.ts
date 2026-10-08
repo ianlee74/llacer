@@ -366,6 +366,14 @@ export class Todos {
     return { id, path: t.path, todo: m, ...(next ? { next } : {}) };
   }
 
+  /** Deletes an item: its file moves to .brain/trash/todos (recoverable). */
+  async remove(id: string): Promise<{ removed: string; trashed: string }> {
+    const t = await this.get(id);
+    const trashed = await this.vault.trashFile(t.path, "todos");
+    this.cache.delete(t.path);
+    return { removed: id, trashed };
+  }
+
   /** Puts these items first, in this order (the Work view's drag to reorder). Others keep theirs, after them. */
   async reorder(ids: string[]): Promise<{ ids: string[] }> {
     const all = await this.all();

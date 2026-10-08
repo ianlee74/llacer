@@ -7,6 +7,7 @@ import type { Entry } from "../core/types.ts";
 import { ConflictError } from "../core/work.ts";
 import { addDays, localIso, normalizeDate } from "../core/time.ts";
 import { TODO_SORTS, TODO_STATUSES, type TodoMeta } from "../core/todos.ts";
+import { slugify } from "../core/util.ts";
 import type {
   ProjectHub, ProjectPageDoc, Reminder, TemplateInfo, TodayResponse, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../shared/api.ts";
@@ -59,8 +60,22 @@ function projectOf(vault: Vault, m: { about_topics?: string[] }): string | undef
 function workTodo(vault: Vault, m: Partial<TodoMeta> & { id: string }): WorkTodo {
   return {
     id: m.id, todo_type: m.todo_type!, status: m.status!, title: m.title!, created: m.created!, due: m.due, priority: m.priority,
-    order: m.order, project: projectOf(vault, m), about_entries: m.about_entries,
+    order: m.order, project: projectOf(vault, m), about_entries: m.about_entries, tags: m.tags?.length ? m.tags : undefined,
   };
+}
+
+/**
+ * Whether a to-do belongs on the Work view: it's about a project, tagged work (or a tag under
+ * it, like acme), or about a work entry (one with a project, or tagged work).
+ */
+function workFilter(vault: Vault): (m: Pick<TodoMeta, "about_topics" | "about_entries" | "tags">) => boolean {
+  const work = new Set(vault.tags.descendants("work"));
+  const tagged = (tags?: string[]) => (tags ?? []).some((t) => work.has(t));
+  return (m) => !!projectOf(vault, m) || tagged(m.tags) ||
+    (m.about_entries ?? []).some((id) => {
+      const e = vault.getEntry(id);
+      return !!e && (!!e.meta.project || tagged(e.meta.tags));
+    });
 }
 
 const lockedNow = (vault: Vault) => !!vault.config.recipient && !vault.session.unlocked;
@@ -79,6 +94,7 @@ async function today(vault: Vault, date: string): Promise<TodayResponse> {
     const e = await vault.loadEntry(r.meta.id);
     entries.push(workEntry(vault, e, e.body));
   }
+  const isWork = workFilter(vault);
   const open = (await vault.todos.all()).filter((t) => t.meta.status === "open");
   const soon = addDays(date, 2);
   const reminders: Reminder[] = open
@@ -86,11 +102,13 @@ async function today(vault: Vault, date: string): Promise<TodayResponse> {
     .map((t) => ({ todo: t.meta.id, title: t.meta.title, time: t.meta.due!.length > 10 ? t.meta.due!.slice(11, 16) : undefined, project: projectOf(vault, t.meta) }))
     .sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
   const matters = (m: TodoMeta) => m.priority === "P1" || (!!m.due && m.due.slice(0, 10) <= soon) || m.todo_type === "question" || m.created.slice(0, 10) === date;
-  const shown = (await vault.todos.list({ sort: "order", limit: 1000 })).items.filter((t) => matters(t as any));
+  // Only work to-dos: personal ones and llacer's questions about your life stay off this panel.
+  const work = new Set(open.filter((t) => isWork(t.meta)).map((t) => t.meta.id));
+  const shown = (await vault.todos.list({ sort: "order", limit: 1000 })).items.filter((t) => matters(t as any) && work.has(t.id));
   const shownIds = new Set(shown.map((t) => t.id));
   const rest = new Map<string, number>();
   for (const t of open) {
-    if (shownIds.has(t.meta.id)) continue;
+    if (shownIds.has(t.meta.id) || !work.has(t.meta.id)) continue;
     const p = projectOf(vault, t.meta) ?? "";
     rest.set(p, (rest.get(p) ?? 0) + 1);
   }
@@ -115,6 +133,17 @@ async function projects(vault: Vault): Promise<WorkProject[]> {
       entries: list.length, last: list[0]?.meta.occurred, open_todos: open.filter((x) => x.meta.about_topics?.includes(t.meta.slug)).length,
     };
   }).sort((a, b) => Number(b.status === "active") - Number(a.status === "active") || (b.last ?? "").localeCompare(a.last ?? "") || a.title.localeCompare(b.title));
+}
+
+/** A new projects topic, active from today. */
+async function newProject(vault: Vault, b: any): Promise<WorkProject> {
+  const title = String(b.title ?? "").trim();
+  if (!title) throw new WorkError(400, "A project needs a name.");
+  const slug = slugify(title, 80);
+  const taken = vault.getTopic(slug);
+  if (taken) throw new WorkError(409, taken.meta.type === "projects" ? `There's already a project called "${taken.meta.title}".` : `"${slug}" is already a ${taken.meta.type} topic.`);
+  const r = await vault.upsertTopic({ type: "projects", title, summary: str(b.summary), fields: { status: "active", start: localIso().slice(0, 10) } });
+  return (await projects(vault)).find((p) => p.slug === r.slug)!;
 }
 
 function project(vault: Vault, slug: string) {
@@ -205,17 +234,36 @@ async function addTodo(vault: Vault, b: any): Promise<WorkTodo> {
   const r = await vault.todos.add({
     todo_type: b.todo_type ?? "task", title: String(b.title ?? ""), due: str(b.due), priority: b.priority, origin: "manual", author: "me",
     about_topics: b.project ? [String(b.project)] : undefined, about_entries: Array.isArray(b.about_entries) ? b.about_entries.map(String) : undefined,
+    // Added on the Work view without a project: still a work to-do.
+    tags: Array.isArray(b.tags) ? b.tags.map(String) : b.project ? undefined : ["work"], details: str(b.notes),
   });
   return todoView(vault, r.todo);
 }
 
+async function getTodo(vault: Vault, id: string): Promise<WorkTodo> {
+  const t = await vault.todos.get(id).catch(() => { throw new WorkError(404, "Not found."); });
+  return { ...workTodo(vault, t.meta), notes: t.body };
+}
+
 async function patchTodo(vault: Vault, id: string, b: any): Promise<WorkTodo> {
-  if (b.status === "done" || b.status === "dismissed") return todoView(vault, (await vault.todos.resolve(id, { status: b.status })).todo);
+  await vault.todos.get(id).catch(() => { throw new WorkError(404, "Not found."); });
   if (b.status !== undefined && !TODO_STATUSES.includes(b.status)) throw new WorkError(400, "Bad status.");
   const patch: any = {};
-  for (const k of ["title", "priority", "status"]) if (b[k] !== undefined) patch[k] = b[k];
+  for (const k of ["title", "priority"]) if (b[k] !== undefined) patch[k] = b[k];
+  if (b.status === "open") patch.status = "open";
   if (b.due !== undefined) patch.due = b.due ?? "";
-  return todoView(vault, (await vault.todos.update(id, patch)).todo);
+  if (b.notes !== undefined) patch.details = String(b.notes ?? "");
+  if (b.project !== undefined) {
+    // Swap the project it's about, keeping any other topics it links.
+    if (b.project) project(vault, String(b.project));
+    const t = await vault.todos.get(id);
+    const others = (t.meta.about_topics ?? []).filter((s) => vault.getTopic(s)?.meta.type !== "projects");
+    patch.about_topics = b.project ? [String(b.project), ...others] : others;
+    if (!b.project && !(t.meta.tags ?? []).length) patch.tags = ["work"]; // off its project, still work
+  }
+  if (Object.keys(patch).length) await vault.todos.update(id, patch);
+  if (b.status === "done" || b.status === "dismissed") await vault.todos.resolve(id, { status: b.status });
+  return getTodo(vault, id);
 }
 
 const pageDoc = (p: any): ProjectPageDoc => ({ slug: p.slug, title: p.title, order: p.order, created: p.created, updated: p.updated, body: p.body, rev: p.rev });
@@ -248,6 +296,7 @@ async function route(vault: Vault, req: WorkRequest): Promise<unknown> {
 
   if (a === "projects") {
     if (GET && !b) return { items: await projects(vault) };
+    if (POST && !b) return newProject(vault, await req.body());
     if (GET && b && !c) return hub(vault, b);
     if (GET && b && c === "entries" && !d) return history(vault, b, query);
     if (b && c === "pages") {
@@ -318,7 +367,9 @@ async function route(vault: Vault, req: WorkRequest): Promise<unknown> {
     }
     if (POST && !b) return addTodo(vault, await req.body());
     if (POST && b === "order") return vault.todos.reorder(((await req.body()).ids ?? []).map(String));
+    if (GET && b && !c) return getTodo(vault, b);
     if (PATCH && b && !c) return patchTodo(vault, b, await req.body());
+    if (DELETE && b && !c) return vault.todos.remove(b).catch((err) => { throw /not found/i.test(err.message) ? new WorkError(404, "Not found.") : err; });
   }
 
   throw new WorkError(404, "Not found.");

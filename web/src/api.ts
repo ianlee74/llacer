@@ -62,6 +62,7 @@ export const api = {
   work: {
     today: (date?: string) => call<TodayResponse>(`/api/work/today${date ? `?date=${date}` : ""}`),
     projects: () => call<{ items: WorkProject[] }>("/api/work/projects"),
+    newProject: (title: string) => send<WorkProject>("POST", "/api/work/projects", { title }),
     hub: (slug: string) => call<ProjectHub>(`/api/work/projects/${enc(slug)}`),
     history: (slug: string, q: { q?: string; type?: string; offset?: number } = {}) =>
       call<{ items: WorkEntry[]; total: number; types: string[]; locked: boolean }>(`/api/work/projects/${enc(slug)}/entries?${new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`),
@@ -85,7 +86,10 @@ export const api = {
     todos: (q: { project?: string; sort?: string; status?: string } = {}) =>
       call<{ items: WorkTodo[]; total: number }>(`/api/work/todos?${new URLSearchParams(Object.entries(q).filter(([, v]) => v).map(([k, v]) => [k, String(v)]))}`),
     addTodo: (t: { title: string; project?: string; priority?: string; due?: string; todo_type?: string }) => send<WorkTodo>("POST", "/api/work/todos", t),
-    patchTodo: (id: string, patch: { title?: string; priority?: string; due?: string | null; status?: string }) => send<WorkTodo>("PATCH", `/api/work/todos/${enc(id)}`, patch),
+    todo: (id: string) => call<WorkTodo>(`/api/work/todos/${enc(id)}`),
+    patchTodo: (id: string, patch: { title?: string; priority?: string; due?: string | null; status?: string; notes?: string; project?: string }) =>
+      send<WorkTodo>("PATCH", `/api/work/todos/${enc(id)}`, patch),
+    deleteTodo: (id: string) => send<{ removed: string; trashed: string }>("DELETE", `/api/work/todos/${enc(id)}`),
     orderTodos: (ids: string[]) => send<{ ids: string[] }>("POST", "/api/work/todos/order", { ids }),
   },
   explore: {

@@ -528,7 +528,10 @@ details.rv-data { padding: 0 2px; }
 .wgrid { display: grid; grid-template-columns: 220px minmax(0, 1fr) 290px; min-height: 0; }
 .wgrid > * { min-width: 0; min-height: 0; overflow-y: auto; }
 .wrail { border-right: 1px solid var(--line); padding: 12px 10px; display: grid; align-content: start; gap: 4px; background: color-mix(in srgb, var(--bg-2) 60%, var(--bg)); }
-.rail-h { padding: 4px 8px 6px; }
+.rail-h { padding: 4px 8px 6px; display: flex; justify-content: space-between; align-items: baseline; }
+.rail-add { font-size: 12px; }
+.newproj { display: flex; gap: 6px; padding: 0 4px 6px; }
+.newproj .btn-primary { flex: none; padding: 0 10px; min-height: 34px; }
 .rail-empty { padding: 4px 8px; }
 .proj { display: grid; grid-template-columns: 28px 1fr auto; gap: 2px 9px; align-items: center; text-align: left; border: 1px solid transparent; background: none; border-radius: 10px; padding: 8px; cursor: pointer; width: 100%; }
 .proj:hover { background: var(--surface); }
@@ -635,7 +638,19 @@ details.rv-data { padding: 0 2px; }
 .todo { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: start; font-size: 13px; padding: 5px 0; }
 .todo-list .todo { grid-template-columns: 22px 18px minmax(0, 1fr) auto; border-bottom: 1px solid var(--line); padding: 7px 0; }
 .todo input { accent-color: var(--live); margin: 2px 0 0; width: 15px; height: 15px; }
-.todo-main { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.todo-main { display: grid; min-width: 0; overflow-wrap: anywhere; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; border-radius: 4px; }
+.todo-main:hover > span:first-child { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.todo-wrap.open { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 10px; padding: 0 8px 8px; margin: 2px -9px; }
+.todo-ed { display: grid; gap: 8px; padding-top: 4px; }
+.todo-ed textarea { resize: vertical; font-size: 13px; }
+.te-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.todo-ed .fl { display: grid; gap: 3px; font: 400 10.5px var(--f-mono); color: var(--fg-3); }
+.te-clear { justify-self: start; font-size: 12px; }
+.te-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.te-bar .spacer { flex: 1; }
+.te-bar .btn-ghost, .te-bar .btn-primary { padding: 5px 10px; font-size: 12.5px; min-height: 0; }
+.te-confirm { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--danger); }
+.btn-ghost.danger { color: var(--danger); border-color: var(--danger); }
 .todo .src { font: 400 10.5px var(--f-mono); color: var(--fg-3); }
 .qmark { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--accent); color: var(--accent); font: 700 10px/13px var(--f-mono); text-align: center; margin-top: 1px; }
 .prio { border: 1px solid var(--line-strong); background: none; border-radius: 6px; font: 600 10.5px var(--f-mono); color: var(--fg-3); padding: 1px 6px; cursor: pointer; min-width: 30px; }

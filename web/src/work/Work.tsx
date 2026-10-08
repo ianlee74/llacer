@@ -2,14 +2,15 @@
 // middle, reminders and to-dos on the right. You write in the log itself: "+ Write an entry" (or
 // N) starts a draft at the end, ✎ or a double-click edits an earlier entry in place, and ⤢ moves
 // one into the side panel (or full width) for a long meeting. On a phone the three columns are
-// tabs, and the side panel is full screen.
+// tabs, and the side panel is full screen. The To do panel shows work to-dos only (about a
+// project, tagged work, or about a work entry); click one to change it.
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
 import type { Route, WorkTab } from "../router.ts";
 import { DraftCard, EntryCard, hm } from "./Entries.tsx";
 import { Hub } from "./Hub.tsx";
 import { TemplateManager, TemplateMenu } from "./Templates.tsx";
-import { Reminders, TodoRow } from "./Todos.tsx";
+import { Reminders, TodoItems } from "./Todos.tsx";
 
 type Pane = "projects" | "log" | "todos";
 const local = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString();
@@ -28,6 +29,7 @@ export function Work({ project, tab, go, top, reloadKey, onSearch, onUnlock }: {
   const [focusEntry, setFocusEntry] = useState<{ id: string; mode: "panel" | "full" } | null>(null);
   const [lastProject, setLastProject] = useState<string | undefined>(project);
   const [quick, setQuick] = useState("");
+  const [newProject, setNewProject] = useState<string | null>(null);
   const [fresh, setFresh] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [now, setNow] = useState(() => local().slice(11, 16));
@@ -128,6 +130,20 @@ export function Work({ project, tab, go, top, reloadKey, onSearch, onUnlock }: {
     }
   }
 
+  async function createProject(e: FormEvent) {
+    e.preventDefault();
+    if (!newProject?.trim()) return setNewProject(null);
+    try {
+      const p = await api.work.newProject(newProject.trim());
+      setNewProject(null);
+      await loadProjects();
+      go({ view: "work", project: p.slug });
+      setPane("log");
+    } catch (err) {
+      setNotice((err as Error).message);
+    }
+  }
+
   const goTab = (t: WorkTab) => project && go({ view: "work", project, tab: t });
   const remindersLeft = day?.reminders.filter((r) => !r.time || r.time > now).length ?? 0;
   const center = project
@@ -167,7 +183,17 @@ export function Work({ project, tab, go, top, reloadKey, onSearch, onUnlock }: {
       </div>
       <div className="wgrid" data-pane={pane} data-focus={focusMode}>
         <nav className="wrail" aria-label="Projects">
-          <div className="rail-h"><span className="section-label">Projects</span></div>
+          <div className="rail-h">
+            <span className="section-label">Projects</span>
+            <button type="button" className="linkbtn rail-add" title="Start a new project" onClick={() => setNewProject((v) => (v === null ? "" : null))} aria-expanded={newProject !== null}>+ New</button>
+          </div>
+          {newProject !== null && (
+            <form className="newproj" onSubmit={createProject}>
+              <input className="fin" autoFocus value={newProject} placeholder="Project name" aria-label="New project name"
+                onChange={(e) => setNewProject(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setNewProject(null); }} />
+              <button className="btn-primary" disabled={!newProject.trim()}>Create</button>
+            </form>
+          )}
           <button type="button" className="proj today-btn" aria-pressed={!project} onClick={() => { go({ view: "work" }); setPane("log"); }}>
             <span className="mono-badge" aria-hidden="true">◷</span><span className="nm">Today</span><span className="ct" />
           </button>
@@ -178,7 +204,7 @@ export function Work({ project, tab, go, top, reloadKey, onSearch, onUnlock }: {
               <span className="meta">{[p.status, `${p.entries} entr${p.entries === 1 ? "y" : "ies"}`].filter(Boolean).join(" · ")}</span>
             </button>
           ))}
-          {projects.length === 0 && <p className="fine rail-empty">No projects yet. Ask llacer to start one (a projects topic), e.g. “Start a project called Q4 offsite”.</p>}
+          {projects.length === 0 && newProject === null && <p className="fine rail-empty">No projects yet. <button type="button" className="linkbtn" onClick={() => setNewProject("")}>Start one</button>, or ask llacer, e.g. “Start a project called Q4 offsite”.</p>}
         </nav>
 
         <div className="wcenter">
@@ -200,9 +226,7 @@ export function Work({ project, tab, go, top, reloadKey, onSearch, onUnlock }: {
           </section>
           <section className="tsec">
             <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{day?.todos.length ?? ""}</span></div>
-            {day?.todos.map((t) => (
-              <TodoRow key={t.id} t={t} projects={projects} onChange={(next) => setDay((cur) => cur && { ...cur, todos: next ? cur.todos.map((x) => (x.id === t.id ? next : x)) : cur.todos.filter((x) => x.id !== t.id) })} />
-            ))}
+            {day && <TodoItems items={day.todos} setItems={(f) => setDay((cur) => cur && { ...cur, todos: f(cur.todos) })} projects={projects} onError={setNotice} />}
             {day && day.todos.length === 0 && <p className="muted small">Nothing urgent today.</p>}
             {day?.more.map((m) => (
               <button key={m.project ?? "none"} type="button" className="linkbtn more" disabled={!m.project}
