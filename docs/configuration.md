@@ -10,13 +10,16 @@ in the app folder. Nothing here lives in the vault.
 | `LLACER_VAULT` | everything | the vault saved by `brain setup`, else `~/llacer` | The vault folder. `--vault <path>` wins over it. |
 | `LLACER_DATA` | everything | `%LOCALAPPDATA%\llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, and remote access's files (below). |
 | `LLACER_INDEX` | everything | the app folder (Windows), `~/.cache/llacer` elsewhere | The search index file (a cache; safe to delete). |
-| `PORT` | `brain serve` | `4823` | The plain-HTTP port on 127.0.0.1 (this PC only), when `--port` isn't given. |
+| `PORT` | `brain serve` | `4823` (`8080` in the container image) | The plain-HTTP port on 127.0.0.1 (this PC only), when `--port` isn't given. With `LLACER_BEHIND_PROXY`, the port the proxy forwards to instead (127.0.0.1 then gets a free port for the worker). |
 | `LLACER_PUBLIC_ORIGIN` | `brain serve`, `brain passkey add` | not set | Turns on remote access: the HTTPS address other devices use, like `https://llacer.example.com` (a port is optional; 443 by default). The server then also listens over HTTPS on that port on every interface, for that host name only. Its host name is the passkeys' relying-party ID. Needs the next two. See [remote-access.md](remote-access.md). |
 | `LLACER_TLS_CERT` | `brain serve` | not set | The certificate for that name, with its chain (PEM). Reloaded within a few seconds when it changes. |
 | `LLACER_TLS_KEY` | `brain serve` | not set | Its private key (PEM). |
 | `LLACER_REMOTE_UNLOCK_MINUTES` | `brain serve` | `5` | How long a remote unlock of the private tier lasts (never longer than the vault's own `unlock_ttl_minutes`, 15 by default). |
 | `LLACER_SESSION_IDLE_HOURS` | `brain serve` | `168` (7 days) | A remote sign-in ends after this long unused. |
 | `LLACER_SESSION_MAX_DAYS` | `brain serve` | `30` | A remote sign-in ends after this long, used or not. |
+| `LLACER_BEHIND_PROXY` | `brain serve`, `brain passkey add` | `false` | `true` when a reverse proxy in front of llacer ends TLS for `LLACER_PUBLIC_ORIGIN` (a container behind Azure Container Apps' ingress, Caddy, nginx…). llacer then listens over plain HTTP at `PORT` for the proxy, with the same passkey, CSRF and host rules as HTTPS, and needs no `LLACER_TLS_CERT`/`LLACER_TLS_KEY` (it refuses them). Requests must carry `X-Forwarded-Proto: https`; nothing on that port is ever treated as this PC, and `/mcp`, `/worker/*` and `/signin` aren't served there. Only expose that port to the proxy. See [container.md](container.md). |
+| `LLACER_LISTEN_HOST` | `brain serve` | `0.0.0.0` | With `LLACER_BEHIND_PROXY`: the address the proxy's listener binds to (`127.0.0.1` when the proxy runs beside llacer, for example). Not allowed without it. |
+| `LLACER_LOG_FORMAT` | `brain serve`, `brain worker` | `text` (`json` in the container image) | `json` prints one JSON object per line on stdout (`time`, `level`, `source`, `msg`, and an audit event's fields) for a log collector. Neither format ever includes request paths, vault content, passphrases, cookies or tokens. |
 | `ANTHROPIC_API_KEY` | `brain serve`, `brain worker` | not set | Turns on the API-key fallback (below). Never passed to Claude Code. |
 | `LLACER_API_MODEL` | the API fallback | `claude-sonnet-5-5` | The model the fallback uses. |
 | `LLACER_API_EFFORT` | the API fallback | `medium` | `low`, `medium`, `high`, `xhigh` or `max`. Lower is cheaper and faster; higher thinks harder. |
@@ -59,6 +62,8 @@ task); an environment variable wins over its key:
 | `remote_unlock_minutes` | `LLACER_REMOTE_UNLOCK_MINUTES` |
 | `session_idle_hours` | `LLACER_SESSION_IDLE_HOURS` |
 | `session_max_days` | `LLACER_SESSION_MAX_DAYS` |
+| `behind_proxy` | `LLACER_BEHIND_PROXY` |
+| `listen_host` | `LLACER_LISTEN_HOST` |
 
 ```json
 {
@@ -93,6 +98,16 @@ None of these are in the vault, and none hold a secret that signs anyone in:
 - Either way, requests that change something need the `x-llacer: 1` header (CSRF), and the
   server only answers to `127.0.0.1`, `localhost` and the public host name (DNS-rebinding
   protection).
+- **Behind a TLS-ending proxy** (`LLACER_BEHIND_PROXY`): exactly as from another device. The
+  listener decides, not the address: a request through the proxy's port is never this PC, even
+  from 127.0.0.1. `X-Forwarded-For` only goes into the audit log.
+
+## Health check
+
+`GET /healthz` answers `200 {"status":"ok"}`, or `503 {"status":"unavailable"}` when the vault's
+folder is gone. No sign-in, and the same answer whatever the lock state or the vault's contents
+(no counts, no version). On the proxy and HTTPS listeners it answers any `Host` (probes use the
+container's IP); on 127.0.0.1 it keeps the host check. See [container.md](container.md#healthz).
 
 ## Chat engines
 

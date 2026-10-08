@@ -1,0 +1,116 @@
+# Security
+
+llacer holds people's private lives, so security reports are welcome and taken seriously.
+
+## Reporting a vulnerability
+
+Please report it privately, not in a public issue: use **Report a vulnerability** on the
+repository's **Security** tab (GitHub's private vulnerability reporting). Include what you found,
+how to reproduce it, and what an attacker could do with it. Use invented data in any example
+(see [CONTRIBUTING.md](CONTRIBUTING.md)), never your own vault.
+
+You should get a first answer within a week. Fixes go to `main`, the only supported version.
+
+## Threat model
+
+### What llacer protects, and from whom
+
+- **Private entries from anyone who gets the vault's files.** That covers a stolen laptop, a
+  sync service, a backup, or a cloud host's storage.
+- **The server from other people on the network.** That means other devices on the LAN or VPN,
+  and the internet if it's exposed through a proxy.
+- **The server from websites in your own browser.** DNS rebinding and cross-site requests.
+
+It doesn't protect against malware running as you on the machine that runs `brain serve`, or
+against someone who has your passphrase and a passkey. It also can't protect what you choose to
+send to Anthropic (below).
+
+### What's encrypted
+
+| What | How |
+|---|---|
+| Private entries (`private/**/*.md.age`), contacts' private notes (`*.private.md.age`), and the edit history of private entries | [age](https://age-encryption.org), to the vault's X25519 key. Encrypted before they're written. |
+| The vault's key (`.brain/identity.age`) | age with your passphrase (scrypt). The passphrase is never stored, and a lost passphrase can't be recovered. |
+| Remote traffic | TLS: llacer's own certificate, or the reverse proxy's when `LLACER_BEHIND_PROXY` is set. The reference setup also keeps it inside a VPN. |
+
+Not encrypted, by design:
+
+- The public tier: entries, topics, to-dos, drafts and project pages, as Markdown, so you can
+  read them in any editor.
+- The search index (a cache outside the vault). It covers the public tier only. Private entries
+  are indexed in memory, only while unlocked.
+- File names and folder layout. A private entry's file name gives its date and time and an id,
+  not its title.
+
+### What the server sees
+
+`brain serve` is one process that owns the vault:
+
+- It reads the public tier whenever it runs.
+- It sees private entries only while the private tier is unlocked. Unlocking decrypts the key
+  in the server's memory for the unlock window: the vault's `unlock_ttl_minutes` (15 by
+  default) on the PC, `LLACER_REMOTE_UNLOCK_MINUTES` (5) from another device. When the window
+  ends, or you press *Lock now*, the key is dropped. A remote unlock also needs a passkey check
+  with user verification from the last 60 seconds. Five wrong passphrases lock unlocking for a
+  minute.
+- Your passphrase passes through its memory during an unlock. From another device it arrives
+  over TLS. It's never written anywhere or logged.
+- While locked, every API leaves private entries out (counts, titles, dates, search hits, graph
+  nodes). Responses say only how many are hidden. `/healthz` says nothing about the vault at all.
+- It keeps the chat's job queue and the API engine's conversation history in memory only, and
+  drops them after 15 minutes idle (an hour for a finished job's events). Nothing from a
+  conversation is written to disk.
+- The app folder (`LLACER_DATA`), never the vault, holds:
+  - the passkeys' public keys;
+  - sign-ins, stored as hashes of their cookies;
+  - the pending enrollment link, as a hash;
+  - `unlock.log`;
+  - the PC's browser sign-in code (mode 0600);
+  - `server.json`, with the local worker's token.
+- Logs (stdout, `unlock.log`) hold audit events: what happened, when, from where, and which
+  passkey. They never hold request paths, vault content, passphrases, cookies or tokens.
+
+Who can reach which part:
+
+| Listener | Who it is | Signs in with | Reaches |
+|---|---|---|---|
+| `http://127.0.0.1:<PORT>` | This PC (or, in a container, the container itself) | The launch link's cookie | Everything, including `/mcp`, `/worker/*` and `/signin` (each behind its own token) |
+| HTTPS on the public name (`LLACER_PUBLIC_ORIGIN`) | Another device | A passkey | The web app and `/api`, not `/mcp`, `/worker/*` or `/signin` |
+| Plain HTTP from a TLS-ending proxy (`LLACER_BEHIND_PROXY`) | Another device, whatever address the proxy connects from | A passkey | The same as HTTPS |
+
+On every listener:
+
+- Only the expected `Host` is answered (DNS-rebinding protection).
+- Requests that change something need the `x-llacer: 1` header on top of the cookie (CSRF).
+- Remote sessions use a `__Host-` cookie that's `HttpOnly; Secure; SameSite=Strict`, and
+  remote responses carry HSTS.
+
+Behind a proxy, llacer trusts the proxy's `X-Forwarded-Proto` to refuse anything that wasn't
+HTTPS, and records its `X-Forwarded-For` in the audit log. Neither ever grants access. See
+[docs/container.md](docs/container.md).
+
+The PWA's service worker caches only the app shell (scripts, styles, fonts, icons). It never
+caches `/api`, so a lost or offline phone holds no vault data in its cache.
+
+### What goes to Anthropic
+
+Both chat engines send the conversation to Anthropic:
+
+- your messages;
+- llacer's system prompt (built from `skills/`);
+- the results of the tools Claude calls. These can include vault content, and private entries
+  only while the private tier is unlocked.
+
+With Claude Code that's under your Claude subscription's terms; with `ANTHROPIC_API_KEY`, under
+the API's. The API key is used only after you approve it for a conversation, and it's never
+passed to Claude Code. Explore, Work and the rest of the app don't send anything to Anthropic.
+
+### Others who can see things
+
+- **Your browser's speech service.** Voice input uses the browser's Web Speech API, and some
+  browsers send the audio to their vendor's servers for recognition.
+- **A proxy or tunnel that ends TLS** (Cloudflare Tunnel, a cloud ingress) sees everything that
+  passes through it, including the passphrase during a remote unlock. The VPN setup in
+  [docs/remote-access.md](docs/remote-access.md) avoids that.
+- **A cloud host** that runs llacer can, in principle, read its memory and storage. That includes
+  an unlocked private tier. Hosting llacer there is a different trust decision from the home PC.

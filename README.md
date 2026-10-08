@@ -113,7 +113,10 @@ run in Claude Code (`claude -p`) on your Claude subscription, so the `claude` CL
 installed and signed in. If it isn't and `ANTHROPIC_API_KEY` is set, the chat offers to use API
 credits instead: it asks once per conversation and shows tokens and an estimated cost under each
 reply. To use it from your phone (a VPN home, HTTPS on your own domain, passkeys, and a
-background task at Windows sign-in), see [docs/remote-access.md](docs/remote-access.md).
+background task at Windows sign-in), see [docs/remote-access.md](docs/remote-access.md). To run it
+in a container instead (a `Dockerfile`, usually behind a TLS-ending proxy), see
+[docs/container.md](docs/container.md). What's encrypted, what the server sees and what goes to
+Anthropic: [SECURITY.md](SECURITY.md).
 Settings are in [docs/configuration.md](docs/configuration.md); the plan is in
 [docs/ui-build-plan.md](docs/ui-build-plan.md).
 ```bash

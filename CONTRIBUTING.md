@@ -3,7 +3,21 @@
 Thanks for helping with llacer. A few things keep it healthy:
 
 - **Tests and types.** `npm test` and `npm run typecheck` must pass. Node 24 runs the TypeScript
-  directly, so there's no build step.
+  directly, so there's no build step. For changes to the web app, `npm --prefix web run typecheck`
+  and `npm run web:build` must pass too. Tests never call Claude: a fake `claude` and a fake
+  Anthropic client stand in, so you need no account or key.
+- **The container image.** If you change what the server needs at run time (files it reads,
+  settings, ports), check that `docker build -t llacer .` still works and that `/healthz`
+  answers (see [docs/container.md](docs/container.md)).
+- **Dependencies.** Each new library is pinned to an exact version that was published at least
+  two weeks earlier, and the pull request says why it's needed and what it replaces. Fewer is
+  better: a few lines of our own often beat a package and its dependencies.
+- **Settings.** Every new environment variable or `config.json` key goes into
+  [docs/configuration.md](docs/configuration.md).
+- **Security.** Private entries must never leak while the vault is locked: not through an API
+  response, a count, a log line or `/healthz`. Add a test when you touch that. Every `/api` route
+  sits behind the sign-in, and anything that changes state also needs the `x-llacer` header. The
+  service worker never caches `/api`. Report vulnerabilities privately (see [SECURITY.md](SECURITY.md)).
 - **No personal data, ever.** llacer handles people's lives, so the repository must not contain
   anyone's real names, places, dates, paths, accounts or vault content. Examples in tests, skills
   and docs use invented people (Maya Ortiz, Theo, Priya Raman, Aldo Ferretti, Northwind Labs, …),

@@ -1,0 +1,21 @@
+# Only what the image needs; never local config, vaults or certificates.
+**/node_modules
+web/dist
+.git
+.github
+.githooks
+.claude
+.claude-plugin
+.test-vaults
+.env
+*.local.*
+*.log
+*.sqlite
+*.pem
+*.key
+docs
+test
+assets
+scripts
+Dockerfile
+.dockerignore
