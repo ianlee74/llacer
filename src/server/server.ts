@@ -525,7 +525,7 @@ export class LlacerServer {
           throw new HttpError(400, err.message);
         }
       }
-      if (p === "/api/explore/graph") return send(res, 200, await explore.graph(v, Math.min(1000, Math.max(1, Number(q("limit")) || 250))));
+      if (p === "/api/explore/graph") return send(res, 200, await explore.graph(v, Math.min(1000, Math.max(1, Number(q("limit")) || 250)), q("focus")?.split(",").filter(Boolean)));
       if (p === "/api/explore/path") return send(res, 200, found(await explore.path(v, q("from"), q("to"))));
       if ((m = /^\/api\/explore\/topic\/([^/]+)$/.exec(p))) return send(res, 200, found(await explore.topicRecord(v, id(m[1]))));
       if ((m = /^\/api\/explore\/entry\/([^/]+)$/.exec(p))) return send(res, 200, found(await explore.entryRecord(v, id(m[1]))));

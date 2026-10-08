@@ -20,7 +20,6 @@ code { font: 13px var(--f-mono); }
 .fine { font-size: 12.5px; color: var(--fg-3); }
 .eyebrow { font: 500 11px/1 var(--f-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--fg-3); }
 
-.app { height: 100%; height: 100dvh; width: 100%; max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; padding: 0 16px; min-width: 0; }
 
 /* buttons */
 .btn-primary { border: 0; background: var(--accent); color: var(--bg); font: 600 14px var(--f-body); padding: 10px 16px; border-radius: 10px; cursor: pointer; }
@@ -34,23 +33,20 @@ code { font: 13px var(--f-mono); }
 .iconbtn { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-size: 16px; line-height: 1; }
 .iconbtn:disabled { opacity: .4; cursor: default; }
 
-/* masthead */
-.top {
-  display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "brand seg right"; align-items: center; gap: 10px;
-  padding: 12px 0 10px; border-bottom: 1px solid var(--line);
+/* masthead: one bar over every view (brand, views, private data) */
+.masthead {
+  flex: none; display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap;
+  padding: 10px 16px; border-bottom: 1px solid var(--line);
 }
-.top .brand { grid-area: brand; }
-.top .seg { grid-area: seg; justify-self: center; }
-.top .top-right { grid-area: right; }
-.app { container-type: inline-size; }
-@container (max-width: 560px) {
-  .top { grid-template-columns: 1fr auto; grid-template-areas: "brand right" "seg seg"; }
-  .top .seg { justify-self: stretch; }
-  .top .seg button { flex: 1; padding-block: 8px; }
-}
-.brand { display: flex; align-items: center; gap: 10px; font: 600 15px/1 var(--f-display); letter-spacing: .02em; }
+.brand { display: flex; align-items: center; gap: 10px; font: 600 15px/1 var(--f-display); letter-spacing: .02em; flex: none; }
 .brand img { width: 28px; height: 28px; }
-.top-right { display: flex; align-items: center; gap: 8px; }
+.top-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+/* A phone: the views take a row of their own, under the brand and the lock. */
+@media (max-width: 520px) {
+  .masthead { padding: 8px 12px; }
+  .masthead .views { order: 3; width: 100%; }
+  .masthead .views button { flex: 1; padding-block: 8px; }
+}
 
 .seg { display: flex; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
 .seg button { border: 0; background: none; padding: 6px 11px; border-radius: 999px; font: 500 12.5px/1 var(--f-body); color: var(--fg-2); cursor: pointer; }
@@ -63,7 +59,6 @@ code { font: 13px var(--f-mono); }
 .lockchip.open { color: var(--live); border-style: solid; border-color: var(--live); }
 .lockchip.lock-now { color: var(--fg); border-style: solid; }
 span.lockchip { cursor: default; }
-@container (max-width: 420px) { .lockchip .wide-only { display: none; } }
 @media (max-width: 400px) { .lockchip .wide-only { display: none; } }
 
 .banner { margin-top: 10px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; font-size: 13px; padding: 8px 12px; border-radius: 10px; border: 1px solid; }
@@ -304,25 +299,72 @@ button.chip:hover { box-shadow: 0 0 0 1px var(--c, var(--fg-2)); }
   *, *::before, *::after { animation-duration: .001s !important; animation-iteration-count: 1 !important; transition: none !important; }
 }
 
-/* --- the shell: Converse, and Explore beside it (wide) or instead of it (narrow) ------------ */
-.shell { height: 100%; height: 100dvh; display: flex; }
-.shell.converse > .app { margin: 0 auto; }
-.brand-name { margin-right: 4px; }
-.views button { padding: 6px 10px; }
-.shell.explore > .app { display: none; }
+/* --- the shell: the masthead over Converse, and Explore beside it (wide) or instead of it ---- */
+.shell { height: 100%; height: 100dvh; display: flex; flex-direction: column; }
+.views-body { flex: 1; min-height: 0; display: flex; }
+.views button { padding: 6px 12px; }
+
+/* Converse: the conversation in a readable column. Wide, a panel for what it touched sits on
+   the right; wider still, a rail of ideas and shortcuts on the left. */
+.app { flex: 1; min-width: 0; height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); container-type: inline-size; }
+.conv-main { min-height: 0; min-width: 0; width: 100%; max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; padding: 0 16px; }
+.conv-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.conv-bar .pill-btn { color: var(--fg-2); }
+.conv-rail, .conv-context { display: none; }
+@container (max-width: 520px) {
+  .conv-bar .seg { flex: 1; }
+  .conv-bar .seg button { flex: 1; padding-block: 8px; }
+  .conv-bar .wide-only { display: none; }
+}
+@media (min-width: 1100px) {
+  .shell.converse .app { grid-template-columns: minmax(0, 1fr) clamp(340px, 30vw, 480px); }
+  .shell.converse .conv-context {
+    display: block; overflow-y: auto; padding: 16px 20px; border-left: 1px solid var(--line); min-width: 0;
+    background: color-mix(in srgb, var(--surface) 40%, transparent);
+  }
+  .shell.converse .conv-main { padding: 0 28px; }
+}
+@media (min-width: 1440px) {
+  .shell.converse .app { grid-template-columns: 270px minmax(0, 1fr) clamp(380px, 28vw, 500px); }
+  .shell.converse .conv-rail { display: flex; }
+  .shell.converse .conv-main .suggest:not(.big) { display: none; } /* they're in the rail */
+}
+.cc-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.cc-back { color: var(--fg-2); text-decoration: none; font-size: 13px; }
+.cc-back:hover { color: var(--fg); }
+.cc-h { margin: 4px 0 14px; }
+.cc-hint { font-size: 13.5px; margin: 0; }
+.cc-group { display: grid; gap: 8px; margin-bottom: 18px; }
+.cc-group h3 { margin: 0; }
+.conv-rail { flex-direction: column; gap: 22px; overflow-y: auto; padding: 18px 16px; border-right: 1px solid var(--line); min-width: 0; }
+.cr-group { display: grid; gap: 8px; }
+.cr-group h2 { margin: 0 0 2px; }
+.cr-suggest { display: grid; gap: 6px; }
+.cr-suggest button {
+  border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 9px 11px; text-align: left;
+  font: 500 13px/1.35 var(--f-body); color: var(--fg-2); cursor: pointer;
+}
+.cr-suggest button:hover:not(:disabled) { color: var(--fg); border-color: var(--line-strong); }
+.cr-suggest button:disabled { opacity: .5; cursor: default; }
+.cr-suggest small { display: block; font: 500 9.5px/1.2 var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin-bottom: 3px; }
+.cr-stats { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cr-stats div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.cr-stats dt { font-size: 11.5px; color: var(--fg-3); }
+.cr-stats dd { margin: 2px 0 0; font-size: 17px; color: var(--fg); }
+.cr-key { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 0; background: none; padding: 4px 0; font-size: 13px; color: var(--fg-2); text-align: left; }
+button.cr-key { cursor: pointer; }
+button.cr-key:hover:not(:disabled) { color: var(--fg); }
+
+/* Explore (and Work) instead of Converse; on a wide screen Explore keeps it in a column beside it. */
+.shell.explore > .views-body > .app, .shell.work > .views-body > .app { display: none; }
 .explore-view { flex: 1; min-width: 0; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 @media (min-width: 1180px) {
-  .shell.explore > .app { display: flex; flex: 0 0 380px; margin: 0; border-right: 1px solid var(--line); }
-  .shell.explore .ex-top { display: none; }
+  .shell.explore > .views-body > .app { display: grid; flex: 0 0 380px; border-right: 1px solid var(--line); }
+  .shell.explore .conv-main { padding: 0 14px; }
 }
-@container (max-width: 420px) { .brand-name, .top .brand img { display: none; } .views button { padding: 6px 9px; } }
-.top .brand { min-width: 0; }
-@media (max-width: 560px) { .shell.converse .brand-name { display: none; } }
 
 /* --- Explore ------------------------------------------------------------------------------ */
 .ex-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.ex-top { display: contents; }
-.ex-top .brand { margin-right: auto; }
 .cmdk {
   flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border-radius: 10px;
   border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg-3); font-size: 13.5px; cursor: pointer; text-align: left;
@@ -361,7 +403,6 @@ button.kbd { cursor: pointer; }
   .grab-btn { display: grid; place-items: center; flex: 1; height: 28px; border: 0; background: none; cursor: pointer; }
   .grab-btn .grab { display: block; }
   .ex-bar { padding: 8px 12px; gap: 8px; }
-  .ex-top { display: flex; width: 100%; align-items: center; gap: 8px; }
   .lenses { flex: 0 0 auto; }
   .cmdk .kbd { display: none; }
   .stage.has-panel .legend { display: none; } /* the sheet leaves little room; the list view has it all */
@@ -639,15 +680,12 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .palette-note { margin: 0; padding: 10px 16px 14px; }
 
 /* --- Work -------------------------------------------------------------------------------- */
-.shell.work > .app { display: none; }
 .work-view { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; container-type: inline-size; }
 .work-view > .wgrid { flex: 1; }
 .whead { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.w-top { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; }
-.w-top .brand { margin-right: auto; }
 .whead .date { display: flex; align-items: center; gap: 8px; font: 600 15px var(--f-display); }
 .whead .date small { display: block; font: 400 10.5px var(--f-mono); color: var(--fg-3); letter-spacing: .08em; text-transform: uppercase; margin-top: 3px; }
-.whead .cmdk { flex: 0 1 240px; }
+.whead .cmdk { flex: 0 1 280px; margin-left: auto; }
 .w-notice { margin: 8px 16px 0; }
 .wtabs { display: none; }
 .wgrid { display: grid; grid-template-columns: 220px minmax(0, 1fr) 290px; min-height: 0; }
@@ -884,7 +922,6 @@ textarea.fin { height: auto; padding: 8px 10px; }
   .hrow .btype, .hrow .hex { display: none; }
   .tm-grid { grid-template-columns: minmax(0, 1fr); }
   .whead { padding: 8px 12px; gap: 8px; }
-  .w-top { width: 100%; }
   .whead .cmdk { flex: 1 1 140px; }
   .whead .cmdk .kbd { display: none; }
   .log { padding: 12px; }

@@ -23,13 +23,11 @@ const LENS_TABS: { lens: Lens; label: string; short?: string }[] = [
 /** Lenses that stay put when something is selected (the river and graph pick their own). */
 const KEEPS = new Set<Lens>(["timeline", "places", "tags"]);
 
-export function Explore({ route, go, reloadKey, top, onSearch, onPathFrom, onUnlock }: {
+export function Explore({ route, go, reloadKey, onSearch, onPathFrom, onUnlock }: {
   route: ExploreRoute;
   go(r: Route, opts?: { replace?: boolean }): void;
   /** Changes when the private tier locks or unlocks, so everything reloads. */
   reloadKey: string;
-  /** The app's header bits (brand, views, lock), shown here when Converse isn't beside it. */
-  top: ReactNode;
   onSearch(): void;
   onPathFrom(slug: string): void;
   onUnlock(): void;
@@ -100,7 +98,6 @@ export function Explore({ route, go, reloadKey, top, onSearch, onPathFrom, onUnl
     <RefsProvider onOpen={(t) => open({ kind: t.kind, id: t.id })}>
       <div className="explore-view">
         <div className="ex-bar">
-          <div className="ex-top">{top}</div>
           <button type="button" className="cmdk" onClick={onSearch}>
             <span aria-hidden="true">⌕</span><span className="cmdk-text">Jump to a person, place, entry or date…</span><span className="kbd">Ctrl K</span>
           </button>
