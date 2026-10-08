@@ -13,6 +13,8 @@ export interface Job {
   text: string;
   /** Spoken; the reply will be read aloud. */
   voice?: boolean;
+  /** The user agreed to use API credits for this conversation. */
+  api_approved?: boolean;
   status: "queued" | "running" | "done" | "error";
   created: number;
   finished?: number;
@@ -28,6 +30,8 @@ export class JobQueue {
   private pollers: ((job: Job | null) => void)[] = [];
   private streams = new Map<string, Set<ServerResponse>>();
   private conversations = new Map<string, JobMode>();
+  /** Conversations the user agreed may use API credits. Memory only, one conversation at a time. */
+  private apiApproved = new Set<string>();
   workerSeen = 0;
   /** The worker's last report on its engine. */
   engineReport: Omit<EngineStatus, "online"> = { id: null, ok: false, reason: "No worker has reported yet." };
@@ -37,19 +41,27 @@ export class JobQueue {
   }
 
   get engine(): EngineStatus {
-    if (!this.workerOnline) return { ...this.engineReport, online: false, ok: false, reason: "The worker isn't running (`brain serve` starts one, or run `brain worker`)." };
+    // The worker runs the API engine too, so without it there's no fallback either.
+    if (!this.workerOnline) return { id: this.engineReport.id, online: false, ok: false, reason: "The worker isn't running (`brain serve` starts one, or run `brain worker`)." };
     return { ...this.engineReport, online: true };
   }
 
-  /** Queues a message. A conversation keeps the mode it started with. */
-  add(input: { conversation?: string; mode: string; text: string; voice?: boolean }): Job {
+  /**
+   * Queues a message. A conversation keeps the mode it started with. `approve_api` records the
+   * user's yes to API credits for this conversation (and only this one).
+   */
+  add(input: { conversation?: string; mode: string; text: string; voice?: boolean; approve_api?: boolean }): Job {
     if (!JOB_MODES.includes(input.mode as JobMode)) throw new Error(`mode must be one of ${JOB_MODES.join(", ")}`);
     if (!input.text?.trim()) throw new Error("text is required");
     if (input.conversation && !/^[\w-]{1,100}$/.test(input.conversation)) throw new Error("Bad conversation id.");
     const conversation = input.conversation || randomUUID();
     const mode = this.conversations.get(conversation) ?? (input.mode as JobMode);
     this.conversations.set(conversation, mode);
-    const job: Job = { id: randomUUID(), conversation, mode, text: input.text.trim(), voice: input.voice === true || undefined, status: "queued", created: Date.now(), events: [] };
+    if (input.approve_api === true) this.apiApproved.add(conversation);
+    const job: Job = {
+      id: randomUUID(), conversation, mode, text: input.text.trim(), voice: input.voice === true || undefined,
+      api_approved: this.apiApproved.has(conversation) || undefined, status: "queued", created: Date.now(), events: [],
+    };
     this.jobs.set(job.id, job);
     this.prune();
     const poller = this.pollers.shift();

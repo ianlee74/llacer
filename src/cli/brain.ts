@@ -15,6 +15,8 @@ import { atomicWrite } from "../core/util.ts";
 import { appConfigPath, writeAppConfig } from "../core/app-config.ts";
 import { LlacerServer, browserToken, serverInfoPath, type ServerInfo } from "../server/server.ts";
 import { ClaudeCodeEngine } from "../agent/claude-code.ts";
+import { ApiEngine, apiSettings } from "../agent/api.ts";
+import { EngineRouter } from "../agent/router.ts";
 import { Worker } from "../agent/worker.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -38,7 +40,11 @@ Usage:
                                        Run chat turns for a running "brain serve --no-worker"
 
 Vault: --vault, else $LLACER_VAULT, else the one saved by brain setup, else ~/llacer
-(now: ${defaultVaultPath()})`;
+(now: ${defaultVaultPath()})
+
+API fallback: set ANTHROPIC_API_KEY to let chat use API credits when Claude Code isn't available
+(it asks first, once per conversation). Model and effort: LLACER_API_MODEL (claude-sonnet-5-5),
+LLACER_API_EFFORT (medium). All settings: docs/configuration.md`;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -230,20 +236,25 @@ function mcpConfig() {
   console.log(JSON.stringify({ mcpServers: { llacer: { command: "node", args: [SERVER, "--vault", path.resolve(root)] } } }, null, 2));
 }
 
-/** A worker running chat turns with Claude Code (the user's subscription). */
+/**
+ * A worker running chat turns with Claude Code (the user's subscription), falling back to the
+ * Claude API when ANTHROPIC_API_KEY is set, Claude Code isn't available and the user says yes.
+ */
 function startWorker(info: ServerInfo): Worker {
   let worker: Worker | undefined = undefined;
-  const engine = new ClaudeCodeEngine({
-    claude: values.claude, model: values.model,
-    onClose: (conversation) => worker?.conversationClosed(conversation),
-    log: (msg) => console.log(`[worker] ${msg}`),
-  });
-  worker = new Worker({ url: info.url, token: info.worker_token, engine, log: (msg) => console.log(`[worker] ${msg}`) });
+  const log = (msg: string) => console.log(`[worker] ${msg}`);
+  const onClose = (conversation: string) => worker?.conversationClosed(conversation);
+  const claudeCode = new ClaudeCodeEngine({ claude: values.claude, model: values.model, onClose, log });
+  const api = process.env.ANTHROPIC_API_KEY?.trim() ? new ApiEngine({ onClose, log }) : undefined;
+  if (api) log(`API fallback ready (${api.model}, effort ${api.effort}); used only after you approve it in a conversation.`);
+  const engine = new EngineRouter({ claudeCode, api });
+  worker = new Worker({ url: info.url, token: info.worker_token, engine, log });
   void worker.run();
   return worker;
 }
 
 async function serve() {
+  if (!values["no-worker"]) apiSettings(); // a bad LLACER_API_EFFORT stops here, before anything starts
   const v = await new Vault(root).open();
   const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]) });
   await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
@@ -261,6 +272,7 @@ async function serve() {
 }
 
 async function worker() {
+  apiSettings();
   let info: ServerInfo;
   try {
     info = JSON.parse(await readFile(serverInfoPath(), "utf8"));

@@ -2,7 +2,7 @@
 // memory only. A conversation keeps the mode it started in, so switching modes starts a new
 // conversation in the same thread (with a divider), and Claude carries on from there.
 import { useCallback, useRef, useState } from "react";
-import { api, follow, NotSignedIn, type JobEvent, type JobMode, type VaultRef } from "./api.ts";
+import { api, follow, NotSignedIn, type JobEvent, type JobMode, type TurnUsage, type VaultRef } from "./api.ts";
 
 export interface ToolLine {
   name: string;
@@ -29,6 +29,8 @@ export interface Reply {
   role: "llacer";
   key: string;
   mode: JobMode;
+  /** The message this answers (sent again once API credits are approved). */
+  ask: string;
   /** The message this answers was spoken (its reply is read aloud). */
   voice?: boolean;
   text: string;
@@ -43,6 +45,12 @@ export interface Reply {
   waiting?: boolean;
   /** Tool results that arrived before their tool line. */
   early?: Extract<JobEvent, { t: "tool_result" }>[];
+  /** Claude Code isn't available: may this conversation use API credits? (The turn didn't run.) */
+  approval?: { reason: string; model: string };
+  /** The user said no to API credits. */
+  declined?: boolean;
+  /** Answered through the API key: tokens and estimated cost. */
+  usage?: TurnUsage;
 }
 
 export interface Divider {
@@ -67,6 +75,28 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: () => void
   const updateReply = (key: string, fn: (r: Reply) => Reply) =>
     setItems((all) => all.map((m) => (m.key === key && m.role === "llacer" ? fn(m) : m)));
 
+  /** Queues the turn and streams its events into the reply `key`. */
+  const run = useCallback(async (key: string, text: string, how: { mode: JobMode; voice?: boolean; approveApi?: boolean }) => {
+    const finish = () => {
+      busyRef.current = false;
+      setBusy(false);
+      callbacks.current.onTurnDone?.();
+    };
+    try {
+      const job = await api.send({ mode: how.mode, text, conversation: conversation.current!.id, voice: how.voice, approve_api: how.approveApi || undefined });
+      conversation.current = { id: job.conversation, mode: job.mode };
+      if (!job.engine.ok && !job.engine.api) updateReply(key, (r) => ({ ...r, status: `Waiting for Claude: ${job.engine.reason ?? "unavailable"}` }));
+      follow(job.id, (e) => updateReply(key, (r) => apply(r, e)), () => {
+        updateReply(key, (r) => ({ ...r, done: true, status: undefined, waiting: false }));
+        finish();
+      });
+    } catch (err) {
+      if (err instanceof NotSignedIn) callbacks.current.onSignedOut();
+      updateReply(key, (r) => ({ ...r, done: true, status: undefined, error: (err as Error).message }));
+      finish();
+    }
+  }, []);
+
   /** Sends a message. A new mode starts a new conversation. Returns the reply's key. */
   const send = useCallback(async (text: string, how: { mode: JobMode; voice?: boolean }): Promise<string | null> => {
     text = text.trim();
@@ -81,28 +111,24 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: () => void
       ...all,
       ...(divider ? [{ role: "divider", key: nextKey(), mode: how.mode } as Divider] : []),
       { role: "me", key: nextKey(), mode: how.mode, text, voice: how.voice },
-      { role: "llacer", key, mode: how.mode, voice: how.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
+      { role: "llacer", key, mode: how.mode, ask: text, voice: how.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
     ]);
-    const finish = () => {
-      busyRef.current = false;
-      setBusy(false);
-      callbacks.current.onTurnDone?.();
-    };
-    try {
-      const job = await api.send({ mode: how.mode, text, conversation: conversation.current!.id, voice: how.voice });
-      conversation.current = { id: job.conversation, mode: job.mode };
-      if (!job.engine.ok) updateReply(key, (r) => ({ ...r, status: `Waiting for Claude: ${job.engine.reason ?? "unavailable"}` }));
-      follow(job.id, (e) => updateReply(key, (r) => apply(r, e)), () => {
-        updateReply(key, (r) => ({ ...r, done: true, status: undefined, waiting: false }));
-        finish();
-      });
-    } catch (err) {
-      if (err instanceof NotSignedIn) callbacks.current.onSignedOut();
-      updateReply(key, (r) => ({ ...r, done: true, status: undefined, error: (err as Error).message }));
-      finish();
-    }
+    await run(key, text, how);
     return key;
-  }, []);
+  }, [run]);
+
+  /**
+   * The user's answer to `approval_needed`: yes sends the same message again, into the same
+   * reply, with this conversation's OK to use API credits; no leaves the turn unsent.
+   */
+  const answerApproval = useCallback(async (reply: Reply, yes: boolean) => {
+    if (!yes) { updateReply(reply.key, (r) => ({ ...r, declined: true })); return; }
+    if (busyRef.current || !conversation.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    updateReply(reply.key, (r) => ({ ...r, approval: undefined, error: undefined, done: false, status: "Queued…" }));
+    await run(reply.key, reply.ask, { mode: reply.mode, voice: reply.voice, approveApi: true });
+  }, [run]);
 
   /** Clears the thread; the next message starts a new conversation. */
   const reset = useCallback(() => {
@@ -111,7 +137,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: () => void
     setItems([]);
   }, []);
 
-  return { items, busy, send, reset, mode: () => conversation.current?.mode };
+  return { items, busy, send, reset, answerApproval, mode: () => conversation.current?.mode };
 }
 
 /** One event into a reply. Tool results can arrive before their tool line (the server reports them directly). */
@@ -135,8 +161,13 @@ function apply(r: Reply, e: JobEvent): Reply {
       return e.waiting ? { ...r, waiting: true } : { ...r, hidden: true };
     case "status":
       return { ...r, status: e.text };
+    case "approval_needed":
+      return { ...r, approval: { reason: e.reason, model: e.model }, status: undefined };
+    case "usage":
+      return { ...r, usage: e.usage };
     case "result":
-      return { ...r, done: true, waiting: false, status: undefined, error: e.ok ? undefined : e.error ?? "Something went wrong." };
+      // Waiting for the OK to use API credits isn't an error; the reply asks instead.
+      return { ...r, done: true, waiting: false, status: undefined, error: e.ok || r.approval ? undefined : e.error ?? "Something went wrong." };
   }
 }
 

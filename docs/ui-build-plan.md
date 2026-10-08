@@ -291,6 +291,27 @@ Built. Notes from building it:
   until HTTPS arrives in Phase 3).
 
 ### Phase 2: API-key fallback
+Built. Notes from building it:
+- **The loop** is a small manual one (`src/agent/api.ts`), not the tool runner: each model request
+  streams, its text goes to the UI as it arrives, the tool calls go to `/mcp` through an MCP client
+  with the conversation's token, and all results go back in one user message. A turn stops after
+  25 model requests. `eager_input_streaming` is off: the UI doesn't show tool input as it streams,
+  and leaving it off keeps the API's own input validation (`/mcp` validates as well).
+- **The router** (`src/agent/router.ts`) is an Engine itself, so the worker didn't change. The yes
+  to API credits travels with the message: the chat sends it again with `approve_api: true`, the
+  job queue keeps the conversation's yes in memory, and each of that conversation's jobs carries
+  `api_approved`. A conversation already running on the API stays there while its history lasts
+  (switching back would lose the context).
+- **Events:** the router adds `approval_needed` (the turn didn't run), the API engine adds `usage`
+  (tokens, cache reads and writes, estimated $ from a list-price table in `src/agent/usage.ts`,
+  per attempt when a refusal fallback ran). `tool_result` and `unlock_needed` come from `/mcp` as before.
+- **History** is append-only. After a mid-reply refusal fallback, the declined model's thinking and
+  tool calls before the `fallback` marker are left out, as the API asks. A failed or refused turn
+  rolls the history back to its last complete tool round.
+- `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are removed from Claude Code's environment: with
+  them, `claude -p` bills the key instead of the subscription, without the per-conversation OK.
+- Settings are in `docs/configuration.md` (the configuration reference).
+
 - Add the ApiEngine, router, approval prompt, usage events, and config for model and effort.
 - **Verify:** rename `claude` on PATH (or point `--claude` at a missing file). The UI asks before using
   the key, the conversation works with the same tools, and usage shows under each reply.

@@ -87,6 +87,10 @@ code { font: 13px var(--f-mono); }
 .tools li::before { content: "⟲ "; color: var(--live); }
 .tools li.failed { color: var(--danger); }
 .status { font: 400 11.5px/1.4 var(--f-mono); color: var(--fg-3); overflow-wrap: anywhere; }
+.usage { font: 400 11px/1.4 var(--f-mono); color: var(--fg-3); overflow-wrap: anywhere; }
+.approval { display: grid; gap: 8px; border: 1px solid var(--line-strong); background: var(--surface); border-radius: var(--r-sm); padding: 12px 14px; font-size: 14px; }
+.approval p { margin: 0; }
+.approval-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .error { color: var(--danger); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .cursor::after, .streaming .md > :last-child::after { content: "▍"; color: var(--accent); animation: blink 1s steps(1) infinite; margin-left: 1px; }
 .streaming .md > pre:last-child::after, .streaming .md > .draft-card:last-child::after, .streaming .md > table:last-child::after,

@@ -217,7 +217,9 @@ export class Store {
   // --- Watcher --------------------------------------------------------------------------
   private startWatcher(): void {
     try {
-      this.watcher = watch(this.root, { recursive: true }, (_event, filename) => {
+      // Not persistent: the watcher must never keep the process alive. (unref() below isn't
+      // enough on Linux, where recursive watching is a set of per-folder watchers it doesn't reach.)
+      this.watcher = watch(this.root, { recursive: true, persistent: false }, (_event, filename) => {
         if (!filename) { this.fullDirty = true; return; }
         const rel = toPosix(String(filename));
         if (rel === ".brain/tags.yaml") { this.tagsDirty = true; return; }

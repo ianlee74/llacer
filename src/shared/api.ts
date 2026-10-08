@@ -27,13 +27,45 @@ export type JobEvent =
   /** `waiting`: a tool is waiting for the unlock right now (request_unlock). Otherwise a result left private data out. */
   | { t: "unlock_needed"; tool: string; waiting?: boolean }
   | { t: "status"; text: string }
+  /**
+   * From the router: Claude Code isn't available, and the API key may only be used once the user
+   * says so for this conversation. The turn didn't run; sending it again with `approve_api` does.
+   */
+  | { t: "approval_needed"; engine: "api"; reason: string; model: string }
+  /** From the API engine, once per turn: what the turn used and roughly what it cost. */
+  | { t: "usage"; usage: TurnUsage }
   | { t: "result"; ok: boolean; turns?: number; duration_ms?: number; error?: string };
+
+/** Tokens one turn used through the API key, and an estimate of their price. */
+export interface TurnUsage {
+  /** The model that answered (a refusal fallback can differ from the configured one). */
+  model: string;
+  /** Model requests in the turn (one per tool round). */
+  requests: number;
+  /** Uncached input. */
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  /** Estimated US dollars at list prices; absent for a model without a known price. */
+  cost_usd?: number;
+}
 
 export type EngineId = "claude-code" | "api";
 
 export interface Availability {
   ok: boolean;
   reason?: string;
+  /**
+   * An API-key fallback is ready. It's only used while Claude Code is unavailable, and only after
+   * the user approves it for the conversation.
+   */
+  api?: ApiFallback;
+}
+
+export interface ApiFallback {
+  model: string;
+  effort: string;
 }
 
 /** What the server knows about the engine: the worker's last report, and whether it's polling. */
@@ -57,6 +89,11 @@ export interface JobRequest {
   text: string;
   /** Spoken, and the reply will be read aloud, so Claude answers briefly, for the ear. */
   voice?: boolean;
+  /**
+   * The user agreed to use API credits for this conversation (asked by an `approval_needed`
+   * event). Kept in the server's memory for this conversation only.
+   */
+  approve_api?: boolean;
 }
 
 /** A suggested prompt for Converse, from the To Do list and the interview agenda. */
@@ -101,6 +138,12 @@ export interface JobCreated {
   mode: JobMode;
   engine: EngineStatus;
 }
+
+/** What to do when Claude Code isn't available (the router's error, and the chat after a "no" to API credits). */
+export const FIX_CLAUDE_CODE = [
+  "To use your Claude subscription, install Claude Code (https://claude.com/claude-code), run `claude` in a terminal and sign in with /login, then send the message again. If it's installed somewhere else, start `brain serve --claude <path>`.",
+  "Or set ANTHROPIC_API_KEY before starting `brain serve` to use API credits instead; llacer asks before using them.",
+].join("\n\n");
 
 /** State-changing API calls must carry this header (on top of the SameSite cookie). */
 export const CSRF_HEADER = "x-llacer";

@@ -43,6 +43,7 @@ before replacing an existing Claude registration. Pass `--vault <path>` to skip 
 
 The vault is chosen in this order: `--vault <path>`, then `$LLACER_VAULT`, then the saved
 default, then `~/llacer`.
+Every setting and environment variable is listed in [configuration.md](configuration.md).
 
 ## Optional: research sources
 The `research` skill mines your own sources for things worth remembering and writes linked

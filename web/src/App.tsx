@@ -2,7 +2,7 @@
 // citation chips; tool activity shows as it happens; Journal drafts get Save/Change buttons.
 // Voice mode takes over the screen for hands-free talk.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { api, NotSignedIn, type ContextResponse, type JobMode, type Suggestion } from "./api.ts";
+import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type JobMode, type Suggestion, type TurnUsage } from "./api.ts";
 import { toolWords, useChat, type Change, type Item, type Reply } from "./chat.ts";
 import { PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { Chip, Markdown, RefsProvider, type LinkTarget } from "./Markdown.tsx";
@@ -200,8 +200,9 @@ export function App() {
 
         {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is <code>brain serve</code> running on this PC?</div>}
         {notice && <div className="banner err" role="alert">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
-        {engine && !engine.ok && !offline && (
-          <div className="banner off" role="status">⚠ Claude isn't available: {engine.reason}</div>
+        {engine && !engine.ok && !offline && (engine.api
+          ? <div className="banner off" role="status">⚠ Claude Code isn't available: {engine.reason} llacer can use API credits instead ({engine.api.model}); it asks first, in each conversation.</div>
+          : <div className="banner off" role="status">⚠ Claude isn't available: {engine.reason}</div>
         )}
 
         <main className="thread" ref={thread}>
@@ -220,6 +221,7 @@ export function App() {
                 ? { reason: "llacer asked to read your private data to answer this." } // the waiting tool carries on by itself
                 : { reason: "Private entries weren't included in this answer. Unlocking lets llacer check again.", then: recheck(r) })}
               onRecheck={(r) => recheck(r)()}
+              onApproval={(r, yes) => void chat.answerApproval(r, yes)}
               onReadAloud={canSpeak ? (r) => setAloud((a) => ({ key: r.key, n: (a?.n ?? 0) + 1 })) : undefined} />
           ))}
         </main>
@@ -273,10 +275,10 @@ const CHANGE_WORDS: Record<string, Record<Change["change"], string>> = {
   todo: { created: "Added to-do", updated: "Updated to-do", resolved: "Closed to-do" },
 };
 
-function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, onUnlock, onRecheck, onReadAloud }: {
+function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, onUnlock, onRecheck, onApproval, onReadAloud }: {
   item: Item; last: boolean; busy: boolean; unlockedNow: boolean;
   onJournal(text: string): void; onSave(r: Reply): void; onChange(): void;
-  onUnlock(r: Reply): void; onRecheck(r: Reply): void; onReadAloud?: (r: Reply) => void;
+  onUnlock(r: Reply): void; onRecheck(r: Reply): void; onApproval(r: Reply, yes: boolean): void; onReadAloud?: (r: Reply) => void;
 }) {
   if (item.role === "divider") return <div className="divider"><span>{modeLabel(item.mode)} · new conversation</span></div>;
   if (item.role === "me") {
@@ -331,11 +333,41 @@ function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, o
             : <>◌ Private entries weren't included (locked). <button type="button" className="linkbtn" onClick={() => onUnlock(r)}>Unlock</button> to include them.</>}
         </div>
       )}
+      {r.approval && !r.declined && (
+        <div className="approval" role="group" aria-label="Use API credits?">
+          <p><b>Claude Code isn't available.</b> {r.approval.reason}</p>
+          <p><b>Use API credits for this conversation?</b></p>
+          <p className="fine">Your API key pays for it ({r.approval.model}). Tokens and an estimated cost show under each reply. You'll be asked again in the next conversation.</p>
+          {last
+            ? <div className="approval-actions">
+                <button type="button" className="btn-primary" disabled={busy} onClick={() => onApproval(r, true)}>Use API credits</button>
+                <button type="button" className="pill-btn" disabled={busy} onClick={() => onApproval(r, false)}>Not now</button>
+              </div>
+            : <p className="fine">Send a new message to be asked again.</p>}
+        </div>
+      )}
+      {r.approval && r.declined && <div className="error">Not sent. {FIX_CLAUDE_CODE}</div>}
       {r.status && <div className="status">{r.status}</div>}
       {r.error && <div className="error">{r.error}</div>}
+      {r.usage && <UsageLine usage={r.usage} />}
       {r.done && r.text && onReadAloud && (
         <div className="answer-actions"><button type="button" className="linkbtn" onClick={() => onReadAloud(r)}>▶ Read aloud</button></div>
       )}
+    </div>
+  );
+}
+
+const tokens = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+
+/** Under a reply that used the API key: tokens, and roughly what they cost. */
+function UsageLine({ usage: u }: { usage: TurnUsage }) {
+  const input = u.input_tokens + u.cache_read_tokens + u.cache_write_tokens;
+  const cost = u.cost_usd === undefined ? "cost unknown" : u.cost_usd < 0.01 ? "≈ <$0.01" : `≈ $${u.cost_usd.toFixed(2)}`;
+  const title = `${u.requests} request${u.requests === 1 ? "" : "s"} · ${u.input_tokens} uncached input, ${u.cache_read_tokens} cache read, `
+    + `${u.cache_write_tokens} cache write, ${u.output_tokens} output tokens. Estimated from list prices.`;
+  return (
+    <div className="usage" title={title}>
+      API credits · {u.model} · {tokens(input)} in{u.cache_read_tokens ? ` (${tokens(u.cache_read_tokens)} cached)` : ""} · {tokens(u.output_tokens)} out · {cost}
     </div>
   );
 }

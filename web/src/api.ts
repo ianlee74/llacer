@@ -1,9 +1,11 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
-  CSRF_HEADER, type ContextResponse, type JobCreated, type JobEvent, type JobRequest, type Peek, type RefsResponse, type Suggestion,
+  CSRF_HEADER, FIX_CLAUDE_CODE, type ContextResponse, type JobCreated, type JobEvent, type JobRequest, type Peek, type RefsResponse, type Suggestion,
 } from "../../src/shared/api.ts";
 
-export type { ContextResponse, JobEvent, JobMode, Peek, Suggestion, VaultRef } from "../../src/shared/api.ts";
+export type { ContextResponse, JobEvent, JobMode, Peek, Suggestion, TurnUsage, VaultRef } from "../../src/shared/api.ts";
+
+export { FIX_CLAUDE_CODE };
 
 export class NotSignedIn extends Error {}
 
