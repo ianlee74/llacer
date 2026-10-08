@@ -5,17 +5,26 @@
 //   /                          Converse
 //   /explore                   Explore: the river
 //   /explore/river[/<year>]    the river, a year opened
+//   /explore/timeline          the zoomable timeline (?z=decades|years|months|days&at=<date>
+//                              &people=a,b&tags=x&places=y: its zoom, center and filters)
 //   /explore/graph             the constellation
+//   /explore/places            places on a map, and role history
+//   /explore/tags              the tag tree
 //   /explore/<slug>            a topic's record (the constellation, centered on it)
 //   /explore/entry/<id>        an entry (the river, at its year)
 //   /explore/date/<date>       what happened then (the river, at its year)
 //   /explore/path/<a>/<b>      the ways from one topic to another
-// `?lens=river|graph` overrides the lens a selection would pick.
+// `?lens=<lens>` overrides the lens a selection would pick (the timeline's own query rides along).
 //   /work                      Work: today's log
 //   /work/<project>[/<tab>]    a project hub: overview (default), history, todos, or p/<page>
 import { useCallback, useEffect, useState } from "react";
 
-export type Lens = "river" | "graph";
+export type Lens = "river" | "timeline" | "graph" | "places" | "tags";
+export const LENSES: Lens[] = ["river", "timeline", "graph", "places", "tags"];
+export type Zoom = "decades" | "years" | "months" | "days";
+export const ZOOMS: Zoom[] = ["decades", "years", "months", "days"];
+/** The timeline's filters: AND across kinds, OR within one. */
+export interface TimelineFilter { people?: string[]; tags?: string[]; places?: string[] }
 export type Selection = { kind: "topic" | "entry" | "date"; id: string };
 
 export type WorkTab = "overview" | "history" | "todos" | { page: string };
@@ -23,11 +32,13 @@ export type WorkTab = "overview" | "history" | "todos" | { page: string };
 export type Route =
   | { view: "converse" }
   | { view: "work"; project?: string; tab?: WorkTab }
-  | { view: "explore"; lens?: Lens; year?: number; sel?: Selection; path?: [string, string] };
+  | { view: "explore"; lens?: Lens; year?: number; sel?: Selection; path?: [string, string]; zoom?: Zoom; at?: string; filter?: TimelineFilter };
 
 export type ExploreRoute = Extract<Route, { view: "explore" }>;
 
-const RESERVED = new Set(["river", "graph", "entry", "date", "path"]);
+const RESERVED = new Set(["river", "timeline", "graph", "places", "tags", "entry", "date", "path"]);
+const DAY = /^\d{4}(-\d{2}(-\d{2})?)?$/;
+const FILTERS = ["people", "tags", "places"] as const;
 
 export function parseRoute(pathname: string, search = ""): Route {
   const parts = pathname.split("/").filter(Boolean).map((p) => {
@@ -41,18 +52,29 @@ export function parseRoute(pathname: string, search = ""): Route {
   }
   if (parts[0] !== "explore") return { view: "converse" };
   const q = new URLSearchParams(search);
-  const lensQ = q.get("lens");
-  const lens: Lens | undefined = lensQ === "river" || lensQ === "graph" ? lensQ : undefined;
+  const lensQ = q.get("lens") as Lens | null;
+  const lens = lensQ && LENSES.includes(lensQ) ? lensQ : undefined;
   const [, a, b, c] = parts;
-  const r: ExploreRoute = { view: "explore", lens };
+  const r: ExploreRoute = { view: "explore", lens, ...timelineQuery(q) };
   if (!a) return r;
   if (a === "river") return { ...r, lens: "river", year: /^\d{4}$/.test(b ?? "") ? Number(b) : undefined };
-  if (a === "graph") return { ...r, lens: "graph" };
+  if (a === "timeline" || a === "graph" || a === "places" || a === "tags") return { ...r, lens: a };
   if (a === "entry" && b) return { ...r, sel: { kind: "entry", id: b } };
   if (a === "date" && b) return { ...r, sel: { kind: "date", id: b }, year: Number(b.slice(0, 4)) || undefined };
   if (a === "path" && b && c) return { ...r, sel: { kind: "topic", id: b }, path: [b, c] };
   if (!RESERVED.has(a)) return { ...r, sel: { kind: "topic", id: a } };
   return r;
+}
+
+/** The timeline's zoom, center and filters, from the query string. */
+function timelineQuery(q: URLSearchParams): Pick<ExploreRoute, "zoom" | "at" | "filter"> {
+  const z = q.get("z") as Zoom | null, at = q.get("at") ?? "";
+  const filter: TimelineFilter = {};
+  for (const k of FILTERS) {
+    const list = (q.get(k) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (list.length) filter[k] = [...new Set(list)];
+  }
+  return { zoom: z && ZOOMS.includes(z) ? z : undefined, at: DAY.test(at) ? at : undefined, filter: Object.keys(filter).length ? filter : undefined };
 }
 
 /** The lens a route shows: its own, or the one that suits its selection. */
@@ -72,11 +94,18 @@ export function formatRoute(r: Route): string {
   if (r.path) p += `/path/${enc(r.path[0])}/${enc(r.path[1])}`;
   else if (r.sel?.kind === "topic") p += `/${enc(r.sel.id)}`;
   else if (r.sel) p += `/${r.sel.kind}/${enc(r.sel.id)}`;
-  else if (r.lens === "graph") p += "/graph";
-  else if (r.lens === "river" || r.year) p += r.year ? `/river/${r.year}` : "/river";
+  else if (r.lens === "river" || (!r.lens && r.year)) p += r.year ? `/river/${r.year}` : "/river";
+  else if (r.lens) p += `/${r.lens}`;
+  const q = new URLSearchParams();
   // A selection's own lens is implied; another one goes in the query.
-  if ((r.sel || r.path) && r.lens && r.lens !== lensOf({ ...r, lens: undefined })) p += `?lens=${r.lens}`;
-  return p;
+  if ((r.sel || r.path) && r.lens && r.lens !== lensOf({ ...r, lens: undefined })) q.set("lens", r.lens);
+  if (r.lens === "timeline") {
+    if (r.zoom) q.set("z", r.zoom);
+    if (r.at) q.set("at", r.at);
+    for (const k of FILTERS) if (r.filter?.[k]?.length) q.set(k, r.filter[k]!.join(","));
+  }
+  const qs = q.toString().replace(/%2C/g, ",");
+  return qs ? `${p}?${qs}` : p;
 }
 
 /** The current route, and a way to go somewhere (a new history entry, so Back works). */

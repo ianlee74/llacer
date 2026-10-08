@@ -124,7 +124,8 @@ export function setRole(
   target.meta.roles = roles;
 
   if (!next.multi && next.from) {
-    const dayBefore = addDays(next.from, -1);
+    // "2024-03" starts on the 1st: the day before is the last of February.
+    const dayBefore = addDays(startKey(next.from), -1);
     for (const t of topics.values()) {
       if (t.meta.slug === slug) continue;
       for (const r of t.meta.roles ?? []) {

@@ -24,6 +24,8 @@ in the app folder. Nothing here lives in the vault.
 | `LLACER_API_MODEL` | the API fallback | `claude-sonnet-5-5` | The model the fallback uses. |
 | `LLACER_API_EFFORT` | the API fallback | `medium` | `low`, `medium`, `high`, `xhigh` or `max`. Lower is cheaper and faster; higher thinks harder. |
 | `ANTHROPIC_BASE_URL` | the API fallback | the Claude API | Read by the Anthropic SDK, for a proxy or gateway. |
+| `LLACER_MAP_TILES` | `brain serve` | not set (off) | A map tile server for Explore's Places lens, like `https://tile.openstreetmap.org/{z}/{x}/{y}.png` (`https://` with `{z}`, `{x}` and `{y}`). **A privacy choice:** each browser that shows the map then fetches images from that server, which sees the device's address and which area it's looking at. Unset, the lens draws the places' coordinates on a plain latitude/longitude grid and fetches nothing from elsewhere. Each device can still turn tiles off (the map's **Map tiles** button). Follow the tile server's usage policy. `off` turns it off when `config.json` sets it. |
+| `LLACER_MAP_TILES_ATTRIBUTION` | `brain serve` | `Map tiles: <host>` | The credit shown on the map, like `© OpenStreetMap contributors`. |
 | `LLACER_DENYLIST` | `npm run check:private`, the pre-commit hook | `<app folder>/denylist.txt` | Personal terms that must not be committed (contributors only). |
 
 ## Command-line flags
@@ -53,7 +55,7 @@ in the app folder. Nothing here lives in the vault.
 ## The app folder's `config.json`
 
 Written by `brain setup`, which saves `vault`, the default vault for this computer. You can add
-the remote access settings here instead of environment variables (handy for the background
+the remote access and map tile settings here instead of environment variables (handy for the background
 task); an environment variable wins over its key:
 
 | Key | Variable |
@@ -66,6 +68,8 @@ task); an environment variable wins over its key:
 | `session_max_days` | `LLACER_SESSION_MAX_DAYS` |
 | `behind_proxy` | `LLACER_BEHIND_PROXY` |
 | `listen_host` | `LLACER_LISTEN_HOST` |
+| `map_tiles` | `LLACER_MAP_TILES` |
+| `map_tiles_attribution` | `LLACER_MAP_TILES_ATTRIBUTION` |
 
 ```json
 {

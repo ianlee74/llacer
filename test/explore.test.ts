@@ -9,11 +9,13 @@ import { generateKeypair, protectIdentity } from "../src/core/crypto.ts";
 import { UnlockPrompt } from "../src/core/unlock.ts";
 import { McpContext } from "../src/mcp/tools.ts";
 import { LlacerServer } from "../src/server/server.ts";
+import { mapTiles } from "../src/server/settings.ts";
+import type { MapTiles } from "../src/shared/api.ts";
 
 const PASSPHRASE = "correct horse battery";
 
 /** The seeded household with a private tier, served, with a signed-in browser. */
-async function setup(opts: { webRoot?: string } = {}) {
+async function setup(opts: { webRoot?: string; mapTiles?: MapTiles } = {}) {
   process.env.LLACER_DATA = await mkdtemp(path.join(os.tmpdir(), "llacer-data-"));
   const { identity, recipient } = await generateKeypair();
   const v = await tempVault({ recipient });
@@ -21,7 +23,7 @@ async function setup(opts: { webRoot?: string } = {}) {
   await seedExplore(v);
   v.session.lock(); // seeding with a recipient leaves nothing unlocked, but be sure
   const context = new McpContext(v, { opened: true, unlock: new UnlockPrompt(v, { open: () => {} }) });
-  const server = new LlacerServer(v, { context, webRoot: opts.webRoot ?? path.join(process.env.LLACER_DATA, "no-web"), log: () => {} });
+  const server = new LlacerServer(v, { context, webRoot: opts.webRoot ?? path.join(process.env.LLACER_DATA, "no-web"), log: () => {}, mapTiles: opts.mapTiles });
   await server.start(0);
   const cookie = (await fetch(server.launchUrl, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
   const get = async (p: string) => {
@@ -41,7 +43,8 @@ async function everything(get: (p: string) => Promise<{ status: number; data: an
     "/api/explore/river", "/api/explore/river/2023", "/api/explore/river/2026", "/api/explore/graph",
     "/api/explore/path?from=theo&to=aldo-ferretti", "/api/explore/path?from=maya-ortiz&to=aldo-ferretti",
     "/api/explore/topic/maya-ortiz", "/api/explore/topic/aldo-ferretti", "/api/explore/topic/pine-lake-lodge",
-    "/api/explore/date?d=2026-04-12", "/api/explore/date?d=2023", `/api/explore/search?q=${SECRET}`, "/api/explore/search?q=surprise",
+    "/api/explore/date?d=2026-04-12", "/api/explore/date?d=2023",
+    "/api/explore/timeline", "/api/explore/timeline?from=2023&to=2026-04", "/api/explore/timeline?people=aldo-ferretti", "/api/explore/places", "/api/explore/tags", `/api/explore/search?q=${SECRET}`, "/api/explore/search?q=surprise",
     ...ids.map((id) => `/api/explore/entry/${id}`),
   ];
   const out: Record<string, any> = {};
@@ -200,6 +203,108 @@ test("Explore: records, entries, dates and search", async () => {
   }
 });
 
+test("Explore: the zoomable timeline has a window, filters, extent, gaps and facets", async () => {
+  const { get, unlock, close } = await setup();
+  try {
+    const all = (await get("/api/explore/timeline")).data;
+    assert.equal(all.total, all.items.length);
+    assert.deepEqual([all.first, all.last], ["2024-03-01", "2026-06-21"]);
+    assert.deepEqual(all.years.map((y: any) => y.year), [2024, 2025, 2026]);
+    const moved = all.items.find((i: any) => i.title === "Moved to Pine Lake");
+    assert.deepEqual([moved.start, moved.end, moved.precision, moved.fuzzy], ["2024-03-01T00:00:00", "2024-03-31T23:59:59", "month", true], "a fuzzy date carries its whole interval");
+    assert.equal(all.items.find((i: any) => i.title === "Last coat of varnish").kind, "event");
+    assert.equal(all.hidden_private, 2);
+    assert.deepEqual(all.facets.people.slice(0, 2).map((f: any) => f.slug), ["maya-ortiz", "theo"], "busiest first");
+    assert.ok(all.facets.places.some((f: any) => f.slug === "pine-lake-lodge" && f.title === "Pine Lake lodge"));
+    assert.ok(all.facets.tags.some((f: any) => f.slug === "offsite-2025" && f.title === "Offsite 2025"));
+
+    const win = (await get("/api/explore/timeline?from=2025-07&to=2025-09")).data;
+    assert.deepEqual(win.items.map((i: any) => i.title), ["Quiet year notes", "Boat day with Aldo Ferretti", "Northwind offsite at the lodge"], "a year-precision entry overlaps the window");
+    assert.deepEqual([win.first, win.last], ["2024-03-01", "2026-06-21"], "the extent ignores the window");
+
+    const lodge = (await get("/api/explore/timeline?places=pine-lake-lodge")).data;
+    assert.deepEqual(lodge.items.map((i: any) => i.title),
+      ["Moved to Pine Lake", "Boat day with Aldo Ferretti", "Northwind offsite at the lodge", "Last coat of varnish", "Canoe on the water"],
+      "a place filter finds entries about it and the events inside them");
+    const family = (await get("/api/explore/timeline?tags=family")).data;
+    assert.deepEqual(family.items.map((i: any) => i.title), ["Moved to Pine Lake", "Boat day with Aldo Ferretti"], "a tag includes the tags under it");
+    const both = (await get("/api/explore/timeline?people=theo&tags=family,work")).data;
+    assert.deepEqual(both.items.map((i: any) => i.title), ["Moved to Pine Lake", "Boat day with Aldo Ferretti"], "AND across filters, OR within one");
+    const thin = (await get("/api/explore/timeline?limit=3")).data;
+    assert.equal(thin.items.length, 3);
+    assert.equal(thin.sampled, true);
+    assert.equal(thin.items[0].title, "Moved to Pine Lake", "an even sample keeps the start");
+    assert.equal((await get("/api/explore/timeline?from=2025-13")).status, 400);
+
+    await unlock();
+    const open = (await get("/api/explore/timeline?people=aldo-ferretti")).data;
+    assert.equal(open.first, "2023-08-30");
+    assert.ok(open.items.some((i: any) => i.private));
+    assert.deepEqual(open.years.map((y: any) => [y.year, y.items]), [[2023, 1], [2024, 0], [2025, 1], [2026, 1]], "empty years show as gaps");
+  } finally {
+    await close();
+  }
+});
+
+test("Explore: places have coordinates and role history; map tiles only when set", async () => {
+  const { get, close } = await setup();
+  try {
+    const r = (await get("/api/explore/places")).data;
+    assert.equal(r.tiles, null, "no tile server unless one is set");
+    const lodge = r.places.find((p: any) => p.slug === "pine-lake-lodge");
+    assert.deepEqual(lodge.coords, { lat: 46.12, lon: -89.61 });
+    assert.equal(lodge.address, "Pine Lake, US");
+    assert.equal(lodge.entries, 4);
+    assert.deepEqual([lodge.first, lodge.last], ["2024-03-01", "2026-06-21"]);
+    assert.equal(r.places.find((p: any) => p.slug === "cedar-street").entries, 0);
+    const home = r.roles.find((h: any) => h.role === "home");
+    assert.deepEqual(home.spans.map((s: any) => [s.slug, s.from, s.to ?? null, !!s.from_fuzzy]),
+      [["cedar-street", "2019", "2024-02-29", true], ["pine-lake-lodge", "2024-03", null, true]], "setRole closed the old home the day before");
+    assert.equal(home.now, "pine-lake-lodge", "resolveRole: home today");
+  } finally {
+    await close();
+  }
+  const tiles = { url: "https://tiles.example.com/{z}/{x}/{y}.png", attribution: "© Example", max_zoom: 19 };
+  const withTiles = await setup({ mapTiles: tiles });
+  try {
+    assert.deepEqual((await withTiles.get("/api/explore/places")).data.tiles, tiles);
+  } finally {
+    await withTiles.close();
+  }
+});
+
+test("Explore: map tiles are an explicit, validated setting", () => {
+  const osm = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+  assert.equal(mapTiles({}, {}), null);
+  assert.equal(mapTiles({ LLACER_MAP_TILES: "off" }, { map_tiles: osm }), null, "the variable wins");
+  assert.deepEqual(mapTiles({}, { map_tiles: osm, map_tiles_attribution: "© OpenStreetMap contributors" }), { url: osm, attribution: "© OpenStreetMap contributors", max_zoom: 19 });
+  assert.equal(mapTiles({ LLACER_MAP_TILES: "https://tiles.example.com/{z}/{x}/{y}.png" }, {})!.attribution, "Map tiles: tiles.example.com");
+  assert.throws(() => mapTiles({ LLACER_MAP_TILES: "http://tiles.example.com/{z}/{x}/{y}.png" }, {}), /https/);
+  assert.throws(() => mapTiles({ LLACER_MAP_TILES: "https://tiles.example.com/{z}/{x}.png" }, {}), /\{y\}/);
+});
+
+test("Explore: the tag tree counts entries, its children's too, with dates", async () => {
+  const { get, unlock, close } = await setup();
+  try {
+    const t = (await get("/api/explore/tags")).data;
+    const family = t.roots.find((n: any) => n.slug === "family");
+    assert.deepEqual([family.kind, family.count, family.total, family.first, family.last], ["category", 1, 2, "2024-03-01", "2025-07-04"]);
+    assert.deepEqual(family.children.map((c: any) => [c.slug, c.count, c.total]), [["lake", 1, 1]]);
+    const offsite = t.roots.find((n: any) => n.slug === "work").children[0];
+    assert.deepEqual([offsite.name, offsite.kind, offsite.start, offsite.end, offsite.total], ["Offsite 2025", "event", "2025-09-18", "2025-09-20", 1]);
+    assert.equal(t.untagged, 7);
+    assert.equal(t.hidden_private, 2);
+    assert.ok(!t.roots.some((n: any) => /zephyrine/.test(n.slug)), "locked: a tag only a private entry uses is left out");
+
+    await unlock();
+    const open = (await get("/api/explore/tags")).data;
+    assert.equal(open.roots.find((n: any) => /zephyrine/.test(n.slug)).total, 1);
+    assert.equal(open.untagged, 8);
+  } finally {
+    await close();
+  }
+});
+
 test("Explore: a locked vault leaks nothing private; unlocked shows it", async () => {
   const { v, get, unlock, close } = await setup();
   try {
@@ -217,6 +322,10 @@ test("Explore: a locked vault leaks nothing private; unlocked shows it", async (
     assert.equal(locked[`/api/explore/search?q=${SECRET}`].private_skipped, true);
     assert.deepEqual(locked["/api/explore/date?d=2026-04-12"].items, []);
     assert.deepEqual(locked["/api/explore/river/2023"].items, []);
+    assert.equal(locked["/api/explore/timeline"].first, "2024-03-01", "the private 2023 entry doesn't stretch the timeline");
+    assert.ok(!locked["/api/explore/timeline?people=aldo-ferretti"].items.some((i: any) => i.private));
+    assert.equal(locked["/api/explore/places"].places.find((p: any) => p.slug === "pine-lake-lodge").first, "2024-03-01");
+    assert.doesNotMatch(JSON.stringify(locked["/api/explore/tags"]), /zephyrine/i, "a tag only a private entry uses isn't named");
     assert.ok(!locked["/api/explore/topic/aldo-ferretti"].together.some((t: any) => t.with === "maya-ortiz"));
     assert.ok(!locked["/api/explore/topic/maya-ortiz"].timeline.some((i: any) => i.private));
     for (const id of privateIds) assert.deepEqual(locked[`/api/explore/entry/${id}`], { id, title: "Private entry", private: true, locked: true });
@@ -239,7 +348,7 @@ test("Explore: behind sign-in, and its routes reload into the app", async () => 
       assert.equal((await fetch(`${server.origin}${p}`)).status, 401, p);
     }
     // A dot in a slug or id isn't a file extension under /explore/.
-    for (const p of ["/explore", "/explore/st.-louis", "/explore/entry/01ABC", "/explore/date/2025-09-19", "/explore/path/theo/june", "/work", "/work/st.-louis", "/work/q4-offsite/p/goals"]) {
+    for (const p of ["/explore", "/explore/st.-louis", "/explore/timeline?z=months&at=2025-09", "/explore/places", "/explore/tags", "/explore/entry/01ABC", "/explore/date/2025-09-19", "/explore/path/theo/june", "/work", "/work/st.-louis", "/work/q4-offsite/p/goals"]) {
       assert.match(await (await fetch(`${server.origin}${p}`)).text(), /<title>llacer<\/title>/, p);
     }
     assert.equal((await fetch(`${server.origin}/missing.js`)).status, 404);

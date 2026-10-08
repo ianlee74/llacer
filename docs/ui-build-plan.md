@@ -403,7 +403,7 @@ Built. Notes from building it:
   only `hidden_private` (how many there are, from the file names) and Explore offers Unlock with
   the existing dialog (the remote passkey step included). A private entry opened by link while
   locked returns only `{locked: true}`. Explore reloads when the tier locks or unlocks.
-- **Routes:** `/explore`, `/explore/river/<year>`, `/explore/graph`, `/explore/<slug>`,
+- **Routes:** `/explore`, `/explore/river/<year>`, `/explore/timeline`, `/explore/graph`, `/explore/places`, `/explore/tags`, `/explore/<slug>`,
   `/explore/entry/<id>`, `/explore/date/<date>`, `/explore/path/<a>/<b>`, with `?lens=` when the
   lens isn't the selection's own. The server answers anything under `/explore/` with the app,
   dots included (a slug like `st.-louis`).
@@ -415,9 +415,43 @@ Built. Notes from building it:
 - **Libraries:** `d3-shape` 3.2.0 (stack, silhouette offset, monotone areas) and `d3-force` 3.0.0.
   Scales and zoom are a few lines each, so `d3-scale`/`d3-zoom` (and their transitive modules)
   aren't needed.
-- Not done here: the design's milestone pins and fuzzy bars under the river, gap to-dos from
-  the hatched gaps, the day-level zoom (a month opens its list in the record panel instead), and
-  Converse's orb floating over Explore in voice mode.
+- Not done here: gap to-dos from the hatched gaps, and Converse's orb floating over Explore in
+  voice mode. (The fuzzy bars and the day-level zoom came later, in the zoomable timeline below.)
+- **More lenses** (issue #26): River, Timeline, Constellation, Places and Tags.
+  - **Timeline** (`Timeline.tsx`, `GET /api/explore/timeline?from=&to=&people=&tags=&places=&limit=`):
+    one axis that zooms continuously from decades to days (buttons, keys 1–4, `+`/`-`, Ctrl + scroll,
+    which is also a trackpad pinch, and two-finger pinch). Drag, a sideways scroll or the arrow keys
+    pan; Home fits everything. Entries are above the axis and events below. Each label gets its own
+    room in a lane, and items without room are unlabeled marks by the axis (still clickable and in
+    the list). A date coarser than a day is a blurred bar over its whole interval
+    (`time.ts` `interval`). The server returns the window plus a view's width on each side (an
+    even sample past 2000 items), the filtered set's extent and years (gaps; an item counts in
+    every year its date could mean), and the people, tags and places to filter by. Filters AND
+    across kinds and OR within one; tags include the tags under them; a place matches entries
+    written there, with a stop there or about it, and the events in them. The zoom, center and
+    filters are in the address (`/explore/timeline?z=months&at=2025-09-19&people=maya-ortiz`),
+    written with replaceState as the view settles; filters push, so Back undoes one. A record opened
+    from the timeline keeps it (`/explore/entry/<id>?lens=timeline&…`).
+  - **Places** (`Places.tsx`, `GET /api/explore/places`): place topics on a Web Mercator map
+    (hand-rolled, like the graph's pan and zoom), sized by the entries that involve them, with the
+    current home marked. **Map tiles are off by default**: without `map_tiles`/`LLACER_MAP_TILES` the
+    map is a plain latitude/longitude grid and nothing is fetched from elsewhere. With it, tiles load
+    with `referrerpolicy="no-referrer"` and each device can still turn them off (kept in
+    localStorage). Places without coordinates are in the list, which is always there (open when
+    nothing has coordinates). **Role history** draws every role (home on places, work on orgs…) as
+    bands through time from the topics' `roles`, with fuzzy boundaries fading, and marks today's
+    holder with `resolveRole`.
+  - **Tags** (`Tags.tsx`, `GET /api/explore/tags`): `vault.tags.tree()` as an indented tree (a
+    tag with two parents shows under both) with entries per tag, with and without the tags under
+    it, and their first and last dates; event tags show their own dates. Picking a tag opens the
+    timeline filtered to it (zoomed to an event tag's dates). While locked, a tag that no visible
+    entry uses and nobody set up (no kind, dates, parent or children) is left out, since it may have
+    come from a private entry.
+  - Each lens has a list or table view for screen readers and keyboards, works down to phone width
+    (the record panel is the bottom sheet as before), and follows reduced motion (no animated
+    zoom). The record panel gains "On the timeline" for people and places, and clickable tags.
+  - `setRole` with a month or year date ("2024-03") now closes the previous holder on the right
+    day (it produced an invalid date before).
 
 - Timeline river (overview streamgraph by topic type, year/month detail), constellation graph
   (`ConnectionGraph` from `src/core/connections.ts`, with relation and together edges and path mode

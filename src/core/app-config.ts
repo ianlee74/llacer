@@ -17,6 +17,9 @@ export interface AppConfig {
   session_max_days?: number;
   behind_proxy?: boolean;
   listen_host?: string;
+  /** Explore's map tiles (src/server/settings.ts mapTiles): off unless set. */
+  map_tiles?: string;
+  map_tiles_attribution?: string;
 }
 
 /** Per-user app folder: $LLACER_DATA, else the platform's usual place. */

@@ -23,7 +23,7 @@ import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
 import { appDataDir } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { CSRF_HEADER, type AuthState, type ContextResponse, type EngineId, type JobCreated, type JobEvent } from "../shared/api.ts";
+import { CSRF_HEADER, type AuthState, type ContextResponse, type EngineId, type JobCreated, type JobEvent, type MapTiles } from "../shared/api.ts";
 import { JobQueue } from "./jobs.ts";
 import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
 import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
@@ -137,6 +137,8 @@ export interface LlacerServerOptions {
   clock?: () => number;
   audit?: AuditLog;
   log?: Log;
+  /** Explore's map tiles from an external server (default: none, a plain grid). */
+  mapTiles?: MapTiles | null;
 }
 
 export class LlacerServer {
@@ -528,6 +530,19 @@ export class LlacerServer {
       if ((m = /^\/api\/explore\/topic\/([^/]+)$/.exec(p))) return send(res, 200, found(await explore.topicRecord(v, id(m[1]))));
       if ((m = /^\/api\/explore\/entry\/([^/]+)$/.exec(p))) return send(res, 200, found(await explore.entryRecord(v, id(m[1]))));
       if (p === "/api/explore/search") return send(res, 200, explore.search(v, q("q")));
+      const list = (k: string) => q(k).split(",").map((s) => s.trim()).filter(Boolean).slice(0, 50);
+      if (p === "/api/explore/timeline") {
+        try {
+          return send(res, 200, await explore.timelineLens(v, {
+            from: q("from"), to: q("to"), people: list("people"), tags: list("tags"), places: list("places"), limit: Number(q("limit")) || undefined,
+          }));
+        } catch (err: any) {
+          if (err instanceof HttpError) throw err;
+          throw new HttpError(400, err.message);
+        }
+      }
+      if (p === "/api/explore/places") return send(res, 200, await explore.places(v, this.opts.mapTiles ?? null));
+      if (p === "/api/explore/tags") return send(res, 200, await explore.tags(v));
       throw new HttpError(404, "Not found.");
     }
     // Work: today's log, drafts, templates, project hubs and pages, to-dos (see work.ts).

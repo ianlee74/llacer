@@ -134,6 +134,9 @@ test("locations: Hillview itinerary, roles that change over time", async () => {
   await v.upsertPlace({ title: "Lake House", slug: "lake-house" });
   const lake = await v.setRole("lake-house", { name: "home", from: "2026-01-01", multi: true });
   assert.equal(lake.conflicts.length, 0, "multi roles may overlap");
+  // A move known only to the month closes the old holder on the last day of the month before.
+  const later = await v.setRole(oldHome, { name: "home", from: "2028-03", from_precision: "month" });
+  assert.deepEqual(later.closed, [{ slug: newHome, to: "2028-02-29" }]);
   assert.equal(v.getEntry(old.id)!.meta.written_at!.place, oldHome, "existing entries unchanged");
 });
 

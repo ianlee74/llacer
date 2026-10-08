@@ -1,7 +1,7 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
   CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type ContextResponse, type DateResponse, type EntryRecord, type GraphResponse, type JobCreated, type JobEvent,
-  type JobRequest, type PasskeyLink, type PathResponse, type Peek, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
+  type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
@@ -9,6 +9,7 @@ import { startAuthentication, startRegistration } from "@simplewebauthn/browser"
 export type {
   Access, AuthState, ContextResponse, DateResponse, EntryRecord, ExploreItem, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, JobMode, PathResponse,
   Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, VaultRef,
+  MapTiles, PlaceInfo, PlacesResponse, RoleHistory, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
 export { EXPLORE_STREAMS, PRIORITIES } from "../../src/shared/api.ts";
 export type {
@@ -101,6 +102,11 @@ export const api = {
     topic: (slug: string) => call<TopicRecord>(`/api/explore/topic/${encodeURIComponent(slug)}`),
     entry: (id: string) => call<EntryRecord>(`/api/explore/entry/${encodeURIComponent(id)}`),
     search: (q: string) => call<SearchResponse>(`/api/explore/search?q=${encodeURIComponent(q)}`),
+    timeline: (q: { from?: string; to?: string; people?: string[]; tags?: string[]; places?: string[]; limit?: number }) =>
+      call<TimelineResponse>(`/api/explore/timeline?${new URLSearchParams(Object.entries(q).flatMap(([k, v]) =>
+        v === undefined || (Array.isArray(v) && !v.length) || v === "" ? [] : [[k, Array.isArray(v) ? v.join(",") : String(v)]]))}`),
+    places: () => call<PlacesResponse>("/api/explore/places"),
+    tags: () => call<TagsResponse>("/api/explore/tags"),
   },
   signOut: () => call<{ ok: true }>("/api/auth/signout", { method: "POST" }),
 };

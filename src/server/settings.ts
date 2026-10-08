@@ -103,3 +103,18 @@ export function remoteSettings(env: NodeJS.ProcessEnv = process.env, config: App
   };
 }
 
+
+/**
+ * Map tiles for Explore's Places lens. Off unless set: every tile a browser fetches tells the
+ * tile server that device's address and which part of the map it's looking at. Without it
+ * the lens draws the places' coordinates on a plain grid, with nothing fetched from elsewhere.
+ */
+export function mapTiles(env: NodeJS.ProcessEnv = process.env, config: AppConfig = readAppConfig()): { url: string; attribution: string; max_zoom: number } | null {
+  const url = env.LLACER_MAP_TILES?.trim() || config.map_tiles?.trim();
+  if (!url || ["0", "false", "no", "off"].includes(url.toLowerCase())) return null;
+  if (!/^https:\/\/[^/{}\s]+\/\S*$/.test(url) || !["{z}", "{x}", "{y}"].every((p) => url.includes(p))) {
+    throw new Error(`LLACER_MAP_TILES must be an https:// tile address with {z}, {x} and {y}, like https://tile.openstreetmap.org/{z}/{x}/{y}.png (got "${url}").`);
+  }
+  const attribution = env.LLACER_MAP_TILES_ATTRIBUTION?.trim() || config.map_tiles_attribution?.trim() || `Map tiles: ${new URL(url.replace(/[{}]/g, "")).hostname}`;
+  return { url, attribution, max_zoom: 19 };
+}
