@@ -24,6 +24,7 @@ import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
 import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
+import { handleWork } from "./work.ts";
 import { AuthError, FRESH_MS, RemoteAuth, SESSION_COOKIE, type Session } from "./auth.ts";
 import { AuditLog, type AuditEvent } from "./audit.ts";
 import type { RemoteSettings } from "./settings.ts";
@@ -455,6 +456,12 @@ export class LlacerServer {
       if ((m = /^\/api\/explore\/entry\/([^/]+)$/.exec(p))) return send(res, 200, found(await explore.entryRecord(v, id(m[1]))));
       if (p === "/api/explore/search") return send(res, 200, explore.search(v, q("q")));
       throw new HttpError(404, "Not found.");
+    }
+    // Work: today's log, drafts, templates, project hubs and pages, to-dos (see work.ts).
+    if (p.startsWith("/api/work/")) {
+      await v.refresh();
+      const r = await handleWork(v, { method: req.method ?? "GET", path: p.slice("/api/work".length), query: url.searchParams, body: () => body(req) });
+      return send(res, r.status, r.data);
     }
     if (POST && p === "/api/lock") {
       this.lockOrigin = who.where === "local" ? { origin: "local" } : { origin: "remote", ip: who.ip, passkey: who.session!.passkeyName };

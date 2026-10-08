@@ -1,0 +1,325 @@
+// The browser API behind the Work view (/api/work/*): today's log, drafts, templates, project
+// hubs and pages, entry edits and to-dos. A thin layer over the vault; nothing here calls the
+// model. Private entries come only from the vault, which leaves them out while locked.
+import type { Vault } from "../core/vault.ts";
+import type { EntryRef } from "../core/store.ts";
+import type { Entry } from "../core/types.ts";
+import { ConflictError } from "../core/work.ts";
+import { addDays, localIso, normalizeDate } from "../core/time.ts";
+import { TODO_SORTS, TODO_STATUSES, type TodoMeta } from "../core/todos.ts";
+import type {
+  ProjectHub, ProjectPageDoc, Reminder, TemplateInfo, TodayResponse, WorkDraft, WorkEntry, WorkProject, WorkTodo,
+} from "../shared/api.ts";
+
+export interface WorkRequest {
+  method: string;
+  /** The path after /api/work. */
+  path: string;
+  query: URLSearchParams;
+  body(): Promise<any>;
+}
+
+export interface WorkReply { status: number; data: unknown }
+
+class WorkError extends Error {
+  status: number;
+  extra: Record<string, unknown>;
+  constructor(status: number, message: string, extra: Record<string, unknown> = {}) {
+    super(message);
+    this.status = status;
+    this.extra = extra;
+  }
+}
+
+const excerpt = (body: string, max = 160) => {
+  const line = body.split("\n").map((l) => l.replace(/^[#>*\-\s]+|\[[ x]\]\s*/g, "").trim()).find(Boolean) ?? "";
+  return line.length > max ? `${line.slice(0, max).replace(/\s+\S*$/, "")}…` : line || undefined;
+};
+
+function workEntry(vault: Vault, e: EntryRef | Entry, body?: string): WorkEntry {
+  const m = e.meta;
+  return {
+    id: m.id, title: m.title, occurred: m.occurred, end: m.end, type: m.type, project: m.project, tags: m.tags ?? [],
+    body, excerpt: body === undefined && "body" in e ? excerpt((e as Entry).body) : undefined,
+    private: m.private || undefined, edited: m.edited, updated: m.updated,
+    rev: body !== undefined ? vault.entryRev({ ...(e as Entry), body }) : undefined,
+  };
+}
+
+function draftView(d: Awaited<ReturnType<Vault["drafts"]["get"]>>): WorkDraft {
+  const { kind, ...meta } = d.meta;
+  return { ...meta, body: d.body, rev: d.rev };
+}
+
+/** The project a to-do is about: the first projects topic it links. */
+function projectOf(vault: Vault, m: { about_topics?: string[] }): string | undefined {
+  return m.about_topics?.find((s) => vault.getTopic(s)?.meta.type === "projects");
+}
+
+function workTodo(vault: Vault, m: Partial<TodoMeta> & { id: string }): WorkTodo {
+  return {
+    id: m.id, todo_type: m.todo_type!, status: m.status!, title: m.title!, created: m.created!, due: m.due, priority: m.priority,
+    order: m.order, project: projectOf(vault, m), about_entries: m.about_entries,
+  };
+}
+
+const lockedNow = (vault: Vault) => !!vault.config.recipient && !vault.session.unlocked;
+
+/** Monday of the week a date falls in (YYYY-MM-DD). */
+function weekOf(date: string): string {
+  const d = new Date(`${date.slice(0, 10)}T12:00:00Z`);
+  return addDays(date.slice(0, 10), -((d.getUTCDay() + 6) % 7));
+}
+
+async function today(vault: Vault, date: string): Promise<TodayResponse> {
+  const refs = vault.allEntries().filter((e) => e.meta.occurred.slice(0, 10) === date)
+    .sort((a, b) => a.meta.occurred.localeCompare(b.meta.occurred));
+  const entries: WorkEntry[] = [];
+  for (const r of refs) {
+    const e = await vault.loadEntry(r.meta.id);
+    entries.push(workEntry(vault, e, e.body));
+  }
+  const open = (await vault.todos.all()).filter((t) => t.meta.status === "open");
+  const soon = addDays(date, 2);
+  const reminders: Reminder[] = open
+    .filter((t) => t.meta.due?.slice(0, 10) === date)
+    .map((t) => ({ todo: t.meta.id, title: t.meta.title, time: t.meta.due!.length > 10 ? t.meta.due!.slice(11, 16) : undefined, project: projectOf(vault, t.meta) }))
+    .sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
+  const matters = (m: TodoMeta) => m.priority === "P1" || (!!m.due && m.due.slice(0, 10) <= soon) || m.todo_type === "question" || m.created.slice(0, 10) === date;
+  const shown = (await vault.todos.list({ sort: "order", limit: 1000 })).items.filter((t) => matters(t as any));
+  const shownIds = new Set(shown.map((t) => t.id));
+  const rest = new Map<string, number>();
+  for (const t of open) {
+    if (shownIds.has(t.meta.id)) continue;
+    const p = projectOf(vault, t.meta) ?? "";
+    rest.set(p, (rest.get(p) ?? 0) + 1);
+  }
+  return {
+    date, entries, drafts: (await vault.drafts.list()).map(draftView), reminders,
+    todos: shown.slice(0, 30).map((t) => workTodo(vault, t as any)),
+    more: [...rest].map(([p, count]) => ({ project: p || undefined, title: p ? vault.getTopic(p)?.meta.title : undefined, count })).sort((a, b) => b.count - a.count),
+    locked: lockedNow(vault),
+  };
+}
+
+function projectEntries(vault: Vault, slug: string): EntryRef[] {
+  return vault.allEntries().filter((e) => e.meta.project === slug).sort((a, b) => b.meta.occurred.localeCompare(a.meta.occurred));
+}
+
+async function projects(vault: Vault): Promise<WorkProject[]> {
+  const open = (await vault.todos.all()).filter((t) => t.meta.status === "open");
+  return vault.allTopics().filter((t) => t.meta.type === "projects").map((t) => {
+    const list = projectEntries(vault, t.meta.slug);
+    return {
+      slug: t.meta.slug, title: t.meta.title, status: typeof t.meta.status === "string" ? t.meta.status : undefined,
+      entries: list.length, last: list[0]?.meta.occurred, open_todos: open.filter((x) => x.meta.about_topics?.includes(t.meta.slug)).length,
+    };
+  }).sort((a, b) => Number(b.status === "active") - Number(a.status === "active") || (b.last ?? "").localeCompare(a.last ?? "") || a.title.localeCompare(b.title));
+}
+
+function project(vault: Vault, slug: string) {
+  const t = vault.getTopic(slug);
+  if (!t) throw new WorkError(404, `No project "${slug}".`);
+  if (t.meta.type !== "projects") throw new WorkError(400, `"${slug}" is a ${t.meta.type} topic, not a project.`);
+  return t;
+}
+
+async function hub(vault: Vault, slug: string): Promise<ProjectHub> {
+  const t = project(vault, slug);
+  const list = projectEntries(vault, slug);
+  const now = localIso().slice(0, 10);
+  const weeks = Array.from({ length: 26 }, (_, i) => ({ week: addDays(weekOf(now), -7 * (25 - i)), count: 0 }));
+  const byWeek = new Map(weeks.map((w) => [w.week, w]));
+  const people = new Map<string, number>(), related = new Map<string, number>();
+  for (const e of list) {
+    const w = byWeek.get(weekOf(e.meta.occurred));
+    if (w) w.count++;
+    for (const p of e.meta.people ?? []) people.set(p, (people.get(p) ?? 0) + 1);
+    for (const s of e.meta.topics ?? []) if (s !== slug && !(e.meta.people ?? []).includes(s)) related.set(s, (related.get(s) ?? 0) + 1);
+  }
+  const named = (m: Map<string, number>) => [...m].flatMap(([s, count]) => {
+    const tt = vault.getTopic(s);
+    return tt ? [{ slug: s, title: tt.meta.title, type: tt.meta.type, count }] : [];
+  }).sort((a, b) => b.count - a.count).slice(0, 12);
+  const brief = (e: EntryRef) => workEntry(vault, e);
+  const started = typeof t.meta.start === "string" ? t.meta.start : list.at(-1)?.meta.occurred;
+  return {
+    slug, title: t.meta.title, status: typeof t.meta.status === "string" ? t.meta.status : undefined, summary: t.body,
+    started, last: list[0]?.meta.occurred, entries: list.length, weeks,
+    recent: list.slice(0, 8).map(brief),
+    decisions: list.filter((e) => e.meta.type === "decision").slice(0, 8).map(brief),
+    open_todos: (await vault.todos.list({ about: slug, limit: 1 })).total,
+    people: named(people).filter((p) => p.type === "people").map(({ type, ...p }) => p),
+    related: named(related).filter((r) => r.type !== "people"),
+    pages: await vault.pages.list(slug),
+    locked: lockedNow(vault),
+  };
+}
+
+async function history(vault: Vault, slug: string, q: URLSearchParams) {
+  project(vault, slug);
+  const words = (q.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const type = q.get("type") || undefined;
+  const all = projectEntries(vault, slug);
+  const types = [...new Set(all.map((e) => e.meta.type).filter(Boolean))].sort() as string[];
+  let list = all.filter((e) => !type || e.meta.type === type);
+  if (words.length) {
+    // Titles, tags and the text: an entry matches when every word appears somewhere in it.
+    const hits: EntryRef[] = [];
+    for (const e of list) {
+      const full = await vault.loadEntry(e.meta.id);
+      const hay = `${full.meta.title} ${(full.meta.tags ?? []).join(" ")} ${full.body}`.toLowerCase();
+      if (words.every((w) => hay.includes(w))) hits.push(full);
+    }
+    list = hits;
+  }
+  const offset = Math.max(0, Number(q.get("offset")) || 0), limit = Math.min(200, Number(q.get("limit")) || 50);
+  const items: WorkEntry[] = [];
+  for (const e of list.slice(offset, offset + limit)) {
+    const full = "body" in e ? (e as Entry) : await vault.loadEntry(e.meta.id);
+    items.push({ ...workEntry(vault, full), excerpt: excerpt(full.body) });
+  }
+  return { items, total: list.length, types, locked: lockedNow(vault) };
+}
+
+async function editEntry(vault: Vault, id: string, b: any): Promise<WorkEntry> {
+  if (b.body !== undefined || b.title !== undefined) {
+    await vault.editEntry(id, { body: str(b.body), title: str(b.title), expected_rev: str(b.expected_rev) });
+  }
+  if (b.project !== undefined || b.type !== undefined) {
+    await vault.updateEntryMeta(id, { ...(b.project !== undefined ? { project: String(b.project ?? "") } : {}), ...(b.type !== undefined ? { type: String(b.type ?? "") || undefined } : {}) });
+  }
+  const e = await vault.loadEntry(id);
+  return workEntry(vault, e, e.body);
+}
+
+const str = (v: unknown) => (v === undefined || v === null ? undefined : String(v));
+
+function todoView(vault: Vault, r: { todo: TodoMeta } | TodoMeta): WorkTodo {
+  const m = "todo" in r ? r.todo : r;
+  return workTodo(vault, m);
+}
+
+async function addTodo(vault: Vault, b: any): Promise<WorkTodo> {
+  if (b.project) project(vault, String(b.project));
+  const r = await vault.todos.add({
+    todo_type: b.todo_type ?? "task", title: String(b.title ?? ""), due: str(b.due), priority: b.priority, origin: "manual", author: "me",
+    about_topics: b.project ? [String(b.project)] : undefined, about_entries: Array.isArray(b.about_entries) ? b.about_entries.map(String) : undefined,
+  });
+  return todoView(vault, r.todo);
+}
+
+async function patchTodo(vault: Vault, id: string, b: any): Promise<WorkTodo> {
+  if (b.status === "done" || b.status === "dismissed") return todoView(vault, (await vault.todos.resolve(id, { status: b.status })).todo);
+  if (b.status !== undefined && !TODO_STATUSES.includes(b.status)) throw new WorkError(400, "Bad status.");
+  const patch: any = {};
+  for (const k of ["title", "priority", "status"]) if (b[k] !== undefined) patch[k] = b[k];
+  if (b.due !== undefined) patch.due = b.due ?? "";
+  return todoView(vault, (await vault.todos.update(id, patch)).todo);
+}
+
+const pageDoc = (p: any): ProjectPageDoc => ({ slug: p.slug, title: p.title, order: p.order, created: p.created, updated: p.updated, body: p.body, rev: p.rev });
+
+/** Answers one /api/work/* request. */
+export async function handleWork(vault: Vault, req: WorkRequest): Promise<WorkReply> {
+  try {
+    return { status: 200, data: await route(vault, req) };
+  } catch (err: any) {
+    if (err instanceof WorkError) return { status: err.status, data: { error: err.message, ...err.extra } };
+    if (err instanceof ConflictError) return { status: 409, data: { error: err.message, conflict: true, rev: err.current } };
+    const msg = String(err?.message ?? err);
+    if (/unlock/i.test(msg)) return { status: 423, data: { error: "This is private. Unlock to open it.", locked: true } };
+    if (/not found|^No (project|page|template)/i.test(msg)) return { status: 404, data: { error: msg } };
+    return { status: 400, data: { error: msg } };
+  }
+}
+
+async function route(vault: Vault, req: WorkRequest): Promise<unknown> {
+  const { method, path: p, query } = req;
+  const GET = method === "GET", POST = method === "POST", PUT = method === "PUT", PATCH = method === "PATCH", DELETE = method === "DELETE";
+  const seg = p.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
+  const [a, b, c, d] = seg;
+
+  if (GET && a === "today" && !b) {
+    const date = query.get("date") ? normalizeDate(query.get("date")!).slice(0, 10) : localIso().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new WorkError(400, "date must be YYYY-MM-DD.");
+    return today(vault, date);
+  }
+
+  if (a === "projects") {
+    if (GET && !b) return { items: await projects(vault) };
+    if (GET && b && !c) return hub(vault, b);
+    if (GET && b && c === "entries" && !d) return history(vault, b, query);
+    if (b && c === "pages") {
+      project(vault, b);
+      if (GET && !d) return { pages: await vault.pages.list(b) };
+      if (POST && !d) return pageDoc(await vault.pages.create(b, await req.body()));
+      if (POST && d === "order") return { pages: await vault.pages.reorder(b, ((await req.body()).slugs ?? []).map(String)) };
+      if (GET && d && seg[4] === "history") return { versions: await vault.pages.history(b, d) };
+      if (GET && d && !seg[4]) return pageDoc(await vault.pages.get(b, d));
+      if (PUT && d) {
+        const body = await req.body();
+        return pageDoc(await vault.pages.save(b, d, { title: str(body.title), body: str(body.body), expected_rev: str(body.expected_rev) }));
+      }
+      if (DELETE && d) return vault.pages.remove(b, d);
+    }
+  }
+
+  if (a === "entries" && b) {
+    if (!vault.getEntry(b)) {
+      const priv = lockedNow(vault) && (await vault.listPrivateStubs()).some((x) => x.id === b);
+      throw priv ? new WorkError(423, "This is private. Unlock to open it.", { locked: true }) : new WorkError(404, "Not found.");
+    }
+    if (GET && !c) {
+      const e = await vault.loadEntry(b);
+      return workEntry(vault, e, e.body);
+    }
+    if (PATCH && !c) return editEntry(vault, b, await req.body());
+    if (GET && c === "history") {
+      const file = query.get("file");
+      return file ? vault.entryVersion(b, file) : { versions: await vault.entryHistory(b) };
+    }
+  }
+
+  if (a === "drafts") {
+    if (GET && !b) return { items: (await vault.drafts.list()).map(draftView) };
+    if (POST && !b) return draftView(await vault.drafts.create(await req.body()));
+    if (GET && b && !c) return draftView(await vault.drafts.get(b));
+    if (PUT && b && !c) return draftView(await vault.drafts.save(b, await req.body()));
+    if (DELETE && b && !c) {
+      await vault.drafts.discard(b);
+      return { discarded: b };
+    }
+    if (POST && b && c === "append") {
+      const r = await vault.drafts.append(b, { end: str((await req.body()).end) });
+      const e = await vault.loadEntry(r.id);
+      return { entry: workEntry(vault, e, e.body), todos_created: r.todos_created ?? [], warnings: r.warnings };
+    }
+  }
+
+  if (a === "templates") {
+    if (GET && !b) return { items: (await vault.templates.list()) as TemplateInfo[] };
+    if ((POST && !b) || (PUT && b)) {
+      const body = await req.body();
+      return vault.templates.save({ ...body, slug: b ?? body.slug });
+    }
+    if (DELETE && b) return vault.templates.remove(b);
+  }
+
+  if (a === "todos") {
+    if (GET && !b) {
+      const sort = query.get("sort") ?? "order";
+      if (!(TODO_SORTS as readonly string[]).includes(sort)) throw new WorkError(400, "Bad sort.");
+      const pr = query.get("project") || undefined;
+      if (pr) project(vault, pr);
+      const status = (query.get("status") ?? "open") as any;
+      const r = await vault.todos.list({ about: pr, sort: sort as any, status, limit: Math.min(500, Number(query.get("limit")) || 200) });
+      return { items: r.items.map((t) => workTodo(vault, t as any)), total: r.total };
+    }
+    if (POST && !b) return addTodo(vault, await req.body());
+    if (POST && b === "order") return vault.todos.reorder(((await req.body()).ids ?? []).map(String));
+    if (PATCH && b && !c) return patchTodo(vault, b, await req.body());
+  }
+
+  throw new WorkError(404, "Not found.");
+}

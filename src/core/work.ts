@@ -156,7 +156,8 @@ export class Drafts {
     const { meta, body } = parseDoc<DraftMeta>(text);
     for (const k of ["started", "saved"] as const) meta[k] = String(meta[k] ?? "");
     const m = { ...meta, id, kind: "draft" as const, title: String(meta.title ?? "") };
-    return { meta: m, body, rev: revOf(m, body) };
+    const trimmed = body.trimEnd(); // files end with a newline; the text doesn't
+    return { meta: m, body: trimmed, rev: revOf(m, trimmed) };
   }
 
   /** A new draft, from a template or blank. */
@@ -376,7 +377,8 @@ export class ProjectPages {
     } catch {
       throw new Error(`No page "${page}" in ${project}.`);
     }
-    const { meta, body } = parseDoc<any>(text);
+    const { meta, body: raw } = parseDoc<any>(text);
+    const body = raw.trimEnd(); // files end with a newline; the text doesn't
     const p = {
       slug: page, title: String(meta.title ?? page), order: Number.isFinite(Number(meta.order)) ? Number(meta.order) : 0,
       created: String(meta.created ?? ""), updated: String(meta.updated ?? ""), body, rev: "",

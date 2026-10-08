@@ -338,3 +338,129 @@ export interface SearchResponse {
   /** Locked: private entries weren't searched. */
   private_skipped: boolean;
 }
+
+// --- Work ------------------------------------------------------------------------------------
+// The workday view: today's log (entries you can edit in place, and drafts until they're
+// appended), project hubs, templates and to-dos. Private entries show only while unlocked;
+// drafts are never private.
+
+export const PRIORITIES = ["P1", "P2", "P3"] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
+/** An entry as the Work view shows and edits it. */
+export interface WorkEntry {
+  id: string;
+  title: string;
+  occurred: string;
+  end?: string;
+  type?: string;
+  project?: string;
+  tags: string[];
+  /** The Markdown text (absent in lists that only need a line). */
+  body?: string;
+  /** A short line from the text, for lists. */
+  excerpt?: string;
+  private?: boolean;
+  /** When the text was last rewritten. */
+  edited?: string;
+  updated: string;
+  /** The content fingerprint to send back as `expected_rev` when saving. */
+  rev?: string;
+}
+
+export interface WorkDraft {
+  id: string;
+  title: string;
+  type?: string;
+  project?: string;
+  template?: string;
+  started: string;
+  saved: string;
+  view?: "inline" | "panel" | "full";
+  body: string;
+  rev: string;
+}
+
+export interface WorkTodo {
+  id: string;
+  todo_type: "question" | "task" | "gap";
+  status: "open" | "done" | "dismissed";
+  title: string;
+  created: string;
+  due?: string;
+  priority?: Priority;
+  order?: number;
+  /** The project it's about, when it's about one. */
+  project?: string;
+  about_entries?: string[];
+}
+
+/** Something due at a time today: a to-do with a due time (or due today, all day). */
+export interface Reminder {
+  todo: string;
+  title: string;
+  /** "HH:mm", or absent for all day. */
+  time?: string;
+  project?: string;
+}
+
+/** GET /api/work/today?date= */
+export interface TodayResponse {
+  date: string;
+  /** That day's entries, oldest first, with their text. */
+  entries: WorkEntry[];
+  drafts: WorkDraft[];
+  reminders: Reminder[];
+  /** What matters today: P1s, due within two days, questions, and anything added today. */
+  todos: WorkTodo[];
+  /** Open to-dos not shown above, per project ("+6 more"). */
+  more: { project?: string; title?: string; count: number }[];
+  /** The private tier is locked: private entries aren't shown. */
+  locked: boolean;
+}
+
+export interface WorkProject {
+  slug: string;
+  title: string;
+  status?: string;
+  entries: number;
+  last?: string;
+  open_todos: number;
+}
+
+export interface PageInfo { slug: string; title: string; order: number; created: string; updated: string }
+export interface ProjectPageDoc extends PageInfo { body: string; rev: string }
+
+/** GET /api/work/projects/<slug>: everything llacer knows about a project. */
+export interface ProjectHub {
+  slug: string;
+  title: string;
+  status?: string;
+  summary: string;
+  /** The record's start, else the first entry. */
+  started?: string;
+  last?: string;
+  entries: number;
+  /** Entries per week, the last 26 weeks (oldest first). */
+  weeks: { week: string; count: number }[];
+  recent: WorkEntry[];
+  /** Entries of type decision, newest first. */
+  decisions: WorkEntry[];
+  open_todos: number;
+  people: { slug: string; title: string; count: number }[];
+  related: { slug: string; title: string; type: string; count: number }[];
+  pages: PageInfo[];
+  locked: boolean;
+}
+
+export interface TemplateInfo {
+  slug: string;
+  name: string;
+  type?: string;
+  project?: string;
+  panel?: boolean;
+  body: string;
+  builtin?: boolean;
+}
+
+export interface VersionInfo { at: string; file: string; encrypted?: boolean }
