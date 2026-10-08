@@ -318,6 +318,45 @@ Built. Notes from building it:
   Tests use a fake Anthropic client.
 
 ### Phase 3: remote access
+Built. Notes from building it:
+- **Two listeners.** Plain HTTP on 127.0.0.1 stays as it was (launch-link cookie, no
+  certificate). With `LLACER_PUBLIC_ORIGIN` + `LLACER_TLS_CERT`/`LLACER_TLS_KEY` (env, or the
+  app folder's `config.json`), `brain serve` also listens over HTTPS on the origin's port
+  (443 by default) on every interface. A half-done setup stops `brain serve` at start.
+- **Who's asking** decides everything: a loopback connection naming `127.0.0.1`/`localhost` is
+  the PC; a TLS connection naming the public host is remote; anything else gets 403 (the host
+  check). `/mcp`, `/worker/*` and `/signin` are local only, and the launch-link cookie means
+  nothing remotely. Remote responses carry HSTS.
+- **Certificate reload** polls both files (`fs.watchFile`, 5 s; renewals often replace files,
+  which `fs.watch` can miss) and swaps them in with `setSecureContext` only once the pair loads
+  together, so a half-written renewal keeps the old pair. It warns when the certificate doesn't
+  name the host or has expired.
+- **Passkeys** (`src/server/auth.ts`): discoverable credentials, user verification required for
+  enrollment and every sign-in, attestation `none`. `passkeys.json`, `sessions.json` (cookie
+  hashes) and `enrollment.json` (link hash) are in the app folder; the server re-reads
+  `passkeys.json` when the CLI changes it, so `brain passkey remove` signs browsers out at once.
+  Challenges are in memory, good once, for 5 minutes. Sessions: `__Host-llacer`, 7 days idle,
+  30 days at most (configurable), and they survive a restart.
+- **The fresh check** is the same sign-in ceremony: verifying a passkey while signed in replaces
+  the session with one whose `verified` time is now. `/api/unlock` from afar needs it under 60 s
+  old (`passkey_needed` otherwise) and a passphrase (no PC page from afar), and unlocks for
+  `LLACER_REMOTE_UNLOCK_MINUTES` (5). The dialog fetches the passkey options ahead, so the
+  browser's sheet opens straight from the tap.
+- **The audit log** (`unlock.log` + stdout): unlock, lock, auto-lock (from the vault session's
+  new lock listeners), refused unlocks, sign-ins, enrollments and sign-outs, with origin, IP and
+  passkey name.
+- **`brain service`**: a task XML (logon trigger, `InteractiveToken`, `LeastPrivilege`, no time
+  limit, on battery too) running a PowerShell script in a hidden window. The script keeps the
+  output in `service\serve.log` and restarts the server after a crash (up to 10 times), since
+  Task Scheduler's restart-on-failure doesn't fire on a non-zero exit.
+- **PWA:** a Vite plugin builds `sw.js` with the shell's file list and a build hash. Navigations
+  are network-first with the cached shell offline; hashed `/assets/*` are cache-first (fonts
+  cached on first use); nothing else, the API included, is touched. The offline banner names the
+  VPN.
+- Tests need no hardware or openssl: `test/fixtures/soft-authenticator.ts` answers WebAuthn
+  options (EC P-256, attestation `none`) and `test/fixtures/self-signed.ts` makes certificates
+  with `node:crypto`.
+
 - HTTPS in `brain serve` (certificate files and reload), passkeys (enroll, sign in, sessions), the
   host check for the configured hostname, passkey-gated remote unlock, the service task, the
   remote-access doc, and the PWA manifest and service worker.

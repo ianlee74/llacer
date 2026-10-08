@@ -11,5 +11,11 @@ import "@fontsource/jetbrains-mono/500.css";
 import "./theme.css";
 import "./app.css";
 import { App } from "./App.tsx";
+import { Enroll } from "./SignIn.tsx";
 
-createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode>{location.pathname === "/enroll" ? <Enroll /> : <App />}</StrictMode>);
+
+// The app shell works offline (and says it can't reach llacer); data is never cached. See public/sw.js.
+if ("serviceWorker" in navigator && import.meta.env.PROD) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}

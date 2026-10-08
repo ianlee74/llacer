@@ -8,9 +8,15 @@ in the app folder. Nothing here lives in the vault.
 | Variable | Used by | Default | What it does |
 |---|---|---|---|
 | `LLACER_VAULT` | everything | the vault saved by `brain setup`, else `~/llacer` | The vault folder. `--vault <path>` wins over it. |
-| `LLACER_DATA` | everything | `%LOCALAPPDATA%\llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder. |
+| `LLACER_DATA` | everything | `%LOCALAPPDATA%\llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, and remote access's files (below). |
 | `LLACER_INDEX` | everything | the app folder (Windows), `~/.cache/llacer` elsewhere | The search index file (a cache; safe to delete). |
-| `PORT` | `brain serve` | `4823` | The port, when `--port` isn't given. The server listens on 127.0.0.1 only. |
+| `PORT` | `brain serve` | `4823` | The plain-HTTP port on 127.0.0.1 (this PC only), when `--port` isn't given. |
+| `LLACER_PUBLIC_ORIGIN` | `brain serve`, `brain passkey add` | not set | Turns on remote access: the HTTPS address other devices use, like `https://llacer.example.com` (a port is optional; 443 by default). The server then also listens over HTTPS on that port on every interface, for that host name only. Its host name is the passkeys' relying-party ID. Needs the next two. See [remote-access.md](remote-access.md). |
+| `LLACER_TLS_CERT` | `brain serve` | not set | The certificate for that name, with its chain (PEM). Reloaded within a few seconds when it changes. |
+| `LLACER_TLS_KEY` | `brain serve` | not set | Its private key (PEM). |
+| `LLACER_REMOTE_UNLOCK_MINUTES` | `brain serve` | `5` | How long a remote unlock of the private tier lasts (never longer than the vault's own `unlock_ttl_minutes`, 15 by default). |
+| `LLACER_SESSION_IDLE_HOURS` | `brain serve` | `168` (7 days) | A remote sign-in ends after this long unused. |
+| `LLACER_SESSION_MAX_DAYS` | `brain serve` | `30` | A remote sign-in ends after this long, used or not. |
 | `ANTHROPIC_API_KEY` | `brain serve`, `brain worker` | not set | Turns on the API-key fallback (below). Never passed to Claude Code. |
 | `LLACER_API_MODEL` | the API fallback | `claude-sonnet-5-5` | The model the fallback uses. |
 | `LLACER_API_EFFORT` | the API fallback | `medium` | `low`, `medium`, `high`, `xhigh` or `max`. Lower is cheaper and faster; higher thinks harder. |
@@ -25,11 +31,68 @@ in the app folder. Nothing here lives in the vault.
 - `--model M`: the model for Claude Code turns (passed to `claude --model`). The API fallback
   uses `LLACER_API_MODEL` instead.
 - `--no-worker`: serve without running chat turns; start `brain worker` separately (same flags).
-- `--new-token`: a new browser sign-in code, which signs every browser out.
+- `--new-token`: a new browser sign-in code, which signs every browser on this PC out.
+
+`brain passkey add [--name N] | list | remove <name or id>`
+
+- `add` prints a one-time link (`<public origin>/enroll#…`, 10 minutes) that adds a passkey on
+  the device that opens it. `--name` pre-fills its label on that device's page. A new link
+  replaces an unused one.
+- `remove` signs out the browsers that signed in with that passkey.
+
+`brain service install | remove | status` (Windows)
+
+- `install` creates the `llacer` scheduled task: `brain serve --no-open` at your sign-in, as you,
+  with this vault (and `--claude`, `--model`, `--port` if given). It starts it right away too.
 
 ## The app folder's `config.json`
 
-Written by `brain setup`. Today it only holds `vault`, the default vault for this computer.
+Written by `brain setup`, which saves `vault`, the default vault for this computer. You can add
+the remote access settings here instead of environment variables (handy for the background
+task); an environment variable wins over its key:
+
+| Key | Variable |
+|---|---|
+| `public_origin` | `LLACER_PUBLIC_ORIGIN` |
+| `tls_cert` | `LLACER_TLS_CERT` |
+| `tls_key` | `LLACER_TLS_KEY` |
+| `remote_unlock_minutes` | `LLACER_REMOTE_UNLOCK_MINUTES` |
+| `session_idle_hours` | `LLACER_SESSION_IDLE_HOURS` |
+| `session_max_days` | `LLACER_SESSION_MAX_DAYS` |
+
+```json
+{
+  "vault": "C:\\Users\\maya\\llacer",
+  "public_origin": "https://llacer.example.com",
+  "tls_cert": "C:\\ProgramData\\llacer-tls\\llacer.example.com-chain.pem",
+  "tls_key": "C:\\ProgramData\\llacer-tls\\llacer.example.com-key.pem"
+}
+```
+
+## Remote access files in the app folder
+
+None of these are in the vault, and none hold a secret that signs anyone in:
+
+| File | What |
+|---|---|
+| `passkeys.json` | The enrolled passkeys: name, credential ID, public key, sign counter, dates. |
+| `sessions.json` | Signed-in browsers: a hash of each cookie, its passkey, and when it signed in, was last seen, and last checked the passkey. |
+| `enrollment.json` | The pending `brain passkey add` link (a hash of it) and when it expires. Deleted once used. |
+| `unlock.log` | Every unlock, lock, automatic lock, refused unlock, passkey sign-in, enrollment and sign-out: time, where from (`local`, `remote` with the passkey's name and IP address, `unlock page`, `timer`). One JSON object per line. |
+| `service\` | `brain service`'s script and task definition, and the server's output (`serve.log`, `serve.err.log`). |
+
+## Signing in
+
+- **On the PC** (`http://127.0.0.1:4823` or `localhost`): the link `brain serve` prints sets a
+  cookie, as before. No passkey needed. Unlocking asks only for the vault passphrase and lasts
+  the vault's `unlock_ttl_minutes`.
+- **From another device** (`LLACER_PUBLIC_ORIGIN`, over HTTPS): a passkey. The session cookie is
+  `__Host-llacer`, `HttpOnly; Secure; SameSite=Strict`. Unlocking the private tier needs a
+  passkey check with user verification from the last 60 seconds, then the vault passphrase, and
+  lasts `LLACER_REMOTE_UNLOCK_MINUTES`.
+- Either way, requests that change something need the `x-llacer: 1` header (CSRF), and the
+  server only answers to `127.0.0.1`, `localhost` and the public host name (DNS-rebinding
+  protection).
 
 ## Chat engines
 

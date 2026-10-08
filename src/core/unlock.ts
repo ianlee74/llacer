@@ -22,6 +22,8 @@ export class UnlockPrompt {
   private lockedOutUntil = 0;
   private vault: Vault;
   private open: (url: string) => void;
+  /** Told about each unlock: from the PC's passphrase page, or the web app's dialog (`submit`). */
+  onUnlock: ((via: "page" | "dialog", ttlMinutes: number) => void) | null = null;
   /** `open` shows the prompt page (default: the system browser; tests capture the URL instead). */
   constructor(vault: Vault, opts: { open?: (url: string) => void } = {}) {
     this.vault = vault;
@@ -71,10 +73,11 @@ export class UnlockPrompt {
    * The web app's unlock dialog. The passphrase comes over the local connection straight to
    * this process, like the page's form. Five wrong tries in a row lock it out for a minute.
    */
-  async submit(passphrase: string): Promise<{ ok: true; private_entries: number; ttl_minutes: number } | { ok: false; error: string }> {
+  async submit(passphrase: string, opts: { ttlMinutes?: number } = {}): Promise<{ ok: true; private_entries: number; ttl_minutes: number } | { ok: false; error: string }> {
     if (Date.now() < this.lockedOutUntil) return { ok: false, error: "Too many wrong passphrases. Try again in a minute." };
+    const ttl = Math.min(opts.ttlMinutes ?? Infinity, this.ttlMinutes);
     try {
-      await this.unlockWith(new Uint8Array(await readFile(this.vault.identityPath)), passphrase);
+      await this.unlockWith(new Uint8Array(await readFile(this.vault.identityPath)), passphrase, ttl);
     } catch {
       if (++this.failures >= 5) {
         this.failures = 0;
@@ -84,17 +87,18 @@ export class UnlockPrompt {
       return { ok: false, error: "That isn't the vault passphrase." };
     }
     this.failures = 0;
+    this.onUnlock?.("dialog", ttl);
     this.finish(true);
-    return { ok: true, private_entries: this.loaded, ttl_minutes: this.ttlMinutes };
+    return { ok: true, private_entries: this.loaded, ttl_minutes: ttl };
   }
 
   private get ttlMinutes(): number {
     return this.vault.config.unlock_ttl_minutes ?? 15;
   }
 
-  private async unlockWith(identityFile: Uint8Array, passphrase: string): Promise<void> {
+  private async unlockWith(identityFile: Uint8Array, passphrase: string, ttlMinutes = this.ttlMinutes): Promise<void> {
     const identity = await openIdentity(identityFile, passphrase);
-    this.vault.session.unlock(identity, this.ttlMinutes);
+    this.vault.session.unlock(identity, ttlMinutes);
     // Load private data now, even if nobody is still waiting on request() (it timed out,
     // or the unlock came from the web UI), so every reader of this vault sees it.
     this.loaded = await this.vault.loadPrivate();
@@ -121,6 +125,7 @@ export class UnlockPrompt {
         try {
           await this.unlockWith(identityFile, passphrase);
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page(`Unlocked for ${this.ttlMinutes} minutes. You can close this tab and return to Claude.`, true));
+          this.onUnlock?.("page", this.ttlMinutes);
           this.finish(true);
         } catch {
           failures++;

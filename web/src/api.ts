@@ -1,13 +1,16 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
-  CSRF_HEADER, FIX_CLAUDE_CODE, type ContextResponse, type JobCreated, type JobEvent, type JobRequest, type Peek, type RefsResponse, type Suggestion,
+  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type ContextResponse, type JobCreated, type JobEvent, type JobRequest, type Peek, type RefsResponse, type Suggestion,
 } from "../../src/shared/api.ts";
+import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
-export type { ContextResponse, JobEvent, JobMode, Peek, Suggestion, TurnUsage, VaultRef } from "../../src/shared/api.ts";
+export type { Access, AuthState, ContextResponse, JobEvent, JobMode, Peek, Suggestion, TurnUsage, VaultRef } from "../../src/shared/api.ts";
 
 export { FIX_CLAUDE_CODE };
 
 export class NotSignedIn extends Error {}
+/** A remote unlock needs a passkey check from the last minute first. */
+export class PasskeyNeeded extends Error {}
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, {
@@ -17,6 +20,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (res.status === 401) throw new NotSignedIn();
   const data = await res.json().catch(() => ({}));
+  if (data.passkey_needed) throw new PasskeyNeeded(data.error);
   if (!res.ok) throw new Error(data.error ?? `llacer answered ${res.status}`);
   return data as T;
 }
@@ -31,6 +35,48 @@ export const api = {
   refs: (topics: string[], entries: string[]) =>
     call<RefsResponse>(`/api/refs?topics=${topics.map(encodeURIComponent).join(",")}&entries=${entries.map(encodeURIComponent).join(",")}`),
   peek: (ref: string) => call<Peek>(`/api/peek?ref=${encodeURIComponent(ref)}`),
+  auth: () => call<AuthState>("/api/auth"),
+  signOut: () => call<{ ok: true }>("/api/auth/signout", { method: "POST" }),
+};
+
+const post = <T>(path: string, data: unknown = {}) => call<T>(path, { method: "POST", body: JSON.stringify(data) });
+
+/** Turns the browser's passkey errors into something to show. */
+function passkeyError(err: unknown): Error {
+  const e = err as Error;
+  if (e.name === "NotAllowedError") return new Error("The passkey check was cancelled or timed out. Try again.");
+  if (e.name === "InvalidStateError") return new Error("This device already has a passkey for llacer. Sign in with it instead.");
+  return e;
+}
+
+/**
+ * Passkey ceremonies. The options are fetched ahead (`prepare*`) so the browser's passkey sheet
+ * opens straight from the tap: some browsers refuse it after a network wait.
+ */
+export const passkeys = {
+  supported: () => typeof window !== "undefined" && "PublicKeyCredential" in window,
+  prepareSignIn: () => post<Parameters<typeof startAuthentication>[0]["optionsJSON"]>("/api/auth/signin/options"),
+  /** Signs in, or (signed in already) renews the check a remote unlock needs. */
+  async signIn(optionsJSON: Parameters<typeof startAuthentication>[0]["optionsJSON"]): Promise<void> {
+    let response;
+    try {
+      response = await startAuthentication({ optionsJSON });
+    } catch (err) {
+      throw passkeyError(err);
+    }
+    await post("/api/auth/signin/verify", { response });
+  },
+  /** The options, and the name `brain passkey add --name` gave, if any. */
+  prepareEnroll: (token: string) => post<{ options: Parameters<typeof startRegistration>[0]["optionsJSON"]; name?: string }>("/api/auth/enroll/options", { token }),
+  async enroll(token: string, optionsJSON: Parameters<typeof startRegistration>[0]["optionsJSON"], name: string): Promise<void> {
+    let response;
+    try {
+      response = await startRegistration({ optionsJSON });
+    } catch (err) {
+      throw passkeyError(err);
+    }
+    await post("/api/auth/enroll/verify", { token, response, name });
+  },
 };
 
 /** Follows a job's events until it ends. Returns a function that stops listening. */

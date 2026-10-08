@@ -1,0 +1,43 @@
+// Every unlock and lock of the private tier, with where it came from: printed, and appended to
+// <app folder>/unlock.log (one JSON object per line). It never holds a passphrase or vault content.
+import { appendFile, mkdir } from "node:fs/promises";
+import path from "node:path";
+import { appDataDir } from "../core/app-config.ts";
+import { localIso } from "../core/time.ts";
+
+export interface AuditEvent {
+  event: "unlock" | "lock" | "auto-lock" | "unlock-refused" | "signin" | "enroll" | "signout";
+  /** "local" (this PC), "remote" (signed in with a passkey) or "unlock page" (the PC's passphrase page). */
+  origin: "local" | "remote" | "unlock page" | "timer";
+  /** The remote address. */
+  ip?: string;
+  /** The passkey a remote session signed in with. */
+  passkey?: string;
+  minutes?: number;
+  reason?: string;
+}
+
+export class AuditLog {
+  private file: string;
+  private log: (line: string) => void;
+  private writing: Promise<void> = Promise.resolve();
+
+  constructor(opts: { file?: string; log?: (line: string) => void } = {}) {
+    this.file = opts.file ?? path.join(appDataDir(), "unlock.log");
+    this.log = opts.log ?? ((line) => console.log(line));
+  }
+
+  record(e: AuditEvent): void {
+    const entry = { at: localIso(), ...e };
+    const who = [e.origin, e.passkey && `passkey "${e.passkey}"`, e.ip].filter(Boolean).join(", ");
+    this.log(`[llacer] ${e.event}${e.minutes ? ` for ${e.minutes} min` : ""} (${who})${e.reason ? `: ${e.reason}` : ""}`);
+    this.writing = this.writing
+      .then(() => mkdir(path.dirname(this.file), { recursive: true }))
+      .then(() => appendFile(this.file, JSON.stringify(entry) + "\n", { mode: 0o600 }))
+      .catch(() => {});
+  }
+
+  async settle(): Promise<void> {
+    await this.writing;
+  }
+}

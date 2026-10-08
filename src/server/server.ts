@@ -3,8 +3,11 @@
 //   /api/*       the browser API, behind the sign-in cookie
 //   /worker/*    the worker's long poll (src/agent/worker.ts), behind the worker token
 //   /mcp         llacer's MCP tools for the engines, behind per-conversation tokens
-// It listens on 127.0.0.1 only. Remote access (HTTPS, passkeys) comes later.
+// It listens on 127.0.0.1 over plain HTTP, where the launch link's cookie signs the PC in. With
+// remote access configured (src/server/settings.ts) it also listens over HTTPS on every
+// interface, for the public host name only, where browsers sign in with a passkey.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -15,11 +18,15 @@ import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
 import { appDataDir } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { CSRF_HEADER, type ContextResponse, type EngineId, type JobCreated, type JobEvent } from "../shared/api.ts";
+import { CSRF_HEADER, type AuthState, type ContextResponse, type EngineId, type JobCreated, type JobEvent } from "../shared/api.ts";
 import { JobQueue } from "./jobs.ts";
 import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
 import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
+import { AuthError, FRESH_MS, RemoteAuth, SESSION_COOKIE, type Session } from "./auth.ts";
+import { AuditLog, type AuditEvent } from "./audit.ts";
+import type { RemoteSettings } from "./settings.ts";
+import { certProblems, readTls, watchTls } from "./tls.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WEB_DIST = path.join(REPO, "web", "dist");
@@ -73,9 +80,18 @@ async function body(req: IncomingMessage): Promise<any> {
   }
 }
 
-function send(res: ServerResponse, status: number, data: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }).end(JSON.stringify(data));
+function send(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}): void {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers }).end(JSON.stringify(data));
 }
+
+const LOCAL_NAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
+const isLoopback = (addr = "") => addr === "::1" || /^(::ffff:)?127\./.test(addr);
+
+/** Who's asking: this PC (launch-link cookie), or another device through the public host name (passkey). */
+type Caller =
+  | { where: "local"; ip: string }
+  | { where: "remote"; ip: string; session: (Session & { passkeyName: string }) | null; cookie?: string };
+
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -89,6 +105,19 @@ export interface LlacerServerOptions {
   webRoot?: string;
   /** Shares the vault's MCP context (unlock prompt, research ledger) with the /mcp endpoint. */
   context?: McpContext;
+  /** Remote access: HTTPS for the public host name, passkeys (default: none). */
+  remote?: RemoteSettings | null;
+  /** The HTTPS port and address (default: the public origin's port, every interface). */
+  httpsPort?: number;
+  httpsHost?: string;
+  /** How often to look for a renewed certificate (default 5 s). */
+  tlsPollMs?: number;
+  /** Where passkeys and sign-ins live (default: the app folder). */
+  authDir?: string;
+  /** The passkey sessions' clock (tests). */
+  clock?: () => number;
+  audit?: AuditLog;
+  log?: (line: string) => void;
 }
 
 export class LlacerServer {
@@ -97,18 +126,38 @@ export class LlacerServer {
   readonly context: McpContext;
   readonly browserToken: string;
   readonly workerToken = randomBytes(24).toString("hex");
+  readonly remote: RemoteSettings | null;
+  readonly auth: RemoteAuth | null;
+  readonly audit: AuditLog;
   private server: Server | null = null;
+  private https: HttpsServer | null = null;
+  private unwatchTls: (() => void) | null = null;
   private vault: Vault;
   private webRoot: string;
+  private opts: LlacerServerOptions;
+  private log: (line: string) => void;
+  /** Who asked for the lock that's about to happen (for the audit log). */
+  private lockOrigin: Omit<AuditEvent, "event"> | null = null;
+  private onLocked = (reason: "timeout" | "manual") => {
+    const by = this.lockOrigin ?? { origin: "local" as const, reason: "a llacer tool" };
+    this.lockOrigin = null;
+    this.audit.record(reason === "timeout" ? { event: "auto-lock", origin: "timer" } : { event: "lock", ...by });
+  };
   port = 0;
+  httpsPort = 0;
   readonly host = "127.0.0.1";
 
   /** `vault` must already be open. */
   constructor(vault: Vault, opts: LlacerServerOptions = {}) {
     this.vault = vault;
+    this.opts = opts;
     this.context = opts.context ?? new McpContext(vault, { opened: true });
     this.browserToken = opts.browserToken ?? randomBytes(12).toString("hex");
     this.webRoot = opts.webRoot ?? WEB_DIST;
+    this.remote = opts.remote ?? null;
+    this.auth = this.remote ? new RemoteAuth(this.remote, { dir: opts.authDir, now: opts.clock }) : null;
+    this.log = opts.log ?? ((line) => console.log(line));
+    this.audit = opts.audit ?? new AuditLog({ log: this.log });
   }
 
   get origin(): string { return `http://${this.host}:${this.port}`; }
@@ -117,38 +166,84 @@ export class LlacerServer {
   get mcpUrl(): string { return `${this.origin}/mcp`; }
 
   async start(port = 0): Promise<void> {
-    this.server = createServer((req, res) => {
+    const handler = (req: IncomingMessage, res: ServerResponse) => {
       this.handle(req, res).catch((err) => {
         if (res.headersSent) { res.end(); return; }
-        send(res, err instanceof HttpError ? err.status : 500, { error: err.message });
+        send(res, err instanceof HttpError ? err.status : err instanceof AuthError ? 400 : 500, { error: err.message });
       });
-    });
+    };
+    this.server = createServer(handler);
     await new Promise<void>((resolve, reject) => {
       this.server!.once("error", reject);
       this.server!.listen(port, this.host, resolve);
     });
     this.port = (this.server.address() as any).port;
+    if (this.remote) await this.startHttps(handler);
+    this.vault.session.lockListeners.add(this.onLocked);
+    this.context.unlock.onUnlock = (via, minutes) => {
+      if (via === "page") this.audit.record({ event: "unlock", origin: "unlock page", minutes });
+    };
     const info: ServerInfo = { url: this.origin, worker_token: this.workerToken, pid: process.pid };
     await mkdir(path.dirname(serverInfoPath()), { recursive: true });
     await atomicWrite(serverInfoPath(), JSON.stringify(info, null, 2));
   }
 
+  /** HTTPS for the public host name, with the certificate reloaded when it's renewed. */
+  private async startHttps(handler: (req: IncomingMessage, res: ServerResponse) => void): Promise<void> {
+    const r = this.remote!;
+    const pair = readTls(r);
+    for (const p of certProblems(pair.cert, r.hostname)) this.log(`llacer: warning: ${p} (${r.cert}).`);
+    this.https = createHttpsServer({ ...pair }, handler);
+    await new Promise<void>((resolve, reject) => {
+      this.https!.once("error", reject);
+      this.https!.listen(this.opts.httpsPort ?? r.port, this.opts.httpsHost, resolve);
+    });
+    this.httpsPort = (this.https.address() as any).port;
+    this.unwatchTls = watchTls(r, (next) => {
+      this.https?.setSecureContext({ ...next });
+      const problems = certProblems(next.cert, r.hostname);
+      this.log(`llacer: loaded the renewed certificate${problems.length ? ` (warning: ${problems.join("; ")})` : ""}.`);
+    }, (err) => this.log(`llacer: the certificate files changed but don't load yet (${err.message}); keeping the current one.`), this.opts.tlsPollMs);
+  }
+
   async stop(): Promise<void> {
     await rm(serverInfoPath(), { force: true });
+    this.vault.session.lockListeners.delete(this.onLocked);
+    this.unwatchTls?.();
     this.jobs.close();
-    this.server?.closeAllConnections();
-    await new Promise<void>((resolve) => (this.server ? this.server.close(() => resolve()) : resolve()));
+    for (const s of [this.server, this.https]) s?.closeAllConnections();
+    await Promise.all([this.server, this.https].map((s) => new Promise<void>((resolve) => (s ? s.close(() => resolve()) : resolve()))));
+    await this.auth?.settle();
+    await this.audit.settle();
+  }
+
+  /**
+   * The host check (DNS-rebinding protection): 127.0.0.1 and localhost from this PC, and the
+   * public host name over HTTPS. Anything else is refused.
+   */
+  private caller(req: IncomingMessage): Caller {
+    const host = (req.headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
+    const ip = req.socket.remoteAddress ?? "";
+    if (LOCAL_NAMES.has(host) && isLoopback(ip)) return { where: "local", ip };
+    if (this.remote && host === this.remote.hostname && (req.socket as any).encrypted) {
+      const cookie = new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([A-Za-z0-9_-]+)`).exec(req.headers.cookie ?? "")?.[1];
+      return { where: "remote", ip, cookie, session: this.auth!.session(cookie) };
+    }
+    throw new HttpError(403, "Bad host.");
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    // Only answer to our own address, so another website can't reach us by DNS rebinding.
-    const host = req.headers.host ?? "";
-    if (![`127.0.0.1:${this.port}`, `localhost:${this.port}`].includes(host)) throw new HttpError(403, "Bad host.");
+    // Only answer to our own names, so another website can't reach us by DNS rebinding.
+    const who = this.caller(req);
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
+    if (who.where === "remote") res.setHeader("Strict-Transport-Security", "max-age=31536000");
     const url = new URL(req.url ?? "/", this.origin);
     const p = url.pathname;
 
+    // The engines, the worker and the launch link are for this PC only.
+    const localOnly = p === "/mcp" || p.startsWith("/worker/") || p === "/signin";
+    if (localOnly && who.where !== "local") throw new HttpError(404, "Not found.");
     if (p === "/mcp") return handleMcp(req, res, this.mcpTokens, this.context, (grant) => this.mcpHooks(grant));
     if (p.startsWith("/worker/")) return this.handleWorker(req, res, p);
     if (p === "/signin" && req.method === "GET") {
@@ -161,9 +256,12 @@ export class LlacerServer {
       return;
     }
     if (p.startsWith("/api/")) {
-      if (!this.authorized(req)) throw new HttpError(401, "Not signed in. Open the link `brain serve` printed.");
       if (req.method !== "GET" && req.headers[CSRF_HEADER] !== "1") throw new HttpError(403, `Missing the ${CSRF_HEADER} header.`);
-      return this.handleApi(req, res, url);
+      if (p === "/api/auth" || p.startsWith("/api/auth/")) return this.handleAuth(req, res, p, who);
+      if (who.where === "local" ? !this.authorized(req) : !who.session) {
+        throw new HttpError(401, who.where === "local" ? "Not signed in. Open the link `brain serve` printed." : "Not signed in. Sign in with your passkey.");
+      }
+      return this.handleApi(req, res, url, who);
     }
     if (req.method === "GET" || req.method === "HEAD") return this.serveStatic(res, p);
     throw new HttpError(404, "Not found.");
@@ -195,6 +293,45 @@ export class LlacerServer {
     };
   }
 
+  // --- Passkeys: enrollment (the link from `brain passkey add`), sign-in and sign-out -------
+  private async handleAuth(req: IncomingMessage, res: ServerResponse, p: string, who: Caller): Promise<void> {
+    if (req.method === "GET" && p === "/api/auth") {
+      const state: AuthState = who.where === "local"
+        ? { where: "local", signed_in: this.authorized(req), remote_origin: this.remote?.origin }
+        : { where: "remote", signed_in: !!who.session, passkeys: this.auth!.passkeyCount, remote_origin: this.remote!.origin };
+      return send(res, 200, state);
+    }
+    if (req.method !== "POST") throw new HttpError(404, "Not found.");
+    if (who.where !== "remote") {
+      throw new HttpError(400, this.remote
+        ? `Passkeys are for ${this.remote.origin}. This PC doesn't need one.`
+        : "Remote access isn't set up (LLACER_PUBLIC_ORIGIN). See docs/remote-access.md.");
+    }
+    const auth = this.auth!;
+    const b = await body(req);
+    const audit = (event: AuditEvent["event"], passkey?: string) => this.audit.record({ event, origin: "remote", ip: who.ip, passkey });
+    if (p === "/api/auth/enroll/options") return send(res, 200, { options: await auth.enrollOptions(b.token), name: auth.enrollment(b.token)?.name });
+    if (p === "/api/auth/enroll/verify") {
+      const value = await auth.enrollVerify(b.token, b.response, typeof b.name === "string" ? b.name : undefined);
+      audit("enroll", auth.session(value)?.passkeyName);
+      return send(res, 200, { ok: true }, { "Set-Cookie": auth.cookie(value) });
+    }
+    if (p === "/api/auth/signin/options") return send(res, 200, await auth.signInOptions());
+    if (p === "/api/auth/signin/verify") {
+      // Also the fresh check before a remote unlock: it replaces the session with a just-verified one.
+      const value = await auth.signInVerify(b.response, who.cookie);
+      const s = auth.session(value)!;
+      if (!who.session) audit("signin", s.passkeyName);
+      return send(res, 200, { ok: true, fresh_seconds: FRESH_MS / 1000 }, { "Set-Cookie": auth.cookie(value) });
+    }
+    if (p === "/api/auth/signout") {
+      if (who.cookie) auth.endSession(who.cookie);
+      if (who.session) audit("signout", who.session.passkeyName);
+      return send(res, 200, { ok: true }, { "Set-Cookie": auth.clearCookie() });
+    }
+    throw new HttpError(404, "Not found.");
+  }
+
   private authorized(req: IncomingMessage): boolean {
     const cookie = /(?:^|;\s*)llacer=([0-9a-f]+)/.exec(req.headers.cookie ?? "")?.[1];
     return !!cookie && same(cookie, this.browserToken);
@@ -221,7 +358,7 @@ export class LlacerServer {
   }
 
   // --- Browser API ------------------------------------------------------------------
-  private async handleApi(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  private async handleApi(req: IncomingMessage, res: ServerResponse, url: URL, who: Caller): Promise<void> {
     const v = this.vault;
     const p = url.pathname;
     const GET = req.method === "GET", POST = req.method === "POST";
@@ -236,19 +373,41 @@ export class LlacerServer {
         counts: { entries: v.allEntries(false).length, topics: v.allTopics().length, tags: Object.keys(v.tags.tags).length },
         todos: await v.todos.counts() as unknown as Record<string, number>,
         engine: this.jobs.engine,
+        access: who.where === "local"
+          ? { where: "local" }
+          : {
+            where: "remote",
+            passkey: who.session!.passkeyName,
+            unlock_minutes: this.remote!.unlockMinutes,
+            passkey_fresh_seconds: Math.max(0, Math.round((who.session!.verified + FRESH_MS - (this.opts.clock ?? Date.now)()) / 1000)),
+          },
       };
       return send(res, 200, ctx);
     }
-    // Unlock takes the passphrase from the web app's dialog (the server only listens on this PC
-    // for now; remote unlock will need a fresh passkey check first). Without one, it opens the
-    // passphrase page on this PC. Either way it unlocks the one Vault, which the chat's tools
-    // (/mcp) read too, and a request_unlock waiting in a conversation carries on.
+    // Unlock takes the passphrase from the web app's dialog. From another device it also needs a
+    // passkey check (with user verification) from the last minute, and lasts the shorter remote
+    // window. On this PC, without a passphrase, it opens the passphrase page instead. Either way
+    // it unlocks the one Vault, which the chat's tools (/mcp) read too, and a request_unlock
+    // waiting in a conversation carries on.
     if (POST && p === "/api/unlock") {
       if (!existsSync(v.identityPath)) throw new HttpError(400, "Private tier not set up. Run `brain init`.");
       const { passphrase } = await body(req);
-      if (typeof passphrase !== "string") return send(res, 200, await this.context.unlock.request(1_000));
-      const r = await this.context.unlock.submit(passphrase);
-      if (!r.ok) throw new HttpError(403, r.error);
+      const by: Omit<AuditEvent, "event"> = who.where === "local" ? { origin: "local" } : { origin: "remote", ip: who.ip, passkey: who.session!.passkeyName };
+      if (who.where === "remote") {
+        if (typeof passphrase !== "string") throw new HttpError(400, "Type the vault passphrase.");
+        if (!this.auth!.fresh(who.session!)) {
+          this.audit.record({ event: "unlock-refused", ...by, reason: "no passkey check in the last minute" });
+          return send(res, 403, { error: "Confirm it's you with your passkey first.", passkey_needed: true });
+        }
+      } else if (typeof passphrase !== "string") {
+        return send(res, 200, await this.context.unlock.request(1_000));
+      }
+      const r = await this.context.unlock.submit(passphrase, who.where === "remote" ? { ttlMinutes: this.remote!.unlockMinutes } : {});
+      if (!r.ok) {
+        this.audit.record({ event: "unlock-refused", ...by, reason: r.error });
+        throw new HttpError(403, r.error);
+      }
+      this.audit.record({ event: "unlock", ...by, minutes: r.ttl_minutes });
       return send(res, 200, { status: "unlocked", private_entries: r.private_entries, ttl_minutes: r.ttl_minutes });
     }
 
@@ -269,7 +428,9 @@ export class LlacerServer {
       return send(res, 200, found);
     }
     if (POST && p === "/api/lock") {
+      this.lockOrigin = who.where === "local" ? { origin: "local" } : { origin: "remote", ip: who.ip, passkey: who.session!.passkeyName };
       v.session.lock();
+      this.lockOrigin = null;
       return send(res, 200, { unlocked: false });
     }
 

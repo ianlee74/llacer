@@ -1,0 +1,284 @@
+# Remote access
+
+llacer runs on your home PC. This guide sets it up so your phone (or a laptop) can use it from
+anywhere, without putting llacer on the internet:
+
+- **A VPN into your home network.** Away from home, the phone connects to your router's
+  WireGuard server, in split-tunnel mode: only traffic for the home network goes through it.
+- **A name and a real certificate.** `https://llacer.example.com` resolves to the PC's local IP
+  address and has a free Let's Encrypt certificate. Passkeys, the microphone and the installable
+  app all need HTTPS, and a bare `http://192.168…` address doesn't count.
+- **Passkeys** to sign in, added from the PC with a one-time link.
+- **A background task** that starts `brain serve` when you sign in to Windows.
+
+```mermaid
+flowchart LR
+  P["Phone<br/>(WireGuard on, off home Wi-Fi)"] -- "VPN, home subnet only" --> R["Home router<br/>WireGuard server"]
+  R --> PC["PC: brain serve<br/>https://llacer.example.com (192.168.1.20:443)<br/>http://127.0.0.1:4823"]
+  P -. "everything else: straight to the internet" .-> I((Internet))
+```
+
+On the PC itself nothing changes: `http://127.0.0.1:4823` keeps working without a certificate
+or a passkey, signed in by the link `brain serve` prints.
+
+Everything below uses `example.com`, the LAN `192.168.1.0/24` with the router at `192.168.1.1`
+and the PC at `192.168.1.20`. Use your own.
+
+## What you need
+
+- A domain you control (any registrar), with DNS at a provider that has an API: Cloudflare,
+  Route 53, deSEC, DigitalOcean, Gandi, OVH and many more. Only the DNS API is used; no web
+  hosting.
+- A router that can run a WireGuard server (UniFi, OPNsense, pfSense, OpenWrt, GL.iNet, FRITZ!Box,
+  ASUS and others), and a public IP address on it. If your ISP puts you behind CGNAT (no
+  public address), use a mesh VPN such as Tailscale instead; the rest of this guide is the same.
+- llacer set up and working on the PC (`brain setup`, `npm run web:build`, `brain serve`).
+
+## 1. A fixed address for the PC
+
+In the router's DHCP settings, reserve an address for the PC (here `192.168.1.20`), so the name
+always points at it.
+
+## 2. A name: `llacer.example.com`
+
+Add a DNS record at your DNS provider:
+
+| Type | Name | Value |
+|---|---|---|
+| A | `llacer` | `192.168.1.20` |
+
+A public record pointing at a private address is fine: it's useless to anyone outside your
+network. Two things to check:
+
+- **DNS-rebinding protection.** Some routers and DNS filters (dnsmasq's `stop-dns-rebind`,
+  Pi-hole, many ISP routers) drop public answers that point to private addresses. If
+  `nslookup llacer.example.com` on the PC returns nothing, either allow the domain there (for
+  dnsmasq: `rebind-domain-ok=/example.com/`) or add the record as a **local DNS entry on the
+  router** instead of (or as well as) the public one.
+- **Away from home** the phone needs to resolve the name too. With the public record, it already
+  does. With a router-only record, set the router as the VPN's DNS server (step 6).
+
+## 3. A certificate (Let's Encrypt, DNS-01)
+
+The DNS-01 challenge proves you own the domain by adding a TXT record through your DNS
+provider's API, so nothing on your network has to be reachable from the internet. Use any
+standard ACME client and let it renew automatically. Create an API token at your DNS provider
+that can edit DNS for `example.com` only.
+
+llacer needs two PEM files: the **certificate with its chain** and the **private key**. It
+reads them at start and reloads them within a few seconds whenever the client renews them, so
+renewals need no restart.
+
+**Windows: win-acme.** Download [win-acme](https://www.win-acme.com/) and the DNS plugin for your
+provider (for example the Cloudflare one), then run as administrator:
+
+```powershell
+wacs.exe --source manual --host llacer.example.com `
+  --validation cloudflare --cloudflareapitoken <token> `
+  --store pemfiles --pemfilespath C:\ProgramData\llacer-tls `
+  --accepttos --emailaddress maya@example.com
+```
+
+It writes PEM files into `C:\ProgramData\llacer-tls` (the `…-chain.pem` certificate and
+`…-key.pem` key; check the folder for the exact names) and installs its own scheduled task that
+renews them. Make sure your Windows user can read the folder.
+
+**Any platform: lego.**
+
+```bash
+CF_DNS_API_TOKEN=<token> lego --email maya@example.com --dns cloudflare \
+  --domains llacer.example.com --accept-tos run
+# renew from a daily scheduled task or cron job:
+CF_DNS_API_TOKEN=<token> lego --email maya@example.com --dns cloudflare \
+  --domains llacer.example.com renew --days 30
+```
+
+Files: `.lego/certificates/llacer.example.com.crt` and `.key`.
+
+**macOS or Linux: certbot** with the DNS plugin for your provider:
+
+```bash
+certbot certonly --dns-cloudflare --dns-cloudflare-credentials ~/.secrets/cloudflare.ini -d llacer.example.com
+```
+
+Files: `/etc/letsencrypt/live/llacer.example.com/fullchain.pem` and `privkey.pem`; certbot
+renews them on its own timer. (Give your user read access to the key.)
+
+## 4. Turn on HTTPS in llacer
+
+Set three settings, as user environment variables or in the app folder's `config.json`
+(`%LOCALAPPDATA%\llacer\config.json` on Windows). The file is easier for the background task:
+
+```json
+{
+  "public_origin": "https://llacer.example.com",
+  "tls_cert": "C:\\ProgramData\\llacer-tls\\llacer.example.com-chain.pem",
+  "tls_key": "C:\\ProgramData\\llacer-tls\\llacer.example.com-key.pem"
+}
+```
+
+Restart `brain serve`. It now also listens on **port 443 on every network interface**, for the
+name `llacer.example.com` only, and prints:
+
+```
+Remote: https://llacer.example.com (HTTPS on port 443), signing in with a passkey. Remote unlocks last 5 minutes.
+```
+
+If port 443 is taken on the PC, put another port in the origin (`https://llacer.example.com:8443`).
+
+Allow it through Windows Firewall for your home network only (PowerShell as administrator; make
+sure your home network's profile is *Private*):
+
+```powershell
+New-NetFirewallRule -DisplayName "llacer (HTTPS)" -Direction Inbound -Protocol TCP -LocalPort 443 -Profile Private -Action Allow
+```
+
+From the phone, on home Wi-Fi, `https://llacer.example.com` should now show llacer's sign-in page.
+
+## 5. Start llacer when you sign in
+
+```bash
+brain service install
+```
+
+This creates a Windows scheduled task, `llacer`, that runs `brain serve` each time you sign in
+to Windows, **as you** (Claude Code's login is yours), never as SYSTEM, in a hidden window, with
+no time limit, also on battery. It restarts the server if it crashes. `brain service status`
+shows whether it's running, `brain service remove` removes it, and the server's output goes to
+`%LOCALAPPDATA%\llacer\service\serve.log`.
+
+It uses the vault from when you installed it (`--vault`) and reads the remote settings from
+`config.json`. Run `brain service install` again after changing the vault or moving the repository.
+The PC must be on and signed in; set Windows not to sleep while plugged in if you want llacer
+available all day.
+
+## 6. Add a passkey to the phone
+
+On the PC:
+
+```bash
+brain passkey add --name "Maya's phone"
+```
+
+It prints a one-time link like `https://llacer.example.com/enroll#…`, valid for 10 minutes.
+Get it to the phone (a note to yourself, or a message), open it **on the phone at home on Wi-Fi**,
+and tap *Add passkey*. The phone saves a passkey for `llacer.example.com` (Face ID, fingerprint
+or screen lock) and is signed in. Passkeys only work on the name they were made for, so always
+use `https://llacer.example.com`, never the IP address.
+
+- `brain passkey list` shows the passkeys; `brain passkey remove "Maya's phone"` removes one and
+  signs out the browsers that used it.
+- A sign-in lasts until it's unused for 7 days, and 30 days at most
+  (`LLACER_SESSION_IDLE_HOURS`, `LLACER_SESSION_MAX_DAYS`). The ⏻ button signs a browser out.
+- Install the app: Safari's Share → *Add to Home Screen*, or Chrome's *Install app*. It opens
+  full screen. Without a connection it opens anyway and says it can't reach llacer; nothing from
+  your vault is stored on the phone.
+
+## 7. The VPN: WireGuard on the router
+
+Set up the router's WireGuard server following its manual. Typical settings:
+
+- Listen port: UDP `51820` (the router opens it on its WAN side).
+- A tunnel subnet for VPN clients that isn't your LAN, for example `10.6.0.0/24`.
+- Clients may reach the LAN (on some routers this is a firewall rule from the VPN to the LAN).
+- If your public IP address changes, use the router's dynamic DNS feature, for example
+  `vpn.example.com`.
+
+Add the phone as a peer. Its configuration should look like this:
+
+```ini
+[Interface]
+PrivateKey = <the phone's private key>
+Address = 10.6.0.2/32
+# Only if llacer.example.com is a router-only DNS record (step 2):
+DNS = 192.168.1.1
+
+[Peer]
+PublicKey = <the router's public key>
+Endpoint = vpn.example.com:51820
+# Split tunnel: only the home network goes through the VPN.
+AllowedIPs = 192.168.1.0/24
+PersistentKeepalive = 25
+```
+
+`AllowedIPs = 192.168.1.0/24` is the split tunnel: the phone sends only home-network traffic
+through the VPN, and everything else (browsing, streaming, other apps) goes straight out over its
+own connection. Many routers generate `AllowedIPs = 0.0.0.0/0` (everything through the VPN) by
+default; change it.
+
+Import it in the WireGuard app (most routers show a QR code), then make it connect by itself
+whenever the phone isn't on home Wi-Fi:
+
+- **iPhone (WireGuard app):** edit the tunnel → *On-Demand Activation*: turn on *Cellular* and
+  *Wi-Fi*, and under Wi-Fi choose *Except these SSIDs* with your home network's name.
+- **Android:** the official WireGuard app has no automatic rules. Use an app that does, for
+  example WG Tunnel (auto-tunnel on mobile data and on Wi-Fi networks other than yours), or an
+  automation app with the WireGuard app's tunnel intents.
+
+## 8. Check it
+
+From the phone on cellular, with the VPN on:
+
+1. Open `https://llacer.example.com` (or the installed app) and sign in with the passkey.
+2. Chat, and use voice (the microphone works because the page is HTTPS).
+3. Unlock private data: llacer asks for the passkey first (it must be from the last minute),
+   then the vault passphrase. A remote unlock lasts 5 minutes (`LLACER_REMOTE_UNLOCK_MINUTES`),
+   and *Lock now* is always in the header. Every unlock and lock is written, with where it came
+   from, to `%LOCALAPPDATA%\llacer\unlock.log` and to the server's output.
+4. Wait 5 minutes: private data locks again by itself.
+5. Split tunnel: a "what's my IP" site shows your mobile carrier's address, not your home's.
+6. Turn the VPN off: llacer is unreachable.
+7. Restart the PC and sign in: llacer comes back on its own (`brain service status`).
+
+## What's protected, and how
+
+- llacer is never exposed to the internet: the name points at a private address, reachable only
+  at home or through your VPN.
+- Over HTTPS, llacer only answers to `llacer.example.com` (and to `localhost`/`127.0.0.1` from
+  the PC itself), which stops DNS-rebinding attacks. The chat worker's endpoints, the engines'
+  MCP endpoint and the PC's sign-in link aren't available remotely at all.
+- Remote sign-in is a passkey with user verification. The session cookie is `HttpOnly`,
+  `Secure` and `SameSite=Strict`, and changes also need llacer's own request header.
+- Passkeys (public keys only), sign-ins (stored hashed), the pending enrollment link (hashed) and
+  the unlock log live in the app folder, never in the vault.
+- The private tier needs a fresh passkey check and the passphrase from afar, and stays open for
+  less time.
+
+## Alternative: Cloudflare Tunnel
+
+Without a VPN (or behind CGNAT), a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
+can carry `llacer.example.com` to the PC instead. `cloudflared` runs on the PC and connects out to
+Cloudflare; the name then points at Cloudflare instead of your LAN address. Point the tunnel at
+llacer's HTTPS listener with the public name:
+
+```yaml
+ingress:
+  - hostname: llacer.example.com
+    service: https://localhost:443
+    originRequest:
+      originServerName: llacer.example.com
+      httpHostHeader: llacer.example.com
+  - service: http_status:404
+```
+
+Know what you give up:
+
+- **Cloudflare decrypts the traffic at its edge.** TLS ends at Cloudflare, so Cloudflare can see
+  everything that passes: your chats, what llacer shows from the vault, and the vault passphrase
+  when you unlock remotely. With the VPN, only your devices and your PC ever see it.
+- llacer is reachable from the whole internet, guarded only by its passkey sign-in. Put a
+  Cloudflare Access policy (for example, your email address) in front of it.
+- The unlock log records Cloudflare's connection (`127.0.0.1`), not the phone's address.
+
+## Troubleshooting
+
+- **"Bad host."** The address in the browser isn't `LLACER_PUBLIC_ORIGIN`'s name. Use the name,
+  not the IP address.
+- **The certificate warning at start** ("isn't for llacer.example.com", "expired"): the files in
+  `LLACER_TLS_CERT`/`LLACER_TLS_KEY` aren't the ones the ACME client renews, or the renewal failed.
+- **The passkey sheet doesn't appear** or says the operation isn't allowed: the page isn't the
+  HTTPS name, or the enrollment link expired (run `brain passkey add` again).
+- **Works at home, not over the VPN:** check `AllowedIPs` covers the PC's subnet, the router lets
+  VPN clients reach the LAN, and the phone can resolve the name (step 2).
+- **Nothing on port 443:** another program has it (IIS, Skype for Business), or the firewall rule
+  is missing or set to the wrong profile.
