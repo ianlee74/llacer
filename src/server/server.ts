@@ -505,6 +505,19 @@ export class LlacerServer {
       if (!found) throw new HttpError(404, "Not found.");
       return send(res, 200, found);
     }
+    // Merging tags from the Tags lens. Locked private entries couldn't be rewritten, so a merge
+    // waits for an unlock while there are any.
+    if (POST && p === "/api/explore/tags/merge") {
+      await v.refresh();
+      const { from, into } = await body(req);
+      if (typeof from !== "string" || typeof into !== "string") throw new HttpError(400, "Say which tag to merge into which.");
+      if (await explore.hiddenPrivate(v)) return send(res, 423, { error: "Unlock first, so your private entries are merged too.", locked: true });
+      try {
+        return send(res, 200, await v.mergeTags(from, into));
+      } catch (err: any) {
+        throw new HttpError(400, err.message);
+      }
+    }
     // Explore: read-only views of the vault. Private entries only while unlocked (see explore.ts).
     if (GET && p.startsWith("/api/explore/")) {
       await v.refresh();

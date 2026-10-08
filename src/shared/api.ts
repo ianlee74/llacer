@@ -424,6 +424,13 @@ export interface TagsResponse {
   hidden_private: number;
 }
 
+/** POST /api/explore/tags/merge {from, into}: `from`'s entries now carry `into`; `from` became its alias. */
+export interface TagMerge {
+  merged: string;
+  into: string;
+  entries_updated: number;
+}
+
 export interface SearchHit {
   kind: "topic" | "entry" | "date";
   /** Topic slug, entry id, or the date. */
