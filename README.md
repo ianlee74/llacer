@@ -96,7 +96,7 @@ Claude Code session.
 
 ### Which vault is used
 `--vault <path>`, else `$LLACER_VAULT`, else the vault saved by `brain setup`
-(in `%LOCALAPPDATA%\llacer\config.json` on Windows, `~/.config/llacer/` on Linux,
+(in `%USERPROFILE%\.llacer\config.json` on Windows, `~/.config/llacer/` on Linux,
 `~/Library/Application Support/llacer/` on macOS), else `~/llacer`.
 
 ## Example: to-dos in a daily brief
