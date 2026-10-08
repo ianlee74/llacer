@@ -1,7 +1,9 @@
 // Converse: the chat with llacer, by voice or by typing. Replies stream in as Markdown with
 // citation chips; tool activity shows as it happens; Journal drafts get Save/Change buttons.
-// Voice mode takes over the screen for hands-free talk. Explore sits beside it on a wide screen
-// and replaces it on a phone; Ctrl K searches from anywhere.
+// Voice mode takes over the screen for hands-free talk. One masthead (brand, views, lock) sits
+// over every view. On a wide screen Converse gets a panel for what the conversation touched (and
+// the records opened from it) and, wider still, a rail of ideas; Explore keeps Converse beside it
+// on a wide screen and replaces it on a phone. Ctrl K searches from anywhere.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type JobMode, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
 import { toolWords, useChat, type Change, type Item, type Reply } from "./chat.ts";
@@ -15,6 +17,23 @@ import { Explore } from "./Explore.tsx";
 import { Work } from "./work/Work.tsx";
 import { SearchPalette } from "./Search.tsx";
 import { useRoute, type Route } from "./router.ts";
+import { ConverseContext, ConverseRail } from "./Context.tsx";
+import type { RecordActions } from "./Record.tsx";
+
+/** Whether a media query matches, following changes. */
+function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const m = matchMedia(query);
+    const change = () => setOn(m.matches);
+    change();
+    m.addEventListener("change", change);
+    return () => m.removeEventListener("change", change);
+  }, [query]);
+  return on;
+}
+/** Converse's context panel shows from this width (keep in step with app.css). */
+const WIDE = "(min-width: 1100px)";
 
 const MODES: { id: JobMode; label: string; placeholder: string; empty: string }[] = [
   { id: "ask", label: "Ask", placeholder: "Ask, or start with “journal…”", empty: "What do you want to remember?" },
@@ -56,6 +75,9 @@ export function App() {
   /** On the PC with remote access set up: the public origin, for "Add a device". */
   const [remoteOrigin, setRemoteOrigin] = useState<string | null>(null);
   const [addDevice, setAddDevice] = useState(false);
+  /** Wide Converse: what's opened in the context panel. */
+  const [aside, setAside] = useState<LinkTarget | null>(null);
+  const wide = useMedia(WIDE);
 
   const refresh = useCallback(async () => {
     try {
@@ -110,10 +132,17 @@ export function App() {
     if (from && hit.kind === "topic") explore({ view: "explore", sel: { kind: "topic", id: from }, path: [from, hit.id] });
     else explore({ view: "explore", sel: { kind: hit.kind, id: hit.id } });
   }
-  const openChip = useCallback((target: LinkTarget, label: string) => {
+  /** A chip in voice mode, or in Converse without room for the context panel: a peek (dates go to Explore). */
+  const peekChip = useCallback((target: LinkTarget, label: string) => {
     if (target.kind === "date") explore({ view: "explore", sel: { kind: "date", id: target.id } });
     else setPeek({ target, label });
   }, [explore]);
+  /** A chip in Converse on a wide screen opens in the context panel, beside the conversation. */
+  const sideBySide = wide && route.view === "converse";
+  const openChip = useCallback((target: LinkTarget, label: string) => {
+    if (sideBySide) setAside(target);
+    else peekChip(target, label);
+  }, [sideBySide, peekChip]);
 
   // Keep the newest message in view.
   useLayoutEffect(() => {
@@ -239,32 +268,48 @@ export function App() {
       </>
     : <button type="button" className="lockchip" onClick={toggleLock} title="Unlock private data">● locked</button>);
 
+  const newConversation = () => { chat.reset(); setAside(null); };
+  const recordActions: RecordActions = {
+    open: (s) => setAside(s),
+    pathFrom: (slug) => setSearch({ pathFrom: slug }),
+    unlock: () => setUnlockAsk({ reason: "The record leaves private entries out while they're locked." }),
+  };
+  const reloadKey = ctx ? `${ctx.private_tier}:${ctx.counts.entries}:${ctx.counts.topics}` : "";
+
   return (
     <RefsProvider onOpen={openChip}>
       <div className={`shell ${route.view}`}>
+      <header className="masthead">
+        <div className="brand"><img src="/favicon.svg" alt="" /><span className="brand-name">llacer</span></div>
+        {views}
+        <div className="top-right">
+          {lockUi}
+          {isLocal && remoteOrigin && (
+            <button type="button" className="iconbtn" onClick={() => setAddDevice(true)} title="Add a device (a passkey on a phone or laptop)" aria-label="Add a device">
+              <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="4" y="1.5" width="8" height="13" rx="1.6" /><path d="M7 12.2h2" /></svg>
+            </button>
+          )}
+          {ctx?.access.where === "remote" && (
+            <button type="button" className="iconbtn" onClick={signOut} title={`Sign out (passkey: ${ctx.access.passkey})`} aria-label="Sign out">⏻</button>
+          )}
+        </div>
+      </header>
+      <div className="views-body">
       <div className="app">
-        <header className="top">
-          <div className="brand"><img src="/favicon.svg" alt="" /><span className="brand-name">llacer</span>{views}</div>
+        <ConverseRail ctx={ctx} suggestions={suggestions} showIdeas={items.length > 0 && mode !== "private"} busy={busy}
+          onSuggestion={(s) => void sendText(s.text, { mode: s.mode })} onSearch={() => setSearch({})}
+          onVoice={canListen ? () => { reading.stop(); setVoiceOpen(true); } : undefined} />
+        <div className="conv-main">
+        <div className="conv-bar">
           <div className="seg" role="group" aria-label="Mode">
             {MODES.map((m) => (
               <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => setMode(m.id)}>{m.label}</button>
             ))}
           </div>
-          <div className="top-right">
-            {lockUi}
-            {isLocal && remoteOrigin && (
-              <button type="button" className="iconbtn" onClick={() => setAddDevice(true)} title="Add a device (a passkey on a phone or laptop)" aria-label="Add a device">
-                <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="4" y="1.5" width="8" height="13" rx="1.6" /><path d="M7 12.2h2" /></svg>
-              </button>
-            )}
-            {ctx?.access.where === "remote" && (
-              <button type="button" className="iconbtn" onClick={signOut} title={`Sign out (passkey: ${ctx.access.passkey})`} aria-label="Sign out">⏻</button>
-            )}
-            {items.length > 0 && (
-              <button type="button" className="iconbtn" onClick={chat.reset} disabled={busy} title="New conversation" aria-label="New conversation">↺</button>
-            )}
-          </div>
-        </header>
+          {items.length > 0 && (
+            <button type="button" className="pill-btn" onClick={newConversation} disabled={busy} title="New conversation">↺ <span className="wide-only">New conversation</span></button>
+          )}
+        </div>
 
         {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is the PC on and <code>brain serve</code> running? Away from home, check the VPN is connected.</div>}
         {notice && <div className="banner err" role="alert">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
@@ -325,21 +370,25 @@ export function App() {
 
         {voiceOpen && (
           <VoiceMode items={items} mode={mode} send={chat.send}
-            onClose={() => setVoiceOpen(false)} onOpen={openChip} />
+            onClose={() => setVoiceOpen(false)} onOpen={peekChip} />
+        )}
+        </div>
+        {sideBySide && (
+          <ConverseContext items={items} open={aside} reloadKey={reloadKey} actions={recordActions}
+            onBack={() => setAside(null)} onExplore={(t) => explore({ view: "explore", sel: { kind: t.kind, id: t.id } })} />
         )}
       </div>
       {route.view === "work" && (
         <Work project={route.project} tab={route.tab} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""}
-          top={<><div className="brand"><img src="/favicon.svg" alt="" />{views}</div><div className="top-right">{lockUi}</div></>}
           onSearch={() => setSearch({})}
           onUnlock={() => setUnlockAsk({ reason: "Work leaves private entries out while they're locked." })} />
       )}
       {route.view === "explore" && (
-        <Explore route={route} go={go} reloadKey={ctx ? `${ctx.private_tier}:${ctx.counts.entries}:${ctx.counts.topics}` : ""}
-          top={<><div className="brand"><img src="/favicon.svg" alt="" />{views}</div><div className="top-right">{lockUi}</div></>}
+        <Explore route={route} go={go} reloadKey={reloadKey}
           onSearch={() => setSearch({})} onPathFrom={(slug) => setSearch({ pathFrom: slug })}
           onUnlock={() => setUnlockAsk({ reason: "Explore leaves private entries out while they're locked." })} />
       )}
+      </div>
       </div>
       {peek && (
         <PeekSheet key={peek.n ?? 0} target={peek.target} label={peek.label} onClose={() => setPeek(null)}
