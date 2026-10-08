@@ -1,16 +1,19 @@
 // Read-only views behind Explore: the timeline river (counts by year and month, split by
 // topic type), the constellation graph (topics, relations, shared entries, paths), full
-// records, and search. None of this calls the model.
+// records, the zoomable timeline, places with role history, the tag tree, and search. None of
+// this calls the model.
 //
 // Private entries come only from the vault, which leaves them out while the private tier is
 // locked (allEntries, timeline, search). So while locked, nothing here can count, link, name
 // or find them; the responses carry only how many there are (`hidden_private`).
 import type { Vault } from "../core/vault.ts";
 import { ConnectionGraph, connections } from "../core/connections.ts";
-import { normalizeDate } from "../core/time.ts";
-import type { TimelineItem } from "../core/vault.ts";
+import { endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
+import { resolveRole, roleSpan } from "../core/roles.ts";
+import { entryInterval, type TimelineItem } from "../core/vault.ts";
 import {
-  EXPLORE_STREAMS, type DateResponse, type EntryRecord, type ExploreItem, type ExploreStream, type GraphEdge, type GraphResponse,
+  EXPLORE_STREAMS, type MapTiles, type PlaceInfo, type PlacesResponse, type RoleHistory, type TagNode, type TagsResponse,
+  type TimelineFacet, type TimelineLensItem, type TimelineResponse, type DateResponse, type EntryRecord, type ExploreItem, type ExploreStream, type GraphEdge, type GraphResponse,
   type PathResponse, type RiverResponse, type RiverYearResponse, type SearchHit, type SearchResponse, type StreamCounts, type TopicRecord,
 } from "../shared/api.ts";
 
@@ -30,8 +33,13 @@ function entrySlugs(meta: any): string[] {
   return [...(meta.topics ?? []), ...(meta.people ?? []), meta.written_at?.place, ...(meta.itinerary ?? []).map((s: any) => s?.place)].filter(Boolean);
 }
 
-/** Timeline items (entries, their events, contact records' dates) with the streams each involves. */
-function items(vault: Vault, q: { from?: string; to?: string; topic?: string } = {}): (ExploreItem & { start: string; end: string })[] {
+type Item = ExploreItem & { start: string; end: string; precision?: string; about: string[]; tags: string[] };
+
+/**
+ * Timeline items (entries, their events, contact records' dates) with the streams each involves,
+ * and the topics (`about`) and tags each one touches.
+ */
+function items(vault: Vault, q: { from?: string; to?: string; topic?: string; people?: string[]; tags?: string[] } = {}): Item[] {
   const topics = vault.topicMap();
   const streams = (slugs: string[]) => {
     const set = new Set<ExploreStream>();
@@ -43,23 +51,28 @@ function items(vault: Vault, q: { from?: string; to?: string; topic?: string } =
   };
   return vault.timeline(q).map((i: TimelineItem) => {
     const entry = i.entry_id ? vault.getEntry(i.entry_id) : undefined;
+    const entryTopics = entry ? entrySlugs(entry.meta) : [];
+    let about: string[];
     let s: ExploreStream[];
-    if (i.item === "entry") s = streams(entrySlugs(entry?.meta ?? {}));
-    else if (i.topic) s = streams([i.topic]);
+    if (i.item === "entry") s = streams(about = entryTopics);
+    else if (i.topic) s = streams(about = [i.topic]);
     else {
-      s = streams([...(i.people ?? []), i.place].filter(Boolean) as string[]);
-      if (!s.length && entry) s = streams(entrySlugs(entry.meta));
+      s = streams(about = [...(i.people ?? []), i.place].filter(Boolean) as string[]);
+      if (!s.length) s = streams(entryTopics);
     }
     return {
       kind: i.item, id: i.id, entry_id: i.entry_id, topic: i.topic,
       title: i.title, date: i.date, fuzzy: DAY_PRECISE.has(i.precision) ? undefined : true,
       what: i.kind, streams: s.length ? s : ["other"], private: i.private || undefined,
-      start: i.start, end: i.end,
+      start: i.start, end: i.end, precision: i.precision,
+      // An event belongs where its entry was too (a place filter finds both).
+      about: i.item === "event" ? [...new Set([...about, ...entryTopics])] : about,
+      tags: i.tags ?? [],
     };
   });
 }
 
-const strip = ({ start, end, ...item }: ExploreItem & { start: string; end: string }): ExploreItem => item;
+const strip = ({ start, end, precision, about, tags, ...item }: Item): ExploreItem => item;
 
 function add(counts: StreamCounts, streams: ExploreStream[]) {
   for (const s of streams) counts[s] = (counts[s] ?? 0) + 1;
@@ -203,6 +216,180 @@ export async function entryRecord(vault: Vault, id: string): Promise<EntryRecord
     events: m.events?.length ? m.events.map((ev) => ({ id: ev.id, date: ev.date, summary: (ev as any).summary, kind: ev.kind })) : undefined,
     body: e.body, private: m.private || undefined,
   };
+}
+
+export interface TimelineLensQuery {
+  /** The window (any date text; empty means all time). */
+  from?: string;
+  to?: string;
+  people?: string[];
+  tags?: string[];
+  places?: string[];
+  /** Most items to return (more are thinned evenly). */
+  limit?: number;
+}
+
+const day = (key: string) => key.slice(0, 10);
+
+/**
+ * The zoomable timeline: the items in a window, the filtered set's extent and years (for gaps
+ * and "fit"), and what each filter can choose from.
+ */
+export async function timelineLens(vault: Vault, q: TimelineLensQuery): Promise<TimelineResponse> {
+  const from = q.from ? startKey(normalizeDate(q.from)) : "";
+  const to = q.to ? endKey(normalizeDate(q.to)) : "";
+  const limit = Math.max(1, Math.min(5000, q.limit ?? 2000));
+  const all = items(vault);
+  const places = q.places?.length ? new Set(q.places) : null;
+  const filtered = (q.people?.length || q.tags?.length ? items(vault, { people: q.people, tags: q.tags }) : all)
+    .filter((i) => !places || i.about.some((s) => places.has(s)));
+
+  const inWindow = filtered.filter((i) => (!to || i.start <= to) && (!from || i.end >= from));
+  // Too many to draw: an even sample, so no stretch of time goes missing.
+  const shown = inWindow.length > limit ? Array.from({ length: limit }, (_, j) => inWindow[Math.floor((j * inWindow.length) / limit)]) : inWindow;
+
+  // An item counts in every year its date could mean, so "the 1990s" leaves no gap there.
+  const byYear = new Map<number, number>();
+  for (const i of filtered) {
+    for (let y = Number(i.start.slice(0, 4)); y <= Number(i.end.slice(0, 4)); y++) byYear.set(y, (byYear.get(y) ?? 0) + 1);
+  }
+  const ys = [...byYear.keys()];
+  const years: TimelineResponse["years"] = [];
+  if (ys.length) for (let y = Math.min(...ys); y <= Math.max(...ys); y++) years.push({ year: y, items: byYear.get(y) ?? 0 });
+
+  const topics = vault.topicMap();
+  const facet = (counts: Map<string, number>, title: (s: string) => string | undefined): TimelineFacet[] =>
+    [...counts].flatMap(([slug, count]) => {
+      const t = title(slug);
+      return t ? [{ slug, title: t, count }] : [];
+    }).sort((a, b) => b.count - a.count || a.title.localeCompare(b.title)).slice(0, 60);
+  const people = new Map<string, number>(), tagCounts = new Map<string, number>(), placeCounts = new Map<string, number>();
+  const bump = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
+  for (const i of all) {
+    for (const s of new Set(i.about)) {
+      const type = topics.get(s)?.meta.type;
+      if (type === "people") bump(people, s);
+      else if (type === "places") bump(placeCounts, s);
+    }
+    for (const t of new Set(i.tags)) bump(tagCounts, t);
+  }
+  const topicTitle = (s: string) => topics.get(s)?.meta.title;
+  return {
+    items: shown.map(({ about, tags, ...i }): TimelineLensItem => i),
+    total: inWindow.length,
+    sampled: shown.length < inWindow.length || undefined,
+    first: filtered.length ? day(filtered.reduce((m, i) => (i.start < m ? i.start : m), filtered[0].start)) : undefined,
+    last: filtered.length ? day(filtered.reduce((m, i) => (i.end > m ? i.end : m), filtered[0].end)) : undefined,
+    years,
+    facets: { people: facet(people, topicTitle), tags: facet(tagCounts, (s) => vault.tags.tags[s]?.name ?? s), places: facet(placeCounts, topicTitle) },
+    hidden_private: await hiddenPrivate(vault),
+  };
+}
+
+const COARSE = new Set(["week", "month", "year", "decade", "approx"]);
+
+/**
+ * Place topics (with coordinates where known, and how many entries involve each) and the
+ * history of every role: which place was "home", or which org was "work", when.
+ */
+export async function places(vault: Vault, tiles: MapTiles | null = null): Promise<PlacesResponse> {
+  const uses = new Map<string, { n: number; first: string; last: string }>();
+  for (const e of vault.allEntries()) {
+    const at = entryInterval(e.meta).start;
+    for (const s of new Set(entrySlugs(e.meta))) {
+      const u = uses.get(s);
+      if (!u) uses.set(s, { n: 1, first: at, last: at });
+      else {
+        u.n++;
+        if (at < u.first) u.first = at;
+        if (at > u.last) u.last = at;
+      }
+    }
+  }
+  const list: PlaceInfo[] = vault.listPlaces({ limit: 100_000 }).items.map((p: any): PlaceInfo => {
+    const u = uses.get(p.slug);
+    const c = p.coords;
+    return {
+      slug: p.slug, title: p.title, kind: p.place_kind, address: place(p.address),
+      coords: c && Number.isFinite(c.lat) && Number.isFinite(c.lon) ? { lat: c.lat, lon: c.lon } : undefined,
+      entries: u?.n ?? 0, first: u ? day(u.first) : undefined, last: u ? day(u.last) : undefined,
+      roles: p.roles?.length ? p.roles.map((r: any) => ({ name: r.name, from: r.from, to: r.to })) : undefined,
+    };
+  }).sort((a, b) => b.entries - a.entries || a.title.localeCompare(b.title));
+
+  // Roles live on any topic (home on a place, work on an org), grouped by name, oldest first.
+  const groups = new Map<string, RoleHistory>();
+  const topics = vault.allTopics();
+  for (const t of topics) {
+    for (const r of t.meta.roles ?? []) {
+      const key = r.name.trim().toLowerCase();
+      if (!groups.has(key)) groups.set(key, { role: r.name, spans: [] });
+      groups.get(key)!.spans.push({
+        slug: t.meta.slug, title: t.meta.title, type: t.meta.type, from: r.from, to: r.to,
+        from_fuzzy: (!!r.from_precision && COARSE.has(r.from_precision)) || undefined,
+        to_fuzzy: (!!r.to_precision && COARSE.has(r.to_precision)) || undefined,
+      });
+    }
+  }
+  const now = localIso();
+  const roles = [...groups.values()].map((g) => {
+    g.spans.sort((a, b) => roleSpan({ name: g.role, ...a }).start.localeCompare(roleSpan({ name: g.role, ...b }).start));
+    return { ...g, now: resolveRole(topics, g.role, now).match?.slug };
+  }).sort((a, b) => {
+    const home = (r: RoleHistory) => (r.role.toLowerCase() === "home" ? 0 : 1);
+    return home(a) - home(b) || b.spans.length - a.spans.length || a.role.localeCompare(b.role);
+  });
+  return { places: list, roles, tiles, hidden_private: await hiddenPrivate(vault) };
+}
+
+/**
+ * The tag hierarchy with entry counts and dates. While the private tier is locked, a tag that
+ * no visible entry uses and nobody set up (no kind, dates, parent or children) is left out: it
+ * may have come from a private entry.
+ */
+export async function tags(vault: Vault): Promise<TagsResponse> {
+  const reg = vault.tags;
+  const direct = new Map<string, number>();
+  const under = new Map<string, { n: number; first: string; last: string }>();
+  let untagged = 0;
+  for (const e of vault.allEntries()) {
+    const own = new Set<string>(e.meta.tags ?? []);
+    if (!own.size) { untagged++; continue; }
+    const at = day(entryInterval(e.meta).start);
+    const lifted = new Set<string>();
+    for (const t of own) {
+      direct.set(t, (direct.get(t) ?? 0) + 1);
+      for (const a of reg.has(t) ? reg.ancestors(t) : [t]) lifted.add(a);
+    }
+    for (const t of lifted) {
+      const u = under.get(t);
+      if (!u) under.set(t, { n: 1, first: at, last: at });
+      else {
+        u.n++;
+        if (at < u.first) u.first = at;
+        if (at > u.last) u.last = at;
+      }
+    }
+  }
+  const locked = !vault.session.unlocked && !!vault.config.recipient;
+  const node = (n: any): TagNode | null => {
+    const children = (n.children as any[]).map(node).filter((c): c is TagNode => !!c);
+    const u = under.get(n.slug);
+    if (locked && !u && !children.length && !n.kind && !n.start && !n.parents?.length) return null;
+    return {
+      slug: n.slug, name: n.name ?? n.slug, kind: n.kind, start: n.start, end: n.end, aliases: n.aliases?.length ? n.aliases : undefined,
+      count: direct.get(n.slug) ?? 0, total: u?.n ?? 0, first: u?.first, last: u?.last, children,
+    };
+  };
+  const roots = reg.tree().map(node).filter((r): r is TagNode => !!r);
+  // Tags on entries that the registry doesn't know (written by hand) are roots of their own.
+  for (const [slug, count] of direct) {
+    if (reg.has(slug)) continue;
+    const u = under.get(slug)!;
+    roots.push({ slug, name: slug, count, total: u.n, first: u.first, last: u.last, children: [] });
+  }
+  roots.sort((a, b) => a.slug.localeCompare(b.slug));
+  return { roots, untagged, hidden_private: await hiddenPrivate(vault) };
 }
 
 const DATE_Q = /^\d{4}(-\d{2}(-\d{2})?)?$/;

@@ -34,11 +34,15 @@ export interface RecordActions {
   unlock(): void;
   /** An entry's date, once it's known (the river follows it). */
   onEntryDate?(date: string): void;
+  /** The zoomable timeline, filtered to a person or place. */
+  timeline?(slug: string, type: string): void;
+  /** The zoomable timeline, filtered to a tag. */
+  tag?(slug: string): void;
 }
 
 export function RecordPanel({ sel, path, reloadKey, actions }: { sel?: Selection; path?: PathResponse | null; reloadKey: string; actions: RecordActions }) {
   if (path) return <PathView path={path} actions={actions} />;
-  if (!sel) return <p className="muted ex-hint">Select a star, a year or a month, or press <span className="kbd">Ctrl K</span> to jump to a person, place, entry or date.</p>;
+  if (!sel) return <p className="muted ex-hint">Select something on the canvas, or press <span className="kbd">Ctrl K</span> to jump to a person, place, entry or date.</p>;
   if (sel.kind === "topic") return <TopicView key={sel.id} slug={sel.id} reloadKey={reloadKey} actions={actions} />;
   if (sel.kind === "entry") return <EntryView key={sel.id} id={sel.id} reloadKey={reloadKey} actions={actions} />;
   return <DateView key={sel.id} date={sel.id} reloadKey={reloadKey} actions={actions} />;
@@ -67,6 +71,9 @@ function TopicView({ slug, reloadKey, actions }: { slug: string; reloadKey: stri
       {t.aliases && <p className="fine">Also {t.aliases.join(", ")}</p>}
       <div className="record-actions">
         <button type="button" className="pill-btn" onClick={() => actions.pathFrom(t.slug)}>Path to…</button>
+        {actions.timeline && (t.type === "people" || t.type === "places") && t.timeline_total > 0 && (
+          <button type="button" className="pill-btn" onClick={() => actions.timeline!(t.slug, t.type)}>On the timeline</button>
+        )}
         {t.last_mentioned && <span className="fine">Last mentioned {t.last_mentioned.date.slice(0, 10)}</span>}
       </div>
       <PrivateBox p={t.private} unlock={actions.unlock} />
@@ -132,7 +139,9 @@ function EntryBody({ e, actions }: { e: EntryRecord; actions: RecordActions }) {
   return (
     <article className="record" aria-label={e.title}>
       <Head title={e.title} type={e.private ? "private" : "entry"} sub={sub} />
-      {day && <div className="record-actions"><Chip target={{ kind: "date", id: day }} label={dateLabel(day)} />{e.tags?.map((t) => <span key={t} className="tag">#{t}</span>)}</div>}
+      {day && <div className="record-actions"><Chip target={{ kind: "date", id: day }} label={dateLabel(day)} />{e.tags?.map((t) => actions.tag
+        ? <button key={t} type="button" className="tag linkbtn" title={`#${t} on the timeline`} onClick={() => actions.tag!(t)}>#{t}</button>
+        : <span key={t} className="tag">#{t}</span>)}</div>}
       {e.topics && e.topics.length > 0 && <div className="chips">{e.topics.map((t) => <Chip key={t.slug} target={{ kind: "topic", id: t.slug }} label={t.title} />)}</div>}
       {e.body?.trim() ? <Markdown text={e.body} /> : <p className="muted">Nothing written here yet.</p>}
       {e.events && (

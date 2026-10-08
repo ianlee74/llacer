@@ -1,17 +1,31 @@
-// Explore: one canvas with two lenses (the timeline river and the constellation) and a record
-// panel for whatever is selected. On a phone the record panel is a bottom sheet. Everything is
-// in the address bar (router.ts), so chips, Back and reloads land in the same place.
+// Explore: one canvas with five lenses (the river, the zoomable timeline, the constellation,
+// places and tags) and a record panel for whatever is selected. On a phone the record panel is
+// a bottom sheet. Everything is in the address bar (router.ts), so chips, Back and reloads land
+// in the same place.
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type ExploreItem, type PathResponse } from "./api.ts";
+import { api, type ExploreItem, type PathResponse, type TagNode } from "./api.ts";
 import { RefsProvider } from "./Markdown.tsx";
 import { Graph } from "./Graph.tsx";
 import { River } from "./River.tsx";
+import { Timeline, zoomForSpan } from "./Timeline.tsx";
+import { Places } from "./Places.tsx";
+import { Tags } from "./Tags.tsx";
 import { RecordPanel, type RecordActions } from "./Record.tsx";
-import { lensOf, type ExploreRoute, type Lens, type Route, type Selection } from "./router.ts";
+import { lensOf, type ExploreRoute, type Lens, type Route, type Selection, type TimelineFilter } from "./router.ts";
+
+const LENS_TABS: { lens: Lens; label: string; short?: string }[] = [
+  { lens: "river", label: "River" },
+  { lens: "timeline", label: "Timeline" },
+  { lens: "graph", label: "Constellation", short: "Graph" },
+  { lens: "places", label: "Places" },
+  { lens: "tags", label: "Tags" },
+];
+/** Lenses that stay put when something is selected (the river and graph pick their own). */
+const KEEPS = new Set<Lens>(["timeline", "places", "tags"]);
 
 export function Explore({ route, go, reloadKey, top, onSearch, onPathFrom, onUnlock }: {
   route: ExploreRoute;
-  go(r: Route): void;
+  go(r: Route, opts?: { replace?: boolean }): void;
   /** Changes when the private tier locks or unlocks, so everything reloads. */
   reloadKey: string;
   /** The app's header bits (brand, views, lock), shown here when Converse isn't beside it. */
@@ -35,12 +49,52 @@ export function Explore({ route, go, reloadKey, top, onSearch, onPathFrom, onUnl
     return () => { live = false; };
   }, [pa, pb, reloadKey]);
 
-  const open = (s: Selection) => go({ view: "explore", sel: s });
+  const timelineOf = (filter: TimelineFilter, extra: Partial<ExploreRoute> = {}) => go({ view: "explore", lens: "timeline", filter, ...extra });
+  const open = (s: Selection) => go(KEEPS.has(lens) ? { ...route, lens, path: undefined, sel: s } : { view: "explore", sel: s });
   const setLens = (l: Lens) => go({ ...route, lens: l });
   const year = route.year ?? (sel?.kind === "date" ? Number(sel.id.slice(0, 4)) : undefined) ?? (entryDate ? Number(entryDate.slice(0, 4)) : undefined);
-  const actions: RecordActions = { open, pathFrom: onPathFrom, unlock: onUnlock, onEntryDate: setEntryDate };
+  const actions: RecordActions = {
+    open, pathFrom: onPathFrom, unlock: onUnlock, onEntryDate: setEntryDate,
+    // The record stays open beside its timeline.
+    timeline: (slug, type) => timelineOf(type === "places" ? { places: [slug] } : { people: [slug] }, { sel }),
+    tag: (slug) => timelineOf({ tags: [slug] }, { sel }),
+  };
   const panel = !!sel || !!route.path;
-  const closePanel = () => go({ view: "explore", lens, year: lens === "river" ? year : undefined });
+  const closePanel = () => go(lens === "river" ? { view: "explore", lens, year } : { view: "explore", lens, zoom: route.zoom, at: route.at, filter: route.filter });
+  const openItem = (i: ExploreItem) => open(i.entry_id ? { kind: "entry", id: i.entry_id } : { kind: "topic", id: i.topic! });
+  // A tag with dates opens the timeline zoomed to them; otherwise it fits the tag's entries.
+  const pickTag = (t: TagNode) => {
+    const a = t.kind === "event" && t.start ? t.start : undefined, b = a ? t.end ?? a : undefined;
+    if (!a || !b) return timelineOf({ tags: [t.slug] });
+    const days = (Date.parse(b.slice(0, 10)) - Date.parse(a.slice(0, 10))) / 86_400_000 + 1;
+    const mid = new Date((Date.parse(a.slice(0, 10)) + Date.parse(b.slice(0, 10))) / 2).toISOString().slice(0, 10);
+    timelineOf({ tags: [t.slug] }, { zoom: zoomForSpan(days * 1.5), at: mid });
+  };
+
+  let canvas: ReactNode;
+  if (lens === "river") {
+    canvas = <River reloadKey={reloadKey} year={year}
+      onYear={(y) => go({ view: "explore", lens: "river", year: y })}
+      onDate={(d) => open({ kind: "date", id: d })}
+      onItem={openItem} onUnlock={onUnlock} />;
+  } else if (lens === "timeline") {
+    canvas = <Timeline reloadKey={reloadKey} zoom={route.zoom} at={route.at} filter={route.filter} sel={sel}
+      onView={(zoom, at) => go({ ...route, lens: "timeline", zoom, at }, { replace: true })}
+      onFilter={(filter) => go({ ...route, lens: "timeline", filter })}
+      onItem={openItem} onUnlock={onUnlock} />;
+  } else if (lens === "places") {
+    canvas = <Places reloadKey={reloadKey} selected={sel?.kind === "topic" ? sel.id : undefined}
+      onSelect={(slug) => open({ kind: "topic", id: slug })}
+      onTimeline={(slug) => timelineOf({ places: [slug] })} onUnlock={onUnlock} />;
+  } else if (lens === "tags") {
+    canvas = <Tags reloadKey={reloadKey} onTag={pickTag} onUnlock={onUnlock} />;
+  } else {
+    canvas = <Graph reloadKey={reloadKey} selected={sel?.kind === "topic" ? sel.id : undefined} path={path}
+      onSelect={(slug) => go({ view: "explore", sel: { kind: "topic", id: slug } })}
+      onPathTo={sel?.kind === "topic" ? () => onPathFrom(sel.id) : undefined}
+      onClearPath={() => go({ view: "explore", sel: { kind: "topic", id: pa! } })}
+      onUnlock={onUnlock} />;
+  }
 
   return (
     <RefsProvider onOpen={(t) => open({ kind: t.kind, id: t.id })}>
@@ -51,24 +105,15 @@ export function Explore({ route, go, reloadKey, top, onSearch, onPathFrom, onUnl
             <span aria-hidden="true">⌕</span><span className="cmdk-text">Jump to a person, place, entry or date…</span><span className="kbd">Ctrl K</span>
           </button>
           <div className="lenses" role="tablist" aria-label="Lens">
-            <button type="button" role="tab" aria-selected={lens === "river"} onClick={() => setLens("river")}>Timeline</button>
-            <button type="button" role="tab" aria-selected={lens === "graph"} onClick={() => setLens("graph")}>Constellation</button>
+            {LENS_TABS.map((t) => (
+              <button key={t.lens} type="button" role="tab" aria-selected={lens === t.lens} onClick={() => setLens(t.lens)} aria-label={t.short ? t.label : undefined}>
+                {t.short ? <><span className="wide-only">{t.label}</span><span className="narrow-only" aria-hidden="true">{t.short}</span></> : t.label}
+              </button>
+            ))}
           </div>
         </div>
         <div className={`stage${panel ? " has-panel" : ""}`}>
-          <div className="canvas">
-            {lens === "river"
-              ? <River reloadKey={reloadKey} year={year}
-                  onYear={(y) => go({ view: "explore", lens: "river", year: y })}
-                  onDate={(d) => open({ kind: "date", id: d })}
-                  onItem={(i: ExploreItem) => open(i.entry_id ? { kind: "entry", id: i.entry_id } : { kind: "topic", id: i.topic! })}
-                  onUnlock={onUnlock} />
-              : <Graph reloadKey={reloadKey} selected={sel?.kind === "topic" ? sel.id : undefined} path={path}
-                  onSelect={(slug) => go({ view: "explore", sel: { kind: "topic", id: slug } })}
-                  onPathTo={sel?.kind === "topic" ? () => onPathFrom(sel.id) : undefined}
-                  onClearPath={() => go({ view: "explore", sel: { kind: "topic", id: pa! } })}
-                  onUnlock={onUnlock} />}
-          </div>
+          <div className="canvas">{canvas}</div>
           <aside className={`side sheet-${sheet}`} aria-label="Record">
             {panel && (
               <div className="sheet-bar">

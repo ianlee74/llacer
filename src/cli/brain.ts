@@ -19,7 +19,7 @@ import { ClaudeCodeEngine } from "../agent/claude-code.ts";
 import { ApiEngine, apiSettings } from "../agent/api.ts";
 import { EngineRouter } from "../agent/router.ts";
 import { Worker } from "../agent/worker.ts";
-import { remoteSettings } from "../server/settings.ts";
+import { mapTiles, remoteSettings } from "../server/settings.ts";
 import { logFormat, logger, type LogFormat } from "../server/log.ts";
 import { ENROLL_MINUTES, createEnrollment, listPasskeys, removePasskeys } from "../server/auth.ts";
 import { installService, removeService, serviceStatus } from "./service.ts";
@@ -282,9 +282,10 @@ async function serve() {
   const format = logFormat(); // a bad LLACER_LOG_FORMAT stops here, before anything starts
   if (!values["no-worker"]) apiSettings(); // and so does a bad LLACER_API_EFFORT
   const remote = remoteSettings(); // and a half-done remote access setup
+  const tiles = mapTiles(); // and a bad LLACER_MAP_TILES
   const log = logger("server", format);
   const v = await new Vault(root).open();
-  const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]), remote, log });
+  const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles });
   await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
   if (remote?.proxy) {
     // No browser on this machine (a container): the launch link only works from inside it.

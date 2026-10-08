@@ -327,6 +327,101 @@ export interface EntryRecord {
   locked?: boolean;
 }
 
+/** An item on the zoomable timeline: an ExploreItem with the interval its date can mean. */
+export interface TimelineLensItem extends ExploreItem {
+  /** Wall-clock keys ("YYYY-MM-DDTHH:mm:ss"): a day for a dated entry, a whole year for "2025"… */
+  start: string;
+  end: string;
+  /** exact, day, week, month, year, decade or approx (absent: exact). */
+  precision?: string;
+}
+
+export interface TimelineFacet { slug: string; title: string; count: number }
+
+/**
+ * GET /api/explore/timeline?from=&to=&people=&tags=&places=: the items in a window of time,
+ * filtered (AND across people, tags and places; OR within each).
+ */
+export interface TimelineResponse {
+  /** Items overlapping the window, oldest first. An even sample when there are more than `limit`. */
+  items: TimelineLensItem[];
+  /** Items in the window (`items` may be a sample of them). */
+  total: number;
+  sampled?: boolean;
+  /** The filtered set's first start and last end (YYYY-MM-DD), whatever the window. */
+  first?: string;
+  last?: string;
+  /** The filtered set by year, first to last, empty years included (gaps). An item counts in each year its date could mean. */
+  years: { year: number; items: number }[];
+  /** What the filters can choose from (over the whole timeline, unfiltered), busiest first. */
+  facets: { people: TimelineFacet[]; tags: TimelineFacet[]; places: TimelineFacet[] };
+  hidden_private: number;
+}
+
+/** Map tiles from an external server: off unless `map_tiles` / LLACER_MAP_TILES is set. */
+export interface MapTiles {
+  /** https://…/{z}/{x}/{y}.png */
+  url: string;
+  attribution: string;
+  max_zoom: number;
+}
+
+export interface PlaceInfo {
+  slug: string;
+  title: string;
+  kind?: string;
+  /** City, state, country. */
+  address?: string;
+  coords?: { lat: number; lon: number };
+  /** Entries that involve it (written there, a stop, or a topic). */
+  entries: number;
+  first?: string;
+  last?: string;
+  roles?: { name: string; from?: string; to?: string }[];
+}
+
+/** Who held a role ("home", "work"…) and when, oldest first. */
+export interface RoleHistory {
+  role: string;
+  spans: { slug: string; title: string; type: string; from?: string; to?: string; from_fuzzy?: boolean; to_fuzzy?: boolean }[];
+  /** The topic holding it today (resolveRole), when that's unambiguous. */
+  now?: string;
+}
+
+/** GET /api/explore/places: place topics, their coordinates, and role history. */
+export interface PlacesResponse {
+  places: PlaceInfo[];
+  roles: RoleHistory[];
+  tiles: MapTiles | null;
+  hidden_private: number;
+}
+
+export interface TagNode {
+  slug: string;
+  name: string;
+  kind?: "category" | "event";
+  /** An event tag's own dates (a trip…). */
+  start?: string;
+  end?: string;
+  aliases?: string[];
+  /** Entries tagged with exactly this tag. */
+  count: number;
+  /** Entries tagged with it or anything under it (each counted once). */
+  total: number;
+  /** The first and last of those entries (YYYY-MM-DD). */
+  first?: string;
+  last?: string;
+  children: TagNode[];
+}
+
+/** GET /api/explore/tags: the tag hierarchy with entry counts. A tag with two parents shows under both. */
+export interface TagsResponse {
+  roots: TagNode[];
+  /** Entries without any tag. */
+  untagged: number;
+  hidden_private: number;
+}
+
 export interface SearchHit {
   kind: "topic" | "entry" | "date";
   /** Topic slug, entry id, or the date. */
