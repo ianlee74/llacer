@@ -6,7 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { Vault } from "../core/vault.ts";
 import { Research, LOCAL_SOURCES } from "../core/research.ts";
-import { TODO_STATUSES, TODO_TYPES } from "../core/todos.ts";
+import { PRIORITIES, TODO_SORTS, TODO_STATUSES, TODO_TYPES } from "../core/todos.ts";
 import { interviewAgenda } from "../core/interview.ts";
 import { UnlockPrompt } from "../core/unlock.ts";
 import { currentLocation } from "../core/location.ts";
@@ -49,7 +49,8 @@ export class McpContext {
 
 function instructions(root: string): string {
   return `llacer is the user's second brain: a chronological markdown vault (Obsidian-compatible) at ${root}.
-- Journal entries: one file per entry, dated by \`occurred\` (when it happened). Body is append-only (append_to_entry).
+- Journal entries: one file per entry, dated by \`occurred\` (when it happened). Add to the text with append_to_entry; rewrite it with edit_entry only when the user asks for a change (the previous text is kept in history: entry_history). A work entry has one \`project\` (a projects topic).
+- Projects: a projects topic can own ordered pages (Goals, a Mermaid diagram, a decision log…): list_project_pages / read_project_page / write_project_page. Templates (list_templates) give meeting notes and other repeated entries their shape.
 - Dated facts mentioned inside an entry ("grandma died 2009-11-02") go in \`events\`, each with its own date/precision, so they land in the right place on the timeline. Resolve relative dates ("last week") against the entry's occurred date.
 - People, places, projects, orgs, pets, hobbies, media, ideas are topic notes (slugs are unique). Link them via people/topics/[[wikilinks]].
 - Places: a place topic is a physical location. Names like "home"/"mom's" are time-bound roles resolved at the entry's date (resolve_place / set_role).
@@ -147,7 +148,8 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
     occurred: z.string().optional().describe("When it happened (defaults to now). ISO timestamp or date."),
     occurred_precision: precision.optional(),
     end: z.string().optional(),
-    type: z.string().optional().describe("event | meeting | decision | milestone | reflection | idea | learning | health | fitness | travel | media | purchase | finance | hobby | pet | conversation"),
+    type: z.string().optional().describe("event | meeting | 1:1 | standup | decision | milestone | reflection | idea | learning | health | fitness | travel | media | purchase | finance | hobby | pet | conversation"),
+    project: z.string().optional().describe("Work entries: the project topic slug (type projects) it belongs to. One per entry; \"\" clears it."),
     tags: z.array(z.string()).optional().describe("Tag slugs or names; unknown tags are auto-created"),
     topics: z.array(z.string()).optional(),
     people: z.array(z.string()).optional(),
@@ -193,7 +195,24 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
     return { meta: e.meta, body: e.body, path: e.path, open_todos: await todos.about(id) };
   });
 
-  tool("append_to_entry", "Append a timestamped addendum to an entry (bodies are append-only).", { id: z.string(), text: z.string() }, async ({ id, text }) => {
+  tool(
+    "edit_entry",
+    "Rewrite an entry's text (and/or title) when the user asks to change or correct it. The previous text is kept (entry_history), encrypted for a private entry. Prefer append_to_entry for new information.",
+    { id: z.string(), body: z.string().optional().describe("The whole new Markdown text"), title: z.string().optional() },
+    async ({ id, ...patch }) => (await ready()).editEntry(id, patch),
+  );
+
+  tool(
+    "entry_history",
+    "Earlier versions of an entry's text, newest first; with `file`, that version's text (private ones need unlock).",
+    { id: z.string(), file: z.string().optional().describe("A version's file, from the list") },
+    async ({ id, file }) => {
+      const v = await ready();
+      return file ? v.entryVersion(id, file) : { versions: await v.entryHistory(id) };
+    },
+  );
+
+  tool("append_to_entry", "Append a timestamped addendum to an entry.", { id: z.string(), text: z.string() }, async ({ id, text }) => {
     const v = await ready();
     const e = await v.appendToEntry(id, text);
     return { id, path: e.path, topics: e.meta.topics };
@@ -376,7 +395,7 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
     title: z.string().describe("The question, task or gap, phrased so it makes sense on its own months later"),
     details: z.string().optional().describe("Markdown context: what is known, what is uncertain, what will change once answered"),
     due: z.string().optional().describe("Date or timestamp"),
-    priority: z.number().int().min(1).max(5).optional().describe("1 low .. 5 urgent (default 3)"),
+    priority: z.union([z.enum([...PRIORITIES, "none"]), z.number().int().min(1).max(5)]).optional().describe("P1 (most urgent), P2, P3, or none (the default). The old 1–5 scale is accepted (4–5 → P1, 1–2 → P3)."),
     about_entries: z.array(z.string()).optional().describe("Entry ids this is about"),
     about_events: z.array(z.string()).optional().describe("Event ids, <entry-id>#e1"),
     about_topics: z.array(z.string()).optional().describe("Topic slugs"),
@@ -404,9 +423,9 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
 
   tool(
     "list_todos",
-    "List To Do items (open by default), due first, then priority, then oldest. `about` filters by entry id, event id or topic slug.",
+    "List To Do items (open by default), due first, then priority, then oldest (`sort`: order = the user's own order, priority, due). `about` filters by entry id, event id or topic slug (a project's to-dos: about = its slug).",
     {
-      status: z.enum([...TODO_STATUSES, "all"]).optional(), todo_type: todoType.optional(), about: z.string().optional(),
+      status: z.enum([...TODO_STATUSES, "all"]).optional(), todo_type: todoType.optional(), about: z.string().optional(), sort: z.enum(TODO_SORTS).optional(),
       research_run: z.string().optional(), author: z.enum(["me", "agent"]).optional(), due_before: z.string().optional(),
       limit: z.number().int().optional(), offset: z.number().int().optional(),
     },
@@ -415,6 +434,11 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
       return todos.list(q as any);
     },
   );
+
+  tool("reorder_todos", "Set the user's own order: these items first, in this order (list_todos sort: order).", { ids: z.array(z.string()) }, async ({ ids }) => {
+    await ready();
+    return todos.reorder(ids);
+  });
 
   tool("read_todo", "Read one To Do item with its context and resolution history.", { id: z.string() }, async ({ id }) => {
     await ready();
@@ -448,6 +472,32 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
     { limit: z.number().int().optional().describe("Items per section (default 10)"), min_gap_months: z.number().int().optional().describe("Shortest run of empty months to report (default 2)") },
     async (opts) => interviewAgenda(await ready(), opts),
   );
+
+  // --- Projects and templates -------------------------------------------------------------
+  tool("list_project_pages", "A project's own pages (Goals, Diagram, Decision log…), in the user's order.", { project: z.string().describe("Project topic slug") }, async ({ project }) => {
+    const v = await ready();
+    return { project, pages: await v.pages.list(project) };
+  });
+
+  tool("read_project_page", "Read one project page (Markdown; ```mermaid blocks are diagrams).", { project: z.string(), page: z.string().describe("Page slug from list_project_pages") }, async ({ project, page }) => (await ready()).pages.get(project, page));
+
+  tool(
+    "write_project_page",
+    "Create a project page (omit `page`) or change one: its title and/or whole Markdown text. The previous text is kept in history. Use ```mermaid blocks for diagrams.",
+    { project: z.string(), page: z.string().optional().describe("Slug of an existing page; omit to create"), title: z.string().optional(), body: z.string().optional() },
+    async ({ project, page, title, body }) => {
+      const v = await ready();
+      if (!page) {
+        if (!title) throw new Error("A new page needs a title.");
+        return v.pages.create(project, { title, body });
+      }
+      return v.pages.save(project, page, { title, body });
+    },
+  );
+
+  tool("delete_project_page", "Move a project page to .brain/trash (recoverable).", { project: z.string(), page: z.string() }, async ({ project, page }) => (await ready()).pages.remove(project, page));
+
+  tool("list_templates", "Entry templates (Meeting, 1:1, Standup, Decision record and the user's own): name, entry type, default project and Markdown body with {{date}}, {{time}}, {{project}}.", {}, async () => ({ templates: await (await ready()).templates.list() }));
 
   // --- Research -------------------------------------------------------------------------
   tool("research_begin", "Start a research run: takes the lock, returns per-source windows (forward: new since the last run; backfill: walks from the most recent to the oldest, with no lower limit), rules.md and source settings.", { mode: z.enum(["interactive", "unattended"]).optional(), force: z.boolean().optional() }, async (opts) => {

@@ -63,6 +63,7 @@ about the 2017 Madison trip. What was the occasion, and who went?").
 Write each answer into the vault before asking the next question, so stopping at any
 point loses nothing.
 - Corrections to existing data: `update_entry_meta`, `update_event`, `append_to_entry`,
+  `edit_entry` (when the text itself was wrong; the old text is kept),
   `upsert_topic`, `set_role`, `upsert_tag`, `merge_tags`.
 - New memories (a gap or an empty month): create entries through the **journal** flow,
   with `occurred` in the period and honest `occurred_precision` (`month`, `year`, `approx`).

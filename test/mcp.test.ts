@@ -60,3 +60,39 @@ test("MCP server: --vault picks the vault, and every tool is there", async () =>
     await client.close();
   }
 });
+
+test("MCP server: work tools — project on entries, edit with history, project pages, templates, P1–P3", async () => {
+  const v = await tempVault();
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env: { ...process.env, LLACER_VAULT: v.root, LLACER_INDEX: indexPathOf(v) } as any }));
+  const call = async (name: string, args: any = {}) => {
+    const res: any = await client.callTool({ name, arguments: args });
+    if (res.isError) throw new Error(res.content[0].text);
+    return JSON.parse(res.content[0].text);
+  };
+  try {
+    await call("upsert_topic", { type: "projects", slug: "q4-offsite", title: "Q4 offsite" });
+    const e = await call("create_entry", { title: "Venue call", body: "Pine Lake lodge has room.", project: "q4-offsite", type: "meeting" });
+    assert.equal((await call("read_entry", { id: e.id })).meta.project, "q4-offsite");
+    await call("edit_entry", { id: e.id, body: "Pine Lake lodge has room for 40." });
+    const hist = await call("entry_history", { id: e.id });
+    assert.equal(hist.versions.length, 1);
+    assert.match((await call("entry_history", { id: e.id, file: hist.versions[0].file })).body, /has room\./);
+
+    const page = await call("write_project_page", { project: "q4-offsite", title: "Goals", body: "- Book the lodge" });
+    await call("write_project_page", { project: "q4-offsite", page: page.slug, body: "- Book the lodge\n- Plan the bus" });
+    assert.deepEqual((await call("list_project_pages", { project: "q4-offsite" })).pages.map((p: any) => p.title), ["Goals"]);
+    assert.match((await call("read_project_page", { project: "q4-offsite", page: page.slug })).body, /Plan the bus/);
+    assert.ok((await call("list_templates")).templates.some((t: any) => t.name === "Meeting"));
+
+    const a = await call("add_todo", { todo_type: "task", title: "Book the bus", priority: "P1", about_topics: ["q4-offsite"] });
+    const b = await call("add_todo", { todo_type: "task", title: "Old style", priority: 2 });
+    assert.equal(a.todo.priority, "P1");
+    assert.equal(b.todo.priority, "P3");
+    await call("reorder_todos", { ids: [b.id, a.id] });
+    assert.deepEqual((await call("list_todos", { sort: "order" })).items.map((t: any) => t.title), ["Old style", "Book the bus"]);
+    assert.deepEqual((await call("list_todos", { about: "q4-offsite" })).items.map((t: any) => t.id), [a.id]);
+  } finally {
+    await client.close();
+  }
+});

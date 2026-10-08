@@ -92,6 +92,10 @@ Build the `create_entry` arguments:
   5. Tags are categories and events, never people. People go in `people`.
 - **topics**: projects, pets, hobbies, orgs, media mentioned. Use `[[slug]]` wikilinks in
   the body where natural.
+- **project** (work entries): the one project the entry is about (a `projects` topic slug,
+  found with `find_topic`). Meetings, 1:1s, standups and decisions about work usually have
+  one. `list_templates` shows the shapes the user keeps for them (Meeting, 1:1, Standup,
+  Decision record and their own); follow one when it fits, and set `type` to match.
 - **importance** 1–5 (milestones 4–5, routine 1–2). Also fill `mood` and `energy` when
   known.
 - **Decisions** get a body section with Context, Options, Choice, Why, and Revisit date.
@@ -132,5 +136,12 @@ Build the `create_entry` arguments:
    - any `warnings`, offering to create the missing topics or places they mention
    - offer to update the summaries of topics that meaningfully changed (`upsert_topic`
      with `append_summary`)
+
+## 6. Changing an entry later
+- New information about the same moment → `append_to_entry`.
+- A correction the user asks for ("that was Tuesday, not Monday", "rewrite the second
+  paragraph") → metadata with `update_entry_meta`, text with `edit_entry` (send the whole new
+  text). The previous text is kept automatically (`entry_history`), so say what changed.
+- Never rewrite an entry's text unasked.
 
 Never invent facts, times or places the user didn't give. Mark inferred times `estimated: true`.

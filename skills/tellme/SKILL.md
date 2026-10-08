@@ -56,7 +56,7 @@ If the intent is unclear, ask one short question.
    the user picks one of:
    - **approve** → `update_entry_meta({id, review: "approved"})`
    - **edit** → `update_entry_meta` (title, tags, people, itinerary, events), or
-     `append_to_entry` for body text, then approve
+     `append_to_entry` (or `edit_entry` to fix the text itself) for body text, then approve
    - **retag** → `tag_entries`
    - **make private / public** → private items about other people: ask. Moving tiers
      means creating the entry in the other tier (`create_entry` with the same content

@@ -18,11 +18,12 @@ const READ_TOOLS = [
   "get_context", "read_entry", "list_entries", "timeline", "search", "find_by_source", "list_topics", "read_topic",
   "find_topic", "connections", "list_places", "resolve_place", "list_tags", "resolve_tags", "list_todos", "read_todo",
   "interview_agenda", "current_location", "request_unlock", "unlock_status", "lock",
+  "entry_history", "list_project_pages", "read_project_page", "list_templates",
 ];
 
 /** Tools a journal job may not touch: bulk, destructive and research operations. */
 const JOURNAL_DENIED = [
-  "merge_topics", "delete_topic", "merge_tags", "reject_entry", "import_contacts", "migrate_contact_cards", "scan_local",
+  "merge_topics", "delete_topic", "merge_tags", "reject_entry", "import_contacts", "migrate_contact_cards", "scan_local", "delete_project_page",
   "research_begin", "research_record", "research_checkpoint", "research_end", "research_seen", "research_status",
 ];
 
