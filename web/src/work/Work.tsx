@@ -16,8 +16,8 @@ const local = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() *
 const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 const shift = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return local(d).slice(0, 10); };
 
-export function Work({ project, tab, go, top, reloadKey, onSearch, onUnlock }: {
-  project?: string; tab?: WorkTab; go(r: Route): void; top: ReactNode; reloadKey: string; onSearch(): void; onUnlock(): void;
+export function Work({ project, tab, go, reloadKey, onSearch, onUnlock }: {
+  project?: string; tab?: WorkTab; go(r: Route): void; reloadKey: string; onSearch(): void; onUnlock(): void;
 }) {
   const [date, setDate] = useState(() => local().slice(0, 10));
   const [day, setDay] = useState<TodayResponse | null>(null);
@@ -150,7 +150,6 @@ export function Work({ project, tab, go, top, reloadKey, onSearch, onUnlock }: {
   return (
     <div className="work-view">
       <header className="whead">
-        <div className="w-top">{top}</div>
         <div className="date">
           <button type="button" className="iconbtn" aria-label="Previous day" onClick={() => setDate(shift(date, -1))}>‹</button>
           <span>{dayTitle(date)}<small>{day ? `${day.entries.length} log entr${day.entries.length === 1 ? "y" : "ies"}${isToday ? ` · ${remindersLeft} reminder${remindersLeft === 1 ? "" : "s"} left` : ""}` : " "}</small></span>

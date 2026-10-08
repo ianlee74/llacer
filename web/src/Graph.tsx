@@ -46,12 +46,21 @@ export function Graph({ reloadKey, selected, path, onSelect, onPathTo, onClearPa
   const [flying, setFlying] = useState(false);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const gesture = useRef<{ moved: number; start?: { view: View; dist: number; mid: { x: number; y: number } } }>({ moved: 0 });
+  /** Topics the graph must include though they aren't among the best connected (what's selected). */
+  const [focus, setFocus] = useState<string | undefined>(selected);
 
   useEffect(() => {
     let live = true;
-    api.explore.graph().then((d) => live && (setData(d), setError("")), (e) => live && setError(e.message));
+    api.explore.graph(focus).then((d) => live && (setData(d), setError("")), (e) => live && setError(e.message));
     return () => { live = false; };
-  }, [reloadKey]);
+  }, [reloadKey, focus]);
+  // A selection or path the graph left out: load it again with them in (and what they link to).
+  useEffect(() => {
+    if (!data) return;
+    const has = new Set(data.nodes.map((n) => n.slug));
+    const missing = [selected, ...(path?.paths.flatMap((p) => p.path.map((s) => s.slug)) ?? [])].filter((s): s is string => !!s && !has.has(s));
+    if (missing.length) setFocus((f) => [...new Set([...(f?.split(",") ?? []), ...missing])].join(","));
+  }, [data, selected, path]);
   useEffect(() => {
     const el = box.current;
     if (!el) return;

@@ -263,6 +263,8 @@ export interface GraphEdge {
   /** The relation's kind (spouse, works-at…), as `a`'s record states it. */
   kind?: string;
   label?: string;
+  /** A relation no record states, that follows from other facts (a pet's home, who lived at a place). */
+  derived?: boolean;
   /** Together: how many entries they share. */
   count?: number;
 }

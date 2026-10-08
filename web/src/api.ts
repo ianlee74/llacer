@@ -92,7 +92,7 @@ export const api = {
     river: () => call<RiverResponse>("/api/explore/river"),
     year: (year: number) => call<RiverYearResponse>(`/api/explore/river/${year}`),
     date: (d: string) => call<DateResponse>(`/api/explore/date?d=${encodeURIComponent(d)}`),
-    graph: () => call<GraphResponse>("/api/explore/graph"),
+    graph: (focus?: string) => call<GraphResponse>(`/api/explore/graph${focus ? `?focus=${encodeURIComponent(focus)}` : ""}`),
     path: (from: string, to: string) => call<PathResponse>(`/api/explore/path?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
     topic: (slug: string) => call<TopicRecord>(`/api/explore/topic/${encodeURIComponent(slug)}`),
     entry: (id: string) => call<EntryRecord>(`/api/explore/entry/${encodeURIComponent(id)}`),

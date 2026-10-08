@@ -104,23 +104,23 @@ export function onDate(vault: Vault, date: string, limit = 200): DateResponse {
 
 /**
  * Topics as nodes, linked by recorded relations and by shared entries (people who appear in
- * the same entries, as ConnectionGraph counts them). The best-connected `limit` topics are kept.
+ * the same entries, as ConnectionGraph counts them). The best-connected `limit` topics are kept,
+ * plus the `focus` topics (what Explore has selected) and everything linked to them.
  */
-export async function graph(vault: Vault, limit = 250): Promise<GraphResponse> {
+export async function graph(vault: Vault, limit = 250, focus: string[] = []): Promise<GraphResponse> {
   const g = new ConnectionGraph(vault);
   const mentions = new Map<string, number>();
   for (const e of vault.allEntries()) for (const s of new Set(entrySlugs(e.meta))) mentions.set(s, (mentions.get(s) ?? 0) + 1);
 
+  // Recorded relations and the ones that follow from other facts (pets' owners and homes, who
+  // lived or worked at a place); one line per pair, a recorded relation winning over a derived one.
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
-  for (const t of vault.allTopics()) {
-    for (const r of (t.meta.relations ?? []) as any[]) {
-      if (!r?.with || r.with === t.meta.slug || !g.titles.has(r.with)) continue;
-      const key = [t.meta.slug, r.with].sort().join("|") + "|" + r.kind;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      edges.push({ a: t.meta.slug, b: r.with, via: "relation", kind: r.kind, label: r.label || undefined });
-    }
+  for (const r of [...g.stated].sort((x, y) => Number(!!x.derived) - Number(!!y.derived))) {
+    const key = [r.a, r.b].sort().join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    edges.push({ a: r.a, b: r.b, via: "relation", kind: r.kind, label: r.label, derived: r.derived });
   }
   for (const [key, list] of g.together) {
     const [a, b] = key.split("|");
@@ -132,10 +132,13 @@ export async function graph(vault: Vault, limit = 250): Promise<GraphResponse> {
   const weight = (s: string) => (degree.get(s) ?? 0) * 2 + (mentions.get(s) ?? 0);
   const candidates = [...g.titles.keys()].filter((s) => weight(s) > 0).sort((a, b) => weight(b) - weight(a) || a.localeCompare(b));
   const kept = new Set(candidates.slice(0, limit));
+  const focused = focus.filter((s) => g.titles.has(s));
+  for (const s of focused) kept.add(s);
+  for (const e of edges) if (focused.includes(e.a) || focused.includes(e.b)) { kept.add(e.a); kept.add(e.b); }
   return {
     nodes: [...kept].map((slug) => ({ slug, title: g.name(slug), type: g.titles.get(slug)!.type, entries: mentions.get(slug) ?? 0, degree: degree.get(slug) ?? 0 })),
     edges: edges.filter((e) => kept.has(e.a) && kept.has(e.b)),
-    omitted: candidates.length - kept.size,
+    omitted: candidates.filter((s) => !kept.has(s)).length,
     hidden_private: await hiddenPrivate(vault),
   };
 }

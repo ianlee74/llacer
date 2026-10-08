@@ -1,7 +1,7 @@
 // Explore: one canvas with two lenses (the timeline river and the constellation) and a record
 // panel for whatever is selected. On a phone the record panel is a bottom sheet. Everything is
 // in the address bar (router.ts), so chips, Back and reloads land in the same place.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { api, type ExploreItem, type PathResponse } from "./api.ts";
 import { RefsProvider } from "./Markdown.tsx";
 import { Graph } from "./Graph.tsx";
@@ -9,13 +9,11 @@ import { River } from "./River.tsx";
 import { RecordPanel, type RecordActions } from "./Record.tsx";
 import { lensOf, type ExploreRoute, type Lens, type Route, type Selection } from "./router.ts";
 
-export function Explore({ route, go, reloadKey, top, onSearch, onPathFrom, onUnlock }: {
+export function Explore({ route, go, reloadKey, onSearch, onPathFrom, onUnlock }: {
   route: ExploreRoute;
   go(r: Route): void;
   /** Changes when the private tier locks or unlocks, so everything reloads. */
   reloadKey: string;
-  /** The app's header bits (brand, views, lock), shown here when Converse isn't beside it. */
-  top: ReactNode;
   onSearch(): void;
   onPathFrom(slug: string): void;
   onUnlock(): void;
@@ -46,7 +44,6 @@ export function Explore({ route, go, reloadKey, top, onSearch, onPathFrom, onUnl
     <RefsProvider onOpen={(t) => open({ kind: t.kind, id: t.id })}>
       <div className="explore-view">
         <div className="ex-bar">
-          <div className="ex-top">{top}</div>
           <button type="button" className="cmdk" onClick={onSearch}>
             <span aria-hidden="true">⌕</span><span className="cmdk-text">Jump to a person, place, entry or date…</span><span className="kbd">Ctrl K</span>
           </button>
