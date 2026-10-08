@@ -124,6 +124,13 @@ npm run web:install   # once
 npm run web:build     # builds web/dist, which brain serve serves
 npm run serve
 ```
+Or let llacer keep itself current: double-click **`Start llacer.cmd`** (or `npm start`). It
+installs dependencies when they change, runs `brain serve` (restarting it when `src/` changes) and
+rebuilds `web/dist` when `web/` changes, so a browser reload shows the new app. Every minute it
+also fast-forwards the checkout from its upstream branch when there are new commits and no local
+changes, so merged pull requests go live on their own. `--no-pull` turns that off, `--no-open`
+skips opening the browser, and other options go to `brain serve` (e.g. `--port 4900`). It won't
+start while something else (such as the `brain service` task) holds the port.
 
 ## CLI
 `brain setup | init | doctor | tag add <slug> [--parent P] [--alias A] | tag list | index-photos | passphrase | mcp-config | serve | worker | passkey add|list|remove | service install|remove|status`
