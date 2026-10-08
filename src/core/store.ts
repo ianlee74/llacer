@@ -157,6 +157,7 @@ export class Store {
         if (!d.isFile() || !d.name.endsWith(".md")) continue;
         const rel = toPosix(path.relative(this.root, path.join(d.parentPath, d.name)));
         if (rel.split("/").some((seg) => seg.startsWith("."))) continue;
+        if (!indexed(rel)) continue;
         out.push(rel);
       }
     }
@@ -226,7 +227,7 @@ export class Store {
         const top = rel.split("/")[0];
         if (top !== "journal" && top !== "topics") return;
         if (path.posix.basename(rel).startsWith(".")) return; // atomic-write temp files
-        if (rel.endsWith(".md")) this.dirty.add(rel);
+        if (rel.endsWith(".md")) { if (indexed(rel)) this.dirty.add(rel); }
         else this.fullDirty = true; // a folder was renamed/moved
       });
       this.watcher.on("error", () => {
@@ -355,4 +356,13 @@ export class Store {
     if (includePrivate && this.privRowids.size) rows.push(...(this.privDb.prepare(sql).all(match, limit) as any[]));
     return rows.sort((a, b) => a.rank - b.rank);
   }
+}
+
+/**
+ * Whether a Markdown file is an entry or topic the index holds: anything under journal/, and
+ * topics/<type>/<slug>.md. Deeper files under topics/ are a project's own pages, not topics.
+ */
+export function indexed(rel: string): boolean {
+  const parts = rel.split("/");
+  return parts[0] === "journal" || (parts[0] === "topics" && parts.length === 3);
 }

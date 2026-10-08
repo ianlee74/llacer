@@ -52,6 +52,10 @@ export interface EntryMeta {
   updated: string;
   title: string;
   type?: string;
+  /** The project (a projects topic) a work entry belongs to. */
+  project?: string;
+  /** When the text was last rewritten (editEntry); earlier versions are in .brain/history. */
+  edited?: string;
   tags: string[];
   topics: string[];
   people?: string[];
