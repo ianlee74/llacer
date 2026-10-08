@@ -232,6 +232,12 @@ button.chip:hover { box-shadow: 0 0 0 1px var(--c, var(--fg-2)); }
 .field { display: grid; gap: 6px; font: 500 10.5px/1 var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3); }
 .field input { height: 46px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--bg); padding: 0 12px; font: 16px var(--f-body); letter-spacing: normal; text-transform: none; color: var(--fg); }
 .field input:focus { outline: none; border-color: var(--live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 20%, transparent); }
+.adddevice .qr { display: block; width: min(264px, 72vw); height: auto; margin: 4px auto; border-radius: 12px; }
+.adddevice .qr.expired { opacity: .12; }
+.adddevice .linkout summary { cursor: pointer; font-size: 13px; color: var(--fg-2); }
+.adddevice .linkout[open] { display: grid; gap: 6px; }
+.adddevice .linktext { font: 12px/1.45 var(--f-mono); overflow-wrap: anywhere; user-select: all; }
+.adddevice .linkout .linkbtn { justify-self: start; }
 .peek-head { display: flex; gap: 12px; align-items: center; }
 .peek-head .meta { font: 400 11.5px/1.4 var(--f-mono); color: var(--fg-3); }
 .avatar { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; flex: none; font: 600 15px var(--f-display); color: var(--bg); background: var(--c, var(--fg-3)); box-shadow: 0 0 18px color-mix(in srgb, var(--c, var(--fg-3)) 45%, transparent); }

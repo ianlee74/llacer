@@ -4,6 +4,7 @@
 //   /worker/*    the worker's long poll (src/agent/worker.ts), behind the worker token
 //   /mcp         llacer's MCP tools for the engines, behind per-conversation tokens
 //   /healthz     liveness for Docker and cloud hosts: no sign-in, and nothing about the vault
+// /mcp, /worker/*, /signin and /api/passkeys/link (a new enrollment link) are for this PC only.
 // It listens on 127.0.0.1 over plain HTTP, where the launch link's cookie signs the PC in. With
 // remote access configured (src/server/settings.ts) it also listens over HTTPS on every
 // interface, for the public host name only, where browsers sign in with a passkey. Behind a
@@ -29,7 +30,7 @@ import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
 import { handleWork } from "./work.ts";
-import { AuthError, FRESH_MS, RemoteAuth, SESSION_COOKIE, type Session } from "./auth.ts";
+import { AuthError, ENROLL_MINUTES, FRESH_MS, RemoteAuth, SESSION_COOKIE, createEnrollment, type Session } from "./auth.ts";
 import { AuditLog, type AuditEvent } from "./audit.ts";
 import type { RemoteSettings } from "./settings.ts";
 import { certProblems, readTls, watchTls } from "./tls.ts";
@@ -306,8 +307,8 @@ export class LlacerServer {
     res.setHeader("Referrer-Policy", "no-referrer");
     if (who.where === "remote") res.setHeader("Strict-Transport-Security", "max-age=31536000");
 
-    // The engines, the worker and the launch link are for this PC only.
-    const localOnly = p === "/mcp" || p.startsWith("/worker/") || p === "/signin";
+    // The engines, the worker, the launch link and new enrollment links are for this PC only.
+    const localOnly = p === "/mcp" || p.startsWith("/worker/") || p === "/signin" || p === "/api/passkeys/link";
     if (localOnly && who.where !== "local") throw new HttpError(404, "Not found.");
     if (p === "/mcp") return handleMcp(req, res, this.mcpTokens, this.context, (grant) => this.mcpHooks(grant));
     if (p.startsWith("/worker/")) return this.handleWorker(req, res, p);
@@ -430,6 +431,15 @@ export class LlacerServer {
     const GET = req.method === "GET", POST = req.method === "POST";
     let m: RegExpExecArray | null;
 
+    // `brain passkey add` from the PC's web app (its "Add a device" QR code). Local only (above),
+    // behind the launch-link cookie and the CSRF header. The link is a secret: it's never logged.
+    if (POST && p === "/api/passkeys/link") {
+      if (who.where !== "local") throw new HttpError(404, "Not found.");
+      if (!this.remote) throw new HttpError(400, "Remote access isn't set up (LLACER_PUBLIC_ORIGIN). See docs/remote-access.md.");
+      const { name } = await body(req);
+      const { token, expires } = await createEnrollment({ name: typeof name === "string" && name.trim() ? name.trim().slice(0, 60) : undefined, dir: this.opts.authDir, now: this.opts.clock?.() });
+      return send(res, 200, { url: `${this.remote.origin}/enroll#${token}`, expires: new Date(expires).toISOString(), minutes: ENROLL_MINUTES });
+    }
     if (GET && p === "/api/context") {
       await v.refresh();
       const ctx: ContextResponse = {

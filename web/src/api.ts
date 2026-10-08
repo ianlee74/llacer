@@ -1,7 +1,7 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
   CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type ContextResponse, type DateResponse, type EntryRecord, type GraphResponse, type JobCreated, type JobEvent,
-  type JobRequest, type PathResponse, type Peek, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
+  type JobRequest, type PasskeyLink, type PathResponse, type Peek, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
@@ -57,6 +57,8 @@ export const api = {
     call<RefsResponse>(`/api/refs?topics=${topics.map(encodeURIComponent).join(",")}&entries=${entries.map(encodeURIComponent).join(",")}`),
   peek: (ref: string) => call<Peek>(`/api/peek?ref=${encodeURIComponent(ref)}`),
   auth: () => call<AuthState>("/api/auth"),
+  /** On the PC: a one-time link (and QR code) that adds a passkey on another device. Replaces the last one. */
+  passkeyLink: (name?: string) => call<PasskeyLink>("/api/passkeys/link", { method: "POST", body: JSON.stringify({ name }) }),
   work: {
     today: (date?: string) => call<TodayResponse>(`/api/work/today${date ? `?date=${date}` : ""}`),
     projects: () => call<{ items: WorkProject[] }>("/api/work/projects"),

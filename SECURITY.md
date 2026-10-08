@@ -74,8 +74,8 @@ Who can reach which part:
 
 | Listener | Who it is | Signs in with | Reaches |
 |---|---|---|---|
-| `http://127.0.0.1:<PORT>` | This PC (or, in a container, the container itself) | The launch link's cookie | Everything, including `/mcp`, `/worker/*` and `/signin` (each behind its own token) |
-| HTTPS on the public name (`LLACER_PUBLIC_ORIGIN`) | Another device | A passkey | The web app and `/api`, not `/mcp`, `/worker/*` or `/signin` |
+| `http://127.0.0.1:<PORT>` | This PC (or, in a container, the container itself) | The launch link's cookie | Everything, including `/mcp`, `/worker/*`, `/signin` and `/api/passkeys/link` |
+| HTTPS on the public name (`LLACER_PUBLIC_ORIGIN`) | Another device | A passkey | The web app and `/api`, not `/mcp`, `/worker/*`, `/signin` or `/api/passkeys/link` |
 | Plain HTTP from a TLS-ending proxy (`LLACER_BEHIND_PROXY`) | Another device, whatever address the proxy connects from | A passkey | The same as HTTPS |
 
 On every listener:

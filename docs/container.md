@@ -81,7 +81,7 @@ set. With it:
   public name, the session cookie is `__Host-llacer; HttpOnly; Secure; SameSite=Strict`, changes
   need the `x-llacer: 1` header, a remote unlock needs a fresh passkey check, and responses
   carry HSTS.
-- **Local-only routes stay local.** `/mcp`, `/worker/*` and `/signin` are 404 on the proxy's
+- **Local-only routes stay local.** `/mcp`, `/worker/*`, `/signin` and `/api/passkeys/link` are 404 on the proxy's
   port. They live on a separate listener at 127.0.0.1 inside the container, on a free port,
   which the built-in worker and the engines use.
 

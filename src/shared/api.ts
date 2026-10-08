@@ -110,6 +110,14 @@ export interface AuthState {
   remote_origin?: string;
 }
 
+/** POST /api/passkeys/link (this PC only): a one-time `/enroll#…` link, as `brain passkey add` prints. */
+export interface PasskeyLink {
+  url: string;
+  /** ISO time it stops working. */
+  expires: string;
+  minutes: number;
+}
+
 export interface JobRequest {
   conversation?: string;
   mode: JobMode;

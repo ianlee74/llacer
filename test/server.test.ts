@@ -85,6 +85,9 @@ test("serve: sign-in cookie, host check, CSRF header and the web app", async () 
     assert.match(ctx.engine.reason, /worker isn't running/);
     assert.equal((await api("/api/lock", { method: "POST", csrf: false })).status, 403, "state changes need the CSRF header");
     assert.equal((await api("/api/jobs", { method: "POST", body: JSON.stringify({ mode: "nope", text: "x" }) })).status, 400);
+    const link = await api("/api/passkeys/link", { method: "POST", body: "{}" });
+    assert.equal(link.status, 400, "no enrollment links without remote access");
+    assert.match(link.data.error, /Remote access isn't set up/);
 
     // The app itself needs no sign-in (it holds no data); client-side routes get index.html.
     assert.match(await (await fetch(`${server.origin}/`)).text(), /<title>llacer<\/title>/);

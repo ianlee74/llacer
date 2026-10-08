@@ -17,7 +17,7 @@ in the app folder. Nothing here lives in the vault.
 | `LLACER_REMOTE_UNLOCK_MINUTES` | `brain serve` | `5` | How long a remote unlock of the private tier lasts (never longer than the vault's own `unlock_ttl_minutes`, 15 by default). |
 | `LLACER_SESSION_IDLE_HOURS` | `brain serve` | `168` (7 days) | A remote sign-in ends after this long unused. |
 | `LLACER_SESSION_MAX_DAYS` | `brain serve` | `30` | A remote sign-in ends after this long, used or not. |
-| `LLACER_BEHIND_PROXY` | `brain serve`, `brain passkey add` | `false` | `true` when a reverse proxy in front of llacer ends TLS for `LLACER_PUBLIC_ORIGIN` (a container behind Azure Container Apps' ingress, Caddy, nginx…). llacer then listens over plain HTTP at `PORT` for the proxy, with the same passkey, CSRF and host rules as HTTPS, and needs no `LLACER_TLS_CERT`/`LLACER_TLS_KEY` (it refuses them). Requests must carry `X-Forwarded-Proto: https`; nothing on that port is ever treated as this PC, and `/mcp`, `/worker/*` and `/signin` aren't served there. Only expose that port to the proxy. See [container.md](container.md). |
+| `LLACER_BEHIND_PROXY` | `brain serve`, `brain passkey add` | `false` | `true` when a reverse proxy in front of llacer ends TLS for `LLACER_PUBLIC_ORIGIN` (a container behind Azure Container Apps' ingress, Caddy, nginx…). llacer then listens over plain HTTP at `PORT` for the proxy, with the same passkey, CSRF and host rules as HTTPS, and needs no `LLACER_TLS_CERT`/`LLACER_TLS_KEY` (it refuses them). Requests must carry `X-Forwarded-Proto: https`; nothing on that port is ever treated as this PC, and `/mcp`, `/worker/*`, `/signin` and `/api/passkeys/link` aren't served there. Only expose that port to the proxy. See [container.md](container.md). |
 | `LLACER_LISTEN_HOST` | `brain serve` | `0.0.0.0` | With `LLACER_BEHIND_PROXY`: the address the proxy's listener binds to (`127.0.0.1` when the proxy runs beside llacer, for example). Not allowed without it. |
 | `LLACER_LOG_FORMAT` | `brain serve`, `brain worker` | `text` (`json` in the container image) | `json` prints one JSON object per line on stdout (`time`, `level`, `source`, `msg`, and an audit event's fields) for a log collector. Neither format ever includes request paths, vault content, passphrases, cookies or tokens. |
 | `ANTHROPIC_API_KEY` | `brain serve`, `brain worker` | not set | Turns on the API-key fallback (below). Never passed to Claude Code. |
@@ -36,11 +36,13 @@ in the app folder. Nothing here lives in the vault.
 - `--no-worker`: serve without running chat turns; start `brain worker` separately (same flags).
 - `--new-token`: a new browser sign-in code, which signs every browser on this PC out.
 
-`brain passkey add [--name N] | list | remove <name or id>`
+`brain passkey add [--name N] [--no-qr] | list | remove <name or id>`
 
 - `add` prints a one-time link (`<public origin>/enroll#…`, 10 minutes) that adds a passkey on
   the device that opens it. `--name` pre-fills its label on that device's page. A new link
   replaces an unused one.
+- `add` also shows the link as a QR code on a terminal; `--no-qr` leaves it out (piped output
+  never has it). The PC's web app makes the same link and code with its "Add a device" button.
 - `remove` signs out the browsers that signed in with that passkey.
 
 `brain service install | remove | status` (Windows)

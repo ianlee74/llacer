@@ -138,7 +138,7 @@ test("behind a proxy: the public name over HTTPS only, never 'this PC', and loca
     assert.match(direct.data.error, /X-Forwarded-Proto/);
 
     // A sidecar proxy connects from 127.0.0.1, but the listener decides: nothing here is local.
-    for (const p of ["/mcp", "/worker/next", `/signin?t=${server.browserToken}`]) {
+    for (const p of ["/mcp", "/worker/next", `/signin?t=${server.browserToken}`, "/api/passkeys/link"]) {
       assert.equal((await proxied(p)).status, 404, p);
       assert.equal((await proxied(p, { headers: { authorization: `Bearer ${server.workerToken}` } })).status, 404, p);
     }

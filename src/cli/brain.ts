@@ -23,6 +23,7 @@ import { remoteSettings } from "../server/settings.ts";
 import { logFormat, logger, type LogFormat } from "../server/log.ts";
 import { ENROLL_MINUTES, createEnrollment, listPasskeys, removePasskeys } from "../server/auth.ts";
 import { installService, removeService, serviceStatus } from "./service.ts";
+import { encodeQr, qrToTerminal } from "../shared/qr.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER = path.join(REPO, "src", "mcp", "server.ts");
@@ -43,7 +44,9 @@ Usage:
                                        worker unless --no-worker. --new-token signs every browser out
   brain worker [--claude <path>] [--model M]
                                        Run chat turns for a running "brain serve --no-worker"
-  brain passkey add [--name N]         A one-time link (10 minutes) to add a passkey on a phone or laptop
+  brain passkey add [--name N] [--no-qr]
+                                       A one-time link (10 minutes) to add a passkey on a phone or
+                                       laptop, with a QR code to scan unless --no-qr
   brain passkey list | remove <name>   The passkeys that can sign in remotely
   brain service install|remove|status  Run "brain serve" at Windows sign-in (a scheduled task, as you)
 
@@ -71,6 +74,7 @@ const { values, positionals } = parseArgs({
     "no-worker": { type: "boolean" },
     "no-open": { type: "boolean" },
     "new-token": { type: "boolean" },
+    "no-qr": { type: "boolean" },
     claude: { type: "string" },
     model: { type: "string" },
   },
@@ -326,8 +330,12 @@ async function passkey() {
     const remote = remoteSettings();
     if (!remote) throw new Error("Remote access isn't set up: set LLACER_PUBLIC_ORIGIN, LLACER_TLS_CERT and LLACER_TLS_KEY first (docs/remote-access.md).");
     const { token } = await createEnrollment({ name: values.name });
-    console.log("Open this link on the phone or laptop that should get the passkey (with the VPN on, if you're away):\n");
-    console.log(`  ${remote.origin}/enroll#${token}\n`);
+    const link = `${remote.origin}/enroll#${token}`;
+    // The QR code needs a terminal (it's drawn with colors); piped output gets the link alone.
+    const qr = !values["no-qr"] && process.stdout.isTTY;
+    console.log(`${qr ? "Scan this code with" : "Open this link on"} the phone or laptop that should get the passkey${qr ? ", or open the link below on it" : ""} (with the VPN on, if you're away):\n`);
+    if (qr) console.log(qrToTerminal(encodeQr(link)) + "\n");
+    console.log(`  ${link}\n`);
     console.log(`It works once, for ${ENROLL_MINUTES} minutes, while \`brain serve\` is running. Running this again replaces it.`);
     return;
   }
@@ -343,7 +351,7 @@ async function passkey() {
     console.log(`Removed ${gone.map((p) => `"${p.name}"`).join(", ")}. Browsers signed in with it are signed out.`);
     return;
   }
-  throw new Error("Usage: brain passkey add [--name N] | list | remove <name or id>");
+  throw new Error("Usage: brain passkey add [--name N] [--no-qr] | list | remove <name or id>");
 }
 
 async function service() {

@@ -203,6 +203,68 @@ test("host check: only 127.0.0.1, localhost and the public name; local-only rout
   }
 });
 
+test("enrollment link from the PC's web app: local and signed in only, never remote, never logged", async () => {
+  const t = await setup();
+  try {
+    const local = async (opts: { cookie?: boolean; csrf?: boolean; method?: string; body?: string; host?: string } = {}) => {
+      const res = await fetch(`${t.server.origin}/api/passkeys/link`, {
+        method: opts.method ?? "POST", body: opts.method === "GET" ? undefined : (opts.body ?? "{}"),
+        headers: {
+          ...(opts.cookie === false ? {} : { cookie: `llacer=${t.server.browserToken}` }),
+          ...(opts.csrf === false ? {} : { "x-llacer": "1" }),
+        },
+      });
+      return { status: res.status, cache: res.headers.get("cache-control"), data: await res.json().catch(() => null) };
+    };
+    // Refused: no launch-link cookie, no CSRF header, a GET.
+    assert.equal((await local({ cookie: false })).status, 401);
+    assert.equal((await local({ csrf: false })).status, 403);
+    assert.equal((await local({ method: "GET" })).status, 404);
+    // Refused from afar, signed in with a passkey or not, with or without the launch-link cookie.
+    const { cookie } = await t.enroll();
+    for (const opts of [{}, { cookie }, { cookie: `llacer=${t.server.browserToken}` }, { cookie, csrf: false }]) {
+      const res = await t.remote("/api/passkeys/link", { body: {}, ...opts });
+      assert.equal(res.status, 404, JSON.stringify(opts));
+      assert.ok(!JSON.stringify(res.data).includes("/enroll#"));
+    }
+    assert.equal((await t.remote("/api/passkeys/link", { method: "GET", cookie })).status, 404);
+    // A DNS-rebound request on the PC's port is refused by the host check.
+    const rebound = await new Promise<number>((resolve) => {
+      const req = http.request(`${t.server.origin}/api/passkeys/link`, { method: "POST", headers: { host: "evil.example", cookie: `llacer=${t.server.browserToken}`, "x-llacer": "1" } }, (r) => { r.resume(); resolve(r.statusCode!); });
+      req.end("{}");
+    });
+    assert.equal(rebound, 403);
+
+    // On the PC, signed in: a link for the public origin, not stored by browsers or caches.
+    const made = await local({ body: JSON.stringify({ name: "  June's tablet  " }) });
+    assert.equal(made.status, 200);
+    assert.equal(made.cache, "no-store");
+    assert.equal(made.data.minutes, 10);
+    const m = /^https:\/\/llacer\.example\.com\/enroll#([A-Za-z0-9_-]+)$/.exec(made.data.url);
+    assert.ok(m, made.data.url);
+    assert.ok(Date.parse(made.data.expires) > Date.now() + 9 * 60_000);
+    // The phone opens it: the name is pre-filled, and it enrolls once.
+    const token = m[1];
+    const opened = await t.remote("/api/auth/enroll/options", { body: { token } });
+    assert.equal(opened.data.name, "June's tablet");
+    const res = await t.remote("/api/auth/enroll/verify", { body: { token, response: t.passkey.register(opened.data.options) } });
+    assert.equal(res.status, 200, JSON.stringify(res.data));
+    assert.ok(listPasskeys().some((p) => p.name === "June's tablet"));
+    assert.equal((await t.remote("/api/auth/enroll/options", { body: { token } })).status, 400, "good once");
+    // A new link replaces the last one.
+    const first = /#(.+)$/.exec((await local()).data.url)![1];
+    const second = /#(.+)$/.exec((await local()).data.url)![1];
+    assert.notEqual(first, second);
+    assert.equal((await t.remote("/api/auth/enroll/options", { body: { token: first } })).status, 400);
+    assert.equal((await t.remote("/api/auth/enroll/options", { body: { token: second } })).status, 200);
+    // The link is a secret: not in the server's output or the audit log.
+    const logged = t.lines.join("\n") + JSON.stringify(await t.auditLog());
+    for (const secret of [token, first, second]) assert.ok(!logged.includes(secret));
+  } finally {
+    await t.close();
+  }
+});
+
 test("passkeys: enroll with the one-time link, sign in, sessions, sign out, removal", async () => {
   const t = await setup();
   try {
@@ -455,6 +517,7 @@ test("PWA service worker: caches the shell, never the API; offline navigation ge
   assert.equal(await get("/api/context"), undefined, "the API isn't touched");
   assert.equal(await get("/api/jobs/1/stream"), undefined);
   assert.equal(await run("fetch", { request: { url: "https://llacer.example.com/api/unlock", method: "POST", mode: "cors" } }), undefined);
+  assert.equal(await run("fetch", { request: { url: "https://llacer.example.com/api/passkeys/link", method: "POST", mode: "cors" } }), undefined, "enrollment links aren't cached");
   assert.equal(await get("/assets/index-1.js"), "cached /assets/index-1.js");
   online = false;
   assert.equal(await get("/", "navigate"), "cached /", "offline: the cached shell");
