@@ -157,7 +157,8 @@ export class UnlockPrompt {
 function openBrowser(url: string): void {
   const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
   const args = process.platform === "win32" ? ["/c", "start", '""', url] : [url];
-  spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true }).unref();
+  // No browser (a server or container without xdg-open): the page's address is in the tool's answer.
+  spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true }).on("error", () => {}).unref();
 }
 
 function page(message?: string, done = false): string {

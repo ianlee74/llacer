@@ -3,9 +3,13 @@
 //   /api/*       the browser API, behind the sign-in cookie
 //   /worker/*    the worker's long poll (src/agent/worker.ts), behind the worker token
 //   /mcp         llacer's MCP tools for the engines, behind per-conversation tokens
+//   /healthz     liveness for Docker and cloud hosts: no sign-in, and nothing about the vault
 // It listens on 127.0.0.1 over plain HTTP, where the launch link's cookie signs the PC in. With
 // remote access configured (src/server/settings.ts) it also listens over HTTPS on every
-// interface, for the public host name only, where browsers sign in with a passkey.
+// interface, for the public host name only, where browsers sign in with a passkey. Behind a
+// TLS-ending reverse proxy (LLACER_BEHIND_PROXY, in a container) that second listener is plain
+// HTTP from the proxy instead, with the same rules: the listener a request arrives on, not its
+// address, decides who's asking, so nothing that comes through the proxy is ever "this PC".
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -29,6 +33,7 @@ import { AuthError, FRESH_MS, RemoteAuth, SESSION_COOKIE, type Session } from ".
 import { AuditLog, type AuditEvent } from "./audit.ts";
 import type { RemoteSettings } from "./settings.ts";
 import { certProblems, readTls, watchTls } from "./tls.ts";
+import { logger, type Log } from "./log.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WEB_DIST = path.join(REPO, "web", "dist");
@@ -89,6 +94,17 @@ function send(res: ServerResponse, status: number, data: unknown, headers: Recor
 const LOCAL_NAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const isLoopback = (addr = "") => addr === "::1" || /^(::ffff:)?127\./.test(addr);
 
+/** Which listener a request came in on: the PC's 127.0.0.1, HTTPS with llacer's certificate, or the TLS-ending proxy. */
+type Listener = "local" | "https" | "proxy";
+
+/**
+ * The value the nearest proxy added to an X-Forwarded-* header (the last one). Earlier values
+ * came from further away, possibly from the client itself, so they're never used.
+ */
+function lastForwarded(h: string | string[] | undefined): string {
+  return String(h ?? "").split(",").pop()!.trim();
+}
+
 /** Who's asking: this PC (launch-link cookie), or another device through the public host name (passkey). */
 type Caller =
   | { where: "local"; ip: string }
@@ -119,7 +135,7 @@ export interface LlacerServerOptions {
   /** The passkey sessions' clock (tests). */
   clock?: () => number;
   audit?: AuditLog;
-  log?: (line: string) => void;
+  log?: Log;
 }
 
 export class LlacerServer {
@@ -133,11 +149,12 @@ export class LlacerServer {
   readonly audit: AuditLog;
   private server: Server | null = null;
   private https: HttpsServer | null = null;
+  private proxy: Server | null = null;
   private unwatchTls: (() => void) | null = null;
   private vault: Vault;
   private webRoot: string;
   private opts: LlacerServerOptions;
-  private log: (line: string) => void;
+  private log: Log;
   /** Who asked for the lock that's about to happen (for the audit log). */
   private lockOrigin: Omit<AuditEvent, "event"> | null = null;
   private onLocked = (reason: "timeout" | "manual") => {
@@ -147,6 +164,8 @@ export class LlacerServer {
   };
   port = 0;
   httpsPort = 0;
+  /** Behind a proxy: the plain-HTTP port it forwards to. */
+  proxyPort = 0;
   readonly host = "127.0.0.1";
 
   /** `vault` must already be open. */
@@ -158,7 +177,7 @@ export class LlacerServer {
     this.webRoot = opts.webRoot ?? WEB_DIST;
     this.remote = opts.remote ?? null;
     this.auth = this.remote ? new RemoteAuth(this.remote, { dir: opts.authDir, now: opts.clock }) : null;
-    this.log = opts.log ?? ((line) => console.log(line));
+    this.log = opts.log ?? logger("server");
     this.audit = opts.audit ?? new AuditLog({ log: this.log });
   }
 
@@ -167,20 +186,34 @@ export class LlacerServer {
   get launchUrl(): string { return `${this.origin}/signin?t=${this.browserToken}`; }
   get mcpUrl(): string { return `${this.origin}/mcp`; }
 
+  /**
+   * `port` is the PC's 127.0.0.1 port; behind a proxy it's the port the proxy forwards to
+   * instead (a container's PORT), and 127.0.0.1 gets a free port for the worker and engines.
+   */
   async start(port = 0): Promise<void> {
-    const handler = (req: IncomingMessage, res: ServerResponse) => {
-      this.handle(req, res).catch((err) => {
+    const handler = (via: Listener) => (req: IncomingMessage, res: ServerResponse) => {
+      this.handle(req, res, via).catch((err) => {
         if (res.headersSent) { res.end(); return; }
         send(res, err instanceof HttpError ? err.status : err instanceof AuthError ? 400 : 500, { error: err.message });
       });
     };
-    this.server = createServer(handler);
+    const behindProxy = this.remote?.proxy;
+    this.server = createServer(handler("local"));
     await new Promise<void>((resolve, reject) => {
       this.server!.once("error", reject);
-      this.server!.listen(port, this.host, resolve);
+      this.server!.listen(behindProxy ? 0 : port, this.host, resolve);
     });
     this.port = (this.server.address() as any).port;
-    if (this.remote) await this.startHttps(handler);
+    if (behindProxy) {
+      this.proxy = createServer(handler("proxy"));
+      await new Promise<void>((resolve, reject) => {
+        this.proxy!.once("error", reject);
+        this.proxy!.listen(port, behindProxy.host, resolve);
+      });
+      this.proxyPort = (this.proxy.address() as any).port;
+    } else if (this.remote) {
+      await this.startHttps(handler("https"));
+    }
     this.vault.session.lockListeners.add(this.onLocked);
     this.context.unlock.onUnlock = (via, minutes) => {
       if (via === "page") this.audit.record({ event: "unlock", origin: "unlock page", minutes });
@@ -194,7 +227,7 @@ export class LlacerServer {
   private async startHttps(handler: (req: IncomingMessage, res: ServerResponse) => void): Promise<void> {
     const r = this.remote!;
     const pair = readTls(r);
-    for (const p of certProblems(pair.cert, r.hostname)) this.log(`llacer: warning: ${p} (${r.cert}).`);
+    for (const p of certProblems(pair.cert, r.hostname)) this.log(`llacer: warning: ${p} (${r.cert}).`, { level: "warn" });
     this.https = createHttpsServer({ ...pair }, handler);
     await new Promise<void>((resolve, reject) => {
       this.https!.once("error", reject);
@@ -204,8 +237,8 @@ export class LlacerServer {
     this.unwatchTls = watchTls(r, (next) => {
       this.https?.setSecureContext({ ...next });
       const problems = certProblems(next.cert, r.hostname);
-      this.log(`llacer: loaded the renewed certificate${problems.length ? ` (warning: ${problems.join("; ")})` : ""}.`);
-    }, (err) => this.log(`llacer: the certificate files changed but don't load yet (${err.message}); keeping the current one.`), this.opts.tlsPollMs);
+      this.log(`llacer: loaded the renewed certificate${problems.length ? ` (warning: ${problems.join("; ")})` : ""}.`, problems.length ? { level: "warn" } : {});
+    }, (err) => this.log(`llacer: the certificate files changed but don't load yet (${err.message}); keeping the current one.`, { level: "warn" }), this.opts.tlsPollMs);
   }
 
   async stop(): Promise<void> {
@@ -213,35 +246,65 @@ export class LlacerServer {
     this.vault.session.lockListeners.delete(this.onLocked);
     this.unwatchTls?.();
     this.jobs.close();
-    for (const s of [this.server, this.https]) s?.closeAllConnections();
-    await Promise.all([this.server, this.https].map((s) => new Promise<void>((resolve) => (s ? s.close(() => resolve()) : resolve()))));
+    const servers = [this.server, this.https, this.proxy];
+    for (const s of servers) s?.closeAllConnections();
+    await Promise.all(servers.map((s) => new Promise<void>((resolve) => (s ? s.close(() => resolve()) : resolve()))));
     await this.auth?.settle();
     await this.audit.settle();
   }
 
   /**
-   * The host check (DNS-rebinding protection): 127.0.0.1 and localhost from this PC, and the
-   * public host name over HTTPS. Anything else is refused.
+   * The host check (DNS-rebinding protection): 127.0.0.1 and localhost from this PC on its own
+   * listener, and the public host name on the HTTPS or proxy listener. Anything else is refused.
+   * Behind a proxy the request must also say it came over HTTPS (X-Forwarded-Proto), and the
+   * address the proxy reports (X-Forwarded-For) is kept for the audit log only, never for a decision.
    */
-  private caller(req: IncomingMessage): Caller {
+  private caller(req: IncomingMessage, via: Listener): Caller {
     const host = (req.headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
     const ip = req.socket.remoteAddress ?? "";
-    if (LOCAL_NAMES.has(host) && isLoopback(ip)) return { where: "local", ip };
-    if (this.remote && host === this.remote.hostname && (req.socket as any).encrypted) {
-      const cookie = new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([A-Za-z0-9_-]+)`).exec(req.headers.cookie ?? "")?.[1];
-      return { where: "remote", ip, cookie, session: this.auth!.session(cookie) };
+    if (via === "local") {
+      if (LOCAL_NAMES.has(host) && isLoopback(ip)) return { where: "local", ip };
+      throw new HttpError(403, "Bad host.");
     }
-    throw new HttpError(403, "Bad host.");
+    if (!this.remote || host !== this.remote.hostname) throw new HttpError(403, "Bad host.");
+    let from = ip;
+    if (via === "proxy") {
+      if (lastForwarded(req.headers["x-forwarded-proto"]).toLowerCase() !== "https") {
+        throw new HttpError(403, "llacer is HTTPS only: the proxy must forward X-Forwarded-Proto: https.");
+      }
+      const forwarded = lastForwarded(req.headers["x-forwarded-for"]);
+      if (/^[\w.:%\[\]-]{1,64}$/.test(forwarded)) from = forwarded;
+    }
+    const cookie = new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([A-Za-z0-9_-]+)`).exec(req.headers.cookie ?? "")?.[1];
+    return { where: "remote", ip: from, cookie, session: this.auth!.session(cookie) };
   }
 
-  private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  /**
+   * Up or not, for Docker's HEALTHCHECK and a cloud host's probes. The same answer signed in or
+   * not, locked or unlocked: no counts, no lock state, no version. 503 when the vault's folder
+   * has gone (an unmounted volume), since nothing else works then.
+   */
+  private health(req: IncomingMessage, res: ServerResponse): void {
+    if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "Use GET.");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    const up = existsSync(this.vault.configPath);
+    send(res, up ? 200 : 503, { status: up ? "ok" : "unavailable" });
+  }
+
+  private async handle(req: IncomingMessage, res: ServerResponse, via: Listener): Promise<void> {
+    const url = new URL(req.url ?? "/", this.origin);
+    const p = url.pathname;
+    if (p === "/healthz") {
+      // Probes address a container by its IP, so the HTTPS and proxy listeners skip the host
+      // check here; the PC's own port keeps it, so a web page can't even tell llacer is running.
+      if (via === "local") this.caller(req, via);
+      return this.health(req, res);
+    }
     // Only answer to our own names, so another website can't reach us by DNS rebinding.
-    const who = this.caller(req);
+    const who = this.caller(req, via);
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
     if (who.where === "remote") res.setHeader("Strict-Transport-Security", "max-age=31536000");
-    const url = new URL(req.url ?? "/", this.origin);
-    const p = url.pathname;
 
     // The engines, the worker and the launch link are for this PC only.
     const localOnly = p === "/mcp" || p.startsWith("/worker/") || p === "/signin";
