@@ -33,11 +33,13 @@ in the app folder. Nothing here lives in the vault.
 - `--no-worker`: serve without running chat turns; start `brain worker` separately (same flags).
 - `--new-token`: a new browser sign-in code, which signs every browser on this PC out.
 
-`brain passkey add [--name N] | list | remove <name or id>`
+`brain passkey add [--name N] [--no-qr] | list | remove <name or id>`
 
 - `add` prints a one-time link (`<public origin>/enroll#…`, 10 minutes) that adds a passkey on
   the device that opens it. `--name` pre-fills its label on that device's page. A new link
   replaces an unused one.
+- `add` also shows the link as a QR code on a terminal; `--no-qr` leaves it out (piped output
+  never has it). The PC's web app makes the same link and code with its "Add a device" button.
 - `remove` signs out the browsers that signed in with that passkey.
 
 `brain service install | remove | status` (Windows)

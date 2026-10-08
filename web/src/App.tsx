@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type JobMode, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
 import { toolWords, useChat, type Change, type Item, type Reply } from "./chat.ts";
-import { PeekSheet, UnlockDialog } from "./Dialogs.tsx";
+import { AddDeviceDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { Chip, Markdown, RefsProvider, type LinkTarget } from "./Markdown.tsx";
 import { Orb, type OrbState } from "./Orb.tsx";
@@ -53,6 +53,9 @@ export function App() {
   const [route, go] = useRoute();
   /** Ctrl K is open; `pathFrom`: picking the other end of a path. */
   const [search, setSearch] = useState<{ pathFrom?: string } | null>(null);
+  /** On the PC with remote access set up: the public origin, for "Add a device". */
+  const [remoteOrigin, setRemoteOrigin] = useState<string | null>(null);
+  const [addDevice, setAddDevice] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -77,6 +80,11 @@ export function App() {
     const timer = setInterval(refresh, 5_000);
     return () => clearInterval(timer);
   }, [refresh, loadSuggestions]);
+
+  const isLocal = ctx?.access.where === "local";
+  useEffect(() => {
+    if (isLocal) api.auth().then((a) => setRemoteOrigin(a.remote_origin ?? null), () => {});
+  }, [isLocal]);
 
   // Ctrl K (⌘K on a Mac) searches, from Converse too.
   useEffect(() => {
@@ -244,6 +252,11 @@ export function App() {
           </div>
           <div className="top-right">
             {lockUi}
+            {isLocal && remoteOrigin && (
+              <button type="button" className="iconbtn" onClick={() => setAddDevice(true)} title="Add a device (a passkey on a phone or laptop)" aria-label="Add a device">
+                <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="4" y="1.5" width="8" height="13" rx="1.6" /><path d="M7 12.2h2" /></svg>
+              </button>
+            )}
             {ctx?.access.where === "remote" && (
               <button type="button" className="iconbtn" onClick={signOut} title={`Sign out (passkey: ${ctx.access.passkey})`} aria-label="Sign out">⏻</button>
             )}
@@ -337,6 +350,7 @@ export function App() {
         <SearchPalette title={search.pathFrom ? "Path to… (a person, place or other topic)" : undefined} topicsOnly={!!search.pathFrom}
           onPick={picked} onClose={() => setSearch(null)} onUnlock={() => { setSearch(null); setUnlockAsk({}); }} />
       )}
+      {addDevice && remoteOrigin && <AddDeviceDialog origin={remoteOrigin} onClose={() => setAddDevice(false)} />}
       {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} />}
     </RefsProvider>
   );
