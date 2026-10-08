@@ -45,6 +45,12 @@ The vault is chosen in this order: `--vault <path>`, then `$LLACER_VAULT`, then 
 default, then `~/llacer`.
 Every setting and environment variable is listed in [configuration.md](configuration.md).
 
+## Optional: remote access
+To use llacer from your phone or a laptop away from the PC, see
+[remote-access.md](remote-access.md): a VPN into your home network, an HTTPS name on your own
+domain with a Let's Encrypt certificate, passkeys (`brain passkey add`), and `brain service
+install` to start `brain serve` at Windows sign-in.
+
 ## Optional: research sources
 The `research` skill mines your own sources for things worth remembering and writes linked
 journal entries. Edit `<vault>/.brain/research/sources.yaml` to choose what it looks at:

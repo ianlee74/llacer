@@ -81,6 +81,33 @@ export interface ContextResponse {
   counts: { entries: number; topics: number; tags: number };
   todos: Record<string, number>;
   engine: EngineStatus;
+  access: Access;
+}
+
+/**
+ * How this browser reaches llacer: on the PC itself (launch-link cookie), or from another
+ * device through the public host name, signed in with a passkey.
+ */
+export type Access =
+  | { where: "local" }
+  | {
+    where: "remote";
+    /** The passkey this browser signed in with. */
+    passkey: string;
+    /** How long a remote unlock lasts. */
+    unlock_minutes: number;
+    /** Seconds left in which the last passkey check still counts for unlocking (0: check again first). */
+    passkey_fresh_seconds: number;
+  };
+
+/** GET /api/auth, which answers without signing in. */
+export interface AuthState {
+  where: "local" | "remote";
+  signed_in: boolean;
+  /** Remote only: enrolled passkeys (none yet: `brain passkey add` on the PC). */
+  passkeys?: number;
+  /** The public origin, when remote access is set up. */
+  remote_origin?: string;
 }
 
 export interface JobRequest {

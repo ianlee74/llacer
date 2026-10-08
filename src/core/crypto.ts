@@ -45,26 +45,31 @@ export class UnlockSession {
   private expiresAt = 0;
   private timer: NodeJS.Timeout | null = null;
   onLock: (() => void) | null = null;
+  /** Told about every lock that ends an unlock: "timeout" (the window ran out) or "manual". */
+  readonly lockListeners = new Set<(reason: "timeout" | "manual") => void>();
 
   unlock(identity: string, ttlMinutes: number): void {
     this.identity = identity;
     this.expiresAt = Date.now() + ttlMinutes * 60_000;
     if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.lock(), ttlMinutes * 60_000);
+    this.timer = setTimeout(() => this.lock("timeout"), ttlMinutes * 60_000);
     this.timer.unref();
   }
 
-  lock(): void {
+  lock(reason: "timeout" | "manual" = "manual"): void {
     const wasUnlocked = this.identity !== null;
     this.identity = null;
     this.expiresAt = 0;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    if (wasUnlocked) this.onLock?.();
+    if (wasUnlocked) {
+      this.onLock?.();
+      for (const l of this.lockListeners) l(reason);
+    }
   }
 
   get unlocked(): boolean {
-    if (this.identity && Date.now() >= this.expiresAt) this.lock();
+    if (this.identity && Date.now() >= this.expiresAt) this.lock("timeout");
     return this.identity !== null;
   }
 

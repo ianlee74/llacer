@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type JobMode, type Suggestion, type TurnUsage } from "./api.ts";
 import { toolWords, useChat, type Change, type Item, type Reply } from "./chat.ts";
 import { PeekSheet, UnlockDialog } from "./Dialogs.tsx";
+import { SignIn } from "./SignIn.tsx";
 import { Chip, Markdown, RefsProvider, type LinkTarget } from "./Markdown.tsx";
 import { Orb, type OrbState } from "./Orb.tsx";
 import { canListen, canSpeak, Listener, listenProblem, useReadAloud } from "./speech.ts";
@@ -168,6 +169,11 @@ export function App() {
     if (lastReply?.key === r.key && !busy) void sendText("I've unlocked. Please check again.", { mode: r.mode, voice: r.voice });
   };
 
+  async function signOut() {
+    await api.signOut().catch(() => {});
+    setSignedIn(false);
+  }
+
   if (!signedIn) return <SignIn />;
   const current = MODES.find((m) => m.id === mode)!;
   const engine = ctx?.engine;
@@ -186,11 +192,15 @@ export function App() {
             ))}
           </div>
           <div className="top-right">
-            {ctx && ctx.private_tier !== "not set up" && (
-              <button type="button" className={`lockchip${isUnlocked ? " open" : ""}`} onClick={toggleLock}
-                title={isUnlocked ? "Lock private data now" : "Unlock private data"}>
-                {isUnlocked ? `● unlocked · ${Math.max(1, Math.ceil(ctx.unlock_seconds_left / 60))} min` : "● locked"}
-              </button>
+            {ctx && ctx.private_tier !== "not set up" && (isUnlocked
+              ? <>
+                  <span className="lockchip open" title="Private data is unlocked; it locks again by itself">● <span className="wide-only">unlocked · </span>{Math.max(1, Math.ceil(ctx.unlock_seconds_left / 60))} min</span>
+                  <button type="button" className="lockchip lock-now" onClick={toggleLock}>Lock now</button>
+                </>
+              : <button type="button" className="lockchip" onClick={toggleLock} title="Unlock private data">● locked</button>
+            )}
+            {ctx?.access.where === "remote" && (
+              <button type="button" className="iconbtn" onClick={signOut} title={`Sign out (passkey: ${ctx.access.passkey})`} aria-label="Sign out">⏻</button>
             )}
             {items.length > 0 && (
               <button type="button" className="iconbtn" onClick={chat.reset} disabled={busy} title="New conversation" aria-label="New conversation">↺</button>
@@ -198,7 +208,7 @@ export function App() {
           </div>
         </header>
 
-        {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is <code>brain serve</code> running on this PC?</div>}
+        {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is the PC on and <code>brain serve</code> running? Away from home, check the VPN is connected.</div>}
         {notice && <div className="banner err" role="alert">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
         {engine && !engine.ok && !offline && (engine.api
           ? <div className="banner off" role="status">⚠ Claude Code isn't available: {engine.reason} llacer can use API credits instead ({engine.api.model}); it asks first, in each conversation.</div>
@@ -263,7 +273,7 @@ export function App() {
           <PeekSheet key={peek.n ?? 0} target={peek.target} label={peek.label} onClose={() => setPeek(null)}
             onUnlock={() => setUnlockAsk({ then: () => setPeek((p) => (p ? { ...p, n: (p.n ?? 0) + 1 } : p)) })} />
         )}
-        {unlockAsk && <UnlockDialog reason={unlockAsk.reason} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} />}
+        {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} />}
       </div>
     </RefsProvider>
   );
@@ -368,25 +378,6 @@ function UsageLine({ usage: u }: { usage: TurnUsage }) {
   return (
     <div className="usage" title={title}>
       API credits · {u.model} · {tokens(input)} in{u.cache_read_tokens ? ` (${tokens(u.cache_read_tokens)} cached)` : ""} · {tokens(u.output_tokens)} out · {cost}
-    </div>
-  );
-}
-
-function SignIn() {
-  const failed = new URLSearchParams(location.search).get("signin") === "failed";
-  return (
-    <div className="app">
-      <form className="signin" method="get" action="/signin">
-        <h1>Sign in to llacer</h1>
-        <p>Open the link <code>brain serve</code> printed, or enter the <b>sign-in code</b> from it (the part after <code>t=</code>). This browser stays signed in.</p>
-        <p className="fine">This isn't your vault passphrase. That one only unlocks private entries, later.</p>
-        {failed && <p className="error">That code didn't match. Copy it from the <code>brain serve</code> window.</p>}
-        <label className="field">
-          <span>Sign-in code</span>
-          <input name="t" autoComplete="off" autoCapitalize="off" spellCheck={false} placeholder="e.g. 3f9a…" required autoFocus />
-        </label>
-        <button className="btn-primary">Sign in</button>
-      </form>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// brain — llacer command line: setup, init, doctor, tag, index-photos, passphrase, serve, worker.
+// brain — llacer command line: setup, init, doctor, tag, index-photos, passphrase, serve, worker,
+// passkey, service.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -18,6 +19,9 @@ import { ClaudeCodeEngine } from "../agent/claude-code.ts";
 import { ApiEngine, apiSettings } from "../agent/api.ts";
 import { EngineRouter } from "../agent/router.ts";
 import { Worker } from "../agent/worker.ts";
+import { remoteSettings } from "../server/settings.ts";
+import { ENROLL_MINUTES, createEnrollment, listPasskeys, removePasskeys } from "../server/auth.ts";
+import { installService, removeService, serviceStatus } from "./service.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SERVER = path.join(REPO, "src", "mcp", "server.ts");
@@ -38,13 +42,19 @@ Usage:
                                        worker unless --no-worker. --new-token signs every browser out
   brain worker [--claude <path>] [--model M]
                                        Run chat turns for a running "brain serve --no-worker"
+  brain passkey add [--name N]         A one-time link (10 minutes) to add a passkey on a phone or laptop
+  brain passkey list | remove <name>   The passkeys that can sign in remotely
+  brain service install|remove|status  Run "brain serve" at Windows sign-in (a scheduled task, as you)
 
 Vault: --vault, else $LLACER_VAULT, else the one saved by brain setup, else ~/llacer
 (now: ${defaultVaultPath()})
 
 API fallback: set ANTHROPIC_API_KEY to let chat use API credits when Claude Code isn't available
 (it asks first, once per conversation). Model and effort: LLACER_API_MODEL (claude-sonnet-5-5),
-LLACER_API_EFFORT (medium). All settings: docs/configuration.md`;
+LLACER_API_EFFORT (medium).
+
+Remote access (HTTPS + passkeys): LLACER_PUBLIC_ORIGIN, LLACER_TLS_CERT, LLACER_TLS_KEY; see
+docs/remote-access.md. All settings: docs/configuration.md`;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -255,11 +265,16 @@ function startWorker(info: ServerInfo): Worker {
 
 async function serve() {
   if (!values["no-worker"]) apiSettings(); // a bad LLACER_API_EFFORT stops here, before anything starts
+  const remote = remoteSettings(); // and so does a half-done remote access setup
   const v = await new Vault(root).open();
-  const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]) });
+  const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]), remote });
   await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
   console.log(`llacer: ${server.launchUrl}`);
   console.log("This browser link signs you in and stays signed in across restarts. Ctrl+C to stop.");
+  if (remote) {
+    console.log(`Remote: ${remote.origin} (HTTPS on port ${server.httpsPort}), signing in with a passkey. Remote unlocks last ${remote.unlockMinutes} minute${remote.unlockMinutes === 1 ? "" : "s"}.`);
+    if (!server.auth!.passkeyCount) console.log("No passkeys yet: run `brain passkey add` to add one.");
+  }
   const worker = values["no-worker"] ? null : startWorker({ url: server.origin, worker_token: server.workerToken, pid: process.pid });
   if (!values["no-open"]) {
     const [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", '""', server.launchUrl]] : [process.platform === "darwin" ? "open" : "xdg-open", [server.launchUrl]];
@@ -284,6 +299,44 @@ async function worker() {
   w.stop();
 }
 
+async function passkey() {
+  if (sub === "add") {
+    const remote = remoteSettings();
+    if (!remote) throw new Error("Remote access isn't set up: set LLACER_PUBLIC_ORIGIN, LLACER_TLS_CERT and LLACER_TLS_KEY first (docs/remote-access.md).");
+    const { token } = await createEnrollment({ name: values.name });
+    console.log("Open this link on the phone or laptop that should get the passkey (with the VPN on, if you're away):\n");
+    console.log(`  ${remote.origin}/enroll#${token}\n`);
+    console.log(`It works once, for ${ENROLL_MINUTES} minutes, while \`brain serve\` is running. Running this again replaces it.`);
+    return;
+  }
+  if (sub === "list") {
+    const all = listPasskeys();
+    if (!all.length) return console.log("No passkeys. Add one with `brain passkey add`.");
+    for (const p of all) console.log(`${p.name}  (added ${p.created.slice(0, 10)}, last used ${p.last_used?.slice(0, 10) ?? "never"}, id ${p.id.slice(0, 10)}…)`);
+    return;
+  }
+  if (sub === "remove" && arg) {
+    const gone = await removePasskeys(arg);
+    if (!gone.length) throw new Error(`No passkey named "${arg}". See \`brain passkey list\`.`);
+    console.log(`Removed ${gone.map((p) => `"${p.name}"`).join(", ")}. Browsers signed in with it are signed out.`);
+    return;
+  }
+  throw new Error("Usage: brain passkey add [--name N] | list | remove <name or id>");
+}
+
+async function service() {
+  if (sub === "install") {
+    const args = ["--no-open", "--vault", path.resolve(root)];
+    if (values.claude) args.push("--claude", values.claude);
+    if (values.model) args.push("--model", values.model);
+    if (values.port) args.push("--port", values.port);
+    return installService({ node: process.execPath, brain: fileURLToPath(import.meta.url), args, cwd: REPO });
+  }
+  if (sub === "remove") return removeService();
+  if (sub === "status") return serviceStatus(serverInfoPath());
+  throw new Error("Usage: brain service install | remove | status");
+}
+
 try {
   if (values.help || !cmd) console.log(HELP);
   else if (cmd === "setup") await setup();
@@ -295,6 +348,8 @@ try {
   else if (cmd === "mcp-config") mcpConfig();
   else if (cmd === "serve") await serve();
   else if (cmd === "worker") await worker();
+  else if (cmd === "passkey") await passkey();
+  else if (cmd === "service") await service();
   else { console.log(HELP); process.exitCode = 1; }
 } catch (err: any) {
   console.error(`brain: ${err.message}`);

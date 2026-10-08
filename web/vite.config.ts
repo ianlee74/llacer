@@ -1,4 +1,6 @@
-import { defineConfig } from "vite";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
 // `npm run dev` serves the app with hot reload and forwards the API to `brain serve`
@@ -6,8 +8,30 @@ import react from "@vitejs/plugin-react";
 // (http://localhost:5173/signin?t=<code>) so the cookie lands on its origin.
 const target = process.env.LLACER_SERVER ?? "http://127.0.0.1:4823";
 
+/**
+ * Builds sw.js (the PWA's service worker) from ./sw.js with the app shell's files: index.html,
+ * the scripts and styles, and the icons. Fonts are cached when first used. The version changes
+ * with the build, so phones pick up a new shell and drop the old one.
+ */
+function serviceWorker(): Plugin {
+  return {
+    name: "llacer-service-worker",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      const built = Object.keys(bundle).filter((f) => !/\.(woff2?|map)$/.test(f));
+      const icons = readdirSync(new URL("./public", import.meta.url)).filter((f) => /\.(svg|png|webmanifest)$/.test(f));
+      const shell = ["/", ...built.filter((f) => f !== "index.html"), ...icons].map((f) => (f === "/" ? f : `/${f}`));
+      const version = createHash("sha256").update(Object.keys(bundle).sort().join("\n")).digest("hex").slice(0, 12);
+      const source = readFileSync(new URL("./sw.js", import.meta.url), "utf8")
+        .replace("__LLACER_VERSION__", version)
+        .replace("__LLACER_SHELL__", JSON.stringify(shell));
+      this.emitFile({ type: "asset", fileName: "sw.js", source });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), serviceWorker()],
   server: {
     port: 5173,
     strictPort: true,

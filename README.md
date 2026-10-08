@@ -105,7 +105,9 @@ HTTP at `/mcp` all share it, so unlocking in the app also unlocks the chat's too
 run in Claude Code (`claude -p`) on your Claude subscription, so the `claude` CLI must be
 installed and signed in. If it isn't and `ANTHROPIC_API_KEY` is set, the chat offers to use API
 credits instead: it asks once per conversation and shows tokens and an estimated cost under each
-reply. Settings are in [docs/configuration.md](docs/configuration.md); the plan is in
+reply. To use it from your phone (a VPN home, HTTPS on your own domain, passkeys, and a
+background task at Windows sign-in), see [docs/remote-access.md](docs/remote-access.md).
+Settings are in [docs/configuration.md](docs/configuration.md); the plan is in
 [docs/ui-build-plan.md](docs/ui-build-plan.md).
 ```bash
 npm run web:install   # once
@@ -114,7 +116,7 @@ npm run serve
 ```
 
 ## CLI
-`brain setup | init | doctor | tag add <slug> [--parent P] [--alias A] | tag list | index-photos | passphrase | mcp-config | serve | worker`
+`brain setup | init | doctor | tag add <slug> [--parent P] [--alias A] | tag list | index-photos | passphrase | mcp-config | serve | worker | passkey add|list|remove | service install|remove|status`
 (`node src/cli/brain.ts …`, or `npm link` to get the `brain` command)
 
 ## Development

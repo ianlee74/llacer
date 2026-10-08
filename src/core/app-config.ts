@@ -1,5 +1,5 @@
-// Machine-level settings that live outside the vault: which vault this computer uses (and,
-// later, server settings). Written by `brain setup`; never synced with the vault.
+// Machine-level settings that live outside the vault: which vault this computer uses, and the
+// server's remote-access settings. Written by `brain setup`; never synced with the vault.
 import { mkdirSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +8,13 @@ import { atomicWrite } from "./util.ts";
 export interface AppConfig {
   /** The vault to use when neither --vault nor $LLACER_VAULT is given. */
   vault?: string;
+  /** Remote access (src/server/settings.ts). The matching environment variable wins over each. */
+  public_origin?: string;
+  tls_cert?: string;
+  tls_key?: string;
+  remote_unlock_minutes?: number;
+  session_idle_hours?: number;
+  session_max_days?: number;
 }
 
 /** Per-user app folder: $LLACER_DATA, else the platform's usual place. */

@@ -1,6 +1,7 @@
-// The unlock dialog (the vault passphrase, typed here) and the peek sheet a chip opens.
+// The unlock dialog (a passkey check when away from the PC, then the vault passphrase) and the
+// peek sheet a chip opens.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, type Peek } from "./api.ts";
+import { api, passkeys, PasskeyNeeded, type Access, type Peek } from "./api.ts";
 import type { LinkTarget } from "./Markdown.tsx";
 
 function Modal({ label, onClose, children, className = "" }: { label: string; onClose(): void; children: ReactNode; className?: string }) {
@@ -20,15 +21,50 @@ function Modal({ label, onClose, children, className = "" }: { label: string; on
 }
 
 /**
- * Asks for the vault passphrase (not the sign-in code). It goes to llacer on this PC over the
- * local connection; passkeys come with remote access.
+ * Asks for the vault passphrase (not the sign-in code). On the PC it goes straight to llacer.
+ * From another device, a passkey check comes first (it counts for a minute), and the unlock
+ * lasts the shorter remote window.
  */
-export function UnlockDialog({ reason, onClose, onUnlocked }: { reason?: string; onClose(): void; onUnlocked(): void }) {
+export function UnlockDialog({ reason, access, onClose, onUnlocked }: { reason?: string; access?: Access; onClose(): void; onUnlocked(): void }) {
+  const remote = access?.where === "remote" ? access : null;
   const [passphrase, setPassphrase] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [freshUntil, setFreshUntil] = useState(() => (remote ? Date.now() + remote.passkey_fresh_seconds * 1000 : Infinity));
+  const [options, setOptions] = useState<Awaited<ReturnType<typeof passkeys.prepareSignIn>> | null>(null);
+  const [now, setNow] = useState(Date.now());
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => input.current?.focus(), []);
+  // Leave a few seconds to type: a check about to run out is asked for again.
+  const needPasskey = !!remote && freshUntil - now < 10_000;
+
+  useEffect(() => {
+    if (!remote) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [!!remote]);
+  useEffect(() => {
+    if (!needPasskey) { input.current?.focus(); return; }
+    let live = true;
+    setOptions(null);
+    passkeys.prepareSignIn().then((o) => live && setOptions(o), (err) => live && setError(err.message));
+    return () => { live = false; };
+  }, [needPasskey]);
+
+  async function confirm() {
+    if (!options || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await passkeys.signIn(options);
+      setFreshUntil(Date.now() + 60_000);
+      setNow(Date.now());
+    } catch (err) {
+      setError((err as Error).message);
+      passkeys.prepareSignIn().then(setOptions, () => {});
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -40,29 +76,49 @@ export function UnlockDialog({ reason, onClose, onUnlocked }: { reason?: string;
       setPassphrase("");
       onUnlocked();
     } catch (err) {
+      if (err instanceof PasskeyNeeded) setFreshUntil(0);
       setError((err as Error).message);
       setBusy(false);
       input.current?.select();
     }
   }
 
+  const left = Math.max(0, Math.round((freshUntil - now) / 1000));
   return (
     <Modal label="Unlock private data" onClose={onClose}>
       <form className="unlock" onSubmit={submit}>
         <h2>Unlock private data</h2>
         {reason && <p className="reason">{reason}</p>}
-        <p>Enter your <b>vault passphrase</b>, the one you chose for private entries. It isn't the sign-in code from <code>brain serve</code>.</p>
-        <label className="field">
-          <span>Vault passphrase</span>
-          <input ref={input} type="password" name="passphrase" autoComplete="current-password" value={passphrase}
-            onChange={(e) => setPassphrase(e.target.value)} required aria-invalid={!!error} />
-        </label>
-        {error && <p className="error" role="alert">{error}</p>}
-        <p className="fine">It stays on this PC and is never sent to Claude. Private data locks again after a while, or when you lock it.</p>
-        <div className="row">
-          <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={busy || !passphrase}>{busy ? "Unlocking…" : "Unlock"}</button>
-        </div>
+        {needPasskey ? (
+          <>
+            <p><b>Step 1 of 2:</b> confirm it's you with your passkey. You're away from the PC, so llacer checks each time.</p>
+            {error && <p className="error" role="alert">{error}</p>}
+            <div className="row">
+              <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+              <button type="button" className="btn-primary" onClick={confirm} disabled={busy || !options}>{busy ? "Checking…" : "Confirm with passkey"}</button>
+            </div>
+          </>
+        ) : (
+          <>
+            {remote && <p className="fine">✓ Passkey confirmed. <b>Step 2 of 2</b>, within {left} s.</p>}
+            <p>Enter your <b>vault passphrase</b>, the one you chose for private entries. It isn't the sign-in code from <code>brain serve</code>.</p>
+            <label className="field">
+              <span>Vault passphrase</span>
+              <input ref={input} type="password" name="passphrase" autoComplete="current-password" value={passphrase}
+                onChange={(e) => setPassphrase(e.target.value)} required aria-invalid={!!error} />
+            </label>
+            {error && <p className="error" role="alert">{error}</p>}
+            <p className="fine">
+              {remote
+                ? `It goes to llacer on your PC over HTTPS and is never sent to Claude. Private data locks again after ${remote.unlock_minutes} minute${remote.unlock_minutes === 1 ? "" : "s"}, or when you lock it.`
+                : "It stays on this PC and is never sent to Claude. Private data locks again after a while, or when you lock it."}
+            </p>
+            <div className="row">
+              <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+              <button className="btn-primary" disabled={busy || !passphrase}>{busy ? "Unlocking…" : "Unlock"}</button>
+            </div>
+          </>
+        )}
       </form>
     </Modal>
   );
