@@ -35,7 +35,7 @@ before replacing an existing Claude registration. Pass `--vault <path>` to skip 
 ## What lives where
 | What | Where |
 |---|---|
-| Your data | The vault folder: `journal/`, `private/`, `topics/`, `todos/`, `.brain/` |
+| Your data | The vault folder: `journal/`, `private/`, `topics/`, `todos/`, `templates/`, `.brain/` |
 | Private key | `<vault>/.brain/identity.age`, encrypted with your passphrase |
 | Research settings | `<vault>/.brain/research/sources.yaml` and `rules.md` |
 | This computer's settings | `config.json` in `%LOCALAPPDATA%\llacer` (Windows), `~/.config/llacer` (Linux) or `~/Library/Application Support/llacer` (macOS). Override the folder with `LLACER_DATA`. |

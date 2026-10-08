@@ -10,7 +10,7 @@ const target = process.env.LLACER_SERVER ?? "http://127.0.0.1:4823";
 
 /**
  * Builds sw.js (the PWA's service worker) from ./sw.js with the app shell's files: index.html,
- * the scripts and styles, and the icons. Fonts are cached when first used. The version changes
+ * the scripts loaded up front, the styles, and the icons. Fonts are cached when first used. The version changes
  * with the build, so phones pick up a new shell and drop the old one.
  */
 function serviceWorker(): Plugin {
@@ -18,7 +18,20 @@ function serviceWorker(): Plugin {
     name: "llacer-service-worker",
     apply: "build",
     generateBundle(_options, bundle) {
-      const built = Object.keys(bundle).filter((f) => !/\.(woff2?|map)$/.test(f));
+      // The entry and what it imports up front; lazy chunks (the Mermaid diagram library) are
+      // cached the first time they're used, like fonts.
+      const eager = new Set<string>();
+      const visit = (f: string) => {
+        const c = bundle[f];
+        if (!c || eager.has(f)) return;
+        eager.add(f);
+        if (c.type === "chunk") {
+          c.imports.forEach(visit);
+          (c as any).viteMetadata?.importedCss?.forEach((css: string) => eager.add(css));
+        }
+      };
+      for (const [f, c] of Object.entries(bundle)) if (c.type === "chunk" && c.isEntry) visit(f);
+      const built = Object.keys(bundle).filter((f) => !/\.(woff2?|map|js)$/.test(f) || eager.has(f));
       const icons = readdirSync(new URL("./public", import.meta.url)).filter((f) => /\.(svg|png|webmanifest)$/.test(f));
       const shell = ["/", ...built.filter((f) => f !== "index.html"), ...icons].map((f) => (f === "/" ? f : `/${f}`));
       const version = createHash("sha256").update(Object.keys(bundle).sort().join("\n")).digest("hex").slice(0, 12);

@@ -20,12 +20,16 @@ open as a vault. An MCP server lets Claude read and write it, and six skills dri
   private/YYYY/MM/<occurred-stamp>_<id>.md.age    age-encrypted entries
   topics/<type>/<slug>.md                          people, places, projects, orgs, pets, hobbies, media, ideas
   topics/<type>/<slug>.private.md.age              a contact's ID numbers and private notes (encrypted)
+  topics/projects/<slug>/<page>.md                 a project's own pages (Goals, a Mermaid diagram, a decision log…)
+  templates/<slug>.md                              entry templates (Meeting, 1:1, Standup, Decision record are built in)
   todos/YYYY/MM/<created-stamp>_<slug>.md          To Do items: questions, tasks, journal gaps
   .brain/config.json                               settings + age public key
   .brain/identity.age                              private key, passphrase-encrypted
   .brain/tags.yaml                                 tag registry (hierarchy, aliases, event date ranges)
   .brain/research/                                 sources.yaml, rules.md, cursors, ledger, runs
-  .brain/trash/                                    rejected entries (recoverable)
+  .brain/drafts/<id>.md                            Work drafts, until appended to the log
+  .brain/history/                                  earlier versions of edited entries and pages (private ones encrypted)
+  .brain/trash/                                    rejected entries, deleted pages and templates (recoverable)
 ```
 - The markdown files are the source of truth. The search index is a cache kept outside the
   vault, so a sync client (OneDrive, Dropbox, iCloud Drive) never syncs database files.
@@ -40,6 +44,9 @@ open as a vault. An MCP server lets Claude read and write it, and six skills dri
 - **Places and roles.** A place topic is a physical location. "Home" and "mom's" are
   *roles* with date ranges, resolved at the entry's date, so "home" in 2023 and "home"
   in 2026 can be different houses.
+- **Edits keep history.** New information is appended to an entry; when its text is
+  rewritten (the Work view, or `edit_entry`), the earlier version is kept under
+  `.brain/history/`, encrypted for a private entry. A work entry belongs to one `project`.
 - **Tags.** Tags are data, with a hierarchy: filtering by `work` includes `acme`.
   New tags register themselves the first time they're used. Near-duplicates are flagged
   but never blocked.

@@ -2,6 +2,7 @@
 import {
   CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type ContextResponse, type DateResponse, type EntryRecord, type GraphResponse, type JobCreated, type JobEvent,
   type JobRequest, type PathResponse, type Peek, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
+  type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
@@ -9,13 +10,26 @@ export type {
   Access, AuthState, ContextResponse, DateResponse, EntryRecord, ExploreItem, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, JobMode, PathResponse,
   Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, VaultRef,
 } from "../../src/shared/api.ts";
-export { EXPLORE_STREAMS } from "../../src/shared/api.ts";
+export { EXPLORE_STREAMS, PRIORITIES } from "../../src/shared/api.ts";
+export type {
+  Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
+} from "../../src/shared/api.ts";
 
 export { FIX_CLAUDE_CODE };
 
 export class NotSignedIn extends Error {}
 /** A remote unlock needs a passkey check from the last minute first. */
 export class PasskeyNeeded extends Error {}
+/** A save lost a race: the text changed elsewhere since it was read. `rev` is the current version. */
+export class Conflict extends Error {
+  rev?: string;
+  constructor(message: string, rev?: string) {
+    super(message);
+    this.rev = rev;
+  }
+}
+/** It's private and the private tier is locked. */
+export class Locked extends Error {}
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, {
@@ -26,6 +40,8 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (res.status === 401) throw new NotSignedIn();
   const data = await res.json().catch(() => ({}));
   if (data.passkey_needed) throw new PasskeyNeeded(data.error);
+  if (res.status === 409 && data.conflict) throw new Conflict(data.error, data.rev);
+  if (res.status === 423) throw new Locked(data.error);
   if (!res.ok) throw new Error(data.error ?? `llacer answered ${res.status}`);
   return data as T;
 }
@@ -41,6 +57,35 @@ export const api = {
     call<RefsResponse>(`/api/refs?topics=${topics.map(encodeURIComponent).join(",")}&entries=${entries.map(encodeURIComponent).join(",")}`),
   peek: (ref: string) => call<Peek>(`/api/peek?ref=${encodeURIComponent(ref)}`),
   auth: () => call<AuthState>("/api/auth"),
+  work: {
+    today: (date?: string) => call<TodayResponse>(`/api/work/today${date ? `?date=${date}` : ""}`),
+    projects: () => call<{ items: WorkProject[] }>("/api/work/projects"),
+    hub: (slug: string) => call<ProjectHub>(`/api/work/projects/${enc(slug)}`),
+    history: (slug: string, q: { q?: string; type?: string; offset?: number } = {}) =>
+      call<{ items: WorkEntry[]; total: number; types: string[]; locked: boolean }>(`/api/work/projects/${enc(slug)}/entries?${new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`),
+    entry: (id: string) => call<WorkEntry>(`/api/work/entries/${enc(id)}`),
+    editEntry: (id: string, patch: { body?: string; title?: string; project?: string; type?: string; expected_rev?: string }) =>
+      send<WorkEntry>("PATCH", `/api/work/entries/${enc(id)}`, patch),
+    entryHistory: (id: string) => call<{ versions: VersionInfo[] }>(`/api/work/entries/${enc(id)}/history`),
+    drafts: () => call<{ items: WorkDraft[] }>("/api/work/drafts"),
+    newDraft: (d: { template?: string; project?: string; type?: string; title?: string; view?: WorkDraft["view"] }) => send<WorkDraft>("POST", "/api/work/drafts", d),
+    saveDraft: (id: string, patch: Partial<Pick<WorkDraft, "title" | "type" | "project" | "view" | "body">> & { expected_rev?: string }) => send<WorkDraft>("PUT", `/api/work/drafts/${enc(id)}`, patch),
+    discardDraft: (id: string) => send<{ discarded: string }>("DELETE", `/api/work/drafts/${enc(id)}`),
+    appendDraft: (id: string) => send<{ entry: WorkEntry; todos_created: string[]; warnings: string[] }>("POST", `/api/work/drafts/${enc(id)}/append`, {}),
+    templates: () => call<{ items: TemplateInfo[] }>("/api/work/templates"),
+    saveTemplate: (t: Omit<TemplateInfo, "builtin" | "slug"> & { slug?: string }) => (t.slug ? send<TemplateInfo>("PUT", `/api/work/templates/${enc(t.slug)}`, t) : send<TemplateInfo>("POST", "/api/work/templates", t)),
+    deleteTemplate: (slug: string) => send<{ removed: boolean; builtin_restored: boolean }>("DELETE", `/api/work/templates/${enc(slug)}`),
+    page: (project: string, page: string) => call<ProjectPageDoc>(`/api/work/projects/${enc(project)}/pages/${enc(page)}`),
+    newPage: (project: string, title: string, body = "") => send<ProjectPageDoc>("POST", `/api/work/projects/${enc(project)}/pages`, { title, body }),
+    savePage: (project: string, page: string, patch: { title?: string; body?: string; expected_rev?: string }) => send<ProjectPageDoc>("PUT", `/api/work/projects/${enc(project)}/pages/${enc(page)}`, patch),
+    deletePage: (project: string, page: string) => send<{ trashed: string }>("DELETE", `/api/work/projects/${enc(project)}/pages/${enc(page)}`),
+    orderPages: (project: string, slugs: string[]) => send<{ pages: PageInfo[] }>("POST", `/api/work/projects/${enc(project)}/pages/order`, { slugs }),
+    todos: (q: { project?: string; sort?: string; status?: string } = {}) =>
+      call<{ items: WorkTodo[]; total: number }>(`/api/work/todos?${new URLSearchParams(Object.entries(q).filter(([, v]) => v).map(([k, v]) => [k, String(v)]))}`),
+    addTodo: (t: { title: string; project?: string; priority?: string; due?: string; todo_type?: string }) => send<WorkTodo>("POST", "/api/work/todos", t),
+    patchTodo: (id: string, patch: { title?: string; priority?: string; due?: string | null; status?: string }) => send<WorkTodo>("PATCH", `/api/work/todos/${enc(id)}`, patch),
+    orderTodos: (ids: string[]) => send<{ ids: string[] }>("POST", "/api/work/todos/order", { ids }),
+  },
   explore: {
     river: () => call<RiverResponse>("/api/explore/river"),
     year: (year: number) => call<RiverYearResponse>(`/api/explore/river/${year}`),
@@ -55,6 +100,10 @@ export const api = {
 };
 
 const post = <T>(path: string, data: unknown = {}) => call<T>(path, { method: "POST", body: JSON.stringify(data) });
+function send<T>(method: string, path: string, data?: unknown) {
+  return call<T>(path, { method, body: data === undefined ? undefined : JSON.stringify(data) });
+}
+const enc = encodeURIComponent;
 
 /** Turns the browser's passkey errors into something to show. */
 function passkeyError(err: unknown): Error {
