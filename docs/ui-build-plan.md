@@ -411,6 +411,50 @@ Built. Notes from building it:
 - New read endpoints: per-year counts by topic type, and graph nodes and edges.
 
 ### Phase 5: Work
+Built. Notes from building it:
+- **Edits and history** (`Vault.editEntry`, `src/core/work.ts`): an entry's text can be rewritten;
+  the text before an editing burst is kept as `.brain/history/entries/<id>/<stamp>.md` (`.md.age`,
+  encrypted to the vault's key, for a private entry, so editing one needs unlock and leaves nothing
+  readable on disk). A burst is 5 minutes, so autosave while typing keeps one version, not hundreds.
+  Topics that only the old text linked drop off. `append_to_entry` stays for new information.
+- **Stale writes** are caught with a content fingerprint (`rev`, a hash of the frontmatter and
+  text) rather than `updated`, which has one-second resolution. Every edit (entry, draft, page)
+  carries `expected_rev`; a mismatch is a 409 with the current rev, and the editor offers "Load
+  theirs" or "keep mine".
+- **`project`** is a field on the entry (a projects topic, validated), also added to `topics`.
+  Moving an entry to another project drops the old one from its topics.
+- **Drafts** (`.brain/drafts/<ulid>.md`) are public only: they're plain text until appended.
+  Append makes a journal entry from `started` to now, with the draft's project and type, and turns
+  each `- [ ]` line into a task linked to the entry and the project.
+- **Templates:** Meeting, 1:1, Standup and Decision record are built in (no file). Changing one
+  saves your copy in `templates/`; deleting your copy restores the original. `{{date}}`,
+  `{{time}}`, `{{project}}` are filled in when a draft starts.
+- **Project pages** live in `topics/projects/<slug>/`, which the index now skips (only
+  `topics/<type>/<slug>.md` is a topic). Order is a number in each page's frontmatter; deleting
+  moves the page to `.brain/trash/pages/<project>/`. Merging or deleting a project topic doesn't
+  move its pages yet.
+- **To-do priority** is `P1`–`P3` or none, stored as text. The old 1–5 scale is read as 4–5 → P1,
+  3 → none, 1–2 → P3, and rewritten on the item's next save; the MCP tools accept either. A manual
+  `order` (set by dragging) and `sort: order | priority | due` join the default urgency sort.
+- **Today's panel** shows P1s, items due within two days, questions and anything added today, with
+  "+N more" per project. Reminders are to-dos due today (with a time when the due date has one);
+  ones that have fired also show in the log as dashed markers. Calendar events and `/remind` aren't
+  wired up.
+- **API:** `/api/work/*` (`src/server/work.ts`): `today`, `projects[/<slug>[/entries|/pages…]]`,
+  `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423
+  and is left out of every list.
+- **MCP:** `edit_entry`, `entry_history`, `list_project_pages`, `read_project_page`,
+  `write_project_page`, `delete_project_page` (not in Journal mode), `list_templates`,
+  `reorder_todos`, `project` on entries, P1–P3 on to-dos. The journal, todo, interview-me and tellme
+  skills say when to edit rather than append.
+- **Mermaid** (`mermaid` 11.17.2, strict security) loads only when a page has a diagram, in its own
+  chunks. The service worker now precaches only the entry script and styles; lazy chunks are
+  cached on first use like fonts.
+- **Layout:** Work takes the whole width (Converse isn't docked beside it). Under 900 px the three
+  columns become Projects / Log / To-dos tabs and the side panel is full screen. Keys: N (new
+  entry), Ctrl E (write/read), Ctrl Enter (append), Esc (close an entry's editor), Alt ↑/↓ (move a
+  to-do).
+
 - Vault model changes, which must also be reflected in the MCP tools and skills:
   - Entries become editable, with version history (the previous body kept under `.brain/history/`).
     Today the body is append-only.

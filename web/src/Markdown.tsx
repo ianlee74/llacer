@@ -1,10 +1,11 @@
 // Replies render as Markdown, safely: raw HTML is never rendered, images aren't loaded, and
 // only llacer: and http(s) links work. llacer: links become citation chips colored by topic
-// type, and a ```draft block becomes a journal draft card.
+// type, a ```draft block becomes a journal draft card, and a ```mermaid block a diagram.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "./api.ts";
+import { Mermaid } from "./Mermaid.tsx";
 
 // --- llacer: links -----------------------------------------------------------------------
 
@@ -161,6 +162,7 @@ const components: Components = {
     const code: any = node?.children?.[0];
     const cls: string[] = code?.properties?.className ?? [];
     if (code?.tagName === "code" && cls.includes("language-draft")) return <DraftCard text={textOf(code)} />;
+    if (code?.tagName === "code" && cls.includes("language-mermaid")) return <Mermaid code={textOf(code)} />;
     return <pre>{children}</pre>;
   },
 };

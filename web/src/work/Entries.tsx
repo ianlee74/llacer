@@ -1,0 +1,186 @@
+// Entries and drafts as the Work log shows them. An entry reads as Markdown; ✎ or a double-click
+// edits it in place, saving as you type (the vault keeps the earlier text). A draft is always
+// being written until it's appended. Both can move to the side panel (⤢) or full width.
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { api, Conflict, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
+import { Markdown } from "../Markdown.tsx";
+import { MdEditor, SaveBadge, useAutosave, type EditMode } from "./Editor.tsx";
+
+export const hm = (iso?: string) => (iso && iso.length > 10 ? iso.slice(11, 16) : "");
+export const TYPES = ["meeting", "1:1", "standup", "decision", "idea", "learning", "reflection"];
+
+/** The project pill: which project an entry or draft belongs to. */
+export function ProjectPill({ value, projects, onChange, disabled }: { value?: string; projects: WorkProject[]; onChange(slug: string): void; disabled?: boolean }) {
+  const known = projects.some((p) => p.slug === value);
+  return (
+    <span className={`pp${value ? "" : " none"}`}>
+      <select className="ppick" value={value ?? ""} disabled={disabled} aria-label="Project" onChange={(e) => onChange(e.target.value)}>
+        <option value="">No project</option>
+        {!known && value && <option value={value}>{value}</option>}
+        {projects.map((p) => <option key={p.slug} value={p.slug}>{p.title}</option>)}
+      </select>
+    </span>
+  );
+}
+
+export function TypePick({ value, onChange }: { value?: string; onChange(t: string): void }) {
+  return (
+    <select className="btype" value={value ?? ""} aria-label="Entry type" onChange={(e) => onChange(e.target.value)}>
+      <option value="">note</option>
+      {[...new Set([...TYPES, ...(value ? [value] : [])])].map((t) => <option key={t} value={t}>{t}</option>)}
+    </select>
+  );
+}
+
+/** A logged entry: read it, or edit it in place. */
+export function EntryCard({ entry, projects, onChanged, onFocus, focused, dim, startEditing }: {
+  entry: WorkEntry; projects: WorkProject[]; onChanged(e: WorkEntry): void;
+  onFocus?: (mode: "panel" | "full") => void; focused?: boolean; dim?: boolean; startEditing?: boolean;
+}) {
+  const [editing, setEditing] = useState(!!startEditing);
+  const [mode, setMode] = useState<EditMode>("edit");
+  const [text, setText] = useState(entry.body ?? "");
+  const [notice, setNotice] = useState("");
+  const rev = useRef(entry.rev);
+  useEffect(() => { if (!editing) { setText(entry.body ?? ""); rev.current = entry.rev; } }, [entry.body, entry.rev, editing]);
+
+  const auto = useAutosave(text, async (body) => {
+    const next = await api.work.editEntry(entry.id, { body, expected_rev: rev.current });
+    rev.current = next.rev;
+    onChanged(next);
+  }, { enabled: editing && entry.body !== undefined });
+
+  async function meta(patch: { project?: string; type?: string }) {
+    try {
+      const next = await api.work.editEntry(entry.id, patch);
+      rev.current = next.rev;
+      onChanged(next);
+    } catch (err) {
+      setNotice((err as Error).message);
+    }
+  }
+  async function reload() {
+    const fresh = await api.work.entry(entry.id);
+    rev.current = fresh.rev;
+    setText(fresh.body ?? "");
+    auto.reset(fresh.body ?? "");
+    onChanged(fresh);
+  }
+  async function close() {
+    if (await auto.flush()) setEditing(false);
+  }
+
+  return (
+    <div className={`blk${editing ? " editing" : ""}${dim ? " dim" : ""}${entry.private ? " priv" : ""}`} id={`entry-${entry.id}`}>
+      <time dateTime={entry.occurred}>{hm(entry.occurred)}{entry.end && hm(entry.end) !== hm(entry.occurred) && <small>{hm(entry.end)}</small>}</time>
+      <div className="body">
+        <div className="bhead">
+          <ProjectPill value={entry.project} projects={projects} onChange={(p) => void meta({ project: p })} />
+          <TypePick value={entry.type} onChange={(t) => void meta({ type: t })} />
+          {entry.private && <span className="bmeta priv-tag">private</span>}
+          <b className="btitle">{entry.title}</b>
+          <span className="spacer" />
+          {entry.edited && <span className="bmeta">edited {hm(entry.edited)}</span>}
+          {editing ? <SaveBadge s={auto.state} /> : (
+            <button type="button" className="bicon" title="Edit (or double-click)" aria-label={`Edit ${entry.title}`} onClick={() => setEditing(true)}>✎</button>
+          )}
+          {onFocus && !focused && <button type="button" className="bicon" title="Open in the side panel" aria-label="Open in the side panel" onClick={() => onFocus("panel")}>⤢</button>}
+        </div>
+        {notice && <p className="error">{notice}</p>}
+        {auto.state.state === "conflict" && (
+          <div className="banner err">This entry changed somewhere else. <button type="button" className="linkbtn" onClick={() => void reload()}>Load theirs</button> or <button type="button" className="linkbtn" onClick={() => { void api.work.entry(entry.id).then((f) => { rev.current = f.rev; auto.retry(); }); }}>keep mine</button></div>
+        )}
+        {editing
+          ? <>
+              <MdEditor value={text} onChange={setText} mode={mode} onMode={setMode} label={`Text of ${entry.title}`} autoFocus
+                onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); void close(); } }} />
+              <div className="bfoot"><span className="fine">Saves as you type. The earlier text is kept.</span><span className="spacer" /><button type="button" className="btn-ghost" onClick={() => void close()}>Done</button></div>
+            </>
+          : <div className="md-wrap" onDoubleClick={() => setEditing(true)}>
+              {(entry.body ?? entry.excerpt ?? "").trim() ? <Markdown text={entry.body ?? entry.excerpt ?? ""} /> : <p className="muted">Nothing written.</p>}
+            </div>}
+      </div>
+    </div>
+  );
+}
+
+/** A draft: written here (or in the side panel) until it's appended to the log. */
+export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded, onFocus, panel, fresh, children }: {
+  draft: WorkDraft; projects: WorkProject[]; onChanged(d: WorkDraft): void; onAppended(e: WorkEntry, todos: number): void; onDiscarded(): void;
+  /** Just started: put the cursor in it. */ fresh?: boolean;
+  onFocus?: (mode: "panel" | "full" | "inline") => void; panel?: "panel" | "full"; children?: ReactNode;
+}) {
+  const [text, setText] = useState(draft.body);
+  const [title, setTitle] = useState(draft.title);
+  const [mode, setMode] = useState<EditMode>("edit");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirm, setConfirm] = useState(false);
+  const rev = useRef(draft.rev);
+  const doc = JSON.stringify([title, text]);
+  const auto = useAutosave(doc, async () => {
+    const next = await api.work.saveDraft(draft.id, { body: text, title, expected_rev: rev.current });
+    rev.current = next.rev;
+    onChanged(next);
+  });
+
+  async function details(patch: { project?: string; type?: string; view?: WorkDraft["view"] }) {
+    await auto.flush();
+    const next = await api.work.saveDraft(draft.id, { ...patch, expected_rev: rev.current });
+    rev.current = next.rev;
+    onChanged(next);
+  }
+  async function append() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (!(await auto.flush())) throw new Error("Save the draft first.");
+      const r = await api.work.appendDraft(draft.id);
+      onAppended(r.entry, r.todos_created.length);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+  async function discard() {
+    if (!confirm) { setConfirm(true); return; }
+    await api.work.discardDraft(draft.id).catch(() => {});
+    onDiscarded();
+  }
+
+  return (
+    <div className={`blk draft${panel ? " in-panel" : ""}`} id={`draft-${draft.id}`}>
+      {!panel && <time dateTime={draft.started}>{hm(draft.started)}<small>draft</small></time>}
+      <div className="body">
+        <div className="bhead">
+          <span className="draftbadge">Draft</span>
+          <ProjectPill value={draft.project} projects={projects} onChange={(p) => void details({ project: p })} />
+          <TypePick value={draft.type} onChange={(t) => void details({ type: t })} />
+          <span className="spacer" />
+          <SaveBadge s={auto.state} />
+          {onFocus && (panel
+            ? <>
+                <button type="button" className="bicon" title={panel === "full" ? "Side panel" : "Full width"} aria-label={panel === "full" ? "Side panel" : "Full width"} onClick={() => onFocus(panel === "full" ? "panel" : "full")}>{panel === "full" ? "⇥" : "⇤"}</button>
+                <button type="button" className="bicon" title="Back into the log" aria-label="Back into the log" onClick={() => onFocus("inline")}>✕</button>
+              </>
+            : <button type="button" className="bicon" title="Open in the side panel" aria-label="Open in the side panel" onClick={() => onFocus("panel")}>⤢</button>)}
+        </div>
+        {children}
+        <input className="draft-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title (or the first line)" aria-label="Draft title" />
+        {auto.state.state === "conflict" && (
+          <div className="banner err">This draft changed in another tab. <button type="button" className="linkbtn" onClick={() => { void api.work.drafts().then((r) => { const d = r.items.find((x) => x.id === draft.id); if (d) { rev.current = d.rev; setText(d.body); setTitle(d.title); auto.reset(JSON.stringify([d.title, d.body])); onChanged(d); } }); }}>Load theirs</button></div>
+        )}
+        <MdEditor value={text} onChange={setText} mode={mode} onMode={setMode} label="Draft text" autoFocus={fresh || !!panel} fill={!!panel} minHeight={150}
+          onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); void append(); } }} />
+        {error && <p className="error">{error}</p>}
+        <div className="bfoot">
+          <span className="fine">Started {hm(draft.started)} · autosaves · Ctrl Enter appends</span>
+          <span className="spacer" />
+          <button type="button" className={`btn-ghost${confirm ? " warn" : ""}`} onClick={() => void discard()} onBlur={() => setConfirm(false)}>{confirm ? "Discard for good?" : "Discard"}</button>
+          <button type="button" className="btn-primary" disabled={busy} onClick={() => void append()}>{busy ? "Appending…" : "Append to log"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}

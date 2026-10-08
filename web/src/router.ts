@@ -11,13 +11,18 @@
 //   /explore/date/<date>       what happened then (the river, at its year)
 //   /explore/path/<a>/<b>      the ways from one topic to another
 // `?lens=river|graph` overrides the lens a selection would pick.
+//   /work                      Work: today's log
+//   /work/<project>[/<tab>]    a project hub: overview (default), history, todos, or p/<page>
 import { useCallback, useEffect, useState } from "react";
 
 export type Lens = "river" | "graph";
 export type Selection = { kind: "topic" | "entry" | "date"; id: string };
 
+export type WorkTab = "overview" | "history" | "todos" | { page: string };
+
 export type Route =
   | { view: "converse" }
+  | { view: "work"; project?: string; tab?: WorkTab }
   | { view: "explore"; lens?: Lens; year?: number; sel?: Selection; path?: [string, string] };
 
 export type ExploreRoute = Extract<Route, { view: "explore" }>;
@@ -28,6 +33,12 @@ export function parseRoute(pathname: string, search = ""): Route {
   const parts = pathname.split("/").filter(Boolean).map((p) => {
     try { return decodeURIComponent(p); } catch { return p; }
   });
+  if (parts[0] === "work") {
+    const [, project, tab, page] = parts;
+    if (!project) return { view: "work" };
+    const t: WorkTab | undefined = tab === "history" || tab === "todos" ? tab : tab === "p" && page ? { page } : undefined;
+    return { view: "work", project, tab: t };
+  }
   if (parts[0] !== "explore") return { view: "converse" };
   const q = new URLSearchParams(search);
   const lensQ = q.get("lens");
@@ -51,6 +62,11 @@ export function lensOf(r: ExploreRoute): Lens {
 
 export function formatRoute(r: Route): string {
   if (r.view === "converse") return "/";
+  if (r.view === "work") {
+    if (!r.project) return "/work";
+    const t = r.tab;
+    return `/work/${encodeURIComponent(r.project)}${!t || t === "overview" ? "" : typeof t === "string" ? `/${t}` : `/p/${encodeURIComponent(t.page)}`}`;
+  }
   const enc = encodeURIComponent;
   let p = "/explore";
   if (r.path) p += `/path/${enc(r.path[0])}/${enc(r.path[1])}`;

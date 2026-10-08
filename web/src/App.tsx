@@ -12,6 +12,7 @@ import { Orb, type OrbState } from "./Orb.tsx";
 import { canListen, canSpeak, Listener, listenProblem, useReadAloud } from "./speech.ts";
 import { VoiceMode } from "./VoiceMode.tsx";
 import { Explore } from "./Explore.tsx";
+import { Work } from "./work/Work.tsx";
 import { SearchPalette } from "./Search.tsx";
 import { useRoute, type Route } from "./router.ts";
 
@@ -220,6 +221,7 @@ export function App() {
     <nav className="views seg" aria-label="View">
       <button type="button" aria-pressed={route.view === "converse"} onClick={() => go({ view: "converse" })}>Converse</button>
       <button type="button" aria-pressed={route.view === "explore"} onClick={() => go(route.view === "explore" ? route : { view: "explore" })}>Explore</button>
+      <button type="button" aria-pressed={route.view === "work"} onClick={() => go(route.view === "work" ? route : { view: "work" })}>Work</button>
     </nav>
   );
   const lockUi = ctx && ctx.private_tier !== "not set up" && (isUnlocked
@@ -313,6 +315,12 @@ export function App() {
             onClose={() => setVoiceOpen(false)} onOpen={openChip} />
         )}
       </div>
+      {route.view === "work" && (
+        <Work project={route.project} tab={route.tab} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""}
+          top={<><div className="brand"><img src="/favicon.svg" alt="" />{views}</div><div className="top-right">{lockUi}</div></>}
+          onSearch={() => setSearch({})}
+          onUnlock={() => setUnlockAsk({ reason: "Work leaves private entries out while they're locked." })} />
+      )}
       {route.view === "explore" && (
         <Explore route={route} go={go} reloadKey={ctx ? `${ctx.private_tier}:${ctx.counts.entries}:${ctx.counts.topics}` : ""}
           top={<><div className="brand"><img src="/favicon.svg" alt="" />{views}</div><div className="top-right">{lockUi}</div></>}

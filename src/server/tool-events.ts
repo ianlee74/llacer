@@ -34,6 +34,7 @@ export function toolResultEvent(vault: Vault, tool: string, args: any, outcome: 
       // While locked, a new private entry isn't readable: the title comes from the call.
       return { ...event, change: "created", ref: entry(r.id, { title: args.title, private: vault.getEntry(r.id) ? undefined : true }) };
     case "append_to_entry":
+    case "edit_entry":
     case "update_entry_meta":
       return { ...event, change: "updated", ref: entry(args.id) };
     case "add_event":
@@ -45,6 +46,8 @@ export function toolResultEvent(vault: Vault, tool: string, args: any, outcome: 
       return { ...event, change: r.created ? "created" : "updated", ref: topic(r.slug ?? r.place?.slug ?? args.slug, args.title, args.type ?? (tool === "upsert_place" ? "places" : undefined)) };
     case "add_todo":
       return r.created === false ? event : { ...event, change: "created", ref: todo(r.todo, { id: r.id, ...args }) };
+    case "write_project_page":
+      return { ...event, change: args.page ? "updated" : "created", ref: topic(args.project) };
     case "update_todo":
       return { ...event, change: "updated", ref: todo(r.todo ?? r, args) };
     case "resolve_todo":

@@ -1,0 +1,190 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { tempVault } from "./helpers.ts";
+import { generateKeypair, protectIdentity } from "../src/core/crypto.ts";
+import { localIso } from "../src/core/time.ts";
+import { UnlockPrompt } from "../src/core/unlock.ts";
+import { McpContext } from "../src/mcp/tools.ts";
+import { LlacerServer } from "../src/server/server.ts";
+
+const PASSPHRASE = "correct horse battery";
+
+async function setup() {
+  process.env.LLACER_DATA = await mkdtemp(path.join(os.tmpdir(), "llacer-data-"));
+  const { identity, recipient } = await generateKeypair();
+  const v = await tempVault({ recipient });
+  await writeFile(v.identityPath, await protectIdentity(identity, PASSPHRASE));
+  await v.upsertTopic({ type: "projects", slug: "q4-offsite", title: "Q4 offsite", summary: "Northwind's offsite.", fields: { status: "active" } });
+  await v.upsertTopic({ type: "projects", slug: "atlas", title: "Atlas", fields: { status: "paused" } });
+  await v.upsertTopic({ type: "people", slug: "priya-raman", title: "Priya Raman" });
+  await v.upsertTopic({ type: "places", slug: "pine-lake-lodge", title: "Pine Lake lodge" });
+  const context = new McpContext(v, { opened: true, unlock: new UnlockPrompt(v, { open: () => {} }) });
+  const server = new LlacerServer(v, { context, webRoot: path.join(process.env.LLACER_DATA, "no-web"), log: () => {} });
+  await server.start(0);
+  const cookie = (await fetch(server.launchUrl, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
+  const api = async (p: string, method = "GET", body?: unknown, csrf = true) => {
+    const res = await fetch(`${server.origin}/api/work${p}`, {
+      method, headers: { cookie, "Content-Type": "application/json", ...(csrf ? { "x-llacer": "1" } : {}) }, body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, data: await res.json() as any };
+  };
+  const unlock = async () => {
+    const res = await fetch(`${server.origin}/api/unlock`, { method: "POST", headers: { cookie, "x-llacer": "1", "Content-Type": "application/json" }, body: JSON.stringify({ passphrase: PASSPHRASE }) });
+    assert.equal(res.status, 200);
+  };
+  return { v, server, api, unlock, close: async () => { await server.stop(); v.close(); } };
+}
+
+const today = localIso().slice(0, 10);
+
+test("Work API: today's log, drafts appended with start and end, edits with conflicts and history", async () => {
+  const { v, api, close } = await setup();
+  try {
+    v.history.burstMs = 0;
+    const standup = await v.createEntry({ title: "Standup", occurred: `${today}T09:00:00`, body: "Yesterday: venues.", type: "standup", project: "q4-offsite" });
+    await v.createEntry({ title: "Last week", occurred: "2026-01-02T10:00:00", body: "Old." });
+
+    let day = (await api("/today")).data;
+    assert.equal(day.date, today);
+    assert.deepEqual(day.entries.map((e: any) => e.title), ["Standup"]);
+    assert.equal(day.entries[0].body, "Yesterday: venues.");
+    assert.ok(day.entries[0].rev);
+
+    // A draft from a template, autosaved, then appended.
+    const draft = (await api("/drafts", "POST", { template: "meeting", project: "q4-offsite" })).data;
+    assert.equal(draft.view, "panel");
+    const saved = (await api(`/drafts/${draft.id}`, "PUT", { body: "Venue call.\n- [ ] Book the bus", title: "Venue call", expected_rev: draft.rev })).data;
+    assert.equal((await api(`/drafts/${draft.id}`, "PUT", { body: "stale", expected_rev: draft.rev })).status, 409);
+    assert.equal((await api("/today")).data.drafts.length, 1);
+    const appended = (await api(`/drafts/${saved.id}/append`, "POST", {})).data;
+    assert.equal(appended.entry.title, "Venue call");
+    assert.equal(appended.entry.occurred, draft.started);
+    assert.ok(appended.entry.end);
+    assert.equal(appended.todos_created.length, 1);
+    day = (await api("/today")).data;
+    assert.deepEqual(day.entries.map((e: any) => e.title).sort(), ["Standup", "Venue call"]);
+    assert.deepEqual(day.drafts, []);
+    assert.ok(day.todos.some((t: any) => t.title === "Book the bus" && t.project === "q4-offsite"), "added today: on today's panel");
+
+    // Editing in place.
+    const e = day.entries.find((x: any) => x.id === standup.id);
+    const edited = (await api(`/entries/${e.id}`, "PATCH", { body: "Yesterday: venues. Today: the bus.", expected_rev: e.rev })).data;
+    assert.ok(edited.edited);
+    assert.equal(edited.body, "Yesterday: venues. Today: the bus.");
+    const stale = await api(`/entries/${e.id}`, "PATCH", { body: "x", expected_rev: e.rev });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.data.rev, edited.rev, "the conflict says which version is current");
+    const moved = (await api(`/entries/${e.id}`, "PATCH", { project: "atlas", type: "meeting", expected_rev: edited.rev })).data;
+    assert.deepEqual([moved.project, moved.type], ["atlas", "meeting"]);
+    const versions = (await api(`/entries/${e.id}/history`)).data.versions;
+    assert.equal(versions.length, 1);
+    assert.equal((await api(`/entries/${e.id}/history?file=${encodeURIComponent(versions[0].file)}`)).data.body.trim(), "Yesterday: venues.");
+    assert.equal((await api(`/entries/${e.id}`, "PATCH", { project: "priya-raman" })).status, 400);
+    assert.equal((await api("/entries/nope")).status, 404);
+
+    // The CSRF header is required for every change.
+    assert.equal((await api(`/entries/${e.id}`, "PATCH", { body: "x" }, false)).status, 403);
+    assert.equal((await api("/drafts", "POST", {}, false)).status, 403);
+  } finally {
+    await close();
+  }
+});
+
+test("Work API: projects, hubs, history, pages, templates and to-dos", async () => {
+  const { v, api, close } = await setup();
+  try {
+    await v.createEntry({ title: "Kickoff", occurred: "2026-09-01T10:00:00", body: "With [[priya-raman]] at [[pine-lake-lodge]].", project: "q4-offsite", people: ["priya-raman"], type: "meeting" });
+    await v.createEntry({ title: "Pick the lodge", occurred: "2026-09-10T10:00:00", body: "Lodge it is.", project: "q4-offsite", type: "decision" });
+    const list = (await api("/projects")).data.items;
+    assert.deepEqual(list.map((p: any) => p.slug), ["q4-offsite", "atlas"], "active first");
+    assert.equal(list[0].entries, 2);
+
+    const hub = (await api("/projects/q4-offsite")).data;
+    assert.equal(hub.title, "Q4 offsite");
+    assert.match(hub.started, /^2026-09-01T10:00:00/);
+    assert.equal(hub.weeks.length, 26);
+    assert.deepEqual(hub.decisions.map((e: any) => e.title), ["Pick the lodge"]);
+    assert.deepEqual(hub.people, [{ slug: "priya-raman", title: "Priya Raman", count: 1 }]);
+    assert.deepEqual(hub.related.map((r: any) => r.slug), ["pine-lake-lodge"]);
+    assert.equal((await api("/projects/priya-raman")).status, 400);
+    assert.equal((await api("/projects/nope")).status, 404);
+
+    const hist = (await api("/projects/q4-offsite/entries?q=lodge&type=decision")).data;
+    assert.deepEqual([hist.total, hist.items[0].title, hist.items[0].excerpt], [1, "Pick the lodge", "Lodge it is."]);
+    assert.deepEqual(hist.types, ["decision", "meeting"]);
+
+    const goals = (await api("/projects/q4-offsite/pages", "POST", { title: "Goals", body: "- 40 people" })).data;
+    const diagram = (await api("/projects/q4-offsite/pages", "POST", { title: "Diagram", body: "```mermaid\ngraph TD; A-->B\n```" })).data;
+    const changed = (await api(`/projects/q4-offsite/pages/${goals.slug}`, "PUT", { body: "- 45 people", expected_rev: goals.rev })).data;
+    assert.equal((await api(`/projects/q4-offsite/pages/${goals.slug}`, "PUT", { body: "x", expected_rev: goals.rev })).status, 409);
+    assert.equal(changed.body, "- 45 people");
+    assert.equal((await api(`/projects/q4-offsite/pages/${goals.slug}/history`)).data.versions.length, 1);
+    assert.deepEqual((await api("/projects/q4-offsite/pages/order", "POST", { slugs: [diagram.slug] })).data.pages.map((p: any) => p.slug), ["diagram", "goals"]);
+    await api(`/projects/q4-offsite/pages/${diagram.slug}`, "DELETE");
+    assert.deepEqual((await api("/projects/q4-offsite")).data.pages.map((p: any) => p.title), ["Goals"]);
+
+    const t = (await api("/templates", "POST", { name: "Retro", type: "retro", body: "## Went well\n" })).data;
+    assert.equal(t.slug, "retro");
+    assert.ok((await api("/templates")).data.items.some((x: any) => x.slug === "retro"));
+    assert.equal((await api("/templates/meeting", "DELETE")).status, 400, "built-ins can't be deleted");
+
+    const a = (await api("/todos", "POST", { title: "Book the bus", project: "q4-offsite", priority: "P2" })).data;
+    const b = (await api("/todos", "POST", { title: "Send invites", project: "q4-offsite" })).data;
+    await api("/todos", "POST", { title: "Atlas retro", project: "atlas", due: `${today}T15:00` });
+    assert.equal((await api(`/todos/${a.id}`, "PATCH", { priority: "P1" })).data.priority, "P1");
+    await api("/todos/order", "POST", { ids: [b.id, a.id] });
+    assert.deepEqual((await api("/todos?project=q4-offsite")).data.items.map((x: any) => x.title), ["Send invites", "Book the bus"]);
+    assert.deepEqual((await api("/todos?project=q4-offsite&sort=priority")).data.items.map((x: any) => x.title), ["Book the bus", "Send invites"]);
+    const day = (await api("/today")).data;
+    assert.deepEqual(day.reminders.map((r: any) => [r.title, r.time]), [["Atlas retro", "15:00"]]);
+    await api(`/todos/${b.id}`, "PATCH", { status: "done" });
+    assert.deepEqual((await api("/todos?project=q4-offsite")).data.items.map((x: any) => x.title), ["Book the bus"]);
+    assert.equal((await api("/todos?sort=nope")).status, 400);
+  } finally {
+    await close();
+  }
+});
+
+test("Work API: private entries only while unlocked; locked, nothing about them comes back", async () => {
+  const { v, api, unlock, close } = await setup();
+  try {
+    const { id } = await v.createEntry({ title: "Quillfeather review", occurred: `${today}T11:00:00`, body: "Salary talk.", project: "q4-offsite", type: "1:1" }, { private: true });
+    await v.createEntry({ title: "Public note", occurred: `${today}T10:00:00`, body: "Fine.", project: "q4-offsite" });
+    const locked = [
+      (await api("/today")).data, (await api("/projects")).data, (await api("/projects/q4-offsite")).data,
+      (await api("/projects/q4-offsite/entries?q=salary")).data,
+    ];
+    assert.doesNotMatch(JSON.stringify(locked), /Quillfeather|Salary/);
+    assert.equal(locked[0].locked, true);
+    assert.equal(locked[1].items[0].entries, 1, "locked: the private entry isn't counted");
+    assert.equal((await api(`/entries/${id}`)).status, 423);
+    assert.equal((await api(`/entries/${id}`, "PATCH", { body: "x" })).status, 423);
+
+    await unlock();
+    v.history.burstMs = 0;
+    const day = (await api("/today")).data;
+    const priv = day.entries.find((e: any) => e.id === id);
+    assert.equal(priv.private, true);
+    const edited = (await api(`/entries/${id}`, "PATCH", { body: "Salary talk went well.", expected_rev: priv.rev })).data;
+    assert.equal(edited.body, "Salary talk went well.");
+    const [ver] = (await api(`/entries/${id}/history`)).data.versions;
+    assert.equal(ver.encrypted, true);
+    assert.equal((await api("/projects/q4-offsite")).data.entries, 2);
+  } finally {
+    await close();
+  }
+});
+
+test("Work API: behind sign-in", async () => {
+  const { server, close } = await setup();
+  try {
+    for (const p of ["/today", "/projects", "/drafts", "/templates", "/todos"]) {
+      assert.equal((await fetch(`${server.origin}/api/work${p}`)).status, 401, p);
+    }
+  } finally {
+    await close();
+  }
+});

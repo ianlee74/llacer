@@ -17,6 +17,7 @@ export { page, type Page } from "./util.ts";
 import { UnlockSession, decryptText, encryptText } from "./crypto.ts";
 import { Store, defaultIndexPath, type EntryRef } from "./store.ts";
 import { Todos } from "./todos.ts";
+import { ConflictError, Drafts, History, ProjectPages, Templates, revOf, type Version } from "./work.ts";
 import { readAppConfig } from "./app-config.ts";
 import { CONTACT_TYPES } from "./types.ts";
 import type {
@@ -49,6 +50,8 @@ export interface EntryInput {
   occurred_precision?: Precision;
   end?: string;
   type?: string;
+  /** The project (a projects topic) a work entry belongs to: one per entry. */
+  project?: string;
   tags?: string[];
   topics?: string[];
   people?: string[];
@@ -169,6 +172,12 @@ export class Vault {
   readonly session = new UnlockSession();
   readonly store: Store;
   readonly todos: Todos = new Todos(this);
+  /** Earlier versions of edited entries and project pages. */
+  readonly history = new History(this);
+  readonly drafts = new Drafts(this);
+  readonly templates = new Templates(this);
+  /** A project's own pages (topics/projects/<slug>/). */
+  readonly pages = new ProjectPages(this);
 
   private privateEntries = new Map<string, Entry>(); // by id; only while unlocked
   private contactPrivate = new Map<string, ContactPrivate>(); // by topic slug; only while unlocked
@@ -367,6 +376,7 @@ export class Vault {
       updated: now,
       title: input.title.trim(),
       type: input.type,
+      project: input.project || undefined,
       tags: split.tags,
       topics: [],
       people: split.people.length ? uniq([...(input.people ?? []), ...split.people]) : input.people,
@@ -486,9 +496,14 @@ export class Vault {
     }
   }
 
-  /** Every topic an entry links to: explicit, wikilinks, people, places, event refs. */
+  /** Every topic an entry links to: explicit, wikilinks, its project, people, places, event refs. */
   private linkedTopics(meta: EntryMeta, body: string, explicit: string[], warnings: string[]): string[] {
+    if (meta.project) {
+      const t = this.getTopic(meta.project);
+      if (t && t.meta.type !== "projects") throw new Error(`"${meta.project}" is a ${t.meta.type} topic, not a project.`);
+    }
     const fromRefs = [
+      meta.project,
       ...(meta.people ?? []),
       meta.written_at?.place,
       ...(meta.itinerary ?? []).map((s) => s.place),
@@ -537,6 +552,58 @@ export class Vault {
     else await this.writeEntry(entry.meta, entry.body, entry.path);
   }
 
+  /**
+   * Rewrites an entry's text (and optionally its title). The text before the edit is kept in
+   * .brain/history/entries/<id>/ (encrypted for a private entry), once per burst of edits, so
+   * autosave while typing keeps the version from before the burst. With `expected_rev` (from
+   * entryRev), the edit is refused if the entry changed since the caller read it.
+   */
+  async editEntry(id: string, patch: { body?: string; title?: string; expected_rev?: string }): Promise<{ id: string; path: string; rev: string; updated: string; edited?: string; topics: string[]; warnings: string[] }> {
+    await this.refresh();
+    const entry = await this.loadEntry(id);
+    const m = entry.meta;
+    if (patch.expected_rev && patch.expected_rev !== this.entryRev(entry)) {
+      throw new ConflictError(`"${m.title}" was changed somewhere else (at ${m.updated}). Reload it before editing.`, this.entryRev(entry));
+    }
+    const warnings: string[] = [];
+    if (patch.body !== undefined && patch.body.trim() !== entry.body.trim()) {
+      await this.history.keep(`entries/${id}`, stringifyDoc(m, entry.body), { encrypt: !!m.private });
+      // Topics that came only from the old text's [[links]] go with it.
+      const old = new Set(wikilinks(entry.body));
+      const kept = m.topics.filter((t) => !old.has(t));
+      entry.body = patch.body.trim();
+      m.edited = localIso();
+      m.topics = this.linkedTopics(m, entry.body, kept, warnings);
+    }
+    if (patch.title !== undefined) {
+      if (!patch.title.trim()) throw new Error("title can't be empty");
+      m.title = patch.title.trim();
+    }
+    await this.saveEntry(entry);
+    // The fingerprint of what's now on disk (as the next read will see it).
+    return { id, path: entry.path, rev: this.entryRev(await this.loadEntry(id)), updated: m.updated, edited: m.edited, topics: m.topics, warnings };
+  }
+
+  /** The entry's content fingerprint, for editEntry's `expected_rev`. */
+  entryRev(entry: Entry): string {
+    return revOf(entry.meta, entry.body);
+  }
+
+  /** Earlier versions of an entry's text, newest first. */
+  async entryHistory(id: string): Promise<Version[]> {
+    await this.refresh();
+    const e = this.getEntry(id);
+    if (!e) await this.loadEntry(id); // the usual "not found / unlock first" error
+    return this.history.list(`entries/${id}`);
+  }
+
+  /** One earlier version of an entry (a private one needs unlock). */
+  async entryVersion(id: string, file: string): Promise<{ meta: EntryMeta; body: string }> {
+    await this.entryHistory(id);
+    const { meta, body } = parseDoc<EntryMeta>(await this.history.read(`entries/${id}`, file));
+    return { meta, body: stripGenerated(body) };
+  }
+
   async appendToEntry(id: string, text: string): Promise<Entry> {
     await this.refresh();
     const entry = await this.loadEntry(id);
@@ -555,8 +622,14 @@ export class Vault {
     const warnings: string[] = [];
     let created: string[] = [];
     let tagWarnings: TagWarning[] = [];
-    const simple = ["title", "type", "occurred_precision", "importance", "mood", "energy", "confidence", "review", "people", "sources", "written_at", "itinerary"] as const;
+    const simple = ["title", "type", "project", "occurred_precision", "importance", "mood", "energy", "confidence", "review", "people", "sources", "written_at", "itinerary"] as const;
+    const oldProject = m.project;
     for (const k of simple) if (patch[k] !== undefined) (m as any)[k] = patch[k];
+    if (patch.project !== undefined) {
+      m.project = patch.project || undefined;
+      // A move to another project takes the old one out of the entry's topics (unless the text links it).
+      if (oldProject && oldProject !== m.project && !wikilinks(entry.body).includes(oldProject)) m.topics = m.topics.filter((t) => t !== oldProject);
+    }
     if (patch.occurred) m.occurred = normalizeDate(patch.occurred);
     if (patch.end) m.end = normalizeDate(patch.end);
     if (patch.tags || patch.add_tags || patch.remove_tags) {
@@ -1015,7 +1088,8 @@ export class Vault {
   }
 
   /** Moves a vault file to .brain/trash/<dir> (recoverable), never overwriting what's there. */
-  private async trashFile(rel: string, dir: string): Promise<string> {
+  /** Moves a file into .brain/trash/<dir>/ (recoverable). */
+  async trashFile(rel: string, dir: string): Promise<string> {
     const base = path.basename(rel);
     let dest = this.p(".brain", "trash", dir, base);
     if (existsSync(dest)) dest = this.p(".brain", "trash", dir, base.replace(/^([^.]+)/, `$1-${ulid()}`));

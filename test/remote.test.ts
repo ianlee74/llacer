@@ -377,6 +377,26 @@ test("Explore over HTTPS: behind the passkey session, and nothing private while 
   }
 });
 
+test("Work over HTTPS: reads and edits need the passkey session, and edits the CSRF header", async () => {
+  const { v, remote, enroll, close } = await setup();
+  try {
+    await v.upsertTopic({ type: "projects", slug: "q4-offsite", title: "Q4 offsite" });
+    const { id } = await v.createEntry({ title: "Venue call", body: "Lodge has room.", project: "q4-offsite" });
+    assert.equal((await remote("/api/work/today")).status, 401);
+    assert.equal((await remote(`/api/work/entries/${id}`, { method: "PATCH", body: { body: "x" } })).status, 401);
+    const { cookie } = await enroll();
+    const e = (await remote(`/api/work/entries/${id}`, { cookie })).data;
+    assert.equal(e.project, "q4-offsite");
+    assert.equal((await remote(`/api/work/entries/${id}`, { cookie, method: "PATCH", body: { body: "x" }, csrf: false })).status, 403);
+    const edited = await remote(`/api/work/entries/${id}`, { cookie, method: "PATCH", body: { body: "Lodge has room for 40.", expected_rev: e.rev } });
+    assert.equal(edited.status, 200);
+    assert.equal(edited.data.body, "Lodge has room for 40.");
+    assert.equal((await remote("/api/work/projects/q4-offsite", { cookie })).data.entries, 1);
+  } finally {
+    await close();
+  }
+});
+
 test("service: a sign-in task that runs brain serve as the user, with no time limit", () => {
   const cmd = { node: "C:\\Program Files\\nodejs\\node.exe", brain: "C:\\Users\\Maya Ortiz\\llacer\\src\\cli\\brain.ts", args: ["--no-open", "--vault", "C:\\Users\\Maya Ortiz\\llacer-vault"], cwd: "C:\\Users\\Maya Ortiz\\llacer" };
   const script = runnerScript(cmd, "C:\\Users\\Maya Ortiz\\AppData\\Local\\llacer\\service");

@@ -14,6 +14,24 @@ export const TODO_TYPES = ["question", "task", "gap"] as const;
 export type TodoType = (typeof TODO_TYPES)[number];
 export const TODO_STATUSES = ["open", "done", "dismissed"] as const;
 export type TodoStatus = (typeof TODO_STATUSES)[number];
+/** P1 is the most urgent. No priority is ordinary. */
+export const PRIORITIES = ["P1", "P2", "P3"] as const;
+export type Priority = (typeof PRIORITIES)[number];
+export const TODO_SORTS = ["urgency", "order", "priority", "due"] as const;
+export type TodoSort = (typeof TODO_SORTS)[number];
+
+/**
+ * Accepts "P1".."P3" (any case), "none"/"" to clear, and the old 1 (low) .. 5 (urgent) scale:
+ * 5 and 4 were urgent (P1), 3 was the default (none), 2 and 1 were low (P3).
+ */
+export function normalizePriority(value: unknown): Priority | undefined {
+  if (value === undefined || value === null || value === "" || value === "none") return undefined;
+  if (typeof value === "number") return value >= 4 ? "P1" : value <= 2 ? "P3" : undefined;
+  const v = String(value).trim().toUpperCase();
+  if ((PRIORITIES as readonly string[]).includes(v)) return v as Priority;
+  if (/^[1-5]$/.test(v)) return normalizePriority(Number(v));
+  throw new Error(`priority must be one of ${PRIORITIES.join(", ")} or "none"`);
+}
 
 export interface TodoMeta {
   id: string;
@@ -24,7 +42,9 @@ export interface TodoMeta {
   created: string;
   updated: string;
   due?: string;
-  priority?: number; // 1 (low) .. 5 (urgent)
+  priority?: Priority;
+  /** The user's own order (lower first), set by dragging in the Work view. */
+  order?: number;
   author: "me" | "agent";
   origin?: string; // research | journal | manual | ...
   research_run?: string;
@@ -57,7 +77,7 @@ export interface TodoInput {
   title: string;
   details?: string;
   due?: string;
-  priority?: number;
+  priority?: Priority | "none" | number;
   author?: "me" | "agent";
   origin?: string;
   research_run?: string;
@@ -78,6 +98,8 @@ export interface TodoQuery {
   research_run?: string;
   author?: "me" | "agent";
   due_before?: string;
+  /** urgency (default: due, then priority, then oldest), order (the user's own), priority or due. */
+  sort?: TodoSort;
   limit?: number;
   offset?: number;
 }
@@ -159,7 +181,7 @@ export class Todos {
       created: now,
       updated: now,
       due: input.due ? normalizeDate(input.due) : undefined,
-      priority: input.priority,
+      priority: normalizePriority(input.priority),
       author: input.author ?? "me",
       origin: input.origin,
       research_run: input.research_run,
@@ -254,7 +276,7 @@ export class Todos {
       .filter((t) => !q.research_run || t.meta.research_run === q.research_run)
       .filter((t) => !q.author || t.meta.author === q.author)
       .filter((t) => !dueBy || (!!t.meta.due && startKey(t.meta.due) <= dueBy))
-      .sort(byUrgency)
+      .sort(SORTS[q.sort ?? "urgency"] ?? byUrgency)
       .map((t) => ({ ...brief(t.meta), path: t.path }));
     return page(all, q.offset ?? 0, q.limit ?? 50);
   }
@@ -280,9 +302,10 @@ export class Todos {
   async update(id: string, patch: Partial<TodoInput> & { status?: TodoStatus; append_details?: string }) {
     const t = await this.get(id);
     const m = t.meta;
-    for (const k of ["title", "priority", "options", "tags", "about_entries", "about_events", "about_topics"] as const) {
+    for (const k of ["title", "options", "tags", "about_entries", "about_events", "about_topics"] as const) {
       if (patch[k] !== undefined) (m as any)[k] = patch[k];
     }
+    if (patch.priority !== undefined) m.priority = normalizePriority(patch.priority);
     if (patch.todo_type) {
       if (!TODO_TYPES.includes(patch.todo_type)) throw new Error(`todo_type must be one of ${TODO_TYPES.join(", ")}`);
       m.todo_type = patch.todo_type;
@@ -343,8 +366,24 @@ export class Todos {
     return { id, path: t.path, todo: m, ...(next ? { next } : {}) };
   }
 
-  private async write(t: Todo): Promise<void> {
-    t.meta.updated = localIso();
+  /** Puts these items first, in this order (the Work view's drag to reorder). Others keep theirs, after them. */
+  async reorder(ids: string[]): Promise<{ ids: string[] }> {
+    const all = await this.all();
+    const byId = new Map(all.map((t) => [t.meta.id, t]));
+    for (const id of ids) if (!byId.has(id)) throw new Error(`To-do ${id} not found.`);
+    const listed = new Set(ids);
+    const rest = all.filter((t) => !listed.has(t.meta.id) && t.meta.order !== undefined).sort((a, b) => a.meta.order! - b.meta.order!);
+    const seq = [...ids.map((id) => byId.get(id)!), ...rest];
+    for (const [i, t] of seq.entries()) {
+      if (t.meta.order === (i + 1) * 10) continue;
+      t.meta.order = (i + 1) * 10;
+      await this.write(t, { keepUpdated: true });
+    }
+    return { ids };
+  }
+
+  private async write(t: Todo, opts: { keepUpdated?: boolean } = {}): Promise<void> {
+    if (!opts.keepUpdated) t.meta.updated = localIso();
     const file = this.vault.p(t.path);
     await atomicWrite(file, stringifyDoc(t.meta, t.body));
     const s = await stat(file);
@@ -363,6 +402,13 @@ function parseTodo(rel: string, text: string): Todo {
   meta.status = TODO_STATUSES.includes(meta.status) ? meta.status : "open";
   meta.title = String(meta.title ?? path.basename(rel, ".md"));
   meta.author ??= "me";
+  try {
+    meta.priority = normalizePriority(meta.priority);
+  } catch {
+    meta.priority = undefined; // an unreadable value: treat it as no priority (rewritten on the next save)
+  }
+  if (meta.order !== undefined && !Number.isFinite(Number(meta.order))) meta.order = undefined;
+  else if (meta.order !== undefined) meta.order = Number(meta.order);
   return { meta, body: body.trim(), path: rel };
 }
 
@@ -419,17 +465,31 @@ function sameLinks(m: TodoMeta, about: Pick<TodoMeta, "about_entries" | "about_e
     key(m.about_topics) === key(about.about_topics);
 }
 
+const rank = (p?: Priority) => (p ? PRIORITIES.indexOf(p) : PRIORITIES.length);
+const byDue = (a: Todo, b: Todo) => {
+  const da = a.meta.due ? startKey(a.meta.due) : null, db = b.meta.due ? startKey(b.meta.due) : null;
+  return da && db ? da.localeCompare(db) : da ? -1 : db ? 1 : 0;
+};
+const byPriority = (a: Todo, b: Todo) => rank(a.meta.priority) - rank(b.meta.priority);
+const byAge = (a: Todo, b: Todo) => a.meta.created.localeCompare(b.meta.created);
+
 /** Due items first (soonest first), then higher priority, then oldest. */
 function byUrgency(a: Todo, b: Todo): number {
-  const da = a.meta.due ? startKey(a.meta.due) : null, db = b.meta.due ? startKey(b.meta.due) : null;
-  const due = da && db ? da.localeCompare(db) : da ? -1 : db ? 1 : 0;
-  return due ||(b.meta.priority ?? 3) - (a.meta.priority ?? 3) || a.meta.created.localeCompare(b.meta.created);
+  return byDue(a, b) || byPriority(a, b) || byAge(a, b);
 }
+
+const SORTS: Record<TodoSort, (a: Todo, b: Todo) => number> = {
+  urgency: byUrgency,
+  // The user's order; items never placed come after, most urgent first.
+  order: (a, b) => (a.meta.order ?? Infinity) - (b.meta.order ?? Infinity) || byUrgency(a, b),
+  priority: (a, b) => byPriority(a, b) || byDue(a, b) || byAge(a, b),
+  due: (a, b) => byDue(a, b) || byPriority(a, b) || byAge(a, b),
+};
 
 function brief(m: TodoMeta) {
   return {
     id: m.id, todo_type: m.todo_type, status: m.status, title: m.title, created: m.created, due: m.due,
-    priority: m.priority, author: m.author, origin: m.origin, about_entries: m.about_entries,
+    priority: m.priority, order: m.order, author: m.author, origin: m.origin, about_entries: m.about_entries,
     about_events: m.about_events, about_topics: m.about_topics, gap_from: m.gap_from, gap_to: m.gap_to,
     options: m.options, answer: m.answer, resolved: m.resolved, repeat: m.repeat,
   };

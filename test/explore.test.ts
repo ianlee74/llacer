@@ -187,7 +187,7 @@ test("Explore: behind sign-in, and its routes reload into the app", async () => 
       assert.equal((await fetch(`${server.origin}${p}`)).status, 401, p);
     }
     // A dot in a slug or id isn't a file extension under /explore/.
-    for (const p of ["/explore", "/explore/st.-louis", "/explore/entry/01ABC", "/explore/date/2025-09-19", "/explore/path/theo/june"]) {
+    for (const p of ["/explore", "/explore/st.-louis", "/explore/entry/01ABC", "/explore/date/2025-09-19", "/explore/path/theo/june", "/work", "/work/st.-louis", "/work/q4-offsite/p/goals"]) {
       assert.match(await (await fetch(`${server.origin}${p}`)).text(), /<title>llacer<\/title>/, p);
     }
     assert.equal((await fetch(`${server.origin}/missing.js`)).status, 404);

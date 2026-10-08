@@ -24,7 +24,8 @@ Start with `get_context`. Its `todos` field shows open counts and how many are d
    about the referral", not "call them".
 3. Resolve relative dates ("Friday", "next month") against `get_context.now`.
    - Set `due` only when they give one or clearly imply it.
-   - Set `priority` (1–5) only when they signal urgency.
+   - Set `priority` only when they signal it: `P1` (urgent, do first), `P2`, `P3` (some
+     day). Most items have none.
    - "every 6 months", "each year", "monthly" → also set `repeat` ("6 months", "1 year",
      "1 month"). A repeating item needs a `due` date: the first time it should come up.
      Resolving it opens the next one automatically. The daily journal catch-up announces
@@ -40,7 +41,9 @@ For a longer session that also explores empty stretches of the timeline and peop
 no known relationship, use **interview-me**.
 
 ## Show the list
-- `list_todos` returns open items: due ones first, then by priority, then oldest.
+- `list_todos` returns open items: due ones first, then by priority, then oldest. With
+  `sort: "order"` it follows the user's own order (they drag items in the Work view;
+  `reorder_todos` sets it). A project's to-dos are the ones about it (`about: <project slug>`).
   - Filter with `todo_type`, `about`, `due_before` and `author`.
   - `status: "all"` includes finished items.
 - Group the list by type: **Questions for you**, **Tasks**, **Gaps to fill**.
@@ -53,7 +56,8 @@ Go through open questions (`list_todos({todo_type: "question"})`) **one at a tim
    once it's answered.
 3. **Apply the answer to the data it's about** with the existing tools:
    - wrong or missing date, people or place → `update_entry_meta`, or `update_event` for `<entry>#eN`
-   - more detail → `append_to_entry` (bodies are append-only)
+   - more detail → `append_to_entry` (or `edit_entry` when the text was wrong; the old
+     text is kept)
    - who someone is → `find_topic`, then `upsert_topic`; add them to the entry's `people`
    - a draft that's now confirmed → `update_entry_meta({review: "approved"})`
    - a draft that turns out to be wrong or unwanted → `reject_entry` with a reason
