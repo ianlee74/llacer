@@ -1,7 +1,8 @@
-// The unlock dialog (a passkey check when away from the PC, then the vault passphrase) and the
-// peek sheet a chip opens.
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+// The unlock dialog (a passkey check when away from the PC, then the vault passphrase), the
+// peek sheet a chip opens, and (on the PC) the QR code that adds a passkey on another device.
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, passkeys, PasskeyNeeded, type Access, type Peek } from "./api.ts";
+import { encodeQr, qrToSvgPath } from "../../src/shared/qr.ts";
 import type { LinkTarget } from "./Markdown.tsx";
 
 function Modal({ label, onClose, children, className = "" }: { label: string; onClose(): void; children: ReactNode; className?: string }) {
@@ -158,6 +159,106 @@ export function PeekSheet({ target, label, onClose, onUnlock, onExplore }: { tar
         <button type="button" className="btn-ghost" onClick={onClose}>Close</button>
         {!error && <button type="button" className="btn-primary" onClick={onExplore}>Open in Explore</button>}
       </div>
+    </Modal>
+  );
+}
+
+/**
+ * On the PC: `brain passkey add` in the web app. Makes a one-time link to the public origin and
+ * shows it as a QR code for the phone's camera. The link is a secret, so it lives only in this
+ * dialog's state: it isn't logged, stored or kept after closing.
+ */
+export function AddDeviceDialog({ origin, onClose }: { origin: string; onClose(): void }) {
+  const [name, setName] = useState("");
+  const [link, setLink] = useState<{ url: string; expires: number } | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const qr = useMemo(() => {
+    if (!link) return null;
+    const grid = encodeQr(link.url);
+    return { size: grid.length + 8, path: qrToSvgPath(grid) };
+  }, [link?.url]);
+
+  useEffect(() => {
+    if (!link) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [link]);
+
+  async function make(e?: FormEvent) {
+    e?.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setCopied(false);
+    try {
+      const r = await api.passkeyLink(name.trim() || undefined);
+      setLink({ url: r.url, expires: Date.parse(r.expires) });
+      setNow(Date.now());
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copy() {
+    if (!link) return;
+    try {
+      await navigator.clipboard.writeText(link.url);
+      setCopied(true);
+    } catch {
+      setError("Couldn't copy. Select the link and copy it instead.");
+    }
+  }
+
+  const left = link ? Math.max(0, Math.round((link.expires - now) / 1000)) : 0;
+  const expired = !!link && left === 0;
+  const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+  return (
+    <Modal label="Add a device" onClose={onClose} className="adddevice">
+      <h2>Add a device</h2>
+      {!link ? (
+        <form className="unlock" onSubmit={make}>
+          <p>Add a passkey on a phone or laptop so it can use llacer at <b>{origin.replace(/^https:\/\//, "")}</b>. You'll get a code to scan, good once for 10 minutes.</p>
+          <label className="field">
+            <span>Device name (optional)</span>
+            <input type="text" name="device" value={name} maxLength={60} autoComplete="off" placeholder="Maya's phone" onChange={(e) => setName(e.target.value)} />
+          </label>
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="row">
+            <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+            <button className="btn-primary" disabled={busy}>{busy ? "Making…" : "Show code"}</button>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p>Scan this with the device's camera{name.trim() ? <> (<b>{name.trim()}</b>)</> : null}, with the VPN on if you're away from home. It opens llacer and asks to save a passkey.</p>
+          {qr && (
+            <svg className={`qr${expired ? " expired" : ""}`} viewBox={`0 0 ${qr.size} ${qr.size}`} role="img" aria-label="QR code of the one-time link" shapeRendering="crispEdges">
+              <rect width={qr.size} height={qr.size} fill="#fff" />
+              <path d={qr.path} fill="#000" />
+            </svg>
+          )}
+          <p className={`fine${expired ? " error" : ""}`} role="status">
+            {expired ? "This code has expired. Make a new one." : <>Works once, for the next <b>{clock}</b>, while <code>brain serve</code> is running. A new code replaces this one.</>}
+          </p>
+          {!expired && (
+            <details className="linkout">
+              <summary>Can't scan? Use the link</summary>
+              <p className="linktext">{link.url}</p>
+              <button type="button" className="linkbtn" onClick={copy}>{copied ? "Copied" : "Copy link"}</button>
+            </details>
+          )}
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="row">
+            <button type="button" className="btn-ghost" onClick={() => void make()} disabled={busy}>{busy ? "Making…" : "New code"}</button>
+            <button type="button" className="btn-primary" onClick={onClose}>Done</button>
+          </div>
+        </>
+      )}
     </Modal>
   );
 }

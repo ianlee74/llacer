@@ -160,12 +160,16 @@ On the PC:
 brain passkey add --name "Maya's phone"
 ```
 
-It prints a one-time link like `https://llacer.example.com/enroll#…`, valid for 10 minutes.
-Get it to the phone (a note to yourself, or a message), open it **on the phone at home on Wi-Fi**,
-and tap *Add passkey*. The phone saves a passkey for `llacer.example.com` (Face ID, fingerprint
+It prints a one-time link like `https://llacer.example.com/enroll#…`, valid for 10 minutes, and
+a QR code of it. Scan the code with the phone's camera **at home on Wi-Fi** (or get the link to
+the phone another way and open it there), and tap *Add passkey*. The phone saves a passkey for `llacer.example.com` (Face ID, fingerprint
 or screen lock) and is signed in. Passkeys only work on the name they were made for, so always
 use `https://llacer.example.com`, never the IP address.
 
+- The PC's web app does the same: the phone button at the top right (on `127.0.0.1`, once remote
+  access is set up) asks for an optional name and shows the code. It isn't offered from afar: a
+  new passkey is always added from the PC. `brain passkey add --no-qr` prints only the link.
+  Treat the link like a password until it's used or expires.
 - `brain passkey list` shows the passkeys; `brain passkey remove "Maya's phone"` removes one and
   signs out the browsers that used it.
 - A sign-in lasts until it's unused for 7 days, and 30 days at most

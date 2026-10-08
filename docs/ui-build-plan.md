@@ -366,6 +366,20 @@ Built. Notes from building it:
   unlock (passkey + passphrase), and confirm auto-lock after 5 minutes. Confirm other apps still use
   the phone's own connection (split tunnel), that llacer is unreachable with the VPN off, and that
   the service survives a reboot.
+- **Follow-up (optional): a QR code for the enrollment link**, so it needn't be copied to the phone.
+  Built. Notes from building it:
+  - **Encoder:** `src/shared/qr.ts`, no dependency: byte mode, ECC M (L available), versions 1–10
+    (213 bytes at M; a typical link is version 4 or 5), all eight masks with the standard penalty.
+    Shared by the CLI and the web app. Tests decode it with a separate test-only decoder (format and
+    version BCH, Reed–Solomon syndromes) and match the Python `qrcode` package module for module.
+  - **Terminal:** `brain passkey add` draws it with half blocks (two rows per line, about 45×23
+    characters), black on white with ANSI 256 colors whatever the theme. Only on a terminal:
+    piped output and `--no-qr` print just the link.
+  - **The PC's web app:** an "Add a device" button (on 127.0.0.1, when remote access is set up)
+    calls `POST /api/passkeys/link`, which is local only like `/signin` (404 from the HTTPS name,
+    even signed in), needs the launch-link cookie and the `x-llacer` header, and answers
+    `no-store`. The link lives only in the dialog's state and is never logged; the service worker
+    still leaves `/api` alone.
 
 ### Phase 4: Explore
 Built. Notes from building it:
