@@ -1,10 +1,15 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
-  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type ContextResponse, type JobCreated, type JobEvent, type JobRequest, type Peek, type RefsResponse, type Suggestion,
+  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type ContextResponse, type DateResponse, type EntryRecord, type GraphResponse, type JobCreated, type JobEvent,
+  type JobRequest, type PathResponse, type Peek, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
-export type { Access, AuthState, ContextResponse, JobEvent, JobMode, Peek, Suggestion, TurnUsage, VaultRef } from "../../src/shared/api.ts";
+export type {
+  Access, AuthState, ContextResponse, DateResponse, EntryRecord, ExploreItem, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, JobMode, PathResponse,
+  Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, VaultRef,
+} from "../../src/shared/api.ts";
+export { EXPLORE_STREAMS } from "../../src/shared/api.ts";
 
 export { FIX_CLAUDE_CODE };
 
@@ -36,6 +41,16 @@ export const api = {
     call<RefsResponse>(`/api/refs?topics=${topics.map(encodeURIComponent).join(",")}&entries=${entries.map(encodeURIComponent).join(",")}`),
   peek: (ref: string) => call<Peek>(`/api/peek?ref=${encodeURIComponent(ref)}`),
   auth: () => call<AuthState>("/api/auth"),
+  explore: {
+    river: () => call<RiverResponse>("/api/explore/river"),
+    year: (year: number) => call<RiverYearResponse>(`/api/explore/river/${year}`),
+    date: (d: string) => call<DateResponse>(`/api/explore/date?d=${encodeURIComponent(d)}`),
+    graph: () => call<GraphResponse>("/api/explore/graph"),
+    path: (from: string, to: string) => call<PathResponse>(`/api/explore/path?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
+    topic: (slug: string) => call<TopicRecord>(`/api/explore/topic/${encodeURIComponent(slug)}`),
+    entry: (id: string) => call<EntryRecord>(`/api/explore/entry/${encodeURIComponent(id)}`),
+    search: (q: string) => call<SearchResponse>(`/api/explore/search?q=${encodeURIComponent(q)}`),
+  },
   signOut: () => call<{ ok: true }>("/api/auth/signout", { method: "POST" }),
 };
 

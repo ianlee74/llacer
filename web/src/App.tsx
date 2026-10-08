@@ -1,8 +1,9 @@
 // Converse: the chat with llacer, by voice or by typing. Replies stream in as Markdown with
 // citation chips; tool activity shows as it happens; Journal drafts get Save/Change buttons.
-// Voice mode takes over the screen for hands-free talk.
+// Voice mode takes over the screen for hands-free talk. Explore sits beside it on a wide screen
+// and replaces it on a phone; Ctrl K searches from anywhere.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type JobMode, type Suggestion, type TurnUsage } from "./api.ts";
+import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type JobMode, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
 import { toolWords, useChat, type Change, type Item, type Reply } from "./chat.ts";
 import { PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { SignIn } from "./SignIn.tsx";
@@ -10,6 +11,9 @@ import { Chip, Markdown, RefsProvider, type LinkTarget } from "./Markdown.tsx";
 import { Orb, type OrbState } from "./Orb.tsx";
 import { canListen, canSpeak, Listener, listenProblem, useReadAloud } from "./speech.ts";
 import { VoiceMode } from "./VoiceMode.tsx";
+import { Explore } from "./Explore.tsx";
+import { SearchPalette } from "./Search.tsx";
+import { useRoute, type Route } from "./router.ts";
 
 const MODES: { id: JobMode; label: string; placeholder: string; empty: string }[] = [
   { id: "ask", label: "Ask", placeholder: "Ask, or start with “journal…”", empty: "What do you want to remember?" },
@@ -45,6 +49,9 @@ export function App() {
   const thread = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const autoOpened = useRef(new Set<string>());
+  const [route, go] = useRoute();
+  /** Ctrl K is open; `pathFrom`: picking the other end of a path. */
+  const [search, setSearch] = useState<{ pathFrom?: string } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -69,6 +76,35 @@ export function App() {
     const timer = setInterval(refresh, 5_000);
     return () => clearInterval(timer);
   }, [refresh, loadSuggestions]);
+
+  // Ctrl K (⌘K on a Mac) searches, from Converse too.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearch({});
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  /** Opens something in Explore (from a chip, the peek sheet or search). */
+  const explore = useCallback((r: Route) => {
+    setPeek(null);
+    setVoiceOpen(false);
+    go(r);
+  }, [go]);
+  function picked(hit: SearchHit) {
+    const from = search?.pathFrom;
+    setSearch(null);
+    if (from && hit.kind === "topic") explore({ view: "explore", sel: { kind: "topic", id: from }, path: [from, hit.id] });
+    else explore({ view: "explore", sel: { kind: hit.kind, id: hit.id } });
+  }
+  const openChip = useCallback((target: LinkTarget, label: string) => {
+    if (target.kind === "date") explore({ view: "explore", sel: { kind: "date", id: target.id } });
+    else setPeek({ target, label });
+  }, [explore]);
 
   // Keep the newest message in view.
   useLayoutEffect(() => {
@@ -180,25 +216,32 @@ export function App() {
   const isUnlocked = ctx?.private_tier === "unlocked";
   const showSuggestions = !busy && mode !== "private" && suggestions.length > 0;
   const transcript = listening ? heard || "Listening…" : voiceError || (busy && lastReply?.status) || "";
+  const views = (
+    <nav className="views seg" aria-label="View">
+      <button type="button" aria-pressed={route.view === "converse"} onClick={() => go({ view: "converse" })}>Converse</button>
+      <button type="button" aria-pressed={route.view === "explore"} onClick={() => go(route.view === "explore" ? route : { view: "explore" })}>Explore</button>
+    </nav>
+  );
+  const lockUi = ctx && ctx.private_tier !== "not set up" && (isUnlocked
+    ? <>
+        <span className="lockchip open" title="Private data is unlocked; it locks again by itself">● <span className="wide-only">unlocked · </span>{Math.max(1, Math.ceil(ctx.unlock_seconds_left / 60))} min</span>
+        <button type="button" className="lockchip lock-now" onClick={toggleLock}>Lock now</button>
+      </>
+    : <button type="button" className="lockchip" onClick={toggleLock} title="Unlock private data">● locked</button>);
 
   return (
-    <RefsProvider onOpen={(target, label) => setPeek({ target, label })}>
+    <RefsProvider onOpen={openChip}>
+      <div className={`shell ${route.view}`}>
       <div className="app">
         <header className="top">
-          <div className="brand"><img src="/favicon.svg" alt="" /><span>llacer</span></div>
+          <div className="brand"><img src="/favicon.svg" alt="" /><span className="brand-name">llacer</span>{views}</div>
           <div className="seg" role="group" aria-label="Mode">
             {MODES.map((m) => (
               <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => setMode(m.id)}>{m.label}</button>
             ))}
           </div>
           <div className="top-right">
-            {ctx && ctx.private_tier !== "not set up" && (isUnlocked
-              ? <>
-                  <span className="lockchip open" title="Private data is unlocked; it locks again by itself">● <span className="wide-only">unlocked · </span>{Math.max(1, Math.ceil(ctx.unlock_seconds_left / 60))} min</span>
-                  <button type="button" className="lockchip lock-now" onClick={toggleLock}>Lock now</button>
-                </>
-              : <button type="button" className="lockchip" onClick={toggleLock} title="Unlock private data">● locked</button>
-            )}
+            {lockUi}
             {ctx?.access.where === "remote" && (
               <button type="button" className="iconbtn" onClick={signOut} title={`Sign out (passkey: ${ctx.access.passkey})`} aria-label="Sign out">⏻</button>
             )}
@@ -267,14 +310,26 @@ export function App() {
 
         {voiceOpen && (
           <VoiceMode items={items} mode={mode} send={chat.send}
-            onClose={() => setVoiceOpen(false)} onOpen={(target, label) => setPeek({ target, label })} />
+            onClose={() => setVoiceOpen(false)} onOpen={openChip} />
         )}
-        {peek && (
-          <PeekSheet key={peek.n ?? 0} target={peek.target} label={peek.label} onClose={() => setPeek(null)}
-            onUnlock={() => setUnlockAsk({ then: () => setPeek((p) => (p ? { ...p, n: (p.n ?? 0) + 1 } : p)) })} />
-        )}
-        {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} />}
       </div>
+      {route.view === "explore" && (
+        <Explore route={route} go={go} reloadKey={ctx ? `${ctx.private_tier}:${ctx.counts.entries}:${ctx.counts.topics}` : ""}
+          top={<><div className="brand"><img src="/favicon.svg" alt="" />{views}</div><div className="top-right">{lockUi}</div></>}
+          onSearch={() => setSearch({})} onPathFrom={(slug) => setSearch({ pathFrom: slug })}
+          onUnlock={() => setUnlockAsk({ reason: "Explore leaves private entries out while they're locked." })} />
+      )}
+      </div>
+      {peek && (
+        <PeekSheet key={peek.n ?? 0} target={peek.target} label={peek.label} onClose={() => setPeek(null)}
+          onUnlock={() => setUnlockAsk({ then: () => setPeek((p) => (p ? { ...p, n: (p.n ?? 0) + 1 } : p)) })}
+          onExplore={() => explore({ view: "explore", sel: { kind: peek.target.kind, id: peek.target.id } })} />
+      )}
+      {search && (
+        <SearchPalette title={search.pathFrom ? "Path to… (a person, place or other topic)" : undefined} topicsOnly={!!search.pathFrom}
+          onPick={picked} onClose={() => setSearch(null)} onUnlock={() => { setSearch(null); setUnlockAsk({}); }} />
+      )}
+      {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} />}
     </RefsProvider>
   );
 }

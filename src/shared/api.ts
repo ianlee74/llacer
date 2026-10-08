@@ -174,3 +174,167 @@ export const FIX_CLAUDE_CODE = [
 
 /** State-changing API calls must carry this header (on top of the SameSite cookie). */
 export const CSRF_HEADER = "x-llacer";
+
+// --- Explore (read-only) -----------------------------------------------------------------
+// Nothing private leaves the server while the private tier is locked: private entries are
+// left out of every count, node, edge, title and search result, and only their number shows
+// (`hidden_private`). Once unlocked they're included and marked `private`.
+
+/** The river's streams, in their drawing order. "other" is any other topic type, or none. */
+export const EXPLORE_STREAMS = ["people", "orgs", "places", "projects", "pets", "other"] as const;
+export type ExploreStream = (typeof EXPLORE_STREAMS)[number];
+export type StreamCounts = Partial<Record<ExploreStream, number>>;
+
+/** An entry, or a dated event inside one (or on a contact record), placed in time. */
+export interface ExploreItem {
+  kind: "entry" | "event";
+  id: string;
+  /** The entry to open (absent for a contact record's own dates). */
+  entry_id?: string;
+  /** For a contact record's dates (birthday…): the topic. */
+  topic?: string;
+  title: string;
+  date: string;
+  /** The date is coarser than a day (month, year, decade…). */
+  fuzzy?: boolean;
+  /** Event kind (birth, move…) or entry type. */
+  what?: string;
+  streams: ExploreStream[];
+  private?: boolean;
+}
+
+export interface RiverYear {
+  year: number;
+  /** Each item counts once per stream it involves, so these add up to more than `items`. */
+  counts: StreamCounts;
+  items: number;
+}
+
+/** GET /api/explore/river: every year from the first item to the last, empty years included. */
+export interface RiverResponse {
+  years: RiverYear[];
+  /** Private entries left out because the private tier is locked. */
+  hidden_private: number;
+}
+
+/** GET /api/explore/river/<year>: the year by month, and its items. */
+export interface RiverYearResponse {
+  year: number;
+  /** Twelve months, January first. */
+  months: { month: number; counts: StreamCounts; items: number }[];
+  /** Items dated only to the year (or coarser). */
+  undated: { counts: StreamCounts; items: number };
+  items: ExploreItem[];
+  /** All the year's items (`items` is capped). */
+  total: number;
+  hidden_private: number;
+}
+
+/** GET /api/explore/date?d=<YYYY[-MM[-DD]]>: what happened then. */
+export interface DateResponse {
+  date: string;
+  items: ExploreItem[];
+  total: number;
+}
+
+export interface GraphNode {
+  slug: string;
+  title: string;
+  type: string;
+  /** Entries that mention it. */
+  entries: number;
+  /** Edges in the full graph (some may be cut by the node limit). */
+  degree: number;
+}
+
+export interface GraphEdge {
+  a: string;
+  b: string;
+  /** A recorded relation (`a`'s record names `b`), or "together": they share entries. */
+  via: "relation" | "together";
+  /** The relation's kind (spouse, works-at…), as `a`'s record states it. */
+  kind?: string;
+  label?: string;
+  /** Together: how many entries they share. */
+  count?: number;
+}
+
+/** GET /api/explore/graph: topics as nodes, relations and shared entries as edges. */
+export interface GraphResponse {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  /** Topics left out by the node limit (the least connected go first). */
+  omitted: number;
+  hidden_private: number;
+}
+
+export interface PathStep { slug: string; title: string; type?: string; /** How it connects to the previous step. */ kind?: string }
+
+/** GET /api/explore/path?from=&to=: the shortest ways from one topic to another. */
+export interface PathResponse {
+  from: string;
+  to: string;
+  paths: { hops: number; path: PathStep[] }[];
+  hidden_private: number;
+}
+
+/** GET /api/explore/topic/<slug>: a topic's full record. */
+export interface TopicRecord {
+  slug: string;
+  title: string;
+  type: string;
+  aliases?: string[];
+  roles?: { name: string; from?: string; to?: string }[];
+  status?: string;
+  place?: string;
+  tags?: string[];
+  /** The record's own text (Markdown). */
+  summary: string;
+  /** Births, moves… gathered from entries and the record ("conflict": sources disagree). */
+  facts: { kind: string; value?: string; conflict?: boolean }[];
+  relations: { kind: string; with: string; title: string; type?: string; label?: string }[];
+  /** People it shares the most entries with. */
+  together: { with: string; title: string; type?: string; count: number; last?: string }[];
+  /** Newest first. */
+  timeline: ExploreItem[];
+  timeline_total: number;
+  last_mentioned?: { id: string; date: string; title: string };
+  /** Contact records' ID numbers and private notes: shown unlocked, only "there are some" locked. */
+  private?: { locked: true } | { ids: { kind: string; value: string }[]; notes: string };
+  hidden_private: number;
+}
+
+/** GET /api/explore/entry/<id>: a whole entry. A private one while locked is only `locked`. */
+export interface EntryRecord {
+  id: string;
+  title: string;
+  occurred?: string;
+  fuzzy?: boolean;
+  type?: string;
+  tags?: string[];
+  topics?: { slug: string; title: string; type: string }[];
+  events?: { id: string; date: string; summary?: string; kind?: string }[];
+  body?: string;
+  private?: boolean;
+  locked?: boolean;
+}
+
+export interface SearchHit {
+  kind: "topic" | "entry" | "date";
+  /** Topic slug, entry id, or the date. */
+  id: string;
+  title: string;
+  /** Topic type. */
+  type?: string;
+  date?: string;
+  snippet?: string;
+  private?: boolean;
+}
+
+/** GET /api/explore/search?q=: topics and entries (the vault's search), and a date if it reads as one. */
+export interface SearchResponse {
+  q: string;
+  hits: SearchHit[];
+  /** Locked: private entries weren't searched. */
+  private_skipped: boolean;
+}

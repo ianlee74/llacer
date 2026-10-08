@@ -29,6 +29,7 @@
   --t-projects: #7F75E6;
   --t-pets: #5F9C4E;
   --t-private: #8A8CB0;
+  --t-other: var(--fg-3);    /* any other topic type, or none: neutral, drawn last */
 
   --f-display: "Unbounded", "Segoe UI", system-ui, sans-serif;
   --f-body: "Figtree", "Segoe UI", system-ui, sans-serif;
