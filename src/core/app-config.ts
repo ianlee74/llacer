@@ -15,6 +15,8 @@ export interface AppConfig {
   remote_unlock_minutes?: number;
   session_idle_hours?: number;
   session_max_days?: number;
+  behind_proxy?: boolean;
+  listen_host?: string;
 }
 
 /** Per-user app folder: $LLACER_DATA, else the platform's usual place. */

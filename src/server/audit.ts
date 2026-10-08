@@ -4,6 +4,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { appDataDir } from "../core/app-config.ts";
 import { localIso } from "../core/time.ts";
+import type { Log } from "./log.ts";
 
 export interface AuditEvent {
   event: "unlock" | "lock" | "auto-lock" | "unlock-refused" | "signin" | "enroll" | "signout";
@@ -19,10 +20,10 @@ export interface AuditEvent {
 
 export class AuditLog {
   private file: string;
-  private log: (line: string) => void;
+  private log: Log;
   private writing: Promise<void> = Promise.resolve();
 
-  constructor(opts: { file?: string; log?: (line: string) => void } = {}) {
+  constructor(opts: { file?: string; log?: Log } = {}) {
     this.file = opts.file ?? path.join(appDataDir(), "unlock.log");
     this.log = opts.log ?? ((line) => console.log(line));
   }
@@ -30,7 +31,8 @@ export class AuditLog {
   record(e: AuditEvent): void {
     const entry = { at: localIso(), ...e };
     const who = [e.origin, e.passkey && `passkey "${e.passkey}"`, e.ip].filter(Boolean).join(", ");
-    this.log(`[llacer] ${e.event}${e.minutes ? ` for ${e.minutes} min` : ""} (${who})${e.reason ? `: ${e.reason}` : ""}`);
+    this.log(`[llacer] ${e.event}${e.minutes ? ` for ${e.minutes} min` : ""} (${who})${e.reason ? `: ${e.reason}` : ""}`,
+      { ...e, ...(e.event === "unlock-refused" ? { level: "warn" as const } : {}) });
     this.writing = this.writing
       .then(() => mkdir(path.dirname(this.file), { recursive: true }))
       .then(() => appendFile(this.file, JSON.stringify(entry) + "\n", { mode: 0o600 }))

@@ -481,5 +481,51 @@ Built. Notes from building it:
   To-dos, pages with Mermaid), and the reminders and to-dos panel.
 
 ### Phase 6: packaging
+Built. Notes from building it:
+- **Behind a proxy** is an explicit opt-in, `LLACER_BEHIND_PROXY=true`, which needs
+  `LLACER_PUBLIC_ORIGIN` and refuses certificate files. llacer then listens over plain HTTP on
+  `LLACER_LISTEN_HOST` (`0.0.0.0`) at `PORT` for the proxy. The PC's 127.0.0.1 listener moves to
+  a free port, for the worker and the engines only. Nothing changes without the variable.
+- **The listener decides who's asking, not the address.** Each listener has its own handler:
+  127.0.0.1 is the PC (loopback plus a local name), while HTTPS and the proxy's port are other
+  devices on the public name only. That matters because a sidecar proxy connects from
+  127.0.0.1. As a side effect, the HTTPS listener no longer treats a loopback `Host: localhost`
+  as the PC, which it never needed to. `/mcp`, `/worker/*`, `/signin` and `/api/passkeys/link`
+  stay 404 off the PC's listener.
+- **X-Forwarded-\*:** `X-Forwarded-Proto` must be `https`, or the request gets 403. Only the
+  last value (the nearest proxy's) counts, so a client can't vouch for itself.
+  `X-Forwarded-For`'s last value goes into the audit log and nothing else, and only if it looks
+  like an address. `X-Forwarded-Host` is ignored: `Host` must be the public name, so the proxy
+  has to pass it through. Passkeys, cookies, CSRF and HSTS are exactly as over HTTPS.
+- **`/healthz`** is answered before sign-in and is `{"status":"ok"}` (200) or
+  `{"status":"unavailable"}` (503, the vault's folder is gone). It's byte for byte the same
+  locked or unlocked, signed in or not: no counts, no lock state, no version. Probes address a
+  container by IP, so the proxy and HTTPS listeners skip the host check for it. 127.0.0.1 keeps
+  it, so a web page can't use DNS rebinding to find out llacer is running.
+- **Logs:** `LLACER_LOG_FORMAT=json` prints one object per line (`time`, `level`, `source`,
+  `msg`, plus an audit event's fields), through the same calls as the text lines. Neither format
+  logs request paths, content, passphrases, cookies or tokens; a test checks it against a locked
+  vault, an unlock and a lock.
+- **`brain serve`** stops cleanly on SIGTERM as well as Ctrl+C. It doesn't try to open a browser
+  behind a proxy, and a missing `xdg-open` no longer crashes it.
+- **Dockerfile:** two `node:24-slim` stages. `web/` is built in the first, and the second gets
+  `npm ci --omit=dev`, `src/`, `bin/`, `skills/` and `web/dist`. It runs as `node`, with `/data`
+  as the one volume (`/data/vault`, `/data/app`), `PORT=8080`, JSON logs, a `HEALTHCHECK` on
+  `/healthz`, and `brain` as the entry point (`serve --no-open` by default, `init` to create the
+  vault). The search index stays on the container's disk (SQLite and network shares don't mix).
+  No key or remote settings are baked in.
+- **Engines in a container:** the image has no Claude Code, so that engine is "not found" and
+  each conversation asks once before using `ANTHROPIC_API_KEY`, as on the PC. The router stays
+  unchanged, so there's no "API without asking" switch. The worker runs in the same process and
+  can't be moved out, since `/worker/*` only listens on the container's loopback. Running Claude
+  Code in a derived image works only with a saved login on a volume: `childEnv()` strips
+  `CLAUDE_CODE_*` variables. All of this is in `docs/container.md`, with an Azure Container Apps
+  outline.
+- **Docs:** `docs/container.md`, `SECURITY.md` (reporting, and the threat model: what's
+  encrypted, what the server sees, what goes to Anthropic, who else can see what), new settings
+  in `docs/configuration.md`, and `CONTRIBUTING.md` (web checks, the image, the dependency rule,
+  security rules).
+- No new libraries.
+
 - `Dockerfile`, the env reference, `/healthz`, and the open-source docs listed above.
   An Azure deployment guide is optional.

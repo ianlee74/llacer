@@ -238,8 +238,8 @@ From the phone on cellular, with the VPN on:
 
 - llacer is never exposed to the internet: the name points at a private address, reachable only
   at home or through your VPN.
-- Over HTTPS, llacer only answers to `llacer.example.com` (and to `localhost`/`127.0.0.1` from
-  the PC itself), which stops DNS-rebinding attacks. The chat worker's endpoints, the engines'
+- Over HTTPS, llacer only answers to `llacer.example.com` (and, on its plain-HTTP port, to
+  `localhost`/`127.0.0.1` from the PC itself), which stops DNS-rebinding attacks. The chat worker's endpoints, the engines'
   MCP endpoint and the PC's sign-in link aren't available remotely at all.
 - Remote sign-in is a passkey with user verification. The session cookie is `HttpOnly`,
   `Secure` and `SameSite=Strict`, and changes also need llacer's own request header.

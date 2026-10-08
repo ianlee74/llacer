@@ -20,6 +20,7 @@ import { ApiEngine, apiSettings } from "../agent/api.ts";
 import { EngineRouter } from "../agent/router.ts";
 import { Worker } from "../agent/worker.ts";
 import { remoteSettings } from "../server/settings.ts";
+import { logFormat, logger, type LogFormat } from "../server/log.ts";
 import { ENROLL_MINUTES, createEnrollment, listPasskeys, removePasskeys } from "../server/auth.ts";
 import { installService, removeService, serviceStatus } from "./service.ts";
 import { encodeQr, qrToTerminal } from "../shared/qr.ts";
@@ -57,7 +58,8 @@ API fallback: set ANTHROPIC_API_KEY to let chat use API credits when Claude Code
 LLACER_API_EFFORT (medium).
 
 Remote access (HTTPS + passkeys): LLACER_PUBLIC_ORIGIN, LLACER_TLS_CERT, LLACER_TLS_KEY; see
-docs/remote-access.md. All settings: docs/configuration.md`;
+docs/remote-access.md. In a container behind a TLS-ending proxy: LLACER_BEHIND_PROXY; see
+docs/container.md. All settings: docs/configuration.md`;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -254,9 +256,10 @@ function mcpConfig() {
  * A worker running chat turns with Claude Code (the user's subscription), falling back to the
  * Claude API when ANTHROPIC_API_KEY is set, Claude Code isn't available and the user says yes.
  */
-function startWorker(info: ServerInfo): Worker {
+function startWorker(info: ServerInfo, format: LogFormat): Worker {
   let worker: Worker | undefined = undefined;
-  const log = (msg: string) => console.log(`[worker] ${msg}`);
+  const out = logger("worker", format);
+  const log = (msg: string) => out(format === "json" ? msg : `[worker] ${msg}`);
   const onClose = (conversation: string) => worker?.conversationClosed(conversation);
   const claudeCode = new ClaudeCodeEngine({ claude: values.claude, model: values.model, onClose, log });
   const api = process.env.ANTHROPIC_API_KEY?.trim() ? new ApiEngine({ onClose, log }) : undefined;
@@ -267,24 +270,43 @@ function startWorker(info: ServerInfo): Worker {
   return worker;
 }
 
+/** Resolves on Ctrl+C, or when Docker or a service manager asks the process to stop. */
+function stopSignal(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    process.once("SIGINT", resolve);
+    process.once("SIGTERM", resolve);
+  });
+}
+
 async function serve() {
-  if (!values["no-worker"]) apiSettings(); // a bad LLACER_API_EFFORT stops here, before anything starts
-  const remote = remoteSettings(); // and so does a half-done remote access setup
+  const format = logFormat(); // a bad LLACER_LOG_FORMAT stops here, before anything starts
+  if (!values["no-worker"]) apiSettings(); // and so does a bad LLACER_API_EFFORT
+  const remote = remoteSettings(); // and a half-done remote access setup
+  const log = logger("server", format);
   const v = await new Vault(root).open();
-  const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]), remote });
+  const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]), remote, log });
   await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
-  console.log(`llacer: ${server.launchUrl}`);
-  console.log("This browser link signs you in and stays signed in across restarts. Ctrl+C to stop.");
-  if (remote) {
-    console.log(`Remote: ${remote.origin} (HTTPS on port ${server.httpsPort}), signing in with a passkey. Remote unlocks last ${remote.unlockMinutes} minute${remote.unlockMinutes === 1 ? "" : "s"}.`);
-    if (!server.auth!.passkeyCount) console.log("No passkeys yet: run `brain passkey add` to add one.");
+  if (remote?.proxy) {
+    // No browser on this machine (a container): the launch link only works from inside it.
+    log(`llacer: ${remote.origin} through a TLS-ending proxy, which reaches llacer over HTTP on ${remote.proxy.host}:${server.proxyPort}. Signing in with a passkey. Remote unlocks last ${remote.unlockMinutes} minute${remote.unlockMinutes === 1 ? "" : "s"}.`,
+      { origin: remote.origin, listen: `${remote.proxy.host}:${server.proxyPort}` });
+  } else {
+    log(`llacer: ${server.launchUrl}`);
+    log("This browser link signs you in and stays signed in across restarts. Ctrl+C to stop.");
+    if (remote) {
+      log(`Remote: ${remote.origin} (HTTPS on port ${server.httpsPort}), signing in with a passkey. Remote unlocks last ${remote.unlockMinutes} minute${remote.unlockMinutes === 1 ? "" : "s"}.`,
+        { origin: remote.origin, https_port: server.httpsPort });
+    }
   }
-  const worker = values["no-worker"] ? null : startWorker({ url: server.origin, worker_token: server.workerToken, pid: process.pid });
-  if (!values["no-open"]) {
+  if (remote && !server.auth!.passkeyCount) log("No passkeys yet: run `brain passkey add` to add one.");
+  const worker = values["no-worker"] ? null : startWorker({ url: server.origin, worker_token: server.workerToken, pid: process.pid }, format);
+  if (!values["no-open"] && !remote?.proxy) {
     const [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", '""', server.launchUrl]] : [process.platform === "darwin" ? "open" : "xdg-open", [server.launchUrl]];
-    spawn(cmd as string, args as string[], { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true }).unref();
+    spawn(cmd as string, args as string[], { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true })
+      .on("error", () => log("Couldn't open a browser here; open the link above yourself."))
+      .unref();
   }
-  await new Promise<void>((resolve) => process.once("SIGINT", resolve));
+  await stopSignal();
   worker?.stop();
   await server.stop();
   v.close();
@@ -298,8 +320,8 @@ async function worker() {
   } catch {
     throw new Error(`No running server found (${serverInfoPath()}). Start it with "brain serve --no-worker" first.`);
   }
-  const w = startWorker(info);
-  await new Promise<void>((resolve) => process.once("SIGINT", resolve));
+  const w = startWorker(info, logFormat());
+  await stopSignal();
   w.stop();
 }
 
