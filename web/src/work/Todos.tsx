@@ -1,8 +1,9 @@
-// To-dos in the Work view: today's panel (reminders with a NOW line, and what matters today) and
-// a project's full list. Click a priority to cycle P1, P2, P3 or none; drag ⋮⋮ or press Alt ↑/↓
-// to set your own order.
-import { useEffect, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
-import { api, type Priority, type Reminder, type WorkProject, type WorkTodo } from "../api.ts";
+// To-dos in the Work view: today's panel (reminders with a NOW line, and the work to-dos that
+// matter today) and a project's full list. Click a to-do to open it: change its title, notes, due
+// date and time, priority or project, mark it done, delete it, or move it. Click a priority to
+// cycle P1, P2, P3 or none; drag ⋮⋮ or press Alt ↑/↓ to set your own order.
+import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { api, PRIORITIES, type Priority, type Reminder, type WorkProject, type WorkTodo } from "../api.ts";
 
 const NEXT: Record<string, Priority | "none"> = { none: "P1", P1: "P2", P2: "P3", P3: "none" };
 const dueLabel = (due?: string) => {
@@ -12,12 +13,18 @@ const dueLabel = (due?: string) => {
   return d < today ? `overdue · ${d}` : d === today ? `today${t}` : `${d.slice(5)}${t}`;
 };
 
-export function TodoRow({ t, projects, onChange, drag, showProject = true }: {
+type Drag = { onDragStart(e: DragEvent): void; onDragOver(e: DragEvent): void; onDrop(e: DragEvent): void; onKey(e: KeyboardEvent): void };
+type Patch = Parameters<typeof api.work.patchTodo>[1];
+
+export function TodoRow({ t, projects, onChange, drag, onMove, showProject = true }: {
   t: WorkTodo; projects: WorkProject[]; onChange(next: WorkTodo | null): void; showProject?: boolean;
-  drag?: { onDragStart(e: DragEvent): void; onDragOver(e: DragEvent): void; onDrop(e: DragEvent): void; onKey(e: KeyboardEvent): void };
+  drag?: Drag;
+  /** Moves it up (-1) or down (1) in the list; absent when the list can't be reordered. */
+  onMove?(dir: -1 | 1): void;
 }) {
   const [busy, setBusy] = useState(false);
-  async function patch(p: { priority?: string; status?: string; due?: string | null }) {
+  const [open, setOpen] = useState(false);
+  async function patch(p: Patch) {
     setBusy(true);
     try {
       const next = await api.work.patchTodo(t.id, p);
@@ -28,18 +35,179 @@ export function TodoRow({ t, projects, onChange, drag, showProject = true }: {
   }
   const project = showProject && t.project ? projects.find((p) => p.slug === t.project)?.title ?? t.project : "";
   return (
-    <div className={`todo${t.todo_type === "question" ? " q" : ""}`} draggable={!!drag} onDragStart={drag?.onDragStart} onDragOver={drag?.onDragOver} onDrop={drag?.onDrop}>
-      {drag && <button type="button" className="grip" aria-label={`Move "${t.title}" (Alt ↑ / ↓)`} title="Drag, or Alt ↑ / ↓" onKeyDown={drag.onKey}>⋮⋮</button>}
-      {t.todo_type === "question"
-        ? <span className="qmark" title="A question llacer has for you" aria-hidden="true">?</span>
-        : <input type="checkbox" aria-label={`Done: ${t.title}`} disabled={busy} onChange={() => void patch({ status: "done" })} />}
-      <span className="todo-main">
-        <span>{t.title}</span>
-        {(project || t.due) && <span className="src">{[project, dueLabel(t.due)].filter(Boolean).join(" · ")}</span>}
-      </span>
-      <button type="button" className={`prio ${t.priority ?? "none"}`} disabled={busy} title="Priority: click to change" aria-label={`Priority ${t.priority ?? "none"}; change`}
-        onClick={() => void patch({ priority: NEXT[t.priority ?? "none"] })}>{t.priority ?? "–"}</button>
+    <div className={`todo-wrap${open ? " open" : ""}`}>
+      <div className={`todo${t.todo_type === "question" ? " q" : ""}`} draggable={!!drag && !open} onDragStart={drag?.onDragStart} onDragOver={drag?.onDragOver} onDrop={drag?.onDrop}>
+        {drag && <button type="button" className="grip" aria-label={`Move "${t.title}" (Alt ↑ / ↓)`} title="Drag, or Alt ↑ / ↓" onKeyDown={drag.onKey}>⋮⋮</button>}
+        {t.todo_type === "question"
+          ? <span className="qmark" title="A question llacer has for you" aria-hidden="true">?</span>
+          : <input type="checkbox" aria-label={`Done: ${t.title}`} disabled={busy} onChange={() => void patch({ status: "done" })} />}
+        <button type="button" className="todo-main" aria-expanded={open} title={open ? "Close" : "Open this to-do"} onClick={() => setOpen((o) => !o)}>
+          <span>{t.title}</span>
+          {(project || t.due) && <span className="src">{[project, dueLabel(t.due)].filter(Boolean).join(" · ")}</span>}
+        </button>
+        <button type="button" className={`prio ${t.priority ?? "none"}`} disabled={busy} title="Priority: click to change" aria-label={`Priority ${t.priority ?? "none"}; change`}
+          onClick={() => void patch({ priority: NEXT[t.priority ?? "none"] })}>{t.priority ?? "–"}</button>
+      </div>
+      {open && <TodoEditor t={t} projects={projects} onMove={onMove} onClose={() => setOpen(false)}
+        onChange={(next) => onChange(next && next.status === "open" ? next : null)} />}
     </div>
+  );
+}
+
+/** One to-do, opened: everything about it you can change. */
+function TodoEditor({ t, projects, onChange, onClose, onMove }: {
+  t: WorkTodo; projects: WorkProject[]; onChange(next: WorkTodo | null): void; onClose(): void; onMove?(dir: -1 | 1): void;
+}) {
+  const dueDate = /^\d{4}-\d{2}-\d{2}/.test(t.due ?? "") ? t.due!.slice(0, 10) : "";
+  const dueTime = dueDate && (t.due?.length ?? 0) > 10 ? t.due!.slice(11, 16) : "";
+  const [form, setForm] = useState({ title: t.title, notes: "", date: dueDate, time: dueTime, priority: (t.priority ?? "") as Priority | "", project: t.project ?? "" });
+  const [notes, setNotes] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [error, setError] = useState("");
+  const first = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    api.work.todo(t.id).then((full) => { setNotes(full.notes ?? ""); setForm((f) => ({ ...f, notes: full.notes ?? "" })); }, (e) => setError(e.message));
+    first.current?.focus();
+  }, [t.id]);
+
+  const due = form.date ? `${form.date}${form.time ? `T${form.time}` : ""}` : "";
+  const changes = (): Patch => {
+    const p: Patch = {};
+    if (form.title.trim() && form.title.trim() !== t.title) p.title = form.title.trim();
+    if (notes !== null && form.notes !== notes) p.notes = form.notes;
+    // A due date the date picker can't show (just a month, say) stays as it is unless you set one.
+    if ((dueDate || !t.due) && due !== (dueDate ? `${dueDate}${dueTime ? `T${dueTime}` : ""}` : "")) p.due = due || null;
+    if (!dueDate && t.due && due) p.due = due;
+    if (form.priority !== (t.priority ?? "")) p.priority = form.priority || "none";
+    if (form.project !== (t.project ?? "")) p.project = form.project;
+    return p;
+  };
+  async function run(p: Patch) {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await api.work.patchTodo(t.id, p);
+      onClose();
+      onChange(next);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+  function save(e?: FormEvent) {
+    e?.preventDefault();
+    const p = changes();
+    if (Object.keys(p).length) void run(p);
+    else onClose();
+  }
+  async function remove() {
+    setBusy(true);
+    try {
+      await api.work.deleteTodo(t.id);
+      onClose();
+      onChange(null);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+  const key = (e: KeyboardEvent) => {
+    if (e.key === "Escape") { e.stopPropagation(); onClose(); }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save();
+  };
+
+  return (
+    <form className="todo-ed" onSubmit={save} onKeyDown={key} aria-label={`Edit "${t.title}"`}>
+      <input ref={first} className="fin" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} aria-label="Title" required />
+      <textarea className="fin" rows={3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })}
+        placeholder={notes === null ? "Loading notes…" : "Notes (Markdown)"} aria-label="Notes" disabled={notes === null} />
+      <div className="te-row">
+        <label className="fl">Due<input className="fin" type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value, time: e.target.value ? form.time : "" })} /></label>
+        <label className="fl">Time<input className="fin" type="time" value={form.time} disabled={!form.date} onChange={(e) => setForm({ ...form, time: e.target.value })} /></label>
+      </div>
+      {!dueDate && t.due && !form.date && <p className="fine">Due {t.due}. Pick a date to change it.</p>}
+      {form.date && <button type="button" className="linkbtn te-clear" onClick={() => setForm({ ...form, date: "", time: "" })}>No due date</button>}
+      <div className="te-row">
+        <label className="fl">Priority
+          <select className="fin" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value as Priority | "" })}>
+            <option value="">None</option>
+            {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
+          </select>
+        </label>
+        <label className="fl">Project
+          <select className="fin" value={form.project} onChange={(e) => setForm({ ...form, project: e.target.value })}>
+            <option value="">None (general work)</option>
+            {projects.map((p) => <option key={p.slug} value={p.slug}>{p.title}</option>)}
+          </select>
+        </label>
+      </div>
+      {error && <p className="error">{error}</p>}
+      <div className="te-bar">
+        <button type="button" className="btn-ghost" disabled={busy} onClick={() => void run({ ...changes(), status: "done" })}>✓ {t.todo_type === "question" ? "Answered" : "Done"}</button>
+        {confirmDelete
+          ? <span className="te-confirm">Delete? <button type="button" className="btn-ghost danger" disabled={busy} onClick={() => void remove()}>Delete</button><button type="button" className="linkbtn" onClick={() => setConfirmDelete(false)}>Keep</button></span>
+          : <button type="button" className="btn-ghost" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete</button>}
+        {onMove && <>
+          <button type="button" className="bicon" aria-label="Move up" title="Move up" onClick={() => onMove(-1)}>↑</button>
+          <button type="button" className="bicon" aria-label="Move down" title="Move down" onClick={() => onMove(1)}>↓</button>
+        </>}
+        <span className="spacer" />
+        <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn-primary" disabled={busy}>Save</button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * To-dos you can put in your own order: drag ⋮⋮, Alt ↑/↓ on it, or ↑/↓ in an opened one.
+ * `keep` says whether a changed item still belongs here (not if it moved to another project).
+ */
+export function TodoItems({ items, setItems, projects, showProject = true, reorder = true, keep, onError }: {
+  items: WorkTodo[]; setItems(next: (cur: WorkTodo[]) => WorkTodo[]): void; projects: WorkProject[];
+  showProject?: boolean; reorder?: boolean; keep?(t: WorkTodo): boolean; onError(message: string): void;
+}) {
+  const [dragging, setDragging] = useState<string | null>(null);
+  async function order(ids: string[]) {
+    setItems((cur) => ids.flatMap((id) => cur.filter((t) => t.id === id)));
+    await api.work.orderTodos(ids).catch((e) => onError(e.message));
+  }
+  function move(id: string, dir: -1 | 1) {
+    const ids = items.map((t) => t.id);
+    const i = ids.indexOf(id), j = i + dir;
+    if (i < 0 || j < 0 || j >= ids.length) return Promise.resolve();
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    return order(ids);
+  }
+  function drop(target: string) {
+    if (!dragging || dragging === target) return;
+    const ids = items.map((t) => t.id).filter((id) => id !== dragging);
+    ids.splice(ids.indexOf(target), 0, dragging);
+    setDragging(null);
+    void order(ids);
+  }
+  function key(id: string, e: KeyboardEvent) {
+    if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+    e.preventDefault();
+    void move(id, e.key === "ArrowUp" ? -1 : 1).then(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-todo="${id}"] .grip`)?.focus()));
+  }
+  return (
+    <>
+      {items.map((t) => (
+        <div key={t.id} data-todo={t.id} className={dragging === t.id ? "dragging" : ""}>
+          <TodoRow t={t} projects={projects} showProject={showProject}
+            onChange={(next) => setItems((cur) => (next && (!keep || keep(next)) ? cur.map((x) => (x.id === t.id ? next : x)) : cur.filter((x) => x.id !== t.id)))}
+            onMove={reorder ? (dir) => void move(t.id, dir) : undefined}
+            drag={reorder ? {
+              onDragStart: (e) => { setDragging(t.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); },
+              onDragOver: (e) => { e.preventDefault(); },
+              onDrop: (e) => { e.preventDefault(); drop(t.id); },
+              onKey: (e) => key(t.id, e),
+            } : undefined} />
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -47,32 +215,11 @@ export function TodoRow({ t, projects, onChange, drag, showProject = true }: {
 export function TodoList({ project, projects, reloadKey }: { project: string; projects: WorkProject[]; reloadKey: string }) {
   const [items, setItems] = useState<WorkTodo[] | null>(null);
   const [sort, setSort] = useState<"order" | "priority" | "due">("order");
-  const [dragging, setDragging] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [error, setError] = useState("");
   const load = () => api.work.todos({ project, sort }).then((r) => setItems(r.items), (e) => setError(e.message));
   useEffect(() => { void load(); }, [project, sort, reloadKey]);
 
-  async function move(ids: string[]) {
-    setItems((cur) => cur && ids.map((id) => cur.find((t) => t.id === id)!));
-    await api.work.orderTodos(ids).catch((e) => setError(e.message));
-  }
-  function drop(target: string) {
-    if (!items || !dragging || dragging === target) return;
-    const ids = items.map((t) => t.id).filter((id) => id !== dragging);
-    ids.splice(ids.indexOf(target), 0, dragging);
-    setDragging(null);
-    void move(ids);
-  }
-  function key(id: string, e: KeyboardEvent) {
-    if (!items || !e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
-    e.preventDefault();
-    const ids = items.map((t) => t.id);
-    const i = ids.indexOf(id), j = i + (e.key === "ArrowUp" ? -1 : 1);
-    if (j < 0 || j >= ids.length) return;
-    [ids[i], ids[j]] = [ids[j], ids[i]];
-    void move(ids).then(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-todo="${id}"] .grip`)?.focus()));
-  }
   async function add(e: FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
@@ -95,18 +242,8 @@ export function TodoList({ project, projects, reloadKey }: { project: string; pr
       </div>
       {error && <p className="error">{error}</p>}
       {items?.length === 0 && <p className="muted">Nothing open for this project.</p>}
-      {items?.map((t) => (
-        <div key={t.id} data-todo={t.id} className={dragging === t.id ? "dragging" : ""}>
-          <TodoRow t={t} projects={projects} showProject={false}
-            onChange={(next) => setItems((cur) => cur && (next ? cur.map((x) => (x.id === t.id ? next : x)) : cur.filter((x) => x.id !== t.id)))}
-            drag={sort === "order" ? {
-              onDragStart: (e) => { setDragging(t.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); },
-              onDragOver: (e) => { e.preventDefault(); },
-              onDrop: (e) => { e.preventDefault(); drop(t.id); },
-              onKey: (e) => key(t.id, e),
-            } : undefined} />
-        </div>
-      ))}
+      {items && <TodoItems items={items} setItems={(f) => setItems((cur) => cur && f(cur))} projects={projects} showProject={false}
+        reorder={sort === "order"} keep={(t) => t.project === project} onError={setError} />}
       <form onSubmit={add}><input className="quickadd" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add a to-do to this project" aria-label="New to-do" /></form>
     </div>
   );

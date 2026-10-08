@@ -148,6 +148,54 @@ test("Work API: projects, hubs, history, pages, templates and to-dos", async () 
   }
 });
 
+test("Work API: today's to-dos are work only; one to-do opened, changed, completed and deleted; new projects", async () => {
+  const { v, api, close } = await setup();
+  try {
+    await v.upsertTag("acme", { parents: ["work"] });
+    const personal = await v.todos.add({ todo_type: "task", title: "Buy milk", priority: "P1" });
+    await v.todos.add({ todo_type: "question", title: "When did you move to Austin?" });
+    const tagged = await v.todos.add({ todo_type: "task", title: "Expense report", priority: "P1", tags: ["acme"] });
+    const kickoff = await v.createEntry({ title: "Kickoff", occurred: `${today}T09:00:00`, body: "Go.", project: "q4-offsite" });
+    await v.todos.add({ todo_type: "task", title: "Send the deck", about_entries: [kickoff.id] });
+    const quick = (await api("/todos", "POST", { title: "Call IT" })).data;
+    const proj = (await api("/todos", "POST", { title: "Book the bus", project: "q4-offsite", priority: "P2" })).data;
+
+    const day = (await api("/today")).data;
+    assert.deepEqual(day.todos.map((t: any) => t.title).sort(), ["Book the bus", "Call IT", "Expense report", "Send the deck"]);
+    assert.ok(!day.more.some((m: any) => !m.project && m.count), "personal to-dos aren't counted in +N more");
+    assert.deepEqual(quick.tags, ["work"], "added on the Work view without a project: tagged work");
+
+    // Opened: notes, due date and time, project, then done.
+    const changed = (await api(`/todos/${proj.id}`, "PATCH", { title: "Book the coach", notes: "Ask for 50 seats.", due: "2026-12-01T09:30", project: "atlas" })).data;
+    assert.deepEqual([changed.title, changed.notes, changed.due.slice(0, 16), changed.project], ["Book the coach", "Ask for 50 seats.", "2026-12-01T09:30", "atlas"]);
+    assert.equal((await api(`/todos/${proj.id}`)).data.notes, "Ask for 50 seats.");
+    assert.equal((await api(`/todos/${proj.id}`, "PATCH", { due: null })).data.due, undefined);
+    const off = (await api(`/todos/${proj.id}`, "PATCH", { project: "" })).data;
+    assert.equal(off.project, undefined);
+    assert.deepEqual(off.tags, ["work"], "off its project, it stays a work to-do");
+    assert.equal((await api(`/todos/${tagged.id}`, "PATCH", { title: "Expense report (Sept)", status: "done" })).data.status, "done");
+    assert.equal((await v.todos.get(tagged.id)).meta.title, "Expense report (Sept)");
+
+    // Deleted: gone from the list, its file in the trash.
+    const del = (await api(`/todos/${quick.id}`, "DELETE")).data;
+    assert.match(del.trashed, /^\.brain\/trash\/todos\//);
+    assert.equal((await api(`/todos/${quick.id}`)).status, 404);
+    assert.equal((await api(`/todos/${quick.id}`, "DELETE")).status, 404);
+    assert.ok(!(await api("/today")).data.todos.some((t: any) => t.id === quick.id));
+    assert.equal((await v.todos.get(personal.id)).meta.status, "open");
+
+    // A new project, active from today.
+    const p = (await api("/projects", "POST", { title: "Website refresh" })).data;
+    assert.deepEqual([p.slug, p.title, p.status, p.entries], ["website-refresh", "Website refresh", "active", 0]);
+    assert.equal(v.getTopic("website-refresh")?.meta.type, "projects");
+    assert.equal((await api("/projects", "POST", { title: "Website refresh" })).status, 409);
+    assert.equal((await api("/projects", "POST", { title: "Priya Raman" })).status, 409);
+    assert.equal((await api("/projects", "POST", { title: " " })).status, 400);
+  } finally {
+    await close();
+  }
+});
+
 test("Work API: private entries only while unlocked; locked, nothing about them comes back", async () => {
   const { v, api, unlock, close } = await setup();
   try {

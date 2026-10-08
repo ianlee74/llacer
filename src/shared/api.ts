@@ -401,6 +401,9 @@ export interface WorkTodo {
   /** The project it's about, when it's about one. */
   project?: string;
   about_entries?: string[];
+  tags?: string[];
+  /** Its details (Markdown): only when one to-do is fetched (GET /api/work/todos/<id>). */
+  notes?: string;
 }
 
 /** Something due at a time today: a to-do with a due time (or due today, all day). */
@@ -419,9 +422,9 @@ export interface TodayResponse {
   entries: WorkEntry[];
   drafts: WorkDraft[];
   reminders: Reminder[];
-  /** What matters today: P1s, due within two days, questions, and anything added today. */
+  /** Work to-dos that matter today: P1s, due within two days, questions, and anything added today. */
   todos: WorkTodo[];
-  /** Open to-dos not shown above, per project ("+6 more"). */
+  /** Open work to-dos not shown above, per project ("+6 more"). */
   more: { project?: string; title?: string; count: number }[];
   /** The private tier is locked: private entries aren't shown. */
   locked: boolean;

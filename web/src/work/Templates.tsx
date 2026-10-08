@@ -2,23 +2,47 @@
 // sets the entry type, a default project, its Markdown ({{date}}, {{time}}, {{project}}) and
 // whether it opens straight into the side panel. They're Markdown files in the vault's
 // templates/ folder; the built-ins need no file until you change one.
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { api, type TemplateInfo, type WorkProject } from "../api.ts";
 import { TYPES } from "./Entries.tsx";
 
 export function TemplateMenu({ templates, onPick, onManage }: { templates: TemplateInfo[]; onPick(t: TemplateInfo): void; onManage(): void }) {
   const [open, setOpen] = useState(false);
+  const [place, setPlace] = useState<CSSProperties>({});
+  const btn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent) => { if (!(e.target as Element).closest?.(".tmenu")) setOpen(false); };
+    const close = (e: Event) => { if (!(e.target as Element).closest?.(".tmenu")) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    // Fixed to the button, so the scrolling log can't clip it: above it, or below when there's more room there.
+    const shut = () => setOpen(false);
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    window.addEventListener("resize", shut);
+    document.addEventListener("scroll", close, true);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+      window.removeEventListener("resize", shut);
+      document.removeEventListener("scroll", close, true);
+    };
   }, [open]);
+  function toggle() {
+    const r = btn.current?.getBoundingClientRect();
+    if (!open && r) {
+      const above = r.top - 12, below = window.innerHeight - r.bottom - 12;
+      setPlace({
+        position: "fixed", right: Math.max(8, window.innerWidth - r.right), maxHeight: Math.max(above, below), overflowY: "auto",
+        ...(above >= below ? { bottom: window.innerHeight - r.top + 6, top: "auto" } : { top: r.bottom + 6, bottom: "auto" }),
+      });
+    }
+    setOpen((o) => !o);
+  }
   return (
     <span className="tmenu">
-      <button type="button" className="ghost-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>From template ▾</button>
+      <button ref={btn} type="button" className="ghost-btn" aria-haspopup="menu" aria-expanded={open} onClick={toggle}>From template ▾</button>
       {open && (
-        <div className="menu" role="menu">
+        <div className="menu" role="menu" style={place}>
           {templates.map((t) => (
             <button key={t.slug} type="button" role="menuitem" className="mi" onClick={() => { setOpen(false); onPick(t); }}>
               {t.name}<small>{[t.type, t.panel ? "opens in the side panel" : null].filter(Boolean).join(" · ") || "note"}</small>
