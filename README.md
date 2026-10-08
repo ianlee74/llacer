@@ -103,7 +103,10 @@ Sections: llacer to-dos (from the llacer MCP server's list_todos: what's due, pl
 process that owns the vault: the app's API, the chat's job queue, and llacer's MCP tools over
 HTTP at `/mcp` all share it, so unlocking in the app also unlocks the chat's tools. Chat turns
 run in Claude Code (`claude -p`) on your Claude subscription, so the `claude` CLI must be
-installed and signed in. See [docs/ui-build-plan.md](docs/ui-build-plan.md) for the plan.
+installed and signed in. If it isn't and `ANTHROPIC_API_KEY` is set, the chat offers to use API
+credits instead: it asks once per conversation and shows tokens and an estimated cost under each
+reply. Settings are in [docs/configuration.md](docs/configuration.md); the plan is in
+[docs/ui-build-plan.md](docs/ui-build-plan.md).
 ```bash
 npm run web:install   # once
 npm run web:build     # builds web/dist, which brain serve serves
@@ -120,7 +123,8 @@ Node ≥ 24 runs the TypeScript directly, so there's no build step.
 npm test
 npm run typecheck
 ```
-Tests never call the real Claude: a fake `claude` (`test/fixtures/fake-claude.mjs`) stands in.
+Tests never call the real Claude: a fake `claude` (`test/fixtures/fake-claude.mjs`) and a fake
+Anthropic client (`test/fixtures/fake-anthropic.ts`) stand in, so no API key is needed.
 
 The web app (`web/`, React + Vite + TypeScript) has its own `package.json`. For hot reload, run
 `npm run serve` and `npm run web:dev` side by side, then sign in once through the dev server at

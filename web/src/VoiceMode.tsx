@@ -202,7 +202,9 @@ export function VoiceMode({ items, mode, send, onClose, onOpen }: {
         <div>
           <span className="spk">{turn === "llacer" ? "llacer" : "You"}</span>
           <div className={`cur${turn === "user" ? " me" : ""}`}>
-            {turn === "llacer" ? (replyText || reply?.status || "…") : heard ? `“${heard}”` : ""}
+            {turn === "llacer"
+              ? (reply?.approval ? "Claude Code isn't available. End the call to choose whether to use API credits." : replyText || reply?.status || "…")
+              : heard ? `“${heard}”` : ""}
           </div>
         </div>
       </div>

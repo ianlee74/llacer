@@ -1,0 +1,272 @@
+// The API engine: the fallback for when Claude Code isn't available. It calls the Claude API
+// with an API key (`@anthropic-ai/sdk`), so it spends API credits, and the router only uses it
+// after the user approves that for the conversation.
+//
+// llacer's tools are the same ones Claude Code gets: an MCP client connected to the server's
+// /mcp endpoint with the conversation's token lists and calls them, so the server applies the
+// same per-mode policy. Each turn is a small streaming loop (model request, tool calls, model
+// request…) so text and tool lines reach the UI as they happen.
+//
+// History lives in this process only, append-only, and is dropped after the idle timeout or
+// when the conversation closes. Nothing is written to disk.
+import Anthropic from "@anthropic-ai/sdk";
+import type {
+  BetaContentBlock, BetaContentBlockParam, BetaMessage, BetaMessageParam, BetaMessageStreamParams,
+  BetaRawMessageStreamEvent, BetaTextBlockParam, BetaTool, BetaToolResultBlockParam, BetaToolUseBlock,
+} from "@anthropic-ai/sdk/resources/beta/messages/messages";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Availability, JobEvent, JobMode } from "../shared/api.ts";
+import type { Engine, EngineJob } from "./engine.ts";
+import { systemPrompt, userMessage } from "./prompts.ts";
+import { UsageTally } from "./usage.ts";
+
+export const DEFAULT_API_MODEL = "claude-sonnet-5-5";
+/** Sonnet 5.5's own default is high; medium is the recommended start for multi-step tool use. */
+export const DEFAULT_API_EFFORT = "medium";
+export const API_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type ApiEffort = (typeof API_EFFORTS)[number];
+
+/** Server-side refusal fallbacks: Anthropic picks the fallback model by refusal category. */
+const FALLBACK_BETA = "server-side-fallback-2026-07-01";
+const MAX_TOKENS = 64_000;
+
+/** The one SDK call the engine makes; tests pass a fake. */
+export interface MessagesClient {
+  beta: {
+    messages: {
+      stream(body: BetaMessageStreamParams, options?: { signal?: AbortSignal }):
+        AsyncIterable<BetaRawMessageStreamEvent> & { finalMessage(): Promise<BetaMessage> };
+    };
+  };
+}
+
+export interface ApiEngineOptions {
+  /** Default: $ANTHROPIC_API_KEY. Without one the engine reports itself unavailable. */
+  apiKey?: string;
+  /** Default: $LLACER_API_MODEL, else claude-sonnet-5-5. */
+  model?: string;
+  /** Default: $LLACER_API_EFFORT, else medium. */
+  effort?: string;
+  /** Instead of a real client (tests). */
+  client?: MessagesClient;
+  /** Drop a conversation's history after this long without a message. */
+  idleMs?: number;
+  /** Model requests one turn may make before it's stopped (each tool round is one). */
+  maxRequests?: number;
+  onClose?: (conversation: string) => void;
+  log?: (msg: string) => void;
+}
+
+interface Conversation {
+  mode: JobMode;
+  token: string;
+  mcp: Client;
+  /** The mode's tools, as the API takes them (fixed for the conversation, so the cache holds). */
+  tools: BetaTool[];
+  history: BetaMessageParam[];
+  idle?: NodeJS.Timeout;
+}
+
+/** The model and effort from the options or the environment, checked. */
+export function apiSettings(opts: { model?: string; effort?: string } = {}, env: NodeJS.ProcessEnv = process.env): { model: string; effort: ApiEffort } {
+  const model = (opts.model ?? env.LLACER_API_MODEL ?? "").trim() || DEFAULT_API_MODEL;
+  const effort = (opts.effort ?? env.LLACER_API_EFFORT ?? "").trim().toLowerCase() || DEFAULT_API_EFFORT;
+  if (!(API_EFFORTS as readonly string[]).includes(effort)) {
+    throw new Error(`LLACER_API_EFFORT must be one of ${API_EFFORTS.join(", ")} (got "${effort}").`);
+  }
+  return { model, effort: effort as ApiEffort };
+}
+
+export class ApiEngine implements Engine {
+  readonly id = "api" as const;
+  readonly model: string;
+  readonly effort: ApiEffort;
+  private apiKey: string | undefined;
+  private client: MessagesClient | undefined;
+  private opts: ApiEngineOptions & { idleMs: number; maxRequests: number };
+  private conversations = new Map<string, Conversation>();
+
+  constructor(opts: ApiEngineOptions = {}) {
+    const { model, effort } = apiSettings(opts);
+    this.model = model;
+    this.effort = effort;
+    this.apiKey = (opts.apiKey ?? process.env.ANTHROPIC_API_KEY)?.trim() || undefined;
+    this.client = opts.client;
+    this.opts = { ...opts, idleMs: opts.idleMs ?? 15 * 60_000, maxRequests: opts.maxRequests ?? 25 };
+  }
+
+  /** Whether a key is configured. Never a model call (that would spend credits). */
+  async availability(): Promise<Availability> {
+    if (!this.apiKey && !this.opts.client) return { ok: false, reason: "ANTHROPIC_API_KEY isn't set." };
+    return { ok: true, reason: `${this.model}, effort ${this.effort}` };
+  }
+
+  /** Whether this engine holds the conversation's history (so its next turn should stay here). */
+  has(conversation: string): boolean {
+    return this.conversations.has(conversation);
+  }
+
+  private sdk(): MessagesClient {
+    // maxRetries covers 429s, overloads and dropped connections before anything streamed.
+    this.client ??= new Anthropic({ apiKey: this.apiKey, maxRetries: 2 });
+    return this.client;
+  }
+
+  async run(job: EngineJob, emit: (e: JobEvent) => void, signal: AbortSignal): Promise<void> {
+    const started = Date.now();
+    const conv = await this.conversation(job, signal);
+    clearTimeout(conv.idle);
+    const history = conv.history;
+    /** Where history goes back to if the turn fails: never half a tool round. */
+    let safe = history.length;
+    const tally = new UsageTally(this.model);
+    try {
+      history.push({ role: "user", content: [{ type: "text", text: userMessage(job.text, job.voice) }] });
+      const turn: { text?: boolean; newBlock?: boolean } = {};
+      for (let requests = 1; ; requests++) {
+        if (requests > this.opts.maxRequests) throw new Error(`Stopped after ${this.opts.maxRequests} model requests in one turn.`);
+        const message = await this.request(conv, emit, signal, turn);
+        tally.add(message.model, message.usage);
+        if (message.stop_reason === "refusal") {
+          const why = message.stop_details?.category ? ` (${message.stop_details.category})` : "";
+          throw new Error(`Claude declined to answer this${why}. Try rephrasing it, or start a new conversation.`);
+        }
+        const calls = message.content.filter((b): b is BetaToolUseBlock => b.type === "tool_use");
+        if (message.stop_reason === "max_tokens" && calls.length) throw new Error("The reply was cut off (max_tokens) in the middle of a tool call.");
+        history.push({ role: "assistant", content: echo(message.content) });
+        if (message.stop_reason === "pause_turn") continue;
+        if (message.stop_reason !== "tool_use" || !calls.length) {
+          safe = history.length;
+          emit({ t: "usage", usage: tally.usage });
+          emit({ t: "result", ok: true, turns: requests, duration_ms: Date.now() - started });
+          break;
+        }
+        // One user message with every result, so Claude keeps making parallel calls when it can.
+        const results: BetaToolResultBlockParam[] = [];
+        for (const call of calls) results.push(await this.callTool(conv, call, emit, signal));
+        history.push({ role: "user", content: results });
+        safe = history.length;
+      }
+    } catch (err: any) {
+      history.length = safe;
+      if (tally.usage.requests) emit({ t: "usage", usage: tally.usage });
+      throw signal.aborted ? new Error("Stopped.") : new Error(describe(err));
+    } finally {
+      if (this.conversations.get(job.conversation) === conv) {
+        conv.idle = setTimeout(() => this.close(job.conversation), this.opts.idleMs);
+        conv.idle.unref();
+      }
+    }
+  }
+
+  /** One streamed model request; text deltas go to the UI as they arrive. */
+  private async request(conv: Conversation, emit: (e: JobEvent) => void, signal: AbortSignal, turn: { text?: boolean; newBlock?: boolean }): Promise<BetaMessage> {
+    // Haiku has no server-side fallback (the parameter is pointless there).
+    const fallbacks = /^claude-haiku-/.test(this.model) ? {} : { fallbacks: "default" as const, betas: [FALLBACK_BETA] };
+    const system: BetaTextBlockParam[] = [{ type: "text", text: systemPrompt(conv.mode), cache_control: { type: "ephemeral" } }];
+    const stream = this.sdk().beta.messages.stream({
+      model: this.model,
+      max_tokens: MAX_TOKENS,
+      thinking: { type: "adaptive" },
+      output_config: { effort: this.effort },
+      system,
+      tools: conv.tools,
+      messages: conv.history,
+      // Tools and system have their own breakpoints; this one caches the conversation so far.
+      cache_control: { type: "ephemeral" },
+      ...fallbacks,
+    }, { signal });
+    for await (const event of stream) {
+      if (event.type === "content_block_start") {
+        const block = event.content_block;
+        if (block.type === "text" && turn.text) turn.newBlock = true;
+        else if (block.type === "thinking") emit({ t: "status", text: "Thinking…" });
+        else if (block.type === "fallback") emit({ t: "status", text: `Continuing with ${block.to.model}.` });
+      } else if (event.type === "content_block_delta" && event.delta.type === "text_delta" && event.delta.text) {
+        emit({ t: "text", text: (turn.newBlock ? "\n\n" : "") + event.delta.text });
+        turn.text = true;
+        turn.newBlock = false;
+      }
+    }
+    return stream.finalMessage();
+  }
+
+  private async callTool(conv: Conversation, call: BetaToolUseBlock, emit: (e: JobEvent) => void, signal: AbortSignal): Promise<BetaToolResultBlockParam> {
+    emit({ t: "tool", name: call.name, summary: JSON.stringify(call.input ?? {}).slice(0, 160) });
+    try {
+      // The MCP server validates the input against the tool's schema and reports errors as results.
+      const res = await conv.mcp.callTool({ name: call.name, arguments: (call.input ?? {}) as Record<string, unknown> }, undefined, { signal, timeout: 90_000 });
+      const content = (res.content as any[] ?? []).map((c): BetaTextBlockParam =>
+        ({ type: "text", text: c.type === "text" ? String(c.text) : JSON.stringify(c) }));
+      return { type: "tool_result", tool_use_id: call.id, content: content.length ? content : "(no output)", ...(res.isError ? { is_error: true } : {}) };
+    } catch (err: any) {
+      if (signal.aborted) throw err;
+      return { type: "tool_result", tool_use_id: call.id, content: `Error: ${err.message}`, is_error: true };
+    }
+  }
+
+  /** The conversation's state, created on its first message. A new token (server restart) reconnects. */
+  private async conversation(job: EngineJob, signal: AbortSignal): Promise<Conversation> {
+    if (!/^[\w-]{1,100}$/.test(job.conversation)) throw new Error("Bad conversation id.");
+    const existing = this.conversations.get(job.conversation);
+    if (existing && existing.token === job.mcp.token) return existing;
+    const mcp = new Client({ name: "llacer-api-engine", version: "1" });
+    await mcp.connect(new StreamableHTTPClientTransport(new URL(job.mcp.url), { requestInit: { headers: { Authorization: `Bearer ${job.mcp.token}` } } }), { signal });
+    if (existing) {
+      void existing.mcp.close();
+      existing.mcp = mcp;
+      existing.token = job.mcp.token;
+      return existing;
+    }
+    const { tools } = await mcp.listTools(undefined, { signal });
+    const conv: Conversation = {
+      mode: job.mode, token: job.mcp.token, mcp, history: [],
+      tools: tools.map((t, i): BetaTool => ({
+        name: t.name,
+        description: t.description ?? "",
+        input_schema: t.inputSchema as BetaTool["input_schema"],
+        // The breakpoint on the last tool caches the whole (deterministic) tool list.
+        ...(i === tools.length - 1 ? { cache_control: { type: "ephemeral" } } : {}),
+      })),
+    };
+    this.conversations.set(job.conversation, conv);
+    return conv;
+  }
+
+  close(conversation: string): void {
+    const conv = this.conversations.get(conversation);
+    if (!conv) return;
+    clearTimeout(conv.idle);
+    this.conversations.delete(conversation);
+    void conv.mcp.close().catch(() => {});
+    this.opts.onClose?.(conversation);
+  }
+
+  stop(): void {
+    for (const id of [...this.conversations.keys()]) this.close(id);
+  }
+}
+
+/**
+ * An assistant turn as it goes back into the history. After a mid-reply refusal fallback, the
+ * declined model's thinking and tool calls before the last `fallback` marker are left out (its
+ * text stays, as the fallback model saw it). Otherwise the content goes back unchanged, so
+ * thinking blocks stay valid.
+ */
+export function echo(content: BetaContentBlock[]): BetaContentBlockParam[] {
+  const boundary = content.findLastIndex((b) => b.type === "fallback");
+  const internal = new Set(["thinking", "redacted_thinking", "tool_use", "server_tool_use"]);
+  return (boundary < 0 ? content : content.filter((b, i) => i >= boundary || !internal.has(b.type))) as BetaContentBlockParam[];
+}
+
+/** The SDK's errors, said plainly. */
+function describe(err: any): string {
+  if (err instanceof Anthropic.AuthenticationError) return "The Claude API rejected ANTHROPIC_API_KEY (401). Check the key, then restart `brain serve`.";
+  if (err instanceof Anthropic.PermissionDeniedError) return `The API key can't use this model (403): ${err.message}`;
+  if (err instanceof Anthropic.NotFoundError) return `The Claude API doesn't know this model (404). Check LLACER_API_MODEL. ${err.message}`;
+  if (err instanceof Anthropic.RateLimitError) return "The Claude API is rate limiting this key (429). Wait a minute and try again.";
+  if (err instanceof Anthropic.APIConnectionError) return `Can't reach the Claude API: ${err.message}`;
+  if (err instanceof Anthropic.APIError) return `Claude API error${err.status ? ` (${err.status})` : ""}: ${err.message}`;
+  return err?.message ?? String(err);
+}

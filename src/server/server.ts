@@ -303,12 +303,13 @@ export class LlacerServer {
       if (gone && job) return this.jobs.requeue(job); // the worker hung up while we waited
       if (!job) { res.writeHead(204).end(); return; }
       const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation, job.mode) };
-      return send(res, 200, { id: job.id, conversation: job.conversation, mode: job.mode, text: job.text, voice: job.voice, mcp });
+      return send(res, 200, { id: job.id, conversation: job.conversation, mode: job.mode, text: job.text, voice: job.voice, api_approved: job.api_approved, mcp });
     }
     if (req.method === "POST" && p === "/worker/status") {
       const b = await body(req);
       this.jobs.workerSeen = Date.now();
-      this.jobs.engineReport = { id: (b.engine as EngineId) ?? null, ok: !!b.ok, reason: b.reason || undefined };
+      const api = b.api && typeof b.api.model === "string" ? { model: String(b.api.model), effort: String(b.api.effort ?? "") } : undefined;
+      this.jobs.engineReport = { id: (b.engine as EngineId) ?? null, ok: !!b.ok, reason: b.reason || undefined, ...(api ? { api } : {}) };
       return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && (m = /^\/worker\/conversations\/([^/]+)\/closed$/.exec(p))) {

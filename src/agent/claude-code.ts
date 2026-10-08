@@ -227,11 +227,16 @@ export function cliToolFlags(mode: JobMode): { allowed: string[]; denied: string
  * The environment without a parent Claude Code session's variables. When `brain serve` is
  * started from inside Claude Code, those would point the child at the parent's session (its
  * API proxy and tokens) instead of the CLI's own claude.ai login.
+ *
+ * ANTHROPIC_API_KEY (and ANTHROPIC_AUTH_TOKEN) are left out too: Claude Code would use the key
+ * instead of the subscription, spending API credits without the user's per-conversation OK.
+ * The key is for the API engine only.
  */
 export function childEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const nested = !!env.CLAUDECODE;
   return Object.fromEntries(Object.entries(env).filter(([k]) =>
-    !(k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_") || k.startsWith("CLAUDE_AGENT_SDK_") || (nested && k === "ANTHROPIC_BASE_URL"))));
+    !(k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_") || k.startsWith("CLAUDE_AGENT_SDK_")
+      || k === "ANTHROPIC_API_KEY" || k === "ANTHROPIC_AUTH_TOKEN" || (nested && k === "ANTHROPIC_BASE_URL"))));
 }
 
 /** Adds what to do about errors with a known cause. */

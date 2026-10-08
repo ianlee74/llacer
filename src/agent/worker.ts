@@ -55,7 +55,7 @@ export class Worker {
   /** Tells the server whether the engine can run (shown in the UI). */
   private async report(): Promise<void> {
     const a = await this.opts.engine.availability();
-    await this.post("/worker/status", { engine: this.opts.engine.id, ok: a.ok, reason: a.reason });
+    await this.post("/worker/status", { engine: this.opts.engine.id, ok: a.ok, reason: a.reason, api: a.api });
   }
 
   /** The server drops the conversation's MCP token once its engine state is gone. */

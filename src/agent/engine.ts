@@ -1,7 +1,7 @@
 // An engine runs one conversation turn with Claude and reports what happens as JobEvents.
-// ClaudeCodeEngine (claude -p, the user's subscription) is the only one so far; the API-key
-// engine plugs in next to it. Both reach llacer's tools through the server's /mcp endpoint
-// with the conversation's token, so they see the same tools and the same policy.
+// ClaudeCodeEngine (claude -p, the user's subscription) is preferred; ApiEngine (an API key)
+// is the fallback, and EngineRouter picks between them. Both reach llacer's tools through the
+// server's /mcp endpoint with the conversation's token, so they see the same tools and policy.
 import type { Availability, EngineId, JobEvent, JobMode } from "../shared/api.ts";
 
 /** One turn, as the worker receives it from the server. */
@@ -14,6 +14,8 @@ export interface EngineJob {
   voice?: boolean;
   /** The MCP endpoint and this conversation's bearer token (which carries the mode). */
   mcp: { url: string; token: string };
+  /** The user agreed to use API credits for this conversation. */
+  api_approved?: boolean;
 }
 
 export interface Engine {
