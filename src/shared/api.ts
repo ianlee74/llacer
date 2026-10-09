@@ -429,6 +429,8 @@ export interface TagMerge {
   merged: string;
   into: string;
   entries_updated: number;
+  /** Set while locked: private entries pick up the merge at the next unlock. */
+  warnings?: string[];
 }
 
 export interface SearchHit {

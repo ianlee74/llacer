@@ -107,7 +107,7 @@ export const api = {
         v === undefined || (Array.isArray(v) && !v.length) || v === "" ? [] : [[k, Array.isArray(v) ? v.join(",") : String(v)]]))}`),
     places: () => call<PlacesResponse>("/api/explore/places"),
     tags: () => call<TagsResponse>("/api/explore/tags"),
-    /** Merges tag `from` into `into` (Locked while private entries can't be rewritten). */
+    /** Merges tag `from` into `into`. */
     mergeTags: (from: string, into: string) => post<TagMerge>("/api/explore/tags/merge", { from, into }),
   },
   signOut: () => call<{ ok: true }>("/api/auth/signout", { method: "POST" }),

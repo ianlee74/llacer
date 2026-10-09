@@ -366,7 +366,7 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
 
   tool("tag_entries", "Bulk add/remove tags on entries (new tags auto-register).", { ids: z.array(z.string()), add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() }, async ({ ids, add, remove }) => (await ready()).tagEntries(ids, add, remove));
 
-  tool("merge_tags", "Merge tag `from` into `into`: rewrites entries; `from` becomes an alias.", { from: z.string(), into: z.string() }, async ({ from, into }) => (await ready()).mergeTags(from, into));
+  tool("merge_tags", "Merge tag `from` into `into`: rewrites entries; `from` becomes an alias. While locked, private entries are retagged at the next unlock.", { from: z.string(), into: z.string() }, async ({ from, into }) => (await ready()).mergeTags(from, into));
 
   // --- Private tier ------------------------------------------------------------------
   tool("request_unlock", "Ask the user to unlock and wait briefly: a passphrase page opens on the PC (127.0.0.1), or, in llacer's web app, its unlock dialog. The passphrase never goes through chat.", {}, async () => {

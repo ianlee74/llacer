@@ -305,26 +305,31 @@ test("Explore: the tag tree counts entries, its children's too, with dates", asy
   }
 });
 
-test("Explore: merging tags waits for an unlock, then folds one into the other", async () => {
+test("Explore: merging tags folds one into the other; locked private entries follow at unlock", async () => {
   const { server, cookie, get, unlock, close } = await setup();
   const merge = async (data: unknown) => {
     const res = await fetch(`${server.origin}/api/explore/tags/merge`, { method: "POST", headers: { cookie, "x-llacer": "1", "Content-Type": "application/json" }, body: JSON.stringify(data) });
     return { status: res.status, data: await res.json() as any };
   };
   try {
-    const locked = await merge({ from: "lake", into: "family" });
-    assert.equal(locked.status, 423, "locked private entries couldn't be rewritten");
-    assert.ok(locked.data.locked);
-    assert.ok((await get("/api/explore/tags")).data.roots.find((n: any) => n.slug === "family").children.some((c: any) => c.slug === "lake"));
-
-    await unlock();
     assert.equal((await merge({ from: "lake", into: "nope" })).status, 400);
     assert.equal((await merge({ from: "lake" })).status, 400);
+    // Locked: the private entry tagged zephyrine-plans can't be read, so it follows at unlock.
+    const locked = await merge({ from: "zephyrine-plans", into: "family" });
+    assert.equal(locked.status, 200);
+    assert.equal(locked.data.entries_updated, 0);
+    assert.match(locked.data.warnings[0], /next unlock/);
+
+    await unlock();
+    const tags = (await get("/api/explore/tags")).data;
+    assert.ok(!tags.roots.some((n: any) => n.slug === "zephyrine-plans"), "unlocking retagged the private entry");
+    assert.equal(tags.roots.find((n: any) => n.slug === "family").count, 2);
+
     const r = await merge({ from: "lake", into: "family" });
     assert.equal(r.status, 200);
     assert.deepEqual(r.data, { merged: "lake", into: "family", entries_updated: 1 });
     const family = (await get("/api/explore/tags")).data.roots.find((n: any) => n.slug === "family");
-    assert.deepEqual([family.count, family.total, family.children.length], [2, 2, 0]);
+    assert.deepEqual([family.count, family.total, family.children.length], [3, 3, 0]);
     assert.ok(family.aliases.includes("lake"), "the merged tag's name is an alias");
   } finally {
     await close();

@@ -3,7 +3,7 @@
 // opens the timeline filtered to it. Merge folds one tag into another: its entries take the
 // other tag and its name becomes an alias.
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { api, Locked, type TagNode, type TagsResponse } from "./api.ts";
+import { api, type TagNode, type TagsResponse } from "./api.ts";
 
 export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(t: TagNode): void; onUnlock(): void }) {
   const [data, setData] = useState<TagsResponse | null>(null);
@@ -14,7 +14,7 @@ export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(
   const [merging, setMerging] = useState<TagNode | null>(null);
   const [into, setInto] = useState("");
   const [busy, setBusy] = useState(false);
-  const [mergeError, setMergeError] = useState<{ text: string; locked?: boolean } | null>(null);
+  const [mergeError, setMergeError] = useState("");
   const [done, setDone] = useState("");
   useEffect(() => {
     let live = true;
@@ -41,21 +41,21 @@ export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(
   const startMerge = (n: TagNode) => {
     setMerging(merging === n ? null : n);
     setInto("");
-    setMergeError(null);
+    setMergeError("");
     setDone("");
   };
   const merge = async () => {
     if (!merging || !into) return;
     setBusy(true);
-    setMergeError(null);
+    setMergeError("");
     try {
       const r = await api.explore.mergeTags(merging.slug, into);
       const name = (slug: string) => flat.find((f) => f.n.slug === slug)?.n.name ?? slug;
-      setDone(`Merged #${merging.name} into #${name(r.into)}: ${r.entries_updated} entr${r.entries_updated === 1 ? "y" : "ies"} updated, and "${merging.name}" is now another name for it.`);
+      setDone(`Merged #${merging.name} into #${name(r.into)}: ${r.entries_updated} entr${r.entries_updated === 1 ? "y" : "ies"} updated, and "${merging.name}" is now another name for it.${r.warnings ? " Private entries pick it up when you next unlock." : ""}`);
       setMerging(null);
       setBump((b) => b + 1);
     } catch (err) {
-      setMergeError({ text: (err as Error).message, locked: err instanceof Locked });
+      setMergeError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -66,7 +66,6 @@ export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(
   const needle = q.trim().toLowerCase();
   const matches = (n: TagNode): boolean => !needle || [n.name, n.slug, ...(n.aliases ?? [])].some((s) => s.toLowerCase().includes(needle)) || n.children.some(matches);
   const unique = new Set(flat.map((f) => f.n.slug)).size;
-  const locked = data.hidden_private > 0;
 
   // Any tag but the one being merged and those under it (merging into a child would make a loop).
   const targets = (from: TagNode) => {
@@ -86,7 +85,7 @@ export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(
           {targets(n).map(([slug, label]) => <option key={slug} value={slug}>{label}</option>)}
         </select>
       </label>
-      <button type="submit" className="btn-primary" disabled={!into || busy || locked}>{busy ? "Merging…" : "Merge"}</button>
+      <button type="submit" className="btn-primary" disabled={!into || busy}>{busy ? "Merging…" : "Merge"}</button>
       <button type="button" className="btn-ghost" onClick={() => setMerging(null)}>Cancel</button>
       <p className="fine">
         {n.count
@@ -94,13 +93,7 @@ export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(
           : `No entries are tagged #${n.name} itself`}
         {n.children.length ? ", the tags under it move under the other one" : ""}, and "{n.name}" becomes another name for it.
       </p>
-      {locked && !mergeError && <p className="banner lock">◌ Private entries can't be updated while locked. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button> to merge.</p>}
-      {mergeError && (
-        <p className={`banner ${mergeError.locked ? "lock" : "err"}`}>
-          {mergeError.text}
-          {mergeError.locked && <> <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></>}
-        </p>
-      )}
+      {mergeError && <p className="banner err">{mergeError}</p>}
     </form>
   );
 
