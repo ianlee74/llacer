@@ -82,7 +82,9 @@ If the intent is unclear, ask one short question.
   - `merge_topics` when two topics are the same thing under different names: the
     duplicate's fields, notes and names fold into the kept one and every reference is
     re-pointed. `delete_topic` for one that shouldn't exist (refuses while referenced).
-  - people: `relationship`, `met`, `birthday`, `contact_ref`
+  - people: `relationship`, `met`, `birthday`, `gender` (female | male), `contact_ref`
+  - `genders` lists people with no gender, with clues (given name, Mr/Mrs, family
+    relations), and sets them in bulk. Set only the clear ones; ask about the rest.
   - projects: `status` (idea | active | paused | done | dropped)
   - pets: `breed`, `vet`, `trainer`
   - media: `status`, `rating`

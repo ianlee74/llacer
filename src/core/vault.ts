@@ -23,7 +23,7 @@ import { CONTACT_TYPES } from "./types.ts";
 import type {
   ContactId, ContactPrivate, ContactPrivatePatch, Entry, EntryEvent, EntryMeta, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
 } from "./types.ts";
-import { applyPrivatePatch, dateKind, emptyPrivate, privateSearchText } from "./contact-record.ts";
+import { applyPrivatePatch, dateKind, emptyPrivate, normalizeGender, privateSearchText } from "./contact-record.ts";
 import { isBlock, parseParts, placeholder, replaceParts, revealed } from "../shared/private-parts.ts";
 import { entryRefs, mergeBodies, type MergeConflict, mergeTopicMeta, redirectEntry, redirectTopic, resolveRedirect } from "./topic-merge.ts";
 
@@ -997,6 +997,14 @@ export class Vault {
       created: existing?.meta.created ?? now,
       updated: now,
     } as TopicMeta;
+    if ("gender" in fields) {
+      // Stored as "female" or "male"; null or "" clears it.
+      const raw = fields.gender;
+      const g = normalizeGender(raw);
+      if (g) (meta as any).gender = g;
+      else if (raw === null || raw === undefined || raw === "") delete (meta as any).gender;
+      else throw new Error(`gender is "female" or "male" (got "${raw}"); pass null to clear it.`);
+    }
     let body = existing?.body ?? "";
     if (input.summary !== undefined) {
       body = input.append_summary && body ? `${body.trim()}\n\n${input.summary.trim()}` : input.summary;

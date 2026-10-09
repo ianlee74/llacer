@@ -179,6 +179,7 @@ export async function topicRecord(vault: Vault, slug: string, limit = 60): Promi
   const c = connections(vault, { slug, limit: 12 }) as any;
   const timeline = items(vault, { topic: slug }).reverse();
   const m = t.meta;
+  const graph = m.type === "people" ? new FamilyGraph(vault.allTopics()) : undefined;
   return {
     slug, title: m.title, type: m.type,
     aliases: m.aliases?.length ? m.aliases : undefined,
@@ -194,8 +195,10 @@ export async function topicRecord(vault: Vault, slug: string, limit = 60): Promi
       const family = m.type === "people" && x.type === "people" && isFamilyKind(x.kind) ? true : undefined;
       return { kind: x.kind, with: x.with, title, type: x.type, label: x.label ?? (x.title !== title ? x.title : undefined), family };
     }),
-    family: m.type === "people"
-      ? new FamilyGraph(vault.allTopics()).kin(slug).map((k) => ({ slug: k.slug, title: k.title, relation: k.relation, generation: k.generation, via: k.via.length ? k.via.map((v) => v.title) : undefined }))
+    gender: graph?.gender.get(slug),
+    gender_guessed: graph?.guessed.has(slug) || undefined,
+    family: graph
+      ? graph.kin(slug).map((k) => ({ slug: k.slug, title: k.title, relation: k.relation, generation: k.generation, via: k.via.length ? k.via.map((v) => v.title) : undefined }))
       : undefined,
     together: c.together.people.slice(0, 12).map((x: any) => ({ with: x.with, title: x.title, type: vault.getTopic(x.with)?.meta.type, count: x.count, last: x.last })),
     timeline: timeline.slice(0, limit).map(strip),

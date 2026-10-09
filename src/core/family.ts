@@ -10,10 +10,12 @@
 // "stepson"), at the end a relative by marriage ("son-in-law", "stepmother"), in the middle a
 // step-relative ("stepsister").
 import type { Relation } from "./connections.ts";
+import { normalizeGender, type Gender } from "./contact-record.ts";
 import type { Topic } from "./types.ts";
+import { localIso } from "./time.ts";
 import type { Vault } from "./vault.ts";
 
-export type Gender = "female" | "male";
+export type { Gender };
 
 /** Relation kinds that are family, as the steps from the record's person to the other. */
 const KIND_STEPS: Record<string, { steps: string; mod?: "step" | "half"; gender?: Gender }> = {
@@ -54,12 +56,15 @@ function relationshipSteps(text: string): { steps: string; mod?: "step"; gender?
   return undefined;
 }
 
-/** Gender words in a label or relationship ("Mother", "brother-in-law", "Mrs"). */
+/**
+ * Gender words in a label or relationship ("Mother", "brother-in-law", "Mrs"): the first one that
+ * names the person, so "Cameron's mother's husband" is male (possessives name someone else).
+ */
 function genderOf(text?: string): Gender | undefined {
-  const t = (text ?? "").toLowerCase();
-  if (/\b(female|woman|mother|mom|wife|daughter|sister|aunt|niece|grandmother|granddaughter|mrs|ms|miss)\b/.test(t)) return "female";
-  if (/\b(male|man|father|dad|husband|son|brother|uncle|nephew|grandfather|grandson|mr)\b/.test(t)) return "male";
-  return undefined;
+  const t = (text ?? "").toLowerCase().replace(/\b[\w-]+(?:'s|s')(?=\W|$)/g, " ");
+  const m = /\b(female|woman|mother|mom|wife|daughter|sister|aunt|niece|grandmother|granddaughter|mrs|ms|miss|male|man|father|dad|husband|son|brother|uncle|nephew|grandfather|grandson|mr)\b/.exec(t);
+  if (!m) return undefined;
+  return /^(female|woman|mother|mom|wife|daughter|sister|aunt|niece|grandmother|granddaughter|mrs|ms|miss)$/.test(m[1]) ? "female" : "male";
 }
 
 /** A family link between two people, from `from`'s side. */
@@ -95,6 +100,8 @@ export class FamilyGraph {
   readonly links = new Map<string, FamilyLink[]>();
   readonly people = new Map<string, Topic>();
   readonly gender = new Map<string, Gender>();
+  /** People whose gender isn't recorded but follows from a name prefix, relation label or `relationship`. */
+  readonly guessed = new Set<string>();
   /** The vault owner: the record with `relationship: self`. */
   readonly self?: string;
 
@@ -120,8 +127,10 @@ export class FamilyGraph {
     }
     for (const t of this.people.values()) {
       const m: any = t.meta;
-      const g = normGender(m.gender) ?? normGender(m.pronouns) ?? genderOf(m.name?.prefix) ?? guess.get(t.meta.slug);
+      const stated = normalizeGender(m.gender);
+      const g = stated ?? normalizeGender(m.pronouns) ?? genderOf(m.name?.prefix) ?? guess.get(t.meta.slug);
       if (g) this.gender.set(t.meta.slug, g);
+      if (g && !stated) this.guessed.add(t.meta.slug);
     }
   }
 
@@ -200,13 +209,6 @@ const shape = (steps: string) => `${steps.includes("C") ? "D" : "U"}${count(step
 /** Walks that read as kinship. */
 const kinship = (steps: string) => steps === "X" || steps === "CP" || (/^S?P*S?C*S?$/.test(steps) && count(steps, "S") <= 1);
 
-const normGender = (v: unknown): Gender | undefined => {
-  const t = String(v ?? "").toLowerCase().trim();
-  if (/^(f|female|woman|she(\/her)?)$/.test(t)) return "female";
-  if (/^(m|male|man|he(\/him)?)$/.test(t)) return "male";
-  return undefined;
-};
-
 const ORD = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
 /** 11th, 21st, 22nd, 23rd… */
 const ordinal = (n: number) => ORD[n] ?? `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
@@ -265,4 +267,56 @@ export function kinName(steps: string, o: { gender?: Gender; viaGender?: (Gender
 /** The family graph of a vault's people. */
 export function familyGraph(vault: Vault): FamilyGraph {
   return new FamilyGraph(vault.allTopics());
+}
+
+export interface GenderClue {
+  slug: string;
+  title: string;
+  given?: string;
+  prefix?: string;
+  relationship?: string;
+  /** What the family relations, name prefix or `relationship` suggest. */
+  guess?: Gender;
+}
+
+/**
+ * Records people's genders (`set`; a null gender clears one), then lists the people records
+ * without one, with what might tell: their given name, name prefix, relationship and a guess
+ * from family relations ("Mother", "brother", "Mrs").
+ */
+export async function genders(vault: Vault, o: { set?: { slug: string; gender: string | null }[]; limit?: number; offset?: number } = {}) {
+  await vault.refresh();
+  const set: { slug: string; gender: Gender | null; error?: string }[] = [];
+  for (const s of o.set ?? []) {
+    const t = vault.getTopic(s.slug);
+    const g = normalizeGender(s.gender);
+    if (!t || t.meta.type !== "people") { set.push({ slug: s.slug, gender: null, error: "not a person" }); continue; }
+    if (!g && s.gender !== null && s.gender !== "") { set.push({ slug: s.slug, gender: null, error: `gender is "female" or "male" (got "${s.gender}")` }); continue; }
+    const meta: any = { ...t.meta, updated: localIso() };
+    if (g) meta.gender = g;
+    else delete meta.gender;
+    await vault.saveTopic({ ...t, meta });
+    set.push({ slug: s.slug, gender: g ?? null });
+  }
+  const graph = new FamilyGraph(vault.allTopics());
+  const people = [...graph.people.values()];
+  const missing: GenderClue[] = people
+    .filter((t) => !normalizeGender((t.meta as any).gender))
+    .sort((a, b) => a.meta.title.localeCompare(b.meta.title))
+    .map((t) => {
+      const m: any = t.meta;
+      return {
+        slug: m.slug, title: m.title, given: m.name?.given, prefix: m.name?.prefix,
+        relationship: typeof m.relationship === "string" ? m.relationship : undefined,
+        guess: graph.gender.get(m.slug),
+      };
+    });
+  const offset = o.offset ?? 0;
+  return {
+    set: set.length ? set : undefined,
+    people: people.length,
+    recorded: people.length - missing.length,
+    missing_total: missing.length,
+    missing: missing.slice(offset, offset + (o.limit ?? 200)),
+  };
 }

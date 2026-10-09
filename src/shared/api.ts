@@ -303,6 +303,9 @@ export interface TopicRecord {
   /** Births, moves… gathered from entries and the record ("conflict": sources disagree). */
   facts: { kind: string; value?: string; conflict?: boolean }[];
   relations: { kind: string; with: string; title: string; type?: string; label?: string; /** A family relation (shown under Family). */ family?: true }[];
+  /** People only: "female" or "male", recorded or (`gender_guessed`) inferred from a prefix or family relation. */
+  gender?: "female" | "male";
+  gender_guessed?: true;
   /** People only: every relative, nearest first (see FamilyPerson). */
   family?: { slug: string; title: string; relation: string; generation: number; via?: string[] }[];
   /** People it shares the most entries with. */

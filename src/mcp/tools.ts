@@ -1,7 +1,7 @@
 // llacer's MCP tools, registered on a fresh McpServer. Used by the stdio server (server.ts) for
 // Claude Desktop and Claude Code, and by `brain serve`'s /mcp endpoint for the web UI's engines.
 // A thin adapter over src/core.
-import { FamilyGraph } from "../core/family.ts";
+import { FamilyGraph, genders } from "../core/family.ts";
 import { existsSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -294,7 +294,7 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
 
   tool(
     "upsert_topic",
-    "Create or update a topic note. `summary` (the public notes) replaces the body, or appends with append_summary. `fields` holds type-specific data: contact records (people, orgs, pets) {relationship, met, birthday (YYYY-MM-DD or --MM-DD), gender, pronouns, name: {prefix, given, middle, family, suffix, phonetic_given, phonetic_family, file_as}, emails/phones/websites/handles/custom: [{value, label?}], addresses: [{label?, street, po_box?, extended?, city, region, postal, country}], dates: [{label, date}] (anniversary, death, graduation...; shown on the timeline), job_title, department, photo, starred, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|pet-of (a pet's owner)|lives-at (a place, with from/to)|..., with: <slug>, label?, from?, to?}] (kind is what `with` is to this record: {kind: parent, with: x} means x is their parent)} (a list replaces the whole list; store each relation on one side only, the other side is derived); pets also {species, breed, vet, trainer}; orgs also {role, start, end}; projects {status: idea|active|paused|done|dropped, start, end}; media {status, rating}. `private` (contact records only, encrypted): {notes: text to append, replace_notes (unlocked only), ids: [{kind: ssn|passport|license|ktn|..., value, issued?, expires?, note?}], remove_ids: [value]}; works while locked (queued until the next unlock).",
+    "Create or update a topic note. `summary` (the public notes) replaces the body, or appends with append_summary. `fields` holds type-specific data: contact records (people, orgs, pets) {relationship, met, birthday (YYYY-MM-DD or --MM-DD), gender (female|male; null clears), pronouns, name: {prefix, given, middle, family, suffix, phonetic_given, phonetic_family, file_as}, emails/phones/websites/handles/custom: [{value, label?}], addresses: [{label?, street, po_box?, extended?, city, region, postal, country}], dates: [{label, date}] (anniversary, death, graduation...; shown on the timeline), job_title, department, photo, starred, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|pet-of (a pet's owner)|lives-at (a place, with from/to)|..., with: <slug>, label?, from?, to?}] (kind is what `with` is to this record: {kind: parent, with: x} means x is their parent)} (a list replaces the whole list; store each relation on one side only, the other side is derived); pets also {species, breed, vet, trainer}; orgs also {role, start, end}; projects {status: idea|active|paused|done|dropped, start, end}; media {status, rating}. `private` (contact records only, encrypted): {notes: text to append, replace_notes (unlocked only), ids: [{kind: ssn|passport|license|ktn|..., value, issued?, expires?, note?}], remove_ids: [value]}; works while locked (queued until the next unlock).",
     {
       type: z.string(), slug: z.string().optional(), title: z.string(), summary: z.string().optional(), append_summary: z.boolean().optional(),
       aliases: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), fields: z.record(z.string(), z.any()).optional(),
@@ -547,6 +547,17 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
     "How a person (or org) connects to others: stored relationships, shared groups/organizations, and who they appear with in entries (count, first, last). With `other`, how two topics connect: direct relations, shared connections, entries where both appear, and the shortest paths between them.",
     { slug: z.string(), other: z.string().optional(), limit: z.number().int().optional(), max_depth: z.number().int().optional() },
     async (q) => connections(await ready(), q),
+  );
+
+  tool(
+    "genders",
+    "Whether people are female or male. `set` records genders ([{slug, gender: female|male|null}], null clears); then lists the people records with none (paged, default 200) with clues: given name, name prefix (Mr/Mrs), relationship, and `guess` from family relations (\"Mother\", \"brother\"). Set a gender only when it's clear (a guess, a prefix, an unambiguous given name, or what the user said); leave unsure ones or ask the user. Gender names relatives (\"mother\", not \"parent\").",
+    {
+      set: z.array(z.object({ slug: z.string(), gender: z.enum(["female", "male"]).nullable() })).optional(),
+      limit: z.number().int().optional(),
+      offset: z.number().int().optional(),
+    },
+    async (args) => genders(await ready(), args),
   );
 
   tool(

@@ -113,7 +113,8 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
         to the record's `dates` (`upsert_topic` `fields.dates`, the whole list) or to
         `birthday`. Skip ID issue and expiry dates. Relationships named in notes
         ("Spouse: X", "late husband Walter") → add `relations` with `upsert_topic` (one
-        side only).
+        side only). Then `genders` for the people still without one: set the clear
+        ones (family `guess`, Mr/Mrs, an unambiguous given name) and leave the rest.
      4. **Only ID numbers and private notes are private.** Never copy them into public
         fields, entries or titles. ID numbers go in `upsert_topic` `private.ids`; private
         remarks in `private.notes`. Everything else about a contact belongs on the record.

@@ -4,7 +4,8 @@ import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { tempVault } from "./helpers.ts";
-import { FamilyGraph, kinName } from "../src/core/family.ts";
+import { FamilyGraph, genders, kinName } from "../src/core/family.ts";
+import { normalizeGender } from "../src/core/contact-record.ts";
 import { addFamilyLink, familyTree, removeFamilyLink, setGender } from "../src/server/family.ts";
 import type { Vault } from "../src/core/vault.ts";
 import { McpContext } from "../src/mcp/tools.ts";
@@ -185,6 +186,56 @@ test("family: over HTTP, with the topic record's Family section", async () => {
     assert.equal(csrf.status, 403, "writes need the CSRF header");
   } finally {
     await server.stop();
+    v.close();
+  }
+});
+
+test("gender: stored as female or male, guessed from family, listed and set in bulk", async () => {
+  assert.equal(normalizeGender("F"), "female");
+  assert.equal(normalizeGender(" Male "), "male");
+  assert.equal(normalizeGender("she/her"), "female");
+  assert.equal(normalizeGender("unknown"), undefined);
+  const v = await tempVault();
+  try {
+    await v.upsertTopic({ type: "people", slug: "me", title: "Alex", fields: { relationship: "self", gender: "M" } });
+    assert.equal((v.getTopic("me")!.meta as any).gender, "male", "normalized on write");
+    await assert.rejects(v.upsertTopic({ type: "people", slug: "me", title: "Alex", fields: { gender: "sometimes" } }), /female" or "male/);
+    await v.upsertTopic({ type: "people", slug: "me", title: "Alex", fields: { gender: null } });
+    assert.equal((v.getTopic("me")!.meta as any).gender, undefined, "null clears it");
+    await v.upsertTopic({ type: "people", slug: "mom", title: "Mom", fields: {} });
+    await v.upsertTopic({ type: "people", slug: "pat", title: "Pat Kim", fields: { name: { given: "Pat", prefix: "Mrs" } } });
+    await v.upsertTopic({ type: "people", slug: "me", title: "Alex", fields: { relations: [{ kind: "mother", with: "mom" }] } });
+
+    const g = new FamilyGraph(v.allTopics());
+    assert.equal(g.gender.get("mom"), "female");
+    assert.ok(g.guessed.has("mom") && g.guessed.has("pat"));
+
+    let r = await genders(v);
+    assert.equal(r.people, 3);
+    assert.equal(r.missing_total, 3);
+    assert.deepEqual(r.missing.find((x) => x.slug === "pat"), { slug: "pat", title: "Pat Kim", given: "Pat", prefix: "Mrs", relationship: undefined, guess: "female" });
+
+    r = await genders(v, { set: [{ slug: "mom", gender: "female" }, { slug: "me", gender: "male" }, { slug: "nobody", gender: "male" }] });
+    assert.deepEqual(r.set!.map((x) => x.error ?? x.gender), ["female", "male", "not a person"]);
+    assert.equal(r.recorded, 2);
+    assert.deepEqual(r.missing.map((x) => x.slug), ["pat"]);
+    assert.ok(!new FamilyGraph(v.allTopics()).guessed.has("mom"), "recorded now, not guessed");
+  } finally {
+    v.close();
+  }
+});
+
+test("gender guess: a possessive names someone else", async () => {
+  const v = await tempVault();
+  try {
+    await v.upsertTopic({ type: "people", slug: "me", title: "Alex", fields: { relationship: "self" } });
+    await v.upsertTopic({ type: "people", slug: "glenn", title: "Glenn", fields: { relationship: "Cameron's mother's husband" } });
+    await v.upsertTopic({ type: "people", slug: "jay", title: "Jay", fields: { relationship: "uncle (mother's brother)" } });
+    await v.upsertTopic({ type: "people", slug: "doug", title: "Doug", fields: { relationship: "Russ kids' dad" } });
+    await v.upsertTopic({ type: "people", slug: "beth", title: "Beth", fields: { relationship: "Chris's mom (Cub Scouts parent)" } });
+    const g = new FamilyGraph(v.allTopics());
+    assert.deepEqual(["glenn", "jay", "doug", "beth"].map((s) => g.gender.get(s)), ["male", "male", "male", "female"]);
+  } finally {
     v.close();
   }
 });
