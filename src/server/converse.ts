@@ -1,6 +1,7 @@
 // Read-only helpers behind the Converse view: suggested prompts, and what `llacer:` links in
 // a reply point to (for citation chips). None of this calls the model.
 import type { Vault } from "../core/vault.ts";
+import { plainParts } from "../shared/private-parts.ts";
 import { interviewAgenda } from "../core/interview.ts";
 import type { Peek, RefsResponse, Suggestion } from "../shared/api.ts";
 
@@ -83,5 +84,6 @@ export async function peek(vault: Vault, ref: string): Promise<Peek | null> {
   }
   const e = await vault.loadEntry(id);
   const meta = [e.meta.occurred.slice(0, 10), ...(e.meta.tags ?? []).map((t) => `#${t}`)].join(" · ");
-  return { kind: "entry", id, title: e.meta.title, type: e.meta.type, meta, text: excerpt(e.body) || undefined, private: e.meta.private || undefined };
+  const text = excerpt(plainParts((await vault.revealBody(e)).body));
+  return { kind: "entry", id, title: e.meta.title, type: e.meta.type, meta, text: text || undefined, private: e.meta.private || undefined };
 }

@@ -154,6 +154,25 @@ button.chip:hover { box-shadow: 0 0 0 1px var(--c, var(--fg-2)); }
 @keyframes breathe2 { 50% { opacity: .3; } }
 .draft-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
+/* private parts of an entry: tinted while shown, a redaction while locked */
+.pv { --pv: var(--t-private); background: color-mix(in srgb, var(--pv) 22%, transparent); border-radius: 4px; padding: 0 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+div.pv { display: block; padding: 6px 10px 2px; margin: 0 0 .65em; border-left: 3px solid var(--pv); border-radius: var(--r-sm); }
+.pv.suggested { --pv: var(--accent); }
+span.pv.suggested { outline: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+.pv.public { background: none; text-decoration: underline dotted var(--fg-3); text-underline-offset: 3px; }
+div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
+.pv-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 600 10px/1.4 var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--fg-2); margin-bottom: 4px; }
+.pv-toggle {
+  font: 600 10px/1 var(--f-mono); letter-spacing: .04em; color: var(--fg-2); background: var(--surface-solid); border: 1px solid var(--line-strong);
+  border-radius: 999px; padding: 3px 7px; cursor: pointer; vertical-align: 1px; white-space: nowrap; text-transform: none; text-decoration: none;
+}
+.pv-toggle[aria-pressed="true"] { color: var(--fg); border-color: var(--pv, var(--t-private)); }
+.pv-toggle:hover { border-color: var(--fg-2); }
+.pv-ref { display: inline-block; font: 600 10px/1 var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3); border: 1px dashed var(--line-strong); border-radius: 4px; padding: 3px 6px; vertical-align: 1px; }
+.pv-ref::before { content: "◌ "; }
+.pv-marked { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12.5px; }
+.pv-note { margin: 0; color: var(--fg-3); }
+
 /* suggestions */
 .suggest { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 8px; scrollbar-width: none; flex: none; }
 .suggest::-webkit-scrollbar { display: none; }

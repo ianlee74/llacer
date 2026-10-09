@@ -144,6 +144,9 @@ function EntryBody({ e, actions }: { e: EntryRecord; actions: RecordActions }) {
         : <span key={t} className="tag">#{t}</span>)}</div>}
       {e.topics && e.topics.length > 0 && <div className="chips">{e.topics.map((t) => <Chip key={t.slug} target={{ kind: "topic", id: t.slug }} label={t.title} />)}</div>}
       {e.body?.trim() ? <Markdown text={e.body} /> : <p className="muted">Nothing written here yet.</p>}
+      {!!e.private_parts_hidden && (
+        <div className="banner lock">◌ {e.private_parts_hidden === 1 ? "One part of this entry is" : `${e.private_parts_hidden} parts of this entry are`} private. <button type="button" className="linkbtn" onClick={actions.unlock}>Unlock</button> to read {e.private_parts_hidden === 1 ? "it" : "them"}.</div>
+      )}
       {e.events && (
         <section><h4 className="section-label">Dated in this entry</h4>
           <ul className="plain">{e.events.map((ev) => <li key={ev.id}><span className="mono fine">{ev.date}</span> {ev.summary ?? ev.kind}</li>)}</ul>

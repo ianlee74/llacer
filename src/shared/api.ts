@@ -327,6 +327,8 @@ export interface EntryRecord {
   body?: string;
   private?: boolean;
   locked?: boolean;
+  /** Private parts of a public entry left out (as placeholders) because the private tier is locked. */
+  private_parts_hidden?: number;
 }
 
 /** An item on the zoomable timeline: an ExploreItem with the interval its date can mean. */

@@ -34,7 +34,7 @@ export function defaultIndexPath(root: string): string {
 /** Text indexed for full-text search: body plus event, place and alias words. */
 export function searchText(meta: any, body: string): string {
   return [
-    body,
+    body.replace(/<private\b[^>]*\/>/gi, " "), // an entry's private parts are indexed only in memory, while unlocked
     ...(meta.events ?? []).map((e: EntryEvent) => e.summary),
     ...(meta.itinerary ?? []).map((s: Stop) => [s.as, s.activity, s.address, s.city].filter(Boolean).join(" ")),
     ...(meta.aliases ?? []),

@@ -1,6 +1,6 @@
 ---
 name: journal
-description: Create a journal entry in the user's llacer second brain. Use when the user wants to journal, log, record or "remember" something that happened, describes their day, or when a scheduled journal nudge fires. If they give no text, interview them about their day. Saves an unencrypted entry unless it starts with "private" or the content is sensitive (then hand off to journal-private).
+description: Create a journal entry in the user's llacer second brain. Use when the user wants to journal, log, record or "remember" something that happened, describes their day, or when a scheduled journal nudge fires. If they give no text, interview them about their day. Saves a public entry whose sensitive parts can be kept private inline (encrypted); a whole entry that starts with "private" or is all sensitive goes to journal-private.
 ---
 
 # journal
@@ -113,11 +113,22 @@ Build the `create_entry` arguments:
     `add_todo` can also set the type, due date and links.
 
 ## 4. Sensitivity check (before saving)
-- **The user's own health or finances** → private by default. Say so, and save via
-  **journal-private** unless they say otherwise.
+Privacy can cover **part of an entry**. Wrap a private part of the body in
+`<private>…</private>`: words inside a sentence, or whole paragraphs (tags on their own
+lines). Those parts are encrypted and the rest of the entry stays public. Use a private
+part rather than a private entry when only part of it is sensitive.
+- **The user asks while journaling** ("keep this part private", "this is just for me",
+  "don't make that public") → wrap that part in `<private>`. If they mean the whole entry,
+  save it with `private: true` (as in **journal-private**).
+- **The user's own health or finances** → private by default. Mark those parts private
+  (or the whole entry if that's all it's about), and say so.
 - **Someone else's** health, legal, safety or relationship matters (mom's doctor visit,
-  Jane's window incident) → **ask each time**: "This includes <X> about <person>. Save
-  this entry as private?"
+  Jane's window incident) → suggest keeping that part private, and **ask each time**.
+- In the draft, mark the parts you suggest as `<private suggested="reason">…</private>` so
+  the user can keep or drop each one. Drop `suggested` when saving.
+- Keep a private part's details out of everything public: the title, tags, people,
+  topics, places, itinerary, events and to-do titles. People and dated facts mentioned only
+  inside a private part stay in its text.
 - **Finances**: record milestones and decisions only. Never account numbers, balances
   or card details.
 
@@ -126,9 +137,9 @@ Build the `create_entry` arguments:
    - title, when, where
    - itinerary
    - events, with their resolved dates
-   - people, tags, body
+   - people, tags, body (with its private parts marked)
    - to-dos, if any
-2. Ask "Save it?" and apply any corrections.
+2. Ask "Save it?" and apply any corrections, including which parts stay private.
 3. Save with `create_entry`. Then create each to-do with `add_todo` (`author: "me"`,
    `origin: "journal"`, `about_entries: [<new entry id>]`).
 4. Report the result:
@@ -142,6 +153,11 @@ Build the `create_entry` arguments:
 - A correction the user asks for ("that was Tuesday, not Monday", "rewrite the second
   paragraph") → metadata with `update_entry_meta`, text with `edit_entry` (send the whole new
   text). The previous text is kept automatically (`entry_history`), so say what changed.
+- Private parts: `read_entry` shows them in place while unlocked
+  (`<private id="p1">…</private>`), or as `<private id="p1"/>` placeholders while locked.
+  Keep both as they are when editing, unless the user asks to make a part public (unwrap
+  it) or to redact more (wrap it in `<private>`). `append_to_entry` text can have private
+  parts too.
 - Never rewrite an entry's text unasked.
 
 Never invent facts, times or places the user didn't give. Mark inferred times `estimated: true`.
