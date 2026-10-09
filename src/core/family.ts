@@ -146,25 +146,28 @@ export class FamilyGraph {
    */
   kin(slug: string, depth = Infinity): Kin[] {
     if (!this.people.has(slug)) return [];
-    type State = { at: string; steps: string; mods: Set<string>; via: string[]; first?: FamilyLink };
+    // `sib`: the walk's last step was a full sibling, whose parents are the same people.
+    type State = { at: string; steps: string; mods: Set<string>; via: string[]; first?: FamilyLink; sib?: boolean };
     const found = new Map<string, State>();
     const seen = new Set<string>();
     // A walk costs its steps; walks of equal cost go in the order they were found.
     const buckets: State[][] = [[{ at: slug, steps: "", mods: new Set(), via: [] }]];
     for (let cost = 0; cost < buckets.length; cost++) {
       for (const s of buckets[cost] ?? []) {
-        const key = `${s.at}|${shape(s.steps)}`;
+        const key = `${s.at}|${shape(s.steps)}${s.sib ? "b" : ""}`;
         if (seen.has(key)) continue;
         seen.add(key);
         if (s.at !== slug && !found.has(s.at)) found.set(s.at, s);
         for (const l of this.links.get(s.at) ?? []) {
           if (l.to === slug || s.via.includes(l.to)) continue;
-          const steps = s.steps + l.steps;
+          // A full sibling's parent (or sibling) is one's own: up then down then up is just up.
+          const steps = s.sib && l.steps.startsWith("P") ? s.steps.slice(0, -1) + l.steps.slice(1) : s.steps + l.steps;
           if (!kinship(steps)) continue;
           const ups = count(steps, "P"), downs = count(steps, "C");
           if (ups > depth || downs > depth || (steps.includes("X") && steps !== "X")) continue;
           const mods = l.mod ? new Set([...s.mods, l.mod]) : s.mods;
-          (buckets[steps.length] ??= []).push({ at: l.to, steps, mods, via: s.at === slug ? [] : [...s.via, s.at], first: s.first ?? l });
+          // A sibling's shortcut can come out shorter than the walk so far: it goes in the current bucket.
+          (buckets[Math.max(steps.length, cost)] ??= []).push({ at: l.to, steps, mods, via: s.at === slug ? [] : [...s.via, s.at], first: s.first ?? l, sib: l.steps === "PC" && !l.mod });
         }
       }
     }
