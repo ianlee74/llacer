@@ -79,9 +79,12 @@ test("index repair: corruption reported while running replaces the index and the
   db.close();
 });
 
-test("index repair: a damaged file another process holds falls back to memory", { skip: process.platform !== "win32" && "renaming an open file works outside Windows" }, async () => {
+const onlyWindows = { skip: process.platform !== "win32" && "renaming an open file works outside Windows" };
+
+/** A vault whose index is reported damaged while `holder` (standing in for another llacer process) has the file open. */
+async function stuck() {
   const { root, index } = await seeded();
-  const holder = new DatabaseSync(index); // stands in for another llacer process
+  const holder = new DatabaseSync(index);
   const log: string[] = [];
   const v = await reopen(root, index, log).open();
   const store = v.store as any;
@@ -90,11 +93,61 @@ test("index repair: a damaged file another process holds falls back to memory", 
   store.db = { prepare: malformed, exec: malformed, close: () => real.close() };
   assert.ok(Array.isArray(v.search("tacos")));
   assert.match(log.at(-1)!, /another llacer process has it open/);
+  return { v, store, holder, index, log };
+}
+
+test("index repair: a damaged file another process holds falls back to memory", onlyWindows, async () => {
+  const { v, store, holder, index } = await stuck();
   await v.refresh();
   assert.ok(v.search("tacos").length, "the in-memory index is filled from the files");
   assert.ok(!existsSync(index + ".corrupt"));
+  store.stuck.lastTry = 0;
+  await v.refresh(); // still held: stays in memory
+  assert.ok(store.stuck && !existsSync(index + ".corrupt"));
   v.close();
   holder.close();
+});
+
+test("index repair: once the other process lets go, the next refresh moves the file aside", onlyWindows, async () => {
+  const { v, store, holder, index, log } = await stuck();
+  await v.refresh();
+  holder.close();
+  await v.refresh();
+  assert.ok(store.stuck, "not before a minute has passed");
+  store.stuck.lastTry = 0;
+  await v.refresh();
+  assert.equal(store.stuck, undefined);
+  assert.match(log.at(-1)!, /back on disk/);
+  assert.ok(existsSync(index + ".corrupt"));
+  assert.ok(v.search("lighthouse").length);
+  v.close();
+  const db = new DatabaseSync(index, { readOnly: true });
+  assert.equal((db.prepare("SELECT count(*) AS n FROM docs WHERE kind = 'journal'").get() as any).n, 2, "rebuilt on disk");
+  db.close();
+});
+
+test("index repair: the last process holding the damaged file moves it aside as it closes", onlyWindows, async () => {
+  const { v, holder, index } = await stuck();
+  holder.close();
+  v.close();
+  assert.ok(existsSync(index + ".corrupt") && !existsSync(index));
+});
+
+test("index repair: a stuck process takes up the index another process already rebuilt", onlyWindows, async () => {
+  const { v, store, holder, index } = await stuck();
+  await v.refresh();
+  holder.close();
+  const other = await reopen(v.root, index, []).open(); // stands in for a newly started process that repaired it
+  await other.createEntry({ title: "Sailing", occurred: "2026-09-03", body: "Windy." });
+  other.close();
+  assert.ok(!existsSync(index + ".corrupt"), "the stand-in found nothing wrong: it's the same file, only the stuck process saw damage");
+  store.stuck.ino = -1; // as if the damaged file had been replaced
+  store.stuck.lastTry = 0;
+  await v.refresh();
+  assert.equal(store.stuck, undefined);
+  assert.ok(!existsSync(index + ".corrupt"), "the replacement isn't moved aside");
+  assert.ok(v.search("windy").length);
+  v.close();
 });
 
 test("isCorrupt: SQLite's corrupt and not-a-database codes only", () => {
