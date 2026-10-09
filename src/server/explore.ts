@@ -208,6 +208,7 @@ export async function entryRecord(vault: Vault, id: string): Promise<EntryRecord
     return locked ? { id, title: "Private entry", private: true, locked: true } : null;
   }
   const e = await vault.loadEntry(id);
+  const { body, hidden } = await vault.revealBody(e);
   const m = e.meta;
   const topics = [...new Set(entrySlugs(m))].flatMap((s) => {
     const t = vault.getTopic(s);
@@ -217,7 +218,7 @@ export async function entryRecord(vault: Vault, id: string): Promise<EntryRecord
     id, title: m.title, occurred: m.occurred, fuzzy: DAY_PRECISE.has(m.occurred_precision) ? undefined : true,
     type: m.type, tags: m.tags?.length ? m.tags : undefined, topics,
     events: m.events?.length ? m.events.map((ev) => ({ id: ev.id, date: ev.date, summary: (ev as any).summary, kind: ev.kind })) : undefined,
-    body: e.body, private: m.private || undefined,
+    body, private: m.private || undefined, private_parts_hidden: hidden || undefined,
   };
 }
 

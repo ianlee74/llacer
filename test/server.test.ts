@@ -277,6 +277,8 @@ test("prompts, tool policy and stream-json translation", () => {
   assert.match(systemPrompt("journal"), /tagged `draft`/);
   assert.match(systemPrompt("private"), /tagged `draft`/);
   assert.doesNotMatch(systemPrompt("ask"), /tagged `draft`/);
+  assert.match(systemPrompt("journal"), /<private suggested=/, "journal drafts mark private parts inline");
+  assert.doesNotMatch(systemPrompt("journal"), /don't save it here/, "Journal saves private parts and private entries itself");
   assert.match((translate({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, error_status: 401, error: "authentication_failed" })[0] as any).text, /signed in/);
   assert.match(explain('API Error: 400 {"message":"\\"thinking.type.enabled\\" is not supported for this model."}'), /claude update/);
   assert.deepEqual(childEnv({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "x", ANTHROPIC_BASE_URL: "http://proxy", PATH: "p" }), { PATH: "p" });

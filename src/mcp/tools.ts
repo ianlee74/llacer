@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { Vault } from "../core/vault.ts";
+import { publicMeta, type Vault } from "../core/vault.ts";
 import { Research, LOCAL_SOURCES } from "../core/research.ts";
 import { PRIORITIES, TODO_SORTS, TODO_STATUSES, TODO_TYPES } from "../core/todos.ts";
 import { interviewAgenda } from "../core/interview.ts";
@@ -55,7 +55,7 @@ function instructions(root: string): string {
 - People, places, projects, orgs, pets, hobbies, media, ideas are topic notes (slugs are unique). Link them via people/topics/[[wikilinks]].
 - Places: a place topic is a physical location. Names like "home"/"mom's" are time-bound roles resolved at the entry's date (resolve_place / set_role).
 - Tags are ad hoc and hierarchical (filtering by "work" includes "acme"). Unknown tags are auto-registered; heed near-duplicate warnings.
-- Private data is age-encrypted: private entries, and each contact's ID numbers and private notes. Writing needs no unlock. Reads use the same tools as public data and include private data only while unlocked; locked results say when something is hidden. Unlocking takes request_unlock (the user types the passphrase on the PC, never in chat).
+- Private data is age-encrypted: private entries, private parts of public entries (<private>…</private> in the text), and each contact's ID numbers and private notes. Writing needs no unlock. Reads use the same tools as public data and include private data only while unlocked; locked results say when something is hidden. Unlocking takes request_unlock (the user types the passphrase on the PC, never in chat).
 - Contacts: every person, organization and pet has one contact record (its topic), the starting point for everything about them: names, emails, phones, addresses, dates, organization, relations and public notes (the body). Only ID numbers and private notes are encrypted (upsert_topic \`private\`). read_topic returns the whole record plus its timeline. Never put ID numbers or private-note content in public fields, entries or titles.
 - Connections: topics carry \`relations\` [{kind, with}] (spouse, parent, member-of, works-at...). \`connections\` answers how people relate and when they were together.
 - Never copy source files into the vault; link them in \`sources\`.
@@ -144,7 +144,7 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
   const source = z.object({ type: z.string().describe("file | email | calendar | drive | url | photo | git"), ref: z.string(), title: z.string().optional() });
   const entryFields = {
     title: z.string(),
-    body: z.string().optional().describe("Markdown in the user's voice. Use [[slug]] wikilinks for topics."),
+    body: z.string().optional().describe("Markdown in the user's voice. Use [[slug]] wikilinks for topics. Wrap parts to keep private in <private>…</private> (words in a sentence or whole paragraphs): they're encrypted, and the rest stays public."),
     occurred: z.string().optional().describe("When it happened (defaults to now). ISO timestamp or date."),
     occurred_precision: precision.optional(),
     end: z.string().optional(),
@@ -189,16 +189,20 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
     return v.createEntry(args as any);
   });
 
-  tool("read_entry", "Read one entry (private entries need unlock).", { id: z.string() }, async ({ id }) => {
+  tool("read_entry", "Read one entry (private entries and private parts need unlock).", { id: z.string() }, async ({ id }) => {
     const v = await ready();
     const e = await v.loadEntry(id);
-    return { meta: e.meta, body: e.body, path: e.path, open_todos: await todos.about(id) };
+    const { body, hidden } = await v.revealBody(e);
+    return {
+      meta: publicMeta(e.meta), body, path: e.path, open_todos: await todos.about(id),
+      ...(hidden ? { private_parts_hidden: hidden, advice: "Each <private id=\"…\"/> is a private part, hidden while locked (request_unlock to read it). Keep the placeholders as they are when you edit the text." } : {}),
+    };
   });
 
   tool(
     "edit_entry",
     "Rewrite an entry's text (and/or title) when the user asks to change or correct it. The previous text is kept (entry_history), encrypted for a private entry. Prefer append_to_entry for new information.",
-    { id: z.string(), body: z.string().optional().describe("The whole new Markdown text"), title: z.string().optional() },
+    { id: z.string(), body: z.string().optional().describe("The whole new Markdown text. Keep <private> parts and <private id=\"…\"/> placeholders as read_entry returned them unless asked to change them; wrap new private parts in <private>…</private>; unwrap one to make it public."), title: z.string().optional() },
     async ({ id, ...patch }) => (await ready()).editEntry(id, patch),
   );
 

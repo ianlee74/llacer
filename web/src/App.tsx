@@ -328,7 +328,7 @@ export function App() {
           {items.map((m) => (
             <Message key={m.key} item={m} last={m === lastReply} busy={busy} unlockedNow={isUnlocked}
               onJournal={(text) => void sendText(`Journal this: ${text}`, { mode: "journal" })}
-              onSave={(r) => void sendText("save", { mode: r.mode })}
+              onSave={(r, message) => void sendText(message ?? "save", { mode: r.mode })}
               onChange={() => { setPlaceholder("What should change?"); input.current?.focus(); }}
               onUnlock={(r) => setUnlockAsk(r.waiting
                 ? { reason: "llacer asked to read your private data to answer this." } // the waiting tool carries on by itself
@@ -413,7 +413,7 @@ const CHANGE_WORDS: Record<string, Record<Change["change"], string>> = {
 
 function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, onUnlock, onRecheck, onApproval, onReadAloud }: {
   item: Item; last: boolean; busy: boolean; unlockedNow: boolean;
-  onJournal(text: string): void; onSave(r: Reply): void; onChange(): void;
+  onJournal(text: string): void; onSave(r: Reply, message?: string): void; onChange(): void;
   onUnlock(r: Reply): void; onRecheck(r: Reply): void; onApproval(r: Reply, yes: boolean): void; onReadAloud?: (r: Reply) => void;
 }) {
   if (item.role === "divider") return <div className="divider"><span>{modeLabel(item.mode)} · new conversation</span></div>;
@@ -444,7 +444,7 @@ function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, o
       )}
       {(r.text || !r.done) && (
         <div className={r.done ? "" : "streaming"}>
-          <Markdown text={r.text} draft={{ active: draftActive, save: () => onSave(r), change: onChange }} />
+          <Markdown text={r.text} draft={{ active: draftActive, save: (message) => onSave(r, message), change: onChange }} />
           {!r.done && !r.text && <span className="cursor" aria-hidden="true" />}
         </div>
       )}

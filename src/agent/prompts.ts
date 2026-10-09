@@ -70,11 +70,24 @@ ${skill("tellme")}`;
 /** The UI shows a ```draft block as a draft card with Save and Change buttons. */
 const DRAFT = `Show the draft inside one fenced code block tagged \`draft\` (three backticks, then draft). Inside it, write Markdown: the title as a "# " heading, then the compact draft. The UI shows it as a card with Save and Change buttons; Save sends "save". Put your question after the block. On a spoken turn, don't show a block: say in one sentence what you'll save.`;
 
+/** Private parts inside a public entry, chosen on the draft card. */
+const PRIVATE_PARTS = `### Private parts
+The user keeps one flow: a public entry can hold private parts, so they never need to switch to Private for part of an entry.
+- In the draft's body, wrap each private part in <private>…</private>: words inside a sentence, or whole paragraphs (then put the tags on their own lines). The parts are encrypted; the rest stays public.
+- What the user asked to keep private while journaling ("keep this part private", "this is just for me", "don't make that public") → <private>…</private>.
+- Suggest parts yourself, following the Sensitivity check: <private suggested="short reason">…</private> (e.g. suggested="your health", suggested="Jane's relationship"). Suggest a part, not the whole entry, when the rest is fine to keep public.
+- The card shows each part with a private/public toggle (suggestions start private) and lets the user select more text to keep private. After the block, say in one line how many parts are private and that they can toggle them before saving.
+- Keep private parts' details out of everything public: the title, tags, people, topics, places, itinerary, events and to-do titles. People and dated facts mentioned only inside a private part stay in its text (a [[link]] inside a private part isn't linked publicly).
+- "save" alone keeps every part as drafted. "save" followed by "Privacy changes:" lists what the user changed: "Make part N public: “…”" (parts counted in order from 1) → drop that part's tags and keep its text; "Keep private: “…”" → wrap that exact text in <private>…</private> (if it's in the title or other public fields, keep it out of them). Apply the changes and save without asking again.
+- Save with create_entry and the body with its <private> tags (drop \`suggested\`). If the whole entry should be private (the user says so, or every part of it is sensitive), say so in the draft and save it with private: true instead.
+- Later edits: read_entry shows private parts in place while unlocked, as <private id="…">…</private>, or as <private id="…"/> placeholders while locked. Keep both as they are in edit_entry unless asked to change them; wrap new private parts in <private>…</private>.`;
+
 const JOURNAL = `## This conversation: journaling
 Follow these instructions (the "journal" skill). Show the draft and wait for "save" before calling create_entry.
 ${DRAFT}
-If the entry should be private, don't save it here: tell the user to switch to Private, which keeps nothing on disk unencrypted.
 A message that starts with "Journal this:" comes from the Ask view: journal what follows it.
+
+${PRIVATE_PARTS}
 
 ${skill("journal")}`;
 
@@ -82,6 +95,7 @@ const PRIVATE = `## This conversation: a private journal entry
 Everything saved here is private: always create_entry with private: true. Follow the "journal-private" skill, which uses the "journal" flow below.
 Nothing of this conversation is written to disk except the encrypted entry, so don't repeat sensitive details in to-do titles.
 ${DRAFT}
+The whole entry is encrypted here, so don't mark <private> parts in it.
 
 ${skill("journal-private")}
 
