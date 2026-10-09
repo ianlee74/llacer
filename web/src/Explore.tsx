@@ -1,5 +1,5 @@
-// Explore: one canvas with five lenses (the river, the zoomable timeline, the constellation,
-// places and tags) and a record panel for whatever is selected. On a phone the record panel is
+// Explore: one canvas with six lenses (the river, the zoomable timeline, the constellation,
+// places, tags and the family tree) and a record panel for whatever is selected. On a phone the record panel is
 // a bottom sheet. Everything is in the address bar (router.ts), so chips, Back and reloads land
 // in the same place.
 import { useEffect, useState, type ReactNode } from "react";
@@ -10,6 +10,7 @@ import { River } from "./River.tsx";
 import { Timeline, zoomForSpan } from "./Timeline.tsx";
 import { Places } from "./Places.tsx";
 import { Tags } from "./Tags.tsx";
+import { Family } from "./Family.tsx";
 import { RecordPanel, type RecordActions } from "./Record.tsx";
 import { lensOf, type ExploreRoute, type Lens, type Route, type Selection, type TimelineFilter } from "./router.ts";
 
@@ -19,9 +20,10 @@ const LENS_TABS: { lens: Lens; label: string; short?: string }[] = [
   { lens: "graph", label: "Constellation", short: "Graph" },
   { lens: "places", label: "Places" },
   { lens: "tags", label: "Tags" },
+  { lens: "family", label: "Family" },
 ];
 /** Lenses that stay put when something is selected (the river and graph pick their own). */
-const KEEPS = new Set<Lens>(["timeline", "places", "tags"]);
+const KEEPS = new Set<Lens>(["timeline", "places", "tags", "family"]);
 
 export function Explore({ route, go, reloadKey, onSearch, onPathFrom, onUnlock }: {
   route: ExploreRoute;
@@ -36,6 +38,8 @@ export function Explore({ route, go, reloadKey, onSearch, onPathFrom, onUnlock }
   const [entryDate, setEntryDate] = useState<string | undefined>();
   const [path, setPath] = useState<PathResponse | null>(null);
   const [sheet, setSheet] = useState<"half" | "full">("half");
+  /** Bumped by the family editor, so the record panel shows the new relatives. */
+  const [edits, setEdits] = useState(0);
   const sel = route.sel;
   const [pa, pb] = route.path ?? [];
 
@@ -56,6 +60,7 @@ export function Explore({ route, go, reloadKey, onSearch, onPathFrom, onUnlock }
     // The record stays open beside its timeline.
     timeline: (slug, type) => timelineOf(type === "places" ? { places: [slug] } : { people: [slug] }, { sel }),
     tag: (slug) => timelineOf({ tags: [slug] }, { sel }),
+    family: (slug) => go({ view: "explore", lens: "family", sel: { kind: "topic", id: slug } }),
   };
   const panel = !!sel || !!route.path;
   const closePanel = () => go(lens === "river" ? { view: "explore", lens, year } : { view: "explore", lens, zoom: route.zoom, at: route.at, filter: route.filter });
@@ -86,6 +91,9 @@ export function Explore({ route, go, reloadKey, onSearch, onPathFrom, onUnlock }
       onTimeline={(slug) => timelineOf({ places: [slug] })} onUnlock={onUnlock} />;
   } else if (lens === "tags") {
     canvas = <Tags reloadKey={reloadKey} onTag={pickTag} onUnlock={onUnlock} />;
+  } else if (lens === "family") {
+    canvas = <Family slug={sel?.kind === "topic" ? sel.id : undefined} reloadKey={reloadKey}
+      onSelect={(slug) => open({ kind: "topic", id: slug })} onChanged={() => setEdits((n) => n + 1)} />;
   } else {
     canvas = <Graph reloadKey={reloadKey} selected={sel?.kind === "topic" ? sel.id : undefined} path={path}
       onSelect={(slug) => go({ view: "explore", sel: { kind: "topic", id: slug } })}
@@ -119,7 +127,7 @@ export function Explore({ route, go, reloadKey, onSearch, onPathFrom, onUnlock }
                 <button type="button" className="iconbtn" onClick={closePanel} aria-label="Close">✕</button>
               </div>
             )}
-            <RecordPanel sel={sel} path={route.path ? path : undefined} reloadKey={reloadKey} actions={actions} />
+            <RecordPanel sel={sel} path={route.path ? path : undefined} reloadKey={`${reloadKey}:${edits}`} actions={actions} />
           </aside>
         </div>
       </div>

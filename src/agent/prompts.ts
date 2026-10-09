@@ -16,7 +16,7 @@ function skill(name: string): string {
 
 const READ_TOOLS = [
   "get_context", "read_entry", "list_entries", "timeline", "search", "find_by_source", "list_topics", "read_topic",
-  "find_topic", "connections", "list_places", "resolve_place", "list_tags", "resolve_tags", "list_todos", "read_todo",
+  "find_topic", "connections", "family", "list_places", "resolve_place", "list_tags", "resolve_tags", "list_todos", "read_todo",
   "interview_agenda", "current_location", "request_unlock", "unlock_status", "lock",
   "entry_history", "list_project_pages", "read_project_page", "list_templates",
 ];

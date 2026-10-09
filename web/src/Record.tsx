@@ -5,6 +5,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { api, type DateResponse, type EntryRecord, type ExploreItem, type PathResponse, type TopicRecord } from "./api.ts";
 import { Chip, Markdown } from "./Markdown.tsx";
 import { TYPE_NAMES } from "./Dialogs.tsx";
+import { generationLabel } from "./Family.tsx";
 import type { Selection } from "./router.ts";
 
 const TYPED = new Set(["people", "places", "orgs", "projects", "pets"]);
@@ -38,6 +39,8 @@ export interface RecordActions {
   timeline?(slug: string, type: string): void;
   /** The zoomable timeline, filtered to a tag. */
   tag?(slug: string): void;
+  /** A person's family tree. */
+  family?(slug: string): void;
 }
 
 export function RecordPanel({ sel, path, reloadKey, actions }: { sel?: Selection; path?: PathResponse | null; reloadKey: string; actions: RecordActions }) {
@@ -65,6 +68,8 @@ function TopicView({ slug, reloadKey, actions }: { slug: string; reloadKey: stri
   if (error) return <p className="error">{error}</p>;
   if (!t) return <Loading />;
   const sub = [TYPE_NAMES[t.type] ?? t.type, t.place, t.status].filter(Boolean).join(" · ");
+  // A person's family is under Family (three generations out); the rest stay here.
+  const others = t.family ? t.relations.filter((r) => !r.family) : t.relations;
   return (
     <article className="record" aria-label={t.title}>
       <Head title={t.title} type={t.type} sub={sub} />
@@ -88,10 +93,11 @@ function TopicView({ slug, reloadKey, actions }: { slug: string; reloadKey: stri
           <ul className="plain">{t.roles.map((r, i) => <li key={i}>{r.name}{r.from || r.to ? <span className="fine"> · {r.from ?? "…"}–{r.to ?? "now"}</span> : null}</li>)}</ul>
         </section>
       )}
-      {t.relations.length > 0 && (
-        <section><h4 className="section-label">Relations</h4>
+      {t.family && <FamilySection t={t} actions={actions} />}
+      {others.length > 0 && (
+        <section><h4 className="section-label">{t.family ? "Other relations" : "Relations"}</h4>
           <div className="rels">
-            {t.relations.map((r, i) => (
+            {others.map((r, i) => (
               <div key={i} className="rel"><Chip target={{ kind: "topic", id: r.with }} label={r.title} /><span>{r.label ? `${r.kind} · ${r.label}` : r.kind}</span></div>
             ))}
           </div>
@@ -114,6 +120,39 @@ function TopicView({ slug, reloadKey, actions }: { slug: string; reloadKey: stri
       </section>
       {t.hidden_private > 0 && <LockedNote unlock={actions.unlock} />}
     </article>
+  );
+}
+
+const FAMILY_SHOWN = 14;
+
+/** A person's relatives, by generation, with a way to the family tree. */
+function FamilySection({ t, actions }: { t: TopicRecord; actions: RecordActions }) {
+  const [all, setAll] = useState(false);
+  const family = t.family ?? [];
+  const shown = all ? family : family.slice(0, FAMILY_SHOWN);
+  const gens = [...new Set(shown.map((k) => k.generation))].sort((a, b) => b - a);
+  return (
+    <section>
+      <div className="section-row">
+        <h4 className="section-label">Family{family.length ? ` · ${family.length}` : ""}</h4>
+        {actions.family && <button type="button" className="linkbtn" onClick={() => actions.family!(t.slug)}>{family.length ? "Family tree" : "Add family"}</button>}
+      </div>
+      {family.length === 0 && <p className="muted">No family recorded yet.</p>}
+      {gens.map((g) => (
+        <div key={g} className="fam-gen-group">
+          <span className="fine">{generationLabel(g)}</span>
+          <div className="rels">
+            {shown.filter((k) => k.generation === g).map((k) => (
+              <div key={k.slug} className="rel" title={k.via ? `Through ${k.via.join(" → ")}` : undefined}>
+                <Chip target={{ kind: "topic", id: k.slug }} label={k.title} />
+                <span>{k.relation}{k.via ? <><br />via {k.via[0]}</> : null}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+      {family.length > FAMILY_SHOWN && <button type="button" className="linkbtn" onClick={() => setAll((a) => !a)}>{all ? "Show fewer" : `Show all ${family.length}`}</button>}
+    </section>
   );
 }
 

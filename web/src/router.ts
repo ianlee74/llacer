@@ -10,6 +10,7 @@
 //   /explore/graph             the constellation
 //   /explore/places            places on a map, and role history
 //   /explore/tags              the tag tree
+//   /explore/family            the family tree (the vault owner's; ?lens=family on a person's record: theirs)
 //   /explore/<slug>            a topic's record (the constellation, centered on it)
 //   /explore/entry/<id>        an entry (the river, at its year)
 //   /explore/date/<date>       what happened then (the river, at its year)
@@ -19,8 +20,8 @@
 //   /work/<project>[/<tab>]    a project hub: overview (default), history, todos, or p/<page>
 import { useCallback, useEffect, useState } from "react";
 
-export type Lens = "river" | "timeline" | "graph" | "places" | "tags";
-export const LENSES: Lens[] = ["river", "timeline", "graph", "places", "tags"];
+export type Lens = "river" | "timeline" | "graph" | "places" | "tags" | "family";
+export const LENSES: Lens[] = ["river", "timeline", "graph", "places", "tags", "family"];
 export type Zoom = "decades" | "years" | "months" | "days";
 export const ZOOMS: Zoom[] = ["decades", "years", "months", "days"];
 /** The timeline's filters: AND across kinds, OR within one. */
@@ -36,7 +37,7 @@ export type Route =
 
 export type ExploreRoute = Extract<Route, { view: "explore" }>;
 
-const RESERVED = new Set(["river", "timeline", "graph", "places", "tags", "entry", "date", "path"]);
+const RESERVED = new Set(["river", "timeline", "graph", "places", "tags", "family", "entry", "date", "path"]);
 const DAY = /^\d{4}(-\d{2}(-\d{2})?)?$/;
 const FILTERS = ["people", "tags", "places"] as const;
 
@@ -58,7 +59,7 @@ export function parseRoute(pathname: string, search = ""): Route {
   const r: ExploreRoute = { view: "explore", lens, ...timelineQuery(q) };
   if (!a) return r;
   if (a === "river") return { ...r, lens: "river", year: /^\d{4}$/.test(b ?? "") ? Number(b) : undefined };
-  if (a === "timeline" || a === "graph" || a === "places" || a === "tags") return { ...r, lens: a };
+  if (a === "timeline" || a === "graph" || a === "places" || a === "tags" || a === "family") return { ...r, lens: a };
   if (a === "entry" && b) return { ...r, sel: { kind: "entry", id: b } };
   if (a === "date" && b) return { ...r, sel: { kind: "date", id: b }, year: Number(b.slice(0, 4)) || undefined };
   if (a === "path" && b && c) return { ...r, sel: { kind: "topic", id: b }, path: [b, c] };
