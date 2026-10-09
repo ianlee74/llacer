@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { watch, mkdirSync, type FSWatcher } from "node:fs";
+import { watch, mkdirSync, renameSync, rmSync, statSync, type FSWatcher } from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +11,8 @@ import { toPosix } from "./util.ts";
 //   %LOCALAPPDATA%\llacer\index-<hash of vault path>.sqlite
 // Markdown files stay the source of truth; this is a cache keyed by path + mtime + size.
 // Decrypted private entries are indexed only in a separate in-memory database.
+// Being a cache, a damaged index repairs itself: it's moved aside (index-….sqlite.corrupt) and
+// rebuilt from the files, at open (quick_check) or whenever SQLite reports corruption.
 
 const SCHEMA_VERSION = "2";
 const FULL_RECONCILE_MS = 10 * 60_000; // safety net in case the watcher misses events
@@ -48,6 +50,12 @@ export function searchText(meta: any, body: string): string {
   ].join("\n");
 }
 
+/** SQLite saying the file is damaged: SQLITE_CORRUPT (11) or SQLITE_NOTADB (26), extended codes too. */
+export function isCorrupt(err: any): boolean {
+  if (typeof err?.errcode === "number") return [11, 26].includes(err.errcode & 0xff);
+  return /database disk image is malformed|file is not a database/i.test(String(err?.message ?? ""));
+}
+
 async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
@@ -82,36 +90,132 @@ export class Store {
   private readonly root: string;
   readonly indexPath: string;
   private readonly parsers: Parsers;
+  /** The index file this process opened (its inode), so a repair never moves another process's fresh one. */
+  private dbIno: number | bigint | undefined;
+  /** Times the index was found damaged and rebuilt (or replaced in memory) since this process started. */
+  repairs = 0;
+  /** Where repair notices go (stderr: stdout belongs to the MCP protocol). */
+  log: (msg: string) => void = (msg) => console.error(msg);
 
   constructor(root: string, indexPath: string, parsers: Parsers) {
     this.root = root;
     this.indexPath = indexPath;
     this.parsers = parsers;
     mkdirSync(path.dirname(indexPath), { recursive: true });
-    this.db = new DatabaseSync(indexPath);
-    this.db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;");
-    this.db.exec("CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT)");
-    const version = (this.db.prepare("SELECT value FROM info WHERE key = 'schema'").get() as any)?.value;
-    const indexedRoot = (this.db.prepare("SELECT value FROM info WHERE key = 'root'").get() as any)?.value;
-    if (version !== SCHEMA_VERSION || indexedRoot !== root) {
-      this.db.exec("DROP TABLE IF EXISTS docs; DROP TABLE IF EXISTS fts;");
+    this.db = this.openIndex();
+    this.privDb.exec("CREATE VIRTUAL TABLE fts USING fts5(id UNINDEXED, kind UNINDEXED, title, body, tokenize='porter unicode61')");
+  }
+
+  // --- The index file ----------------------------------------------------------------------
+  /** Opens the index, checking it's sound; a damaged one is moved aside and started over. */
+  private openIndex(): DatabaseSync {
+    let db: DatabaseSync | undefined;
+    try {
+      db = new DatabaseSync(this.indexPath);
+      this.dbIno = statSync(this.indexPath).ino;
+      this.prepare(db);
+      const check = (db.prepare("PRAGMA quick_check(1)").get() as any)?.quick_check;
+      if (check !== "ok") throw Object.assign(new Error(`quick_check: ${check}`), { errcode: 11 });
+      return db;
+    } catch (err) {
+      try { db?.close(); } catch {}
+      if (!isCorrupt(err)) throw err;
+      return this.replaceIndex(err);
     }
-    this.db.exec(`
+  }
+
+  private prepare(db: DatabaseSync): void {
+    db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;");
+    db.exec("CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT)");
+    const version = (db.prepare("SELECT value FROM info WHERE key = 'schema'").get() as any)?.value;
+    const indexedRoot = (db.prepare("SELECT value FROM info WHERE key = 'root'").get() as any)?.value;
+    if (version !== SCHEMA_VERSION || indexedRoot !== this.root) {
+      db.exec("DROP TABLE IF EXISTS docs; DROP TABLE IF EXISTS fts;");
+    }
+    db.exec(`
       CREATE TABLE IF NOT EXISTS docs (rowid INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
         id TEXT NOT NULL, mtime REAL NOT NULL, size INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(id UNINDEXED, kind UNINDEXED, title, body, tokenize='porter unicode61');
       INSERT OR REPLACE INTO info VALUES ('schema', '${SCHEMA_VERSION}');
     `);
-    this.db.prepare("INSERT OR REPLACE INTO info VALUES ('root', ?)").run(root);
-    this.privDb.exec("CREATE VIRTUAL TABLE fts USING fts5(id UNINDEXED, kind UNINDEXED, title, body, tokenize='porter unicode61')");
+    db.prepare("INSERT OR REPLACE INTO info VALUES ('root', ?)").run(this.root);
+  }
+
+  /**
+   * Starts a damaged index over: moves the file (and its -wal/-shm) to `<index>.corrupt`, keeping
+   * the latest for a look later, and opens a new one. While another llacer process still has the
+   * damaged file open it can't be moved (Windows), so this process uses an in-memory index until it
+   * restarts; whichever process opens the file next with nobody else holding it repairs it for good.
+   * Everything already read is marked stale, so the next refresh writes it all again.
+   */
+  private replaceIndex(err: unknown): DatabaseSync {
+    this.repairs++;
+    const why = (err as Error)?.message ?? String(err);
+    const aside = `${this.indexPath}.corrupt`;
+    let db: DatabaseSync;
+    if (this.moveAside(aside)) {
+      this.log(`llacer: the search index was damaged (${why}). Moved it to ${aside}; rebuilding it from the vault.`);
+      db = new DatabaseSync(this.indexPath);
+      this.dbIno = statSync(this.indexPath).ino;
+    } else {
+      this.log(`llacer: the search index was damaged (${why}), and another llacer process has it open. Using a temporary index in memory; it's rebuilt for good once the other processes restart.`);
+      db = new DatabaseSync(":memory:");
+      this.dbIno = undefined;
+    }
+    this.prepare(db);
+    for (const x of [...this.entries.values(), ...this.topics.values()]) x.mtime = -1;
+    this.fullDirty = true;
+    return db;
+  }
+
+  /** Moves the index files aside; false when they're in use elsewhere. */
+  private moveAside(aside: string): boolean {
+    let current: number | bigint | undefined;
+    try { current = statSync(this.indexPath).ino; } catch { return true; } // already gone: start fresh
+    if (this.dbIno !== undefined && current !== this.dbIno) return true; // another process already replaced it
+    for (const s of ["", "-wal", "-shm"]) rmSync(aside + s, { force: true });
+    try {
+      renameSync(this.indexPath, aside);
+    } catch (e: any) {
+      return e.code === "ENOENT";
+    }
+    for (const s of ["-wal", "-shm"]) {
+      try { renameSync(this.indexPath + s, aside + s); } catch (e: any) { if (e.code !== "ENOENT") return false; }
+    }
+    return true;
+  }
+
+  /** Runs `fn` against the index; when SQLite says it's damaged, it's replaced and `fn` runs once more. */
+  private guard<T>(fn: () => T): T {
+    try {
+      return fn();
+    } catch (err) {
+      if (!isCorrupt(err)) throw err;
+      try { this.db.close(); } catch {}
+      this.db = this.replaceIndex(err);
+      return fn();
+    }
+  }
+
+  /** `fn` in one transaction; a failed rollback (a damaged file) never hides the first error. */
+  private transaction(fn: () => void): void {
+    this.db.exec("BEGIN");
+    try {
+      fn();
+      this.db.exec("COMMIT");
+    } catch (err) {
+      try { this.db.exec("ROLLBACK"); } catch {}
+      throw err;
+    }
   }
 
   // --- Startup & refresh ----------------------------------------------------------
   /** Hydrates from the persisted index, then re-reads only files that changed. */
   async load(): Promise<void> {
-    const rows = this.db.prepare("SELECT path, kind, mtime, size, data FROM docs").all() as any[];
+    const rows = this.guard(() => this.db.prepare("SELECT path, kind, mtime, size, data FROM docs").all() as any[]);
     for (const r of rows) {
-      const data = JSON.parse(r.data);
+      let data;
+      try { data = JSON.parse(r.data); } catch { continue; } // a damaged row: the file is read again below
       if (r.kind === "topic") this.setTopic({ item: data, mtime: r.mtime, size: r.size });
       else this.setEntry({ item: data, mtime: r.mtime, size: r.size });
     }
@@ -197,21 +301,19 @@ export class Store {
       }
     });
     const entries: EntryRef[] = [];
-    this.db.exec("BEGIN");
-    try {
-      for (const p of parsed) {
-        if (!p) continue;
-        if ((p.item.meta as any).kind === "topic") this.putTopic(p.item as Topic, p.mtime, p.size, false);
-        else {
-          this.putEntry(p.item as Entry, p.mtime, p.size, false);
-          entries.push(p.item as Entry);
+    this.guard(() => {
+      entries.length = 0;
+      this.transaction(() => {
+        for (const p of parsed) {
+          if (!p) continue;
+          if ((p.item.meta as any).kind === "topic") this.putTopic(p.item as Topic, p.mtime, p.size, false);
+          else {
+            this.putEntry(p.item as Entry, p.mtime, p.size, false);
+            entries.push(p.item as Entry);
+          }
         }
-      }
-      this.db.exec("COMMIT");
-    } catch (err) {
-      this.db.exec("ROLLBACK");
-      throw err;
-    }
+      });
+    });
     if (entries.length) this.onParsed?.(entries);
   }
 
@@ -279,26 +381,16 @@ export class Store {
   /** Records a public entry (after llacer wrote it, or after parsing it). Body is not kept in memory. */
   putEntry(entry: Entry, mtime: number, size: number, tx = true): void {
     const meta: EntryMeta = entry.meta;
-    if (tx) this.db.exec("BEGIN");
-    try {
-      this.upsertRow(entry.path, "journal", meta.id, mtime, size, { meta, path: entry.path }, meta.title ?? "", searchText(meta, entry.body));
-      if (tx) this.db.exec("COMMIT");
-    } catch (err) {
-      if (tx) this.db.exec("ROLLBACK");
-      throw err;
-    }
+    const write = () => this.upsertRow(entry.path, "journal", meta.id, mtime, size, { meta, path: entry.path }, meta.title ?? "", searchText(meta, entry.body));
+    if (tx) this.guard(() => this.transaction(write));
+    else write(); // inside the caller's transaction (and guard)
     this.setEntry({ item: { meta, path: entry.path }, mtime, size });
   }
 
   putTopic(topic: Topic, mtime: number, size: number, tx = true): void {
-    if (tx) this.db.exec("BEGIN");
-    try {
-      this.upsertRow(topic.path, "topic", topic.meta.id, mtime, size, topic, topic.meta.title ?? "", searchText(topic.meta, topic.body));
-      if (tx) this.db.exec("COMMIT");
-    } catch (err) {
-      if (tx) this.db.exec("ROLLBACK");
-      throw err;
-    }
+    const write = () => this.upsertRow(topic.path, "topic", topic.meta.id, mtime, size, topic, topic.meta.title ?? "", searchText(topic.meta, topic.body));
+    if (tx) this.guard(() => this.transaction(write));
+    else write();
     this.setTopic({ item: topic, mtime, size });
   }
 
@@ -313,11 +405,13 @@ export class Store {
       this.topics.delete(rel);
       if (this.topicBySlug.get(t.item.meta.slug) === rel) this.topicBySlug.delete(t.item.meta.slug);
     }
-    const row = this.db.prepare("SELECT rowid FROM docs WHERE path = ?").get(rel) as { rowid: number } | undefined;
-    if (row) {
-      this.db.prepare("DELETE FROM fts WHERE rowid = ?").run(row.rowid);
-      this.db.prepare("DELETE FROM docs WHERE rowid = ?").run(row.rowid);
-    }
+    this.guard(() => {
+      const row = this.db.prepare("SELECT rowid FROM docs WHERE path = ?").get(rel) as { rowid: number } | undefined;
+      if (row) {
+        this.db.prepare("DELETE FROM fts WHERE rowid = ?").run(row.rowid);
+        this.db.prepare("DELETE FROM docs WHERE rowid = ?").run(row.rowid);
+      }
+    });
   }
 
   // --- Private (in-memory only) ------------------------------------------------------------
@@ -352,7 +446,7 @@ export class Store {
   // --- Search ------------------------------------------------------------------------------
   search(match: string, includePrivate: boolean, limit = 200): { id: string; kind: string; title: string; snippet: string; rank: number }[] {
     const sql = "SELECT id, kind, title, snippet(fts, 3, '«', '»', '…', 16) AS snippet, rank FROM fts WHERE fts MATCH ? ORDER BY rank LIMIT ?";
-    const rows = this.db.prepare(sql).all(match, limit) as any[];
+    const rows = this.guard(() => this.db.prepare(sql).all(match, limit) as any[]);
     if (includePrivate && this.privRowids.size) rows.push(...(this.privDb.prepare(sql).all(match, limit) as any[]));
     return rows.sort((a, b) => a.rank - b.rank);
   }

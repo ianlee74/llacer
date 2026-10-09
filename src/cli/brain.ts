@@ -13,6 +13,7 @@ import { Vault, defaultVaultPath } from "../core/vault.ts";
 import { Research, indexPhotos } from "../core/research.ts";
 import { generateKeypair, openIdentity, protectIdentity } from "../core/crypto.ts";
 import { atomicWrite } from "../core/util.ts";
+import { stopRequested } from "../core/shutdown.ts";
 import { appConfigPath, writeAppConfig } from "../core/app-config.ts";
 import { LlacerServer, browserToken, serverInfoPath, type ServerInfo } from "../server/server.ts";
 import { ClaudeCodeEngine } from "../agent/claude-code.ts";
@@ -270,14 +271,6 @@ function startWorker(info: ServerInfo, format: LogFormat): Worker {
   return worker;
 }
 
-/** Resolves on Ctrl+C, or when Docker or a service manager asks the process to stop. */
-function stopSignal(): Promise<void> {
-  return new Promise<void>((resolve) => {
-    process.once("SIGINT", resolve);
-    process.once("SIGTERM", resolve);
-  });
-}
-
 async function serve() {
   const format = logFormat(); // a bad LLACER_LOG_FORMAT stops here, before anything starts
   if (!values["no-worker"]) apiSettings(); // and so does a bad LLACER_API_EFFORT
@@ -307,7 +300,7 @@ async function serve() {
       .on("error", () => log("Couldn't open a browser here; open the link above yourself."))
       .unref();
   }
-  await stopSignal();
+  await stopRequested(); // Ctrl+C, the window closing, a service stop, or scripts/start.ts asking
   worker?.stop();
   await server.stop();
   v.close();
@@ -322,7 +315,7 @@ async function worker() {
     throw new Error(`No running server found (${serverInfoPath()}). Start it with "brain serve --no-worker" first.`);
   }
   const w = startWorker(info, logFormat());
-  await stopSignal();
+  await stopRequested();
   w.stop();
 }
 
