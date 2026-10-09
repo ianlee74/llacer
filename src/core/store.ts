@@ -13,9 +13,11 @@ import { toPosix } from "./util.ts";
 // Decrypted private entries are indexed only in a separate in-memory database.
 // Being a cache, a damaged index repairs itself: it's moved aside (index-….sqlite.corrupt) and
 // rebuilt from the files, at open (quick_check) or whenever SQLite reports corruption.
+// (If another process holds it, an in-memory index stands in until the file can be moved.)
 
 const SCHEMA_VERSION = "2";
 const FULL_RECONCILE_MS = 10 * 60_000; // safety net in case the watcher misses events
+const REPAIR_RETRY_MS = 60_000; // how often an in-memory index tries again to move a damaged file aside
 
 export type EntryRef = Omit<Entry, "body"> & { body?: string };
 
@@ -92,6 +94,8 @@ export class Store {
   private readonly parsers: Parsers;
   /** The index file this process opened (its inode), so a repair never moves another process's fresh one. */
   private dbIno: number | bigint | undefined;
+  /** Set while the index is in memory because the damaged file (this inode) was held open elsewhere. */
+  private stuck: { ino: number | bigint | undefined; lastTry: number } | undefined;
   /** Times the index was found damaged and rebuilt (or replaced in memory) since this process started. */
   repairs = 0;
   /** Where repair notices go (stderr: stdout belongs to the MCP protocol). */
@@ -144,35 +148,59 @@ export class Store {
   /**
    * Starts a damaged index over: moves the file (and its -wal/-shm) to `<index>.corrupt`, keeping
    * the latest for a look later, and opens a new one. While another llacer process still has the
-   * damaged file open it can't be moved (Windows), so this process uses an in-memory index until it
-   * restarts; whichever process opens the file next with nobody else holding it repairs it for good.
-   * Everything already read is marked stale, so the next refresh writes it all again.
+   * damaged file open it can't be moved (Windows), so this process uses an in-memory index and tries
+   * again every REPAIR_RETRY_MS and when it closes (retryRepair), so the file is fixed once the last
+   * process holding it exits. Everything already read is marked stale, so the next refresh writes it
+   * all again.
    */
   private replaceIndex(err: unknown): DatabaseSync {
     this.repairs++;
     const why = (err as Error)?.message ?? String(err);
     const aside = `${this.indexPath}.corrupt`;
     let db: DatabaseSync;
-    if (this.moveAside(aside)) {
+    if (this.moveAside(aside, this.dbIno)) {
       this.log(`llacer: the search index was damaged (${why}). Moved it to ${aside}; rebuilding it from the vault.`);
       db = new DatabaseSync(this.indexPath);
       this.dbIno = statSync(this.indexPath).ino;
+      this.stuck = undefined;
     } else {
-      this.log(`llacer: the search index was damaged (${why}), and another llacer process has it open. Using a temporary index in memory; it's rebuilt for good once the other processes restart.`);
+      this.log(`llacer: the search index was damaged (${why}), and another llacer process has it open. Using a temporary index in memory until it can be moved aside (tried again every minute).`);
       db = new DatabaseSync(":memory:");
+      this.stuck = { ino: this.dbIno, lastTry: Date.now() };
       this.dbIno = undefined;
     }
     this.prepare(db);
-    for (const x of [...this.entries.values(), ...this.topics.values()]) x.mtime = -1;
-    this.fullDirty = true;
+    this.markStale();
     return db;
   }
 
-  /** Moves the index files aside; false when they're in use elsewhere. */
-  private moveAside(aside: string): boolean {
+  /** Everything known is written to the index again on the next refresh. */
+  private markStale(): void {
+    for (const x of [...this.entries.values(), ...this.topics.values()]) x.mtime = -1;
+    this.fullDirty = true;
+  }
+
+  /**
+   * With the index in memory: moves the damaged file aside if nobody holds it any more (or finds
+   * another process already did) and goes back to an index on disk.
+   */
+  private retryRepair(): void {
+    const stuck = this.stuck!;
+    stuck.lastTry = Date.now();
+    if (!this.moveAside(`${this.indexPath}.corrupt`, stuck.ino)) return; // still held elsewhere
+    const memory = this.db;
+    this.stuck = undefined;
+    this.db = this.openIndex(); // a new file, or the one another process rebuilt (checked like any)
+    try { memory.close(); } catch {}
+    if (!this.stuck) this.log("llacer: the damaged search index was released; the index is back on disk, rebuilding it from the vault.");
+    this.markStale();
+  }
+
+  /** Moves the index files aside (unless the file is no longer inode `ino`); false when they're in use elsewhere. */
+  private moveAside(aside: string, ino: number | bigint | undefined): boolean {
     let current: number | bigint | undefined;
     try { current = statSync(this.indexPath).ino; } catch { return true; } // already gone: start fresh
-    if (this.dbIno !== undefined && current !== this.dbIno) return true; // another process already replaced it
+    if (ino !== undefined && current !== ino) return true; // another process already replaced it
     for (const s of ["", "-wal", "-shm"]) rmSync(aside + s, { force: true });
     try {
       renameSync(this.indexPath, aside);
@@ -225,6 +253,7 @@ export class Store {
 
   /** Brings memory + index up to date with the files. Cheap when nothing changed. */
   async refresh(): Promise<void> {
+    if (this.stuck && Date.now() - this.stuck.lastTry >= REPAIR_RETRY_MS) this.retryRepair();
     if (!this.watcher) {
       // No watcher (unsupported or failed): fall back to a throttled full scan.
       if (Date.now() - this.lastFallback < 1500) return;
@@ -351,6 +380,8 @@ export class Store {
     this.watcher = null;
     try { this.db.close(); } catch {}
     try { this.privDb.close(); } catch {}
+    // Possibly the last process holding the damaged file: move it aside so the next one starts fresh.
+    if (this.stuck) this.moveAside(`${this.indexPath}.corrupt`, this.stuck.ino);
   }
 
   // --- Writes -------------------------------------------------------------------------------
