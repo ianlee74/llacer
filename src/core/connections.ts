@@ -65,6 +65,12 @@ interface Edge { to: string; kind: string; via: "relation" | "together"; detail?
 /** A relation once, as the side that states it says it: recorded on a record, or `derived` from other facts. */
 export interface StatedRelation { a: string; b: string; kind: string; label?: string; derived?: boolean }
 
+/**
+ * Entry types that are rosters, not scenes: everyone named was touched by one batch job (an
+ * import lists the records it found), not present at one event. They never put people together.
+ */
+const ROSTER_TYPES = new Set(["import"]);
+
 type Span = { start: string; end: string };
 const ALWAYS: Span = { start: "0000-01-01T00:00:00", end: "9999-12-31T23:59:59" };
 
@@ -114,6 +120,7 @@ export class ConnectionGraph {
     const beings = new Set(topics.filter((t) => t.meta.type === "people" || t.meta.type === "pets").map((t) => t.meta.slug));
     const entries = vault.allEntries();
     for (const e of entries) {
+      if (ROSTER_TYPES.has(e.meta.type ?? "")) continue;
       const who = participants(vault, e.meta, beings);
       if (who.length < 2 || who.length > 40) continue; // huge lists (crowds) say little about who knows whom
       const item = { id: e.meta.id, title: e.meta.title, date: e.meta.occurred, private: e.meta.private || undefined };
