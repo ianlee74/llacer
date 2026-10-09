@@ -30,6 +30,7 @@ import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
 import { handleWork } from "./work.ts";
+import { FamilyError, addFamilyLink, familyTree, removeFamilyLink, selfSlug, setGender } from "./family.ts";
 import { AuthError, ENROLL_MINUTES, FRESH_MS, RemoteAuth, SESSION_COOKIE, createEnrollment, type Session } from "./auth.ts";
 import { AuditLog, type AuditEvent } from "./audit.ts";
 import type { RemoteSettings } from "./settings.ts";
@@ -543,6 +544,32 @@ export class LlacerServer {
       }
       if (p === "/api/explore/places") return send(res, 200, await explore.places(v, this.opts.mapTiles ?? null));
       if (p === "/api/explore/tags") return send(res, 200, await explore.tags(v));
+      throw new HttpError(404, "Not found.");
+    }
+    // Family: a person's family tree, and the Family lens's editor (see family.ts).
+    if (p === "/api/family" || p.startsWith("/api/family/")) {
+      await v.refresh();
+      const run = async <T>(f: () => Promise<T>) => {
+        try {
+          return send(res, 200, await f());
+        } catch (err: any) {
+          throw err instanceof FamilyError ? new HttpError(err.status, err.message) : err;
+        }
+      };
+      if (POST && p === "/api/family/links") return run(async () => addFamilyLink(v, await body(req)));
+      if (req.method === "DELETE" && p === "/api/family/links") return run(async () => removeFamilyLink(v, await body(req)));
+      if ((m = /^\/api\/family\/([^/]+)\/gender$/.exec(p)) && req.method === "PUT") {
+        const slug = decodeURIComponent(m[1]);
+        return run(async () => setGender(v, slug, (await body(req)).gender));
+      }
+      // /api/family alone: the vault owner's (the record with relationship: self).
+      if (GET && (m = /^\/api\/family(?:\/([^/]+))?$/.exec(p))) {
+        let slug: string;
+        try { slug = m[1] ? decodeURIComponent(m[1]) : (selfSlug(v) ?? ""); } catch { throw new HttpError(400, "Bad address."); }
+        const tree = familyTree(v, slug);
+        if (!tree) throw new HttpError(404, "Not found.");
+        return send(res, 200, tree);
+      }
       throw new HttpError(404, "Not found.");
     }
     // Work: today's log, drafts, templates, project hubs and pages, to-dos (see work.ts).

@@ -1,6 +1,7 @@
 // llacer's MCP tools, registered on a fresh McpServer. Used by the stdio server (server.ts) for
 // Claude Desktop and Claude Code, and by `brain serve`'s /mcp endpoint for the web UI's engines.
 // A thin adapter over src/core.
+import { FamilyGraph } from "../core/family.ts";
 import { existsSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -57,7 +58,7 @@ function instructions(root: string): string {
 - Tags are ad hoc and hierarchical (filtering by "work" includes "acme"). Unknown tags are auto-registered; heed near-duplicate warnings.
 - Private data is age-encrypted: private entries, private parts of public entries (<private>…</private> in the text), and each contact's ID numbers and private notes. Writing needs no unlock. Reads use the same tools as public data and include private data only while unlocked; locked results say when something is hidden. Unlocking takes request_unlock (the user types the passphrase on the PC, never in chat).
 - Contacts: every person, organization and pet has one contact record (its topic), the starting point for everything about them: names, emails, phones, addresses, dates, organization, relations and public notes (the body). Only ID numbers and private notes are encrypted (upsert_topic \`private\`). read_topic returns the whole record plus its timeline. Never put ID numbers or private-note content in public fields, entries or titles.
-- Connections: topics carry \`relations\` [{kind, with}] (spouse, parent, member-of, works-at...). \`connections\` answers how people relate and when they were together.
+- Connections: topics carry \`relations\` [{kind, with}] (spouse, parent, member-of, works-at...). \`connections\` answers how people relate and when they were together; \`family\` names a person's relatives a few generations out.
 - Never copy source files into the vault; link them in \`sources\`.
 - To Do list (add_todo / list_todos / resolve_todo): questions llacer needs the user to answer, tasks for the user, and gaps in the journal story. When unsure during research, file a question linked to what it's about and keep going instead of waiting or guessing. interview_agenda gathers everything worth asking the user.
 - Current local time: call get_context.`;
@@ -293,7 +294,7 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
 
   tool(
     "upsert_topic",
-    "Create or update a topic note. `summary` (the public notes) replaces the body, or appends with append_summary. `fields` holds type-specific data: contact records (people, orgs, pets) {relationship, met, birthday (YYYY-MM-DD or --MM-DD), gender, pronouns, name: {prefix, given, middle, family, suffix, phonetic_given, phonetic_family, file_as}, emails/phones/websites/handles/custom: [{value, label?}], addresses: [{label?, street, po_box?, extended?, city, region, postal, country}], dates: [{label, date}] (anniversary, death, graduation...; shown on the timeline), job_title, department, photo, starred, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|pet-of (a pet's owner)|lives-at (a place, with from/to)|..., with: <slug>, label?, from?, to?}]} (a list replaces the whole list; store each relation on one side only, the other side is derived); pets also {species, breed, vet, trainer}; orgs also {role, start, end}; projects {status: idea|active|paused|done|dropped, start, end}; media {status, rating}. `private` (contact records only, encrypted): {notes: text to append, replace_notes (unlocked only), ids: [{kind: ssn|passport|license|ktn|..., value, issued?, expires?, note?}], remove_ids: [value]}; works while locked (queued until the next unlock).",
+    "Create or update a topic note. `summary` (the public notes) replaces the body, or appends with append_summary. `fields` holds type-specific data: contact records (people, orgs, pets) {relationship, met, birthday (YYYY-MM-DD or --MM-DD), gender, pronouns, name: {prefix, given, middle, family, suffix, phonetic_given, phonetic_family, file_as}, emails/phones/websites/handles/custom: [{value, label?}], addresses: [{label?, street, po_box?, extended?, city, region, postal, country}], dates: [{label, date}] (anniversary, death, graduation...; shown on the timeline), job_title, department, photo, starred, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|pet-of (a pet's owner)|lives-at (a place, with from/to)|..., with: <slug>, label?, from?, to?}] (kind is what `with` is to this record: {kind: parent, with: x} means x is their parent)} (a list replaces the whole list; store each relation on one side only, the other side is derived); pets also {species, breed, vet, trainer}; orgs also {role, start, end}; projects {status: idea|active|paused|done|dropped, start, end}; media {status, rating}. `private` (contact records only, encrypted): {notes: text to append, replace_notes (unlocked only), ids: [{kind: ssn|passport|license|ktn|..., value, issued?, expires?, note?}], remove_ids: [value]}; works while locked (queued until the next unlock).",
     {
       type: z.string(), slug: z.string().optional(), title: z.string(), summary: z.string().optional(), append_summary: z.boolean().optional(),
       aliases: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), fields: z.record(z.string(), z.any()).optional(),
@@ -546,6 +547,18 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
     "How a person (or org) connects to others: stored relationships, shared groups/organizations, and who they appear with in entries (count, first, last). With `other`, how two topics connect: direct relations, shared connections, entries where both appear, and the shortest paths between them.",
     { slug: z.string(), other: z.string().optional(), limit: z.number().int().optional(), max_depth: z.number().int().optional() },
     async (q) => connections(await ready(), q),
+  );
+
+  tool(
+    "family",
+    "A person's relatives, every generation up and down (or only within `depth` generations): parents, grandparents, aunts and uncles, cousins, in-laws, step-family…, each named (\"grandmother\", \"first cousin once removed\", \"sister-in-law\") with the people the relation goes through. Worked out from family relations (parent, child, spouse, sibling…) on people records and their `relationship` to the vault owner; record a missing link with upsert_topic relations to fill the tree in.",
+    { slug: z.string(), depth: z.number().int().min(1).optional() },
+    async ({ slug, depth }) => {
+      const v = await ready();
+      const t = v.getTopic(slug);
+      if (!t || t.meta.type !== "people") throw new Error(`"${slug}" isn't a person.`);
+      return { person: { slug, title: t.meta.title }, relatives: new FamilyGraph(v.allTopics()).kin(slug, depth).map(({ steps, direct, ...k }) => ({ ...k, direct: direct || undefined })) };
+    },
   );
 
   tool("research_seen", "Filter refs (e.g. gmail message ids, calendar event ids) to those not yet reviewed.", { source: z.string(), refs: z.array(z.string()) }, async ({ source, refs }) => research.seen(source, refs));

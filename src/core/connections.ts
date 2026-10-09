@@ -22,7 +22,7 @@ export interface Relation {
 const INVERSE: Record<string, string> = {
   parent: "child", child: "parent", mother: "child", father: "child", son: "parent", daughter: "parent",
   spouse: "spouse", husband: "spouse", wife: "spouse", partner: "partner", "ex-spouse": "ex-spouse",
-  sibling: "sibling", brother: "sibling", sister: "sibling", friend: "friend", relative: "relative",
+  sibling: "sibling", brother: "sibling", sister: "sibling", "half-sibling": "half-sibling", "step-sibling": "step-sibling", friend: "friend", relative: "relative",
   grandparent: "grandchild", grandchild: "grandparent", "step-parent": "step-child", "step-child": "step-parent",
   manager: "reports-to", "reports-to": "manager", assistant: "assists", assists: "assistant",
   "member-of": "has-member", "has-member": "member-of", "works-at": "employs", employs: "works-at",

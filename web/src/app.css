@@ -948,3 +948,58 @@ textarea.fin { height: auto; padding: 8px 10px; }
 /* Grid children size to the column, never to their content (long titles, wide tables). */
 .wcenter, .hub, .notes, .logwrap, .hub-body, .todo-list { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .ph-meta { overflow-wrap: anywhere; }
+
+/* Family: the record's Family section and the family tree lens. */
+.section-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.fam-gen-group { display: grid; gap: 6px; margin-top: 8px; }
+.fam-wrap { height: 100%; min-width: 0; overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px 0; }
+.fam-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 0 16px; }
+.fam-title { font: 600 15px var(--f-body); margin-right: auto; }
+.fam-field { display: inline-flex; align-items: center; gap: 6px; font: 500 10.5px/1 var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3); }
+.fam-wrap select, .fam-editor select, .fam-editor input { border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); border-radius: 8px; padding: 6px 8px; font: 13px var(--f-body); letter-spacing: normal; text-transform: none; }
+.fam-stage { position: relative; min-height: 0; min-width: 0; display: flex; }
+.fam-box { flex: 1; overflow: auto; min-width: 0; position: relative; }
+.fam-svg { display: block; }
+.fam-empty { position: absolute; left: 16px; right: 16px; top: 8px; margin: 0; }
+.fam-legend { padding: 0 16px; margin: 0; }
+.fam-gen { font: 500 10.5px var(--f-mono); letter-spacing: .08em; text-transform: uppercase; fill: var(--fg-3); }
+.fam-line { fill: none; stroke: var(--fg-3); stroke-width: 1.5; }
+.fam-line.marriage { stroke: var(--accent); stroke-width: 2; }
+.fam-line.ex, .fam-line.step, .fam-line.skip, .fam-line.sib { stroke-dasharray: 5 4; }
+.fam-node { cursor: pointer; outline: none; }
+.fam-node rect { fill: var(--surface-solid); stroke: var(--line-strong); stroke-width: 1; }
+.fam-node.g-female rect { stroke: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); }
+.fam-node.g-male rect { stroke: color-mix(in srgb, var(--live) 45%, var(--line-strong)); }
+.fam-node:hover rect, .fam-node:focus-visible rect { stroke: var(--t-people); stroke-width: 2; }
+.fam-node.focus rect { stroke: var(--accent); stroke-width: 2.5; fill: color-mix(in srgb, var(--accent) 10%, var(--surface-solid)); }
+.fam-name { font: 600 13px var(--f-body); fill: var(--fg); }
+.fam-rel { font: 400 11.5px var(--f-body); fill: var(--fg-2); }
+.fam-years { font: 400 10.5px var(--f-mono); fill: var(--fg-3); }
+.fam-editor { width: 300px; flex: none; overflow: auto; border-right: 1px solid var(--line); padding: 4px 16px 16px; display: grid; gap: 10px; align-content: start; background: var(--bg); }
+.fam-ed-h { display: flex; justify-content: space-between; align-items: center; }
+.fam-links { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.fam-links li { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.fam-add { display: grid; gap: 8px; }
+.fam-add-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; }
+.fam-hits { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; border: 1px solid var(--line); border-radius: 8px; }
+.fam-hits button { width: 100%; text-align: left; background: none; border: 0; padding: 7px 10px; font: 13px var(--f-body); color: var(--fg); cursor: pointer; }
+.fam-hits button:hover, .fam-hits button:focus-visible { background: var(--accent-soft); }
+.fam-hits small { color: var(--fg-3); }
+@media (max-width: 760px) {
+  .fam-stage { flex-direction: column; }
+  .fam-editor { width: auto; max-height: 45%; border-right: 0; border-bottom: 1px solid var(--line); }
+}
+
+/* Folded: beside Explore, an idle Converse is only a strip across the top (the composer and the
+   talk button), so the canvas gets the whole width. Typing or talking unfolds the column. */
+@media (min-width: 1180px) {
+  .shell.explore.folded > .views-body { flex-direction: column; }
+  .shell.explore.folded > .views-body > .app { flex: none; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .shell.explore.folded .conv-main { max-width: none; margin: 0; padding: 0 16px; }
+  .shell.explore.folded .conv-main > :not(.dock) { display: none; }
+  .shell.explore.folded .dock { border-top: 0; padding: 8px 0; }
+  .shell.explore.folded .transcript-row { display: none; }
+  .shell.explore.folded .compose { align-items: center; }
+  .shell.explore.folded .compose textarea { min-height: 40px; padding: 9px 16px; font-size: 14.5px; }
+  .shell.explore.folded .orb { width: 40px; height: 40px; }
+}

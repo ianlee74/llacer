@@ -254,6 +254,11 @@ export function App() {
   const isUnlocked = ctx?.private_tier === "unlocked";
   const showSuggestions = !busy && mode !== "private" && suggestions.length > 0;
   const transcript = listening ? heard || "Listening…" : voiceError || (busy && lastReply?.status) || "";
+  /**
+   * Beside Explore, an idle Converse (no conversation, nothing typed or heard) folds into a strip
+   * over the canvas: just the composer and the talk button. Typing or talking opens it again.
+   */
+  const folded = route.view === "explore" && items.length === 0 && !draft.trim() && !busy && !listening && !transcript && !voiceOpen;
   const views = (
     <nav className="views seg" aria-label="View">
       <button type="button" aria-pressed={route.view === "converse"} onClick={() => go({ view: "converse" })}>Converse</button>
@@ -278,7 +283,7 @@ export function App() {
 
   return (
     <RefsProvider onOpen={openChip}>
-      <div className={`shell ${route.view}`}>
+      <div className={`shell ${route.view}${folded ? " folded" : ""}`}>
       <header className="masthead">
         <div className="brand"><img src="/favicon.svg" alt="" /><span className="brand-name">llacer</span></div>
         {views}

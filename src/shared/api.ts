@@ -302,7 +302,9 @@ export interface TopicRecord {
   summary: string;
   /** Births, moves… gathered from entries and the record ("conflict": sources disagree). */
   facts: { kind: string; value?: string; conflict?: boolean }[];
-  relations: { kind: string; with: string; title: string; type?: string; label?: string }[];
+  relations: { kind: string; with: string; title: string; type?: string; label?: string; /** A family relation (shown under Family). */ family?: true }[];
+  /** People only: every relative, nearest first (see FamilyPerson). */
+  family?: { slug: string; title: string; relation: string; generation: number; via?: string[] }[];
   /** People it shares the most entries with. */
   together: { with: string; title: string; type?: string; count: number; last?: string }[];
   /** Newest first. */
@@ -574,3 +576,44 @@ export interface TemplateInfo {
 }
 
 export interface VersionInfo { at: string; file: string; encrypted?: boolean }
+
+/** A person on a family tree. */
+export interface FamilyPerson {
+  slug: string;
+  title: string;
+  /** How they're related to the tree's focus: "grandmother", "first cousin", "self"… */
+  relation: string;
+  /** Generations above the focus (negative: below). */
+  generation: number;
+  gender?: "female" | "male";
+  born?: string;
+  died?: string;
+  focus?: boolean;
+  /** The people the relation goes through, nearest first. */
+  via?: string[];
+}
+
+/** A link on a family tree. `parent`/`grandparent`: a is the elder. */
+export interface FamilyLinkView {
+  a: string;
+  b: string;
+  type: "parent" | "grandparent" | "spouse" | "ex-spouse" | "sibling";
+  /** The record that states it (removing it edits that record). */
+  on?: string;
+  /** The kind as `on`'s record states it. */
+  kind: string;
+  /** Follows from a person's `relationship` to the vault owner; edit that field to change it. */
+  derived?: boolean;
+  mod?: "step" | "half";
+}
+
+/** GET /api/family/<slug>: a person's whole family tree (every generation). */
+export interface FamilyTreeResponse {
+  focus: string;
+  /** The vault owner (relationship: self), if any. */
+  self?: string;
+  people: FamilyPerson[];
+  links: FamilyLinkView[];
+  /** The kinds the editor can record. */
+  kinds: string[];
+}
