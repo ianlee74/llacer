@@ -2,118 +2,12 @@
 // (couples side by side, children under the line between their parents), and an editor for the
 // person in focus: add a parent, spouse, sibling or child (someone already in llacer or a new
 // person), remove a link a record states, and set their gender ("mother" rather than "parent").
-// Picking someone on the tree opens their record and re-centers the tree on them.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
+// Drag to move around, scroll or pinch to zoom (as in the constellation); picking someone opens
+// their record and re-centers the tree on them.
+import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
 import { api, type FamilyLinkView, type FamilyPerson, type FamilyTreeResponse, type SearchHit } from "./api.ts";
-
-const W = 160, H = 64, COUPLE = 24, GAP = 34, ROW = 150, PAD = 36;
-
-interface Layout {
-  /** Center of each person's box. */
-  at: Map<string, { x: number; y: number }>;
-  width: number;
-  height: number;
-  /** Pairs drawn side by side, joined by their marriage line. */
-  couples: [string, string][];
-}
-
-/**
- * Rows by generation; in each row, couples (and chains of marriages) kept together. Units are
- * ordered by where their parents and children sit (a few sweeps down and up), then nudged toward
- * them without overlapping.
- */
-export function layoutTree(t: FamilyTreeResponse): Layout {
-  const gens = [...new Set(t.people.map((p) => p.generation))].sort((a, b) => b - a);
-  const row = new Map(t.people.map((p) => [p.slug, gens.indexOf(p.generation)]));
-  const rank = new Map(t.people.map((p, i) => [p.slug, i]));
-  const parents = new Map<string, string[]>(), children = new Map<string, string[]>();
-  const spouses = new Map<string, string[]>();
-  const push = (m: Map<string, string[]>, k: string, v: string) => m.set(k, [...(m.get(k) ?? []), v]);
-  for (const l of t.links) {
-    if (l.type === "parent") { push(parents, l.b, l.a); push(children, l.a, l.b); }
-    if ((l.type === "spouse" || l.type === "ex-spouse") && row.get(l.a) === row.get(l.b)) { push(spouses, l.a, l.b); push(spouses, l.b, l.a); }
-  }
-
-  // Units: chains of marriages in a row (A–B, or ex–A–B), walked from one end.
-  const rows: string[][][] = gens.map(() => []);
-  const done = new Set<string>();
-  for (const p of t.people) {
-    if (done.has(p.slug)) continue;
-    const comp: string[] = [];
-    const stack = [p.slug];
-    while (stack.length) {
-      const s = stack.pop()!;
-      if (done.has(s)) continue;
-      done.add(s);
-      comp.push(s);
-      stack.push(...(spouses.get(s) ?? []));
-    }
-    const end = comp.find((s) => (spouses.get(s)?.length ?? 0) <= 1) ?? comp[0];
-    const chain: string[] = [];
-    const walk = (s: string) => { if (chain.includes(s)) return; chain.push(s); (spouses.get(s) ?? []).forEach(walk); };
-    walk(end);
-    rows[row.get(p.slug)!].push(chain);
-  }
-
-  const x = new Map<string, number>();
-  const unitWidth = (u: string[]) => u.length * W + (u.length - 1) * COUPLE;
-  const place = (units: string[][], lefts?: number[]) => {
-    let left = 0;
-    units.forEach((u, i) => {
-      left = lefts ? lefts[i] : left;
-      u.forEach((s, j) => x.set(s, left + j * (W + COUPLE) + W / 2));
-      left += unitWidth(u) + GAP;
-    });
-  };
-  rows.forEach((units) => units.sort((a, b) => Math.min(...a.map((s) => rank.get(s)!)) - Math.min(...b.map((s) => rank.get(s)!))));
-  rows.forEach((units) => place(units));
-  const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : undefined);
-  const near = (s: string, rel: Map<string, string[]>) => mean((rel.get(s) ?? []).flatMap((o) => (x.has(o) ? [x.get(o)!] : [])));
-  const center = (u: string[]) => (x.get(u[0])! + x.get(u.at(-1)!)!) / 2;
-  const key = (u: string[], rel: Map<string, string[]>) => mean(u.flatMap((s) => { const n = near(s, rel); return n === undefined ? [] : [n]; })) ?? center(u);
-
-  // Order: sweep down by parents, up by children. In a couple, the one whose parents sit left goes left.
-  for (let i = 0; i < 4; i++) {
-    for (const [rel, list] of [[parents, rows], [children, [...rows].reverse()]] as const) {
-      for (const units of list) {
-        for (const u of units) {
-          if (u.length === 2) {
-            const [a, b] = u.map((s) => near(s, parents));
-            if (a !== undefined && b !== undefined && a > b) u.reverse();
-          }
-        }
-        const keys = new Map(units.map((u) => [u, key(u, rel)]));
-        units.sort((a, b) => keys.get(a)! - keys.get(b)!);
-        place(units);
-      }
-    }
-  }
-
-  // Positions: each unit drifts toward its relatives above and below; rows never overlap.
-  const both = new Map<string, string[]>();
-  for (const p of t.people) both.set(p.slug, [...(parents.get(p.slug) ?? []), ...(children.get(p.slug) ?? [])]);
-  for (let i = 0; i < 40; i++) {
-    for (const units of rows) {
-      const lefts = units.map((u) => {
-        const want = key(u, both);
-        const cur = x.get(u[0])! - W / 2;
-        return cur + (want - center(u)) * 0.5;
-      });
-      for (let j = 1; j < units.length; j++) lefts[j] = Math.max(lefts[j], lefts[j - 1] + unitWidth(units[j - 1]) + GAP);
-      for (let j = units.length - 2; j >= 0; j--) lefts[j] = Math.min(lefts[j], lefts[j + 1] - unitWidth(units[j]) - GAP);
-      for (let j = 1; j < units.length; j++) lefts[j] = Math.max(lefts[j], lefts[j - 1] + unitWidth(units[j - 1]) + GAP);
-      place(units, lefts);
-    }
-  }
-
-  const xs = [...x.values()];
-  const minX = Math.min(...xs) - W / 2, maxX = Math.max(...xs) + W / 2;
-  const at = new Map<string, { x: number; y: number }>();
-  for (const [s, v] of x) at.set(s, { x: v - minX + PAD, y: PAD + row.get(s)! * ROW + H / 2 });
-  const couples: [string, string][] = [];
-  for (const units of rows) for (const u of units) for (let j = 1; j < u.length; j++) couples.push([u[j - 1], u[j]]);
-  return { at, width: maxX - minX + PAD * 2, height: PAD * 2 + (gens.length - 1) * ROW + H, couples };
-}
+import { H, ROW, W, layoutTree, type Layout } from "./familyLayout.ts";
+import { usePanZoom } from "./panzoom.ts";
 
 const GEN_WORDS = ["", "parents'", "grandparents'"];
 /** "Grandparents' generation", "Same generation", "Children's generation"… relative to the focus. */
@@ -147,6 +41,8 @@ function Lines({ t, lay }: { t: FamilyTreeResponse; lay: Layout }) {
         out.push(<path key={`m${l.a}${l.b}`} className={cls} d={`M${a.x},${a.y - H / 2} C${a.x},${a.y - H} ${b.x},${b.y - H} ${b.x},${b.y - H / 2}`} />);
       }
     } else if (l.type === "grandparent") {
+      // Already drawn through a parent in between.
+      if ((parentsOf.get(l.b) ?? []).some((p) => (parentsOf.get(p.a) ?? []).some((gp) => gp.a === l.a))) continue;
       out.push(<path key={`g${l.a}${l.b}`} className="fam-line skip" d={`M${a.x},${a.y + H / 2} C${a.x},${(a.y + b.y) / 2} ${b.x},${(a.y + b.y) / 2} ${b.x},${b.y - H / 2}`} />);
     } else if (l.type === "sibling") {
       const pa = new Set((parentsOf.get(l.a) ?? []).map((x) => x.a));
@@ -154,6 +50,14 @@ function Lines({ t, lay }: { t: FamilyTreeResponse; lay: Layout }) {
       const top = Math.min(a.y, b.y) - H / 2;
       out.push(<path key={`s${l.a}${l.b}`} className={`fam-line sib${l.mod ? " step" : ""}`} d={`M${a.x},${a.y - H / 2} V${top - 14} H${b.x} V${b.y - H / 2}`} />);
     }
+  }
+
+  // Parents side by side with no marriage recorded: a faint line, so their children hang from it.
+  const wed = new Set(t.links.filter((l) => l.type === "spouse" || l.type === "ex-spouse").map((l) => [l.a, l.b].sort().join("|")));
+  for (const [a, b] of lay.couples) {
+    if (wed.has([a, b].sort().join("|"))) continue;
+    const [l, r] = [at.get(a)!, at.get(b)!].sort((p, q) => p.x - q.x);
+    out.push(<line key={`c${a}${b}`} className="fam-line coparent" x1={l.x + W / 2} y1={l.y} x2={r.x - W / 2} y2={r.y} />);
   }
 
   // Children grouped by their set of parents: down from the couple (or each parent) to a bus, then to each child.
@@ -182,7 +86,7 @@ function Lines({ t, lay }: { t: FamilyTreeResponse; lay: Layout }) {
     let level = 0;
     while (taken.some((t) => t.level === level && t.from <= to + 12 && from <= t.to + 12)) level++;
     levels.set(childTop, [...taken, { from, to, level }]);
-    const bus = Math.min(childTop - 10, Math.max(parentBottom + 10, childTop - (ROW - H) + 18 + level * 12));
+    const bus = Math.min(childTop - 10, Math.max(parentBottom + 10, childTop - (ROW - H) + 16 + level * 9));
     const d = [
       ...anchors.map((a) => `M${a.x},${a.y} V${bus}`),
       `M${from},${bus} H${to}`,
@@ -203,17 +107,10 @@ export function Family({ slug, reloadKey, onSelect, onChanged }: {
 }) {
   const [tree, setTree] = useState<FamilyTreeResponse | null>(null);
   const [error, setError] = useState("");
-  const [scale, setScale] = useState(1);
   const [edit, setEdit] = useState(false);
   const [version, setVersion] = useState(0);
-  const box = useRef<HTMLDivElement>(null);
-  /** The tree point at the middle of the view, kept there while zooming. */
-  const middle = useRef<{ x: number; y: number } | null>(null);
-  const zoom = (f: number) => {
-    const el = box.current;
-    if (el) middle.current = { x: (el.scrollLeft + el.clientWidth / 2) / scale, y: (el.scrollTop + el.clientHeight / 2) / scale };
-    setScale((s) => Math.min(2, Math.max(0.4, s * f)));
-  };
+  const pz = usePanZoom({ onTap: (el) => { const s = el?.closest<SVGGElement>("[data-slug]")?.dataset.slug; if (s) onSelect(s); }, minK: 0.15, maxK: 2.5 });
+  const { box, size, view, flying } = pz;
 
   useEffect(() => {
     let live = true;
@@ -227,73 +124,74 @@ export function Family({ slug, reloadKey, onSelect, onChanged }: {
   }, [slug, reloadKey, version]);
 
   const lay = useMemo(() => (tree ? layoutTree(tree) : null), [tree]);
-  // Bring the person in focus to the middle when the tree changes, and again if the view
-  // resizes just after (the record panel opening beside it).
-  useLayoutEffect(() => {
-    const el = box.current, f = tree && lay?.at.get(tree.focus);
-    if (!el || !f) return;
-    const center = () => {
-      el.scrollLeft = f.x * scale - el.clientWidth / 2;
-      el.scrollTop = f.y * scale - el.clientHeight / 2;
-    };
-    center();
-    const until = Date.now() + 800;
-    const ro = new ResizeObserver(() => { if (Date.now() < until) center(); });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [lay, tree?.focus]);
-  useLayoutEffect(() => {
-    const el = box.current, m = middle.current;
-    if (!el || !m) return;
-    el.scrollLeft = m.x * scale - el.clientWidth / 2;
-    el.scrollTop = m.y * scale - el.clientHeight / 2;
-    middle.current = null;
-  }, [scale]);
+  /** The whole tree, with a margin for the generation labels. */
+  const fitAll = (animate = true) => lay && pz.fitTo({ x0: lay.x0 - 24, x1: lay.x1 + 24, y0: lay.y0 - 36, y1: lay.y1 + 24 }, 1, animate);
+  // A new tree, a new focus or a new size (the record panel opening): the whole tree if it fits
+  // readably, else the person in focus at full size. A jump: the old view means nothing on a new layout.
+  useEffect(() => {
+    if (!lay || !tree || !size.w) return;
+    const k = Math.min(size.w / (lay.x1 - lay.x0 + 48), size.h / (lay.y1 - lay.y0 + 60));
+    if (k >= 0.7) fitAll(false);
+    else pz.center(lay.at.get(tree.focus)!, 1, false);
+  }, [lay, tree?.focus, size.w, size.h]);
 
   const changed = () => { setVersion((v) => v + 1); onChanged(); };
-  if (error) return <p className="muted ex-pad">{error}</p>;
-  if (!tree || !lay) return <div className="ex-pad"><div className="skel" /></div>;
-  const focus = tree.people.find((p) => p.focus)!;
-  const rows = [...new Set(tree.people.map((p) => p.generation))].sort((a, b) => b - a);
+  const focus = tree?.people.find((p) => p.focus);
 
   return (
     <div className="fam-wrap">
-      <div className="fam-bar">
-        <span className="fam-title">{focus.title}'s family</span>
-        <button type="button" className="pill-btn" aria-label="Zoom out" onClick={() => zoom(1 / 1.25)}>−</button>
-        <button type="button" className="pill-btn" aria-label="Zoom in" onClick={() => zoom(1.25)}>+</button>
-        <button type="button" className={`pill-btn${edit ? " on" : ""}`} aria-pressed={edit} onClick={() => setEdit((e) => !e)}>Edit family</button>
-      </div>
+      {focus && (
+        <div className="fam-bar">
+          <span className="fam-title">{focus.title}'s family</span>
+          <button type="button" className={`pill-btn${edit ? " on" : ""}`} aria-pressed={edit} onClick={() => setEdit((e) => !e)}>Edit family</button>
+        </div>
+      )}
       <div className="fam-stage">
-        {edit && <FamilyEditor tree={tree} onChanged={changed} onClose={() => setEdit(false)} />}
-        <div className="fam-box" ref={box}>
-          {tree.people.length === 1 && (
+        {edit && tree && <FamilyEditor tree={tree} onChanged={changed} onClose={() => setEdit(false)} />}
+        <div className="fam-box" ref={box} {...pz.handlers}>
+          {error && <p className="muted ex-pad">{error}</p>}
+          {!tree && !error && <div className="ex-pad"><div className="skel" /></div>}
+          {tree && focus && tree.people.length === 1 && (
             <p className="muted fam-empty">No family recorded for {focus.title} yet. Add a parent, spouse, sibling or child with <b>Edit family</b>.</p>
           )}
-          <svg className="fam-svg" width={lay.width * scale} height={lay.height * scale} viewBox={`0 0 ${lay.width} ${lay.height}`} role="img" aria-label={`${focus.title}'s family tree`}>
-            {rows.map((g, i) => (
-              <text key={g} className="fam-gen" x={8} y={PAD + i * ROW - 10}>{generationLabel(g)}</text>
-            ))}
-            <Lines t={tree} lay={lay} />
-            {tree.people.map((p) => {
-              const c = lay.at.get(p.slug)!;
-              const years = lifespan(p);
-              return (
-                <g key={p.slug} className={`fam-node${p.focus ? " focus" : ""}${p.gender ? ` g-${p.gender}` : ""}`} transform={`translate(${c.x - W / 2},${c.y - H / 2})`}
-                  tabIndex={0} role="button" aria-label={`${p.title}, ${p.relation}`}
-                  onClick={() => onSelect(p.slug)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(p.slug); } }}>
-                  <title>{p.via?.length ? `${p.title}: ${p.relation}, through ${p.via.join(" → ")}` : `${p.title}: ${p.relation}`}</title>
-                  <rect width={W} height={H} rx={10} />
-                  <text x={12} y={21} className="fam-name">{short(p.title, 20)}</text>
-                  <text x={12} y={38} className="fam-rel">{short(p.focus ? "in focus" : p.relation, 25)}</text>
-                  {years && <text x={12} y={54} className="fam-years">{years}</text>}
-                </g>
-              );
-            })}
-          </svg>
+          {tree && lay && size.w > 0 && (
+            <svg className="fam-svg" width={size.w} height={size.h} role="img" aria-label={`${focus?.title}'s family tree`}>
+              <g className={flying ? "fly" : ""} style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` } as CSSProperties}>
+                <Lines t={tree} lay={lay} />
+                {tree.people.map((p) => {
+                  const c = lay.at.get(p.slug)!;
+                  const years = lifespan(p);
+                  return (
+                    <g key={p.slug} data-slug={p.slug} className={`fam-node${p.focus ? " focus" : ""}${p.gender ? ` g-${p.gender}` : ""}`} transform={`translate(${c.x - W / 2},${c.y - H / 2})`}
+                      tabIndex={0} role="button" aria-label={`${p.title}, ${p.relation}`}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(p.slug); } }}>
+                      <title>{p.via?.length ? `${p.title}: ${p.relation}, through ${p.via.join(" → ")}` : `${p.title}: ${p.relation}`}</title>
+                      <rect width={W} height={H} rx={9} />
+                      <text x={11} y={19} className="fam-name">{short(p.title, 19)}</text>
+                      <text x={11} y={35} className="fam-rel">{short(p.focus ? "in focus" : p.relation, 23)}</text>
+                      {years && <text x={11} y={50} className="fam-years">{years}</text>}
+                    </g>
+                  );
+                })}
+              </g>
+            </svg>
+          )}
+          {/* Generation names stay at the left edge, level with their rows. */}
+          {lay && lay.rows.map((r) => {
+            const top = view.y + (r.y - H / 2) * view.k - 15;
+            return top > -20 && top < size.h ? <span key={r.generation} className={`fam-gen-tag${flying ? " fly" : ""}`} style={{ top }}>{generationLabel(r.generation)}</span> : null;
+          })}
+          {tree && lay && (
+            <div className="graph-tools" onPointerDown={(e) => e.stopPropagation()}>
+              <button type="button" className="pill-btn" onClick={() => fitAll()}>Fit</button>
+              <button type="button" className="pill-btn" aria-label="Zoom in" onClick={() => pz.zoomBy(1.4)}>+</button>
+              <button type="button" className="pill-btn" aria-label="Zoom out" onClick={() => pz.zoomBy(1 / 1.4)}>−</button>
+              {focus && <button type="button" className="pill-btn" title={`Center on ${focus.title}`} onClick={() => pz.center(lay.at.get(focus.slug)!, Math.max(view.k, 0.9))}>{focus.title.split(" ")[0]}</button>}
+            </div>
+          )}
         </div>
       </div>
-      <p className="fine fam-legend">Solid: parents and children · dashed: step, ex or skipped generations · names come from recorded links, shared parents and each record's relationship to you.</p>
+      <p className="fine fam-legend">Drag to move, scroll or pinch to zoom · solid: parents and children · dashed: step, ex or skipped generations · dotted: parents with no marriage recorded.</p>
     </div>
   );
 }

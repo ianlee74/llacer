@@ -97,6 +97,14 @@ test("family: every relative, from recorded links, shared parents and relationsh
 
     assert.equal(new FamilyGraph(v.allTopics()).kin("me", 3).find((k) => k.slug === "gggm"), undefined, "a depth limits it (the MCP tool's option)");
 
+    // Recorded only as Sis's sibling, a brother still gets their parents and grandparents.
+    await v.upsertTopic({ type: "people", slug: "bro", title: "Bro", fields: { gender: "male", relations: [{ kind: "sibling", with: "sis" }] } });
+    const bro = Object.fromEntries(new FamilyGraph(v.allTopics()).kin("bro").map((k) => [k.slug, k.relation]));
+    assert.equal(bro.mom, "mother");
+    assert.equal(bro.gm, "grandmother");
+    assert.equal(bro.me, "brother");
+    assert.equal(bro.cousin, "first cousin");
+
     // From the cousin's side, I'm a first cousin too, and Mom is an aunt.
     const cal = Object.fromEntries(new FamilyGraph(v.allTopics()).kin("cousin").map((k) => [k.slug, k.relation]));
     assert.equal(cal.me, "first cousin");
