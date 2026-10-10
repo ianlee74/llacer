@@ -967,7 +967,7 @@ export class Vault {
     add_relations?: Relation[];
     /** Relations to take off: each removes every relation matching all the keys it gives. */
     remove_relations?: Partial<Relation>[];
-    /** Contact records only: ID numbers and private notes, kept in the encrypted sidecar. */
+    /** ID numbers and private notes, kept in the topic's encrypted sidecar (any topic type). */
     private?: Omit<ContactPrivatePatch, "topic" | "google_note" | "google_note_label">;
   }): Promise<{ slug: string; path: string; created: boolean; private?: "sidecar" | "pending"; warnings: string[] }> {
     await this.refresh();
@@ -989,7 +989,6 @@ export class Vault {
     for (const k of ["ids", "private_notes", "notes"]) {
       if (input.fields?.[k] !== undefined) throw new Error(`"${k}" would be public. Put ID numbers and private notes in \`private\` (encrypted).`);
     }
-    if (input.private && !CONTACT_TYPES.includes(type)) throw new Error(`Only contact records (${CONTACT_TYPES.join(", ")}) have private notes and ID numbers.`);
     const fields = Object.fromEntries(Object.entries(input.fields ?? {}).filter(([k]) => !reserved.has(k)));
     const meta: TopicMeta = {
       ...(existing?.meta ?? {}),
@@ -1116,9 +1115,6 @@ export class Vault {
     const warnings: string[] = [];
     if (src.meta.type !== dst.meta.type) warnings.push(`"${from}" is a ${src.meta.type} topic and "${into}" is a ${dst.meta.type} topic; the merged topic stays ${dst.meta.type}.`);
     const srcPrivate = existsSync(this.p(sidecarPath(src.path))) || this.pendingPrivateFiles(from).length > 0;
-    if (srcPrivate && !CONTACT_TYPES.includes(dst.meta.type)) {
-      throw new Error(`"${from}" has ID numbers or private notes, but "${into}" is not a contact record (${CONTACT_TYPES.join(", ")}), so they would have nowhere to go.`);
-    }
 
     const meta = structuredClone(dst.meta);
     const conflicts = mergeTopicMeta(meta, src.meta);
@@ -1193,7 +1189,7 @@ export class Vault {
    * Changes a topic's type in place (an "orgs" topic that is really a tag-worthy role, a
    * "people" record for something that isn't a person): the file moves to the new type's
    * folder, keeping its slug, id, fields, relations, tags and notes, so every reference
-   * stays valid. A contact's private sidecar moves with it, which needs a contact type.
+   * stays valid. Its private sidecar (ID numbers, private notes) moves with it.
    */
   async retypeTopic(slug: string, type: string, opts: { dry_run?: boolean } = {}) {
     await this.refresh();
@@ -1205,9 +1201,6 @@ export class Vault {
     if (from === to) throw new Error(`"${slug}" is already a ${to} topic.`);
     const sidecar = sidecarPath(t.path);
     const hasPrivate = existsSync(this.p(sidecar)) || this.pendingPrivateFiles(slug).length > 0;
-    if (hasPrivate && !CONTACT_TYPES.includes(to)) {
-      throw new Error(`"${slug}" has ID numbers or private notes, which only contact records (${CONTACT_TYPES.join(", ")}) can hold. Retype it to one of those, or move the private data first.`);
-    }
     if (from === "projects" && existsSync(this.p("topics", "projects", slug))) {
       throw new Error(`"${slug}" has project pages (topics/projects/${slug}/); a non-project can't keep them.`);
     }
@@ -1313,17 +1306,16 @@ export class Vault {
     };
   }
 
-  // --- Contact records: the encrypted sidecar ------------------------------------------
+  // --- The encrypted sidecar: any topic's ID numbers and private notes -------------------
   /** Unlocked: ID numbers and private notes. Locked: only whether there are any. */
   private privateView(t: Topic) {
-    if (!CONTACT_TYPES.includes(t.meta.type)) return undefined;
     if (this.session.unlocked) {
       const p = this.contactPrivate.get(t.meta.slug);
       return p && (p.ids.length || p.notes.trim()) ? { ids: p.ids, notes: p.notes } : undefined;
     }
     const pending = this.pendingPrivateFiles(t.meta.slug).length;
     if (!existsSync(this.p(sidecarPath(t.path))) && !pending) return undefined;
-    return { locked: true, advice: "This contact has ID numbers or private notes. Unlock (request_unlock) to include them." };
+    return { locked: true, advice: "This topic has ID numbers or private notes. Unlock (request_unlock) to include them." };
   }
 
   private pendingPrivateFiles(slug?: string): string[] {
@@ -1333,14 +1325,14 @@ export class Vault {
   }
 
   /**
-   * Changes a contact's ID numbers or private notes. Unlocked: written to the sidecar.
+   * Changes a topic's ID numbers or private notes (contact or not). Unlocked: written to the sidecar.
    * Locked: queued encrypted and merged at the next unlock (appending notes and adding IDs
    * work; replacing the notes needs unlock, since they can't be read).
    */
   async updateContactPrivate(patch: ContactPrivatePatch): Promise<{ written: "sidecar" | "pending" }> {
     if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"brain init\" to create the keypair.");
     const t = this.getTopic(patch.topic);
-    if (!t || !CONTACT_TYPES.includes(t.meta.type)) throw new Error(`"${patch.topic}" is not a contact record (${CONTACT_TYPES.join(", ")}).`);
+    if (!t) throw new Error(`Topic "${patch.topic}" not found.`);
     if (!this.session.unlocked) {
       if (patch.replace_notes !== undefined) throw new Error("Replacing private notes needs unlock (request_unlock). Appending works while locked.");
       const rel = `${PENDING_PRIVATE_DIR}/${t.meta.slug}.${ulid()}.age`;
@@ -1648,9 +1640,9 @@ export class Vault {
     }
   }
 
-  /** Decrypts contact sidecars, then merges changes queued while locked into them. */
+  /** Decrypts topics' sidecars, then merges changes queued while locked into them. */
   private async loadContactPrivate(key: string): Promise<void> {
-    const bySidecar = new Map(this.allTopics().filter((t) => CONTACT_TYPES.includes(t.meta.type)).map((t) => [sidecarPath(t.path), t]));
+    const bySidecar = new Map(this.allTopics().map((t) => [sidecarPath(t.path), t]));
     for (const file of await walk(this.p("topics"), (n) => n.endsWith(SIDECAR_EXT))) {
       const rel = toPosix(path.relative(this.root, file));
       try {
