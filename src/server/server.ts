@@ -202,7 +202,7 @@ export class LlacerServer {
   private async recordTurn(job: Job): Promise<void> {
     if (job.events.some((e) => e.t === "approval_needed")) return;
     await this.conversations.append(job.conversation, {
-      at: new Date(job.created).toISOString(), text: job.text, voice: job.voice, events: compactEvents(job.events),
+      at: new Date(job.created).toISOString(), text: job.text, voice: job.voice, opening: job.opening, events: compactEvents(job.events),
     });
   }
 
@@ -631,7 +631,7 @@ export class LlacerServer {
       } catch (err: any) {
         throw err instanceof HttpError ? err : new HttpError(400, err.message);
       }
-      await this.conversations.begin(job.conversation, job.text);
+      await this.conversations.begin(job.conversation, job.opening?.ask ?? job.text);
       const created: JobCreated = { id: job.id, conversation: job.conversation, engine: this.jobs.engine };
       return send(res, 200, created);
     }
@@ -662,7 +662,7 @@ export class LlacerServer {
           throw err;
         }
         const job = this.jobs.pending(id);
-        const doc: ConversationDoc = { info: job ? { ...info, running: true } : info, turns, pending: job ? { job: job.id, text: job.text, voice: job.voice } : undefined };
+        const doc: ConversationDoc = { info: job ? { ...info, running: true } : info, turns, pending: job ? { job: job.id, text: job.text, voice: job.voice, opening: job.opening } : undefined };
         return send(res, 200, doc);
       }
       if (req.method === "PATCH") {
@@ -700,10 +700,10 @@ export class LlacerServer {
       let history: EngineJob["history"];
       if (!this.live.has(job.conversation)) {
         const turns = await this.conversations.history(job.conversation).catch(() => []);
-        history = turns === "locked" ? "locked" : turns.length ? turns.map((t) => ({ text: t.text, reply: replyText(t.events) })) : undefined;
+        history = turns === "locked" ? "locked" : turns.length ? turns.map((t) => ({ opening: t.opening?.ask, text: t.text, reply: replyText(t.events) })) : undefined;
         this.live.add(job.conversation);
       }
-      return send(res, 200, { id: job.id, conversation: job.conversation, text: job.text, voice: job.voice, api_approved: job.api_approved, history, mcp });
+      return send(res, 200, { id: job.id, conversation: job.conversation, text: job.text, voice: job.voice, opening: job.opening, api_approved: job.api_approved, history, mcp });
     }
     if (req.method === "POST" && p === "/worker/status") {
       const b = await body(req);

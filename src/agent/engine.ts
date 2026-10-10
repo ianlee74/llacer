@@ -2,7 +2,7 @@
 // ClaudeCodeEngine (claude -p, the user's subscription) is preferred; ApiEngine (an API key)
 // is the fallback, and EngineRouter picks between them. Both reach llacer's tools through the
 // server's /mcp endpoint with the conversation's token, so they see the same tools and policy.
-import type { Availability, EngineId, JobEvent } from "../shared/api.ts";
+import type { Availability, EngineId, JobEvent, Opening } from "../shared/api.ts";
 
 /** One turn, as the worker receives it from the server. */
 export interface EngineJob {
@@ -11,6 +11,8 @@ export interface EngineJob {
   text: string;
   /** Spoken, and the reply will be read aloud. */
   voice?: boolean;
+  /** llacer asked first (an idea from the rail): the question, and what it's about. This message answers it. */
+  opening?: Opening;
   /** The MCP endpoint and this conversation's bearer token. */
   mcp: { url: string; token: string };
   /** The user agreed to use API credits for this conversation. */
@@ -19,7 +21,7 @@ export interface EngineJob {
    * What was said before, when Claude no longer holds the conversation (it went idle, or the
    * server restarted): the turns so far, or "locked" when they're private and the vault is locked.
    */
-  history?: { text: string; reply: string }[] | "locked";
+  history?: { opening?: string; text: string; reply: string }[] | "locked";
 }
 
 export interface Engine {
