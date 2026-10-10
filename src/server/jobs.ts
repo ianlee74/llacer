@@ -3,7 +3,7 @@
 // src/server/conversations.ts), encrypted once the conversation has touched private data.
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import type { EngineStatus, JobEvent } from "../shared/api.ts";
+import type { EngineStatus, JobEvent, Opening } from "../shared/api.ts";
 
 export type { JobEvent };
 
@@ -13,6 +13,8 @@ export interface Job {
   text: string;
   /** Spoken; the reply will be read aloud. */
   voice?: boolean;
+  /** llacer's question that opened the conversation; this is the user's answer. */
+  opening?: Opening;
   /** The user agreed to use API credits for this conversation. */
   api_approved?: boolean;
   status: "queued" | "running" | "done" | "error";
@@ -22,6 +24,18 @@ export interface Job {
 }
 
 const KEEP_FINISHED_MS = 60 * 60_000;
+const OPENING_MAX = 2000;
+
+/** The opening as sent, if it's one: a question and what it's about, both short text. */
+function opening(raw: unknown): Opening | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const o = raw as Partial<Opening>;
+  const ask = typeof o?.ask === "string" ? o.ask.trim() : "";
+  const context = typeof o?.context === "string" ? o.context.trim() : "";
+  if (!ask) throw new Error("opening.ask is required.");
+  if (ask.length > OPENING_MAX || context.length > OPENING_MAX) throw new Error("The opening is too long.");
+  return { ask, context };
+}
 const POLL_WAIT_MS = 25_000;
 
 export class JobQueue {
@@ -51,13 +65,14 @@ export class JobQueue {
    * Queues a message. `approve_api` records the
    * user's yes to API credits for this conversation (and only this one).
    */
-  add(input: { conversation?: string; text: string; voice?: boolean; approve_api?: boolean }): Job {
+  add(input: { conversation?: string; text: string; voice?: boolean; opening?: unknown; approve_api?: boolean }): Job {
     if (!input.text?.trim()) throw new Error("text is required");
     if (input.conversation && !/^[\w-]{1,100}$/.test(input.conversation)) throw new Error("Bad conversation id.");
     const conversation = input.conversation || randomUUID();
     if (input.approve_api === true) this.apiApproved.add(conversation);
     const job: Job = {
       id: randomUUID(), conversation, text: input.text.trim(), voice: input.voice === true || undefined,
+      opening: opening(input.opening),
       api_approved: this.apiApproved.has(conversation) || undefined, status: "queued", created: Date.now(), events: [],
     };
     this.jobs.set(job.id, job);

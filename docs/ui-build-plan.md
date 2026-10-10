@@ -273,6 +273,10 @@ Built. Notes from building it:
 - **Chips:** `llacer:topic/<slug>`, `llacer:entry/<id>`, `llacer:date/<date>` and `[[wikilinks]]`.
   `GET /api/refs` gives titles and types for colors; `GET /api/peek` backs the chip's sheet
   (the full record view is Explore, Phase 4). Suggestions: `GET /api/suggestions`.
+- **Ideas** (the suggestions) are questions llacer asks. Tapping one opens a new conversation
+  with the question as llacer's bubble and sends nothing; the user's answer is the first
+  message, posted with the question as its `opening` (`POST /api/jobs`), stored on the turn, and
+  framed for Claude by `userMessage()` so it acts on the answer instead of asking again.
 - **Markdown:** react-markdown + remark-gfm, raw HTML skipped, images shown as their alt text,
   only `llacer:` and http(s) links.
 - `translate()` puts a paragraph break between text blocks of a turn.

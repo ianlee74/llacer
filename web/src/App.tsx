@@ -3,7 +3,8 @@
 // A conversation is for everything: ask, tell llacer what happened (it drafts an entry to
 // approve), or tell it what to fix (it just does it, or asks when unsure). Several can be going at
 // once; the history (rail on a wide screen, a sheet otherwise) reopens, archives and deletes them.
-// "Journal this", the journal nudge and the suggestions each start a new one.
+// "Journal this" and the journal nudge each start a new one; an idea starts one with llacer's
+// question as the first bubble, and sends nothing until it's answered.
 // Voice mode takes over the screen for hands-free talk. One masthead (brand, views, lock) sits
 // over every view. On a wide screen Converse gets a panel for what the conversation touched (and
 // the records opened from it) and, wider still, a rail of ideas; Explore keeps Converse beside it
@@ -211,6 +212,18 @@ export function App() {
     return key;
   }, [chat.send]);
 
+  /**
+   * An idea from the rail (or the empty conversation). llacer's question opens a new conversation
+   * as its own bubble; the ask box waits for the answer, which is the first thing sent.
+   */
+  const startIdea = useCallback((s: Suggestion) => {
+    if (!s.ask) { void sendText(s.text, { fresh: true }); return; }
+    setAside(null);
+    chat.openWith({ ask: s.ask, context: s.text });
+    setPlaceholder("Your answer…");
+    input.current?.focus();
+  }, [chat.openWith, sendText]);
+
   /** The daily check-in (journal-today), from the journal nudge's indicator or its toast. */
   const journalToday = useCallback(() => {
     go({ view: "converse" });
@@ -341,10 +354,10 @@ export function App() {
     </div>
   );
 
-  const newConversation = () => { chat.newConversation(); setAside(null); };
+  const newConversation = () => { chat.newConversation(); setAside(null); setPlaceholder(null); };
   const convList: ConversationListProps = {
     items: conversations, currentId: chat.currentId, busyIds: chat.busyIds, unseenIds: chat.unseenIds,
-    onOpen: (id) => { if (id !== chat.currentId) setAside(null); chat.open(id); go({ view: "converse" }); },
+    onOpen: (id) => { if (id !== chat.currentId) { setAside(null); setPlaceholder(null); } chat.open(id); go({ view: "converse" }); },
     onArchive: (id, archived) => {
       setConversations((all) => all?.map((c) => (c.id === id ? { ...c, archived: archived || undefined } : c)) ?? all);
       api.archiveConversation(id, archived).catch((err) => setNotice(err.message)).finally(loadConversations);
@@ -396,7 +409,7 @@ export function App() {
       <div className="app">
         <ConverseRail ctx={ctx} suggestions={suggestions} showIdeas={items.length > 0} busy={busy}
           history={convList} onNew={newConversation}
-          onSuggestion={(s) => void sendText(s.text, { fresh: true })} onSearch={() => input.current?.focus()}
+          onSuggestion={startIdea} onSearch={() => input.current?.focus()}
           onVoice={canListen ? () => { reading.stop(); setVoiceOpen(true); } : undefined} />
         <div className="conv-main">
         <div className="conv-bar">
@@ -460,7 +473,7 @@ export function App() {
         {showSuggestions && (
           <div className={`suggest${items.length === 0 ? " big" : ""}`} aria-label="Suggestions">
             {suggestions.map((s, i) => (
-              <button key={i} type="button" onClick={() => void sendText(s.text, { fresh: true })}>
+              <button key={i} type="button" onClick={() => startIdea(s)}>
                 <small>{s.label}</small>{s.title}
               </button>
             ))}

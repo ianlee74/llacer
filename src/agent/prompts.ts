@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ToolPolicy } from "../mcp/policy.ts";
+import type { Opening } from "../shared/api.ts";
 import type { EngineJob } from "./engine.ts";
 
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");
@@ -57,11 +58,15 @@ A message that starts with ${VOICE_TAG} was spoken, and your reply will be read 
 const RESUME_MAX_CHARS = 40_000;
 
 /**
- * The user's message as Claude receives it. `history`: Claude no longer holds this conversation
- * (it was idle, or the server restarted), so what was said comes first.
+ * The user's message as Claude receives it. `opening`: llacer asked first (an idea from the
+ * rail), so the message answers that question. `history`: Claude no longer holds this
+ * conversation (it was idle, or the server restarted), so what was said comes first.
  */
-export function userMessage(text: string, voice?: boolean, history?: EngineJob["history"]): string {
-  const message = voice ? `${VOICE_TAG} ${text}` : text;
+export function userMessage(text: string, voice?: boolean, history?: EngineJob["history"], opening?: Opening): string {
+  let message = voice ? `${VOICE_TAG} ${text}` : text;
+  if (opening) {
+    message = `[You opened this conversation by asking the user: "${opening.ask}" (${opening.context}). Their answer follows; act on it, don't ask again.]\n\n${message}`;
+  }
   if (!history) return message;
   if (history === "locked") {
     return `[This continues an earlier conversation. Its transcript is private and the vault is locked, so you don't have it. If you need it, say so; the user can unlock and send again.]\n\n${message}`;
@@ -69,7 +74,8 @@ export function userMessage(text: string, voice?: boolean, history?: EngineJob["
   let lines: string[] = [];
   let size = 0;
   for (const t of [...history].reverse()) {
-    const turn = `User: ${t.text}\n\nllacer: ${t.reply || "(no reply)"}`;
+    const asked = t.opening ? `llacer: ${t.opening}\n\n` : "";
+    const turn = `${asked}User: ${t.text}\n\nllacer: ${t.reply || "(no reply)"}`;
     if (size + turn.length > RESUME_MAX_CHARS && lines.length) break;
     lines = [turn, ...lines];
     size += turn.length;

@@ -45,15 +45,25 @@ async function setup(opts: { webRoot?: string; worker?: boolean } = {}) {
   }
 
   /** Sends a chat turn and collects its events until it ends. */
-  const chat = async (text: string, conversation?: string, opts: { voice?: boolean } = {}) => {
+  const chat = async (text: string, conversation?: string, opts: { voice?: boolean; opening?: { ask: string; context: string } } = {}) => {
     const job = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ text, conversation, ...opts }) })).data;
     const res = await fetch(`${server.origin}/api/jobs/${job.id}/stream`, { headers: { cookie } });
     const events = (await res.text()).split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
     return { job, events, text: events.filter((e) => e.t === "text").map((e) => e.text).join(""), result: events.findLast((e) => e.t === "result") };
   };
 
+  /** The conversation once `turns` of it are stored (a turn is written just after its stream ends). */
+  const stored = async (conversation: string, turns: number) => {
+    for (let i = 0; i < 100; i++) {
+      const doc = (await api(`/api/conversations/${conversation}`)).data;
+      if (doc.turns?.length >= turns) return doc;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error(`turn ${turns} of ${conversation} wasn't stored`);
+  };
+
   return {
-    v, server, api, chat, cookie, unlockUrl: () => unlockUrl,
+    v, server, api, chat, stored, cookie, unlockUrl: () => unlockUrl,
     close: async () => { worker?.stop(); await server.stop(); v.close(); },
   };
 }
@@ -154,6 +164,35 @@ test("Converse round trip: worker → Claude Code engine (fake claude) → /mcp 
     assert.equal(engine.online, true);
     assert.equal(engine.ok, true);
     assert.match(engine.reason, /fake/);
+  } finally {
+    await close();
+  }
+});
+
+test("an idea opens a conversation with llacer's question; the answer is the first thing sent", async () => {
+  const { api, chat, stored, close } = await setup();
+  try {
+    const opening = { ask: "Who is Maya Ortiz to you?", context: "Maya Ortiz (topic maya-ortiz) has no relationship recorded" };
+    assert.equal((await api("/api/jobs", { method: "POST", body: JSON.stringify({ text: "hi", opening: { context: "x" } }) })).status, 400, "an opening needs its question");
+
+    const first = await chat("My sister.", undefined, { opening });
+    assert.match(first.text, /^turn 1: \[You opened this conversation by asking the user: "Who is Maya Ortiz to you\?" \(Maya Ortiz \(topic maya-ortiz\) has no relationship recorded\)\./);
+    assert.match(first.text, /don't ask again\.\]\n\nMy sister\. \| entries=/);
+    const conv = first.job.conversation;
+
+    const doc = await stored(conv, 1);
+    const info = (await api("/api/conversations")).data.items.find((c: any) => c.id === conv);
+    assert.equal(info.title, "Who is Maya Ortiz to you?", "titled by llacer's question, not the answer");
+    assert.deepEqual(doc.turns[0].opening, opening);
+    assert.equal(doc.turns[0].text, "My sister.");
+
+    // Later turns carry no opening; a resumed conversation replays the question before the answer.
+    const next = await chat("And Theo is her son.", conv);
+    assert.match(next.text, /^turn 2: And Theo is her son\./);
+    assert.equal((await stored(conv, 2)).turns[1].opening, undefined);
+    await chat("crash", conv);
+    const resumed = (await chat("still there?", conv)).text;
+    assert.match(resumed, /llacer: Who is Maya Ortiz to you\?\n\nUser: My sister\./);
   } finally {
     await close();
   }
@@ -399,8 +438,11 @@ test("Converse API: suggestions, chip refs and peeks", async () => {
     const items = (await api("/api/suggestions")).data.items;
     const labels = items.map((s: any) => s.label);
     assert.deepEqual(labels.slice(0, 2), ["Question · to-do", "Gap · to-do"]);
-    assert.ok(items.some((s: any) => s.label === "Explore" && s.title === "Who is Maya Ortiz?"));
+    assert.equal(items[0].ask, "When did Theo start at Northwind Labs?", "a question to-do is asked as it is");
+    assert.match(items[0].text, /^your question in to-do \w+:/);
+    assert.ok(items.some((s: any) => s.label === "Person" && s.title === "Who is Maya Ortiz?" && /Who is Maya Ortiz to you\?/.test(s.ask)));
     assert.equal(items.at(-1).label, "Journal this");
+    assert.ok(items.every((s: any) => s.ask && s.text), "every idea is a question llacer asks, with what it's about for Claude");
 
     const refs = (await api(`/api/refs?topics=maya-ortiz,pine-lake-lodge,nobody&entries=${id},${secret}`)).data;
     assert.deepEqual(refs.topics, { "maya-ortiz": { title: "Maya Ortiz", type: "people" }, "pine-lake-lodge": { title: "Pine Lake lodge", type: "places" } });
