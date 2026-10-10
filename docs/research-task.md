@@ -52,6 +52,7 @@ Follow the `llacer:research` skill exactly, in **unattended** mode, using the `l
    - Ian's own health or finances, and sensitive matters about other people, always go through `create_private_entry` with `review: "pending"`. Writing doesn't need an unlock. Never call `request_unlock` in this task.
    - Work (SavvyFi) items: high-level only. No code, numbers, or customer names.
    - Never copy files, email bodies, or photos into the vault. Summarize and link via `sources`.
+   - A person or organization record the run creates is enriched from the public web with the `llacer:research-contact` and `llacer:research-company` skills (profiles, a published email; company type, ticker, size, website, jobs page). Confirmed matches only; at most 10 people and 5 organizations per run, about a minute each.
 5. After each batch:
    - Call `research_record` for every reviewed item (recorded, skipped, or deferred).
    - Then call `research_checkpoint`.
