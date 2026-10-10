@@ -186,7 +186,7 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
   // --- Journal --------------------------------------------------------------------
   tool("create_entry", "Create a journal entry. Put dated facts mentioned in the text into `events`; places visited into `itinerary`. `private: true` encrypts it (works while locked).", { ...entryFields, private: z.boolean().optional().describe("Encrypt: the user's own health or finances, or sensitive matters about others they chose to keep private") }, async ({ private: isPrivate, ...args }) => {
     const v = await ready();
-    if (isPrivate || policy.alwaysPrivate) return v.createEntry(args as any, { private: true });
+    if (isPrivate) return v.createEntry(args as any, { private: true });
     return v.createEntry(args as any);
   });
 

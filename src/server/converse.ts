@@ -20,30 +20,30 @@ export async function suggestions(vault: Vault, limit = 6): Promise<Suggestion[]
 
   const groups: Suggestion[][] = [
     once(a.due_tasks.items).map((t) => ({
-      label: "Due · to-do", title: t.title, mode: "journal",
+      label: "Due · to-do", title: t.title,
       text: `Let's go over my to-do "${t.title}" (${t.id}).`,
     })),
     once(a.questions.items).map((t) => ({
-      label: "Question · to-do", title: t.title, mode: "journal",
+      label: "Question · to-do", title: t.title,
       text: `You have a question for me (to-do ${t.id}): "${t.title}" Ask me, then record my answer.`,
     })),
     once(a.gaps.items).map((t) => ({
-      label: "Gap · to-do", title: t.title, mode: "journal",
+      label: "Gap · to-do", title: t.title,
       text: `Help me fill in a gap in my story (to-do ${t.id}): "${t.title}" Interview me about it.`,
     })),
     a.timeline_gaps.items.map((g) => {
       const span = g.from === g.to ? `in ${monthName(g.from)}` : `between ${monthName(g.from)} and ${monthName(g.to)}`;
-      return { label: "Gap · timeline", title: `What happened ${span}?`, mode: "journal", text: `My journal has nothing ${span}. Interview me about that time.` };
+      return { label: "Gap · timeline", title: `What happened ${span}?`, text: `My journal has nothing ${span}. Interview me about that time.` };
     }),
     a.people_missing_relationship.items.map((p) => ({
-      label: "Explore", title: `Who is ${p.title}?`, mode: "ask", text: `Who is ${p.title}?`,
+      label: "Explore", title: `Who is ${p.title}?`, text: `Who is ${p.title}?`,
     })),
   ];
   const out: Suggestion[] = [];
   for (let i = 0; out.length < limit - 1 && groups.some((g) => g.length > i); i++) {
     for (const g of groups) if (g[i] && out.length < limit - 1) out.push(g[i]);
   }
-  out.push({ label: "Journal this", title: "How was today?", mode: "journal", text: "Journal about my day. Interview me." });
+  out.push({ label: "Journal this", title: "How was today?", text: "Journal about my day. Interview me." });
   return out;
 }
 

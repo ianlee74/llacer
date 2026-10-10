@@ -593,7 +593,7 @@ export class LlacerServer {
       } catch (err: any) {
         throw err instanceof HttpError ? err : new HttpError(400, err.message);
       }
-      const created: JobCreated = { id: job.id, conversation: job.conversation, mode: job.mode, engine: this.jobs.engine };
+      const created: JobCreated = { id: job.id, conversation: job.conversation, engine: this.jobs.engine };
       return send(res, 200, created);
     }
     if (GET && (m = /^\/api\/jobs\/([^/]+)\/stream$/.exec(p))) {
@@ -614,8 +614,8 @@ export class LlacerServer {
       const job = await this.jobs.next();
       if (gone && job) return this.jobs.requeue(job); // the worker hung up while we waited
       if (!job) { res.writeHead(204).end(); return; }
-      const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation, job.mode) };
-      return send(res, 200, { id: job.id, conversation: job.conversation, mode: job.mode, text: job.text, voice: job.voice, api_approved: job.api_approved, mcp });
+      const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation) };
+      return send(res, 200, { id: job.id, conversation: job.conversation, text: job.text, voice: job.voice, api_approved: job.api_approved, mcp });
     }
     if (req.method === "POST" && p === "/worker/status") {
       const b = await body(req);
