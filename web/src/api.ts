@@ -1,13 +1,13 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
-  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type ContextResponse, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
+  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type ContextResponse, type ConversationDoc, type ConversationInfo, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
   type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
 export type {
-  Access, AuthState, ContextResponse, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
+  Access, AuthState, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
   Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, VaultRef,
   MapTiles, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
@@ -54,6 +54,13 @@ export const api = {
   lock: () => call<{ unlocked: false }>("/api/lock", { method: "POST" }),
   send: (req: JobRequest) => call<JobCreated>("/api/jobs", { method: "POST", body: JSON.stringify(req) }),
   suggestions: () => call<{ items: Suggestion[] }>("/api/suggestions"),
+  /** Converse's history (archived ones included; the list filters). */
+  conversations: () => call<{ items: ConversationInfo[] }>("/api/conversations"),
+  /** One conversation's turns. Throws Locked for a private one while locked. */
+  conversation: (id: string) => call<ConversationDoc>(`/api/conversations/${encodeURIComponent(id)}`),
+  archiveConversation: (id: string, archived: boolean) =>
+    call<{ id: string; archived: boolean }>(`/api/conversations/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ archived }) }),
+  deleteConversation: (id: string) => call<{ deleted: string }>(`/api/conversations/${encodeURIComponent(id)}`, { method: "DELETE" }),
   refs: (topics: string[], entries: string[]) =>
     call<RefsResponse>(`/api/refs?topics=${topics.map(encodeURIComponent).join(",")}&entries=${entries.map(encodeURIComponent).join(",")}`),
   peek: (ref: string) => call<Peek>(`/api/peek?ref=${encodeURIComponent(ref)}`),

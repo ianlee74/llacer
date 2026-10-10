@@ -1,7 +1,9 @@
 // Converse: the chat with llacer, by voice or by typing. Replies stream in as Markdown with
 // citation chips; tool activity shows as it happens; journal drafts get Save/Change buttons.
-// One conversation for everything: ask, tell llacer what happened (it drafts an entry to
-// approve), or tell it what to fix (it just does it, or asks when unsure).
+// A conversation is for everything: ask, tell llacer what happened (it drafts an entry to
+// approve), or tell it what to fix (it just does it, or asks when unsure). Several can be going at
+// once; the history (rail on a wide screen, a sheet otherwise) reopens, archives and deletes them.
+// "Journal this", the journal nudge and the suggestions each start a new one.
 // Voice mode takes over the screen for hands-free talk. One masthead (brand, views, lock) sits
 // over every view. On a wide screen Converse gets a panel for what the conversation touched (and
 // the records opened from it) and, wider still, a rail of ideas; Explore keeps Converse beside it
@@ -9,9 +11,10 @@
 // view (at the foot of Converse's column, or the top on a phone): Enter asks, and its jump-to list
 // opens things in Explore. Ctrl K focuses it.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
+import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type ConversationInfo, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
 import { toolWords, useChat, type Change, type Item, type Reply } from "./chat.ts";
 import { AddDeviceDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
+import { ConversationsSheet, type ConversationListProps } from "./Conversations.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { Chip, Markdown, RefsProvider, type LinkTarget } from "./Markdown.tsx";
 import { Orb, type OrbState } from "./Orb.tsx";
@@ -79,6 +82,9 @@ export function App() {
   const [addDevice, setAddDevice] = useState(false);
   /** Wide Converse: what's opened in the context panel. */
   const [aside, setAside] = useState<LinkTarget | null>(null);
+  /** The history (null until loaded), and whether its sheet is open. */
+  const [conversations, setConversations] = useState<ConversationInfo[] | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const wide = useMedia(WIDE);
   const beside = useMedia(BESIDE);
   const phone = useMedia(PHONE);
@@ -97,8 +103,22 @@ export function App() {
     api.suggestions().then((r) => setSuggestions(r.items), () => {});
   }, []);
 
-  const chat = useChat({ onSignedOut: () => setSignedIn(false), onTurnDone: () => { void refresh(); loadSuggestions(); } });
+  const loadConversations = useCallback(() => {
+    api.conversations().then((r) => setConversations(r.items), () => {});
+  }, []);
+
+  const chat = useChat({ onSignedOut: () => setSignedIn(false), onTurnDone: () => { void refresh(); loadSuggestions(); loadConversations(); } });
   const { items, busy } = chat;
+
+  // Locking or unlocking changes what the history can show: private titles, a private conversation's turns.
+  const tier = ctx?.private_tier;
+  const reopen = chat.current.state === "locked" && tier === "unlocked";
+  useEffect(() => {
+    loadConversations();
+  }, [tier, loadConversations]);
+  useEffect(() => {
+    if (reopen) chat.open(chat.currentId);
+  }, [reopen, chat.open, chat.currentId]);
 
   useEffect(() => {
     void refresh();
@@ -180,10 +200,11 @@ export function App() {
   const aloudReply = aloud ? items.find((i): i is Reply => i.role === "llacer" && i.key === aloud.key) : undefined;
   const reading = useReadAloud(voiceOpen || !aloud ? null : `${aloud.key}#${aloud.n}`, aloudReply?.text ?? "", aloudReply?.done ?? false);
 
-  /** Sends a message. */
-  const sendText = useCallback(async (text: string, opts: { voice?: boolean } = {}) => {
+  /** Sends a message: in the conversation showing, or (`fresh`) in a new one. */
+  const sendText = useCallback(async (text: string, opts: { voice?: boolean; fresh?: boolean } = {}) => {
     setPlaceholder(null);
-    const key = await chat.send(text, { voice: opts.voice });
+    if (opts.fresh) setAside(null);
+    const key = await chat.send(text, opts);
     if (key && opts.voice && canSpeak) setAloud({ key, n: 0 });
     return key;
   }, [chat.send]);
@@ -191,7 +212,7 @@ export function App() {
   /** The daily check-in (journal-today), from the journal nudge's indicator or its toast. */
   const journalToday = useCallback(() => {
     go({ view: "converse" });
-    void sendText("Journal today");
+    void sendText("Journal today", { fresh: true });
   }, [go, sendText]);
   // The toast's "Journal now" opens /?journal: start the check-in once, then tidy the address.
   const fromToast = useRef(new URLSearchParams(location.search).has("journal"));
@@ -318,7 +339,20 @@ export function App() {
     </div>
   );
 
-  const newConversation = () => { chat.reset(); setAside(null); };
+  const newConversation = () => { chat.newConversation(); setAside(null); };
+  const convList: ConversationListProps = {
+    items: conversations, currentId: chat.currentId, busyIds: chat.busyIds, unseenIds: chat.unseenIds,
+    onOpen: (id) => { if (id !== chat.currentId) setAside(null); chat.open(id); go({ view: "converse" }); },
+    onArchive: (id, archived) => {
+      setConversations((all) => all?.map((c) => (c.id === id ? { ...c, archived: archived || undefined } : c)) ?? all);
+      api.archiveConversation(id, archived).catch((err) => setNotice(err.message)).finally(loadConversations);
+    },
+    onDelete: (id) => {
+      api.deleteConversation(id).then(() => chat.forget(id), (err) => setNotice(err.message)).finally(loadConversations);
+    },
+  };
+  const current = chat.current;
+  const title = conversations?.find((c) => c.id === chat.currentId);
   const recordActions: RecordActions = {
     open: (s) => setAside(s),
     pathFrom: (slug) => setSearch({ pathFrom: slug }),
@@ -349,14 +383,23 @@ export function App() {
       <div className="views-body">
       <div className="app">
         <ConverseRail ctx={ctx} suggestions={suggestions} showIdeas={items.length > 0} busy={busy}
-          onSuggestion={(s) => void sendText(s.text)} onSearch={() => input.current?.focus()}
+          history={convList} onNew={newConversation}
+          onSuggestion={(s) => void sendText(s.text, { fresh: true })} onSearch={() => input.current?.focus()}
           onVoice={canListen ? () => { reading.stop(); setVoiceOpen(true); } : undefined} />
         <div className="conv-main">
-        {items.length > 0 && (
-          <div className="conv-bar">
-            <button type="button" className="pill-btn" onClick={newConversation} disabled={busy} title="New conversation">↺ <span className="wide-only">New conversation</span></button>
-          </div>
-        )}
+        <div className="conv-bar">
+          <button type="button" className="pill-btn conv-history-btn" onClick={() => { loadConversations(); setHistoryOpen(true); }} title="Conversations">
+            ☰ <span className="wide-only">Conversations</span>
+            {chat.busyIds.some((id) => id !== chat.currentId) && <span className="conv-dot live" title="llacer is answering in another conversation" />}
+            {chat.unseenIds.length > 0 && <span className="conv-dot" title="A new reply in another conversation" />}
+          </button>
+          <span className="conv-bar-title">
+            {title && (title.title ?? (title.private ? "Private conversation" : ""))}
+          </span>
+          {(items.length > 0 || current.state !== "new") && (
+            <button type="button" className="pill-btn" onClick={newConversation} title="New conversation">+ <span className="wide-only">New conversation</span></button>
+          )}
+        </div>
 
         {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is the PC on and <code>brain serve</code> running? Away from home, check the VPN is connected.</div>}
         {notice && <div className="banner err" role="alert">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
@@ -366,7 +409,14 @@ export function App() {
         )}
 
         <main className="thread" ref={thread}>
-          {items.length === 0 && (
+          {current.state === "loading" && items.length === 0 && <div className="empty"><p className="fine">Opening the conversation…</p></div>}
+          {current.state === "locked" && (
+            <div className="banner lock">◌ This conversation is private. <button type="button" className="linkbtn" onClick={() => setUnlockAsk({ reason: "This conversation touched private data, so it's kept encrypted." })}>Unlock</button> to read it.</div>
+          )}
+          {current.state === "error" && (
+            <div className="banner err" role="alert">{current.error} <button type="button" className="linkbtn" onClick={() => chat.open(chat.currentId)}>Try again</button></div>
+          )}
+          {items.length === 0 && current.state === "new" && (
             <div className="empty">
               <h1>What's on your mind?</h1>
               <p>Ask a question, tell me what happened, or tell me what to fix.</p>
@@ -375,7 +425,7 @@ export function App() {
           )}
           {items.map((m) => (
             <Message key={m.key} item={m} last={m === lastReply} busy={busy} unlockedNow={isUnlocked}
-              onJournal={(text) => void sendText(`Journal this: ${text}`)}
+              onJournal={(text) => void sendText(`Journal this: ${text}`, { fresh: true })}
               onSave={(_r, message) => void sendText(message ?? "save")}
               onChange={() => { setPlaceholder("What should change?"); input.current?.focus(); }}
               onUnlock={(r) => setUnlockAsk(r.waiting
@@ -390,7 +440,7 @@ export function App() {
         {showSuggestions && (
           <div className={`suggest${items.length === 0 ? " big" : ""}`} aria-label="Suggestions">
             {suggestions.map((s, i) => (
-              <button key={i} type="button" onClick={() => void sendText(s.text)}>
+              <button key={i} type="button" onClick={() => void sendText(s.text, { fresh: true })}>
                 <small>{s.label}</small>{s.title}
               </button>
             ))}
@@ -430,6 +480,7 @@ export function App() {
         <SearchPalette title="Path to… (a person, place or other topic)" topicsOnly
           onPick={picked} onClose={() => setSearch(null)} onUnlock={() => { setSearch(null); setUnlockAsk({}); }} />
       )}
+      {historyOpen && <ConversationsSheet {...convList} onNew={newConversation} onClose={() => setHistoryOpen(false)} />}
       {addDevice && remoteOrigin && <AddDeviceDialog origin={remoteOrigin} onClose={() => setAddDevice(false)} />}
       {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} />}
     </RefsProvider>

@@ -139,11 +139,15 @@ test("Converse round trip: worker → Claude Code engine (fake claude) → /mcp 
     const found = await chat(`call search {"query":"Pine Lake"}`, conv);
     assert.match(found.text, /Lake day with Maya Ortiz/);
 
-    // A crash ends the turn with an error; the next message starts a fresh process.
+    // A crash ends the turn with an error; the next message starts a fresh process, which is
+    // told what was said so far (from the conversation's history).
     const crash = await chat("crash", conv);
     assert.equal(crash.result.ok, false);
     assert.match(crash.result.error, /exited \(code 3\)/);
-    assert.match((await chat("still there?", conv)).text, /^turn 1: still there\?/);
+    const again = (await chat("still there?", conv)).text;
+    assert.match(again, /^turn 1: \[This continues an earlier conversation/);
+    assert.match(again, /User: When was the lake day\?/);
+    assert.match(again, /\[The user's new message:\]\n\nstill there\? \| entries=1/);
 
     const engine = (await api("/api/context")).data.engine;
     assert.equal(engine.id, "claude-code");

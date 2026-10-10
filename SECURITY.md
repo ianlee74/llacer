@@ -57,16 +57,21 @@ Not encrypted, by design:
   over TLS. It's never written anywhere or logged.
 - While locked, every API leaves private entries out (counts, titles, dates, search hits, graph
   nodes). Responses say only how many are hidden. `/healthz` says nothing about the vault at all.
-- It keeps the chat's job queue and the API engine's conversation history in memory only, and
-  drops them after 15 minutes idle (an hour for a finished job's events). Nothing from a
-  conversation is written to disk.
+- It keeps the chat's job queue and the API engine's conversation history in memory, and drops
+  them after 15 minutes idle (an hour for a finished job's events).
+- Converse's history (each conversation's messages and replies, for reopening it later) is kept in
+  the app folder. A conversation that touched private data (a tool ran while unlocked, or it wrote
+  something private) is age-encrypted to the vault's key from then on, earlier turns and its title
+  included: it's listed by date only, and reading it needs an unlock. Others are plain JSON.
+  Deleting a conversation removes its files.
 - The app folder (`LLACER_DATA`), never the vault, holds:
   - the passkeys' public keys;
   - sign-ins, stored as hashes of their cookies;
   - the pending enrollment link, as a hash;
   - `unlock.log`;
   - the PC's browser sign-in code (mode 0600);
-  - `server.json`, with the local worker's token.
+  - `server.json`, with the local worker's token;
+  - Converse's history (`conversations-<hash of the vault path>/`; private conversations encrypted).
 - Logs (stdout, `unlock.log`) hold audit events: what happened, when, from where, and which
   passkey. They never hold request paths, vault content, passphrases, cookies or tokens.
 

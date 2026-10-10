@@ -127,7 +127,7 @@ export class ClaudeCodeEngine implements Engine {
             resolve();
           }
         };
-        conv.proc.stdin!.write(JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: userMessage(job.text, job.voice) }] } }) + "\n");
+        conv.proc.stdin!.write(JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: userMessage(job.text, job.voice, job.history) }] } }) + "\n");
       });
     } finally {
       conv.onLine = conv.onExit = undefined;

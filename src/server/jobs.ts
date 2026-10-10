@@ -1,5 +1,6 @@
 // The in-memory job queue between the web UI and the worker (src/agent/worker.ts). Nothing
-// here is written to disk: a private journal conversation lives only in this process and in Claude's.
+// here is written to disk; a finished turn goes to the conversation's history (onFinish, and
+// src/server/conversations.ts), encrypted once the conversation has touched private data.
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import type { EngineStatus, JobEvent } from "../shared/api.ts";
@@ -31,6 +32,8 @@ export class JobQueue {
   /** Conversations the user agreed may use API credits. Memory only, one conversation at a time. */
   private apiApproved = new Set<string>();
   workerSeen = 0;
+  /** Told about every finished turn (the server stores it in the conversation's history). */
+  onFinish: ((job: Job) => void) | null = null;
   /** The worker's last report on its engine. */
   engineReport: Omit<EngineStatus, "online"> = { id: null, ok: false, reason: "No worker has reported yet." };
 
@@ -132,6 +135,12 @@ export class JobQueue {
     job.finished = Date.now();
     for (const res of this.streams.get(id) ?? []) res.end("event: end\ndata: {}\n\n");
     this.streams.delete(id);
+    this.onFinish?.(job);
+  }
+
+  /** The conversation's turn that's queued or running, if any. */
+  pending(conversation: string): Job | undefined {
+    return [...this.jobs.values()].find((j) => j.conversation === conversation && (j.status === "queued" || j.status === "running"));
   }
 
   /** Server-sent events: everything so far, then live until the job finishes. */

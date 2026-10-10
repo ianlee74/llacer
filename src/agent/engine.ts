@@ -15,6 +15,11 @@ export interface EngineJob {
   mcp: { url: string; token: string };
   /** The user agreed to use API credits for this conversation. */
   api_approved?: boolean;
+  /**
+   * What was said before, when Claude no longer holds the conversation (it went idle, or the
+   * server restarted): the turns so far, or "locked" when they're private and the vault is locked.
+   */
+  history?: { text: string; reply: string }[] | "locked";
 }
 
 export interface Engine {
