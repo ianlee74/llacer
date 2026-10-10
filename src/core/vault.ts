@@ -1476,7 +1476,10 @@ export class Vault {
     return results;
   }
 
-  /** Rewrites every entry tagged `from` to `into`; `from` becomes an alias of `into`. */
+  /**
+   * Rewrites every entry tagged `from` to `into`; `from` becomes an alias of `into`. Locked
+   * private entries can't be read, so they're retagged at the next unlock (through the alias).
+   */
   async mergeTags(from: string, into: string) {
     await this.refresh();
     const src = this.tags.lookup(from);
@@ -1500,7 +1503,8 @@ export class Vault {
     const d = this.tags.tags[dst];
     d.aliases = uniq([...(d.aliases ?? []), srcDef.name, src, ...(srcDef.aliases ?? [])]).filter((a) => a !== dst && a !== d.name);
     await this.saveTags();
-    return { merged: src, into: dst, entries_updated: changed };
+    const locked = !this.session.unlocked && !!this.config.recipient && (await this.listPrivateStubs()).length > 0;
+    return { merged: src, into: dst, entries_updated: changed, ...(locked ? { warnings: ["Locked: private entries tagged with it are retagged at the next unlock."] } : {}) };
   }
 
   // --- Private tier ------------------------------------------------------------
@@ -1531,8 +1535,19 @@ export class Vault {
       }
     }
     await this.redirectPrivateEntries();
+    await this.retagPrivateEntries();
     for (const e of this.allEntries(false)) await this.indexParts(e.meta);
     return this.privateEntries.size;
+  }
+
+  /** Tags merged while locked: private entries still carrying the old tag take the one it became. */
+  private async retagPrivateEntries(): Promise<void> {
+    for (const e of this.privateEntries.values()) {
+      const tags = uniq(e.meta.tags.map((t) => (this.tags.has(t) ? t : this.tags.lookup(t) ?? t)));
+      if (tags.join("\0") === e.meta.tags.join("\0")) continue;
+      e.meta.tags = tags;
+      await this.saveEntry(e);
+    }
   }
 
   /**
