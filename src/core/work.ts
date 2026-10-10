@@ -34,7 +34,21 @@ export class ConflictError extends Error {
  * (`expected_rev`), so a save made elsewhere in between, even within the same second, is caught.
  */
 export function revOf(meta: Record<string, any>, body: string): string {
-  return createHash("sha256").update(JSON.stringify(meta)).update("\n").update(body).digest("hex").slice(0, 16);
+  return createHash("sha256").update(canonical(meta)).update("\n").update(body).digest("hex").slice(0, 16);
+}
+
+/**
+ * JSON with keys in a fixed order, and without the empty lists a file leaves out: the same
+ * metadata gives the same fingerprint whether it was built in memory or read back from the file
+ * (another process, or another computer's llacer).
+ */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map((x) => (x === undefined ? "null" : canonical(x))).join(",")}]`;
+  if (v && typeof v === "object") {
+    const kept = Object.keys(v).filter((k) => { const x = (v as any)[k]; return x !== undefined && !(Array.isArray(x) && !x.length); });
+    return `{${kept.sort().map((k) => `${JSON.stringify(k)}:${canonical((v as any)[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
 }
 
 // --- Version history -------------------------------------------------------------------------

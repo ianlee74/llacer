@@ -14,6 +14,8 @@ export interface Grant {
   token: string;
   conversation: string;
   lastUsed: number;
+  /** The brains the conversation's latest turn reads (the web app's selection); absent: the enabled ones. */
+  brains?: string[];
 }
 
 /** Per-conversation MCP tokens. In memory only: a restart signs every conversation out. */
@@ -25,15 +27,16 @@ export class McpTokens {
     this.idleMs = idleMs;
   }
 
-  /** The conversation's token, issued on first use. */
-  issue(conversation: string): string {
+  /** The conversation's token, issued on first use; `brains` is what its tools read from now on. */
+  issue(conversation: string, brains?: string[]): string {
     const now = Date.now();
     const existing = this.byConversation.get(conversation);
     if (existing && now - existing.lastUsed < this.idleMs) {
       existing.lastUsed = now;
+      existing.brains = brains;
       return existing.token;
     }
-    const grant: Grant = { token: randomBytes(32).toString("hex"), conversation, lastUsed: now };
+    const grant: Grant = { token: randomBytes(32).toString("hex"), conversation, lastUsed: now, brains };
     this.byConversation.set(conversation, grant);
     return grant.token;
   }
@@ -73,7 +76,7 @@ export async function handleMcp(
       .end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: "Missing or expired llacer MCP token." }, id: null }));
     return;
   }
-  const server = createMcpServer(context.vault, { policy: toolPolicy(), context, ...options?.(grant) });
+  const server = createMcpServer(context.brains, { policy: toolPolicy(), context, selection: grant.brains, ...options?.(grant) });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on("close", () => {
     void transport.close();

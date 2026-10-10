@@ -3,9 +3,12 @@
 // N) starts a draft at the end, ✎ or a double-click edits an earlier entry in place, and ⤢ moves
 // one into the side panel (or full width) for a long meeting. On a phone the three columns are
 // tabs, and the side panel is full screen. The To do panel shows work to-dos only (about a
-// project, tagged work, or about a work entry); click one to change it.
+// project, tagged work, or about a work entry); click one to change it. With several brains read,
+// everything comes from all of them, each item with its brain's dot, and new things go to their
+// project's brain (a new project to the brain picked for it).
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
+import { BrainDot, useBrains } from "../Brains.tsx";
 import type { Route, WorkTab } from "../router.ts";
 import { DraftCard, EntryCard, hm } from "./Entries.tsx";
 import { Hub } from "./Hub.tsx";
@@ -30,6 +33,9 @@ export function Work({ project, tab, go, reloadKey, onUnlock }: {
   const [lastProject, setLastProject] = useState<string | undefined>(project);
   const [quick, setQuick] = useState("");
   const [newProject, setNewProject] = useState<string | null>(null);
+  const brains = useBrains();
+  const readable = brains.list.filter((b) => b.selected);
+  const [projectBrain, setProjectBrain] = useState("");
   const [fresh, setFresh] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [now, setNow] = useState(() => local().slice(11, 16));
@@ -73,7 +79,8 @@ export function Work({ project, tab, go, reloadKey, onUnlock }: {
   }, [newDraft]);
 
   const setEntry = (e: WorkEntry) => setDay((cur) => cur && { ...cur, entries: cur.entries.map((x) => (x.id === e.id ? e : x)) });
-  const setDraft = (d: WorkDraft) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.map((x) => (x.id === d.id ? d : x)) });
+  // A draft given a project in another brain moved there, with a new id (`moved_from`: its old one).
+  const setDraft = (d: WorkDraft) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.map((x) => (x.id === d.id || x.id === d.moved_from ? d : x)) });
   const dropDraft = (id: string) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.filter((x) => x.id !== id) });
   const appended = (draftId: string) => (e: WorkEntry, todos: number) => {
     dropDraft(draftId);
@@ -134,7 +141,7 @@ export function Work({ project, tab, go, reloadKey, onUnlock }: {
     e.preventDefault();
     if (!newProject?.trim()) return setNewProject(null);
     try {
-      const p = await api.work.newProject(newProject.trim());
+      const p = await api.work.newProject(newProject.trim(), brains.mixed ? projectBrain || undefined : undefined);
       setNewProject(null);
       await loadProjects();
       go({ view: "work", project: p.slug });
@@ -189,6 +196,12 @@ export function Work({ project, tab, go, reloadKey, onUnlock }: {
             <form className="newproj" onSubmit={createProject}>
               <input className="fin" autoFocus value={newProject} placeholder="Project name" aria-label="New project name"
                 onChange={(e) => setNewProject(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setNewProject(null); }} />
+              {brains.mixed && (
+                <select className="fin" aria-label="Brain for the new project" value={projectBrain || readable.find((b) => b.default)?.id || readable[0]?.id}
+                  onChange={(e) => setProjectBrain(e.target.value)}>
+                  {readable.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+              )}
               <button className="btn-primary" disabled={!newProject.trim()}>Create</button>
             </form>
           )}
@@ -196,9 +209,9 @@ export function Work({ project, tab, go, reloadKey, onUnlock }: {
             <span className="mono-badge" aria-hidden="true">◷</span><span className="nm">Today</span><span className="ct" />
           </button>
           {projects.map((p) => (
-            <button key={p.slug} type="button" className="proj" aria-pressed={project === p.slug} onClick={() => { go({ view: "work", project: p.slug }); setPane("log"); }}>
+            <button key={`${p.brain ?? ""}:${p.slug}`} type="button" className="proj" aria-pressed={project === p.slug} onClick={() => { go({ view: "work", project: p.slug }); setPane("log"); }}>
               <span className="mono-badge" aria-hidden="true">{p.title.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()}</span>
-              <span className="nm">{p.title}</span><span className="ct">{p.open_todos || ""}</span>
+              <span className="nm"><BrainDot id={p.brain} />{p.title}</span><span className="ct">{p.open_todos || ""}</span>
               <span className="meta">{[p.status, `${p.entries} entr${p.entries === 1 ? "y" : "ies"}`].filter(Boolean).join(" · ")}</span>
             </button>
           ))}
@@ -227,7 +240,7 @@ export function Work({ project, tab, go, reloadKey, onUnlock }: {
             {day && <TodoItems items={day.todos} setItems={(f) => setDay((cur) => cur && { ...cur, todos: f(cur.todos) })} projects={projects} onError={setNotice} />}
             {day && day.todos.length === 0 && <p className="muted small">Nothing urgent today.</p>}
             {day?.more.map((m) => (
-              <button key={m.project ?? "none"} type="button" className="linkbtn more" disabled={!m.project}
+              <button key={`${m.brain ?? ""}:${m.project ?? "none"}`} type="button" className="linkbtn more" disabled={!m.project}
                 onClick={() => m.project && go({ view: "work", project: m.project, tab: "todos" })}>
                 +{m.count} more{m.title ? ` in ${m.title}` : " (no project)"}
               </button>

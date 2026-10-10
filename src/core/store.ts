@@ -28,9 +28,15 @@ export interface Parsers {
   topic(rel: string, text: string): Topic;
 }
 
-export function defaultIndexPath(root: string): string {
-  if (process.env.LLACER_INDEX) return process.env.LLACER_INDEX;
+/**
+ * Where a vault's index lives. $LLACER_INDEX names the file for a single vault; when several brains
+ * are open (`shared`), each gets its own file next to it so they don't drop each other's index.
+ */
+export function defaultIndexPath(root: string, opts: { shared?: boolean } = {}): string {
   const hash = createHash("sha1").update(path.resolve(root).toLowerCase()).digest("hex").slice(0, 12);
+  if (process.env.LLACER_INDEX) {
+    return opts.shared ? process.env.LLACER_INDEX.replace(/(\.sqlite)?$/i, `-${hash}.sqlite`) : process.env.LLACER_INDEX;
+  }
   return path.join(cacheDir(), `index-${hash}.sqlite`);
 }
 

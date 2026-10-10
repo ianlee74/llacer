@@ -6,6 +6,7 @@ import { api, type DateResponse, type EntryRecord, type ExploreItem, type PathRe
 import { Chip, Markdown } from "./Markdown.tsx";
 import { TYPE_NAMES } from "./Dialogs.tsx";
 import { generationLabel } from "./Family.tsx";
+import { BrainDot, BrainNames, useBrains } from "./Brains.tsx";
 import type { Selection } from "./router.ts";
 
 const TYPED = new Set(["people", "places", "orgs", "projects", "pets"]);
@@ -57,7 +58,7 @@ export function ItemRow({ item, actions }: { item: ExploreItem; actions: RecordA
   return (
     <button type="button" className={`tl-item${item.private ? " priv" : ""}${item.kind === "event" ? " event" : ""}`} disabled={!target}
       style={{ "--c": `var(--t-${item.streams[0]})` } as CSSProperties} onClick={() => target && actions.open(target)}>
-      <small>{item.fuzzy ? "~" : ""}{item.date.slice(0, 10)}{item.what ? ` · ${item.what}` : ""}{item.private ? " · private" : ""}</small>
+      <small><BrainDot id={item.brain} />{item.fuzzy ? "~" : ""}{item.date.slice(0, 10)}{item.what ? ` · ${item.what}` : ""}{item.private ? " · private" : ""}</small>
       {item.title}
     </button>
   );
@@ -73,6 +74,7 @@ function TopicView({ slug, reloadKey, actions }: { slug: string; reloadKey: stri
   return (
     <article className="record" aria-label={t.title}>
       <Head title={t.title} type={t.type} sub={sub} />
+      {t.brains && t.brains.length > 1 && <p className="fine brains-line">In <BrainNames ids={t.brains} /></p>}
       {t.aliases && <p className="fine">Also {t.aliases.join(", ")}</p>}
       <div className="record-actions">
         <button type="button" className="pill-btn" onClick={() => actions.pathFrom(t.slug)}>Path to…</button>
@@ -82,7 +84,7 @@ function TopicView({ slug, reloadKey, actions }: { slug: string; reloadKey: stri
         {t.last_mentioned && <span className="fine">Last mentioned {t.last_mentioned.date.slice(0, 10)}</span>}
       </div>
       <PrivateBox p={t.private} unlock={actions.unlock} />
-      {t.summary.trim() && <Markdown text={t.summary} />}
+      {t.records ? <BrainRecords records={t.records} /> : t.summary.trim() && <Markdown text={t.summary} />}
       {t.type === "people" && <GenderField key={t.slug} t={t} />}
       {t.facts.length > 0 && (
         <dl className="kv">
@@ -199,12 +201,28 @@ function EntryView({ id, reloadKey, actions }: { id: string; reloadKey: string; 
   return <EntryBody e={e} actions={actions} />;
 }
 
+/** A topic in several brains: each brain's own text, under its name. */
+function BrainRecords({ records }: { records: NonNullable<TopicRecord["records"]> }) {
+  const { list } = useBrains();
+  return (
+    <>
+      {records.filter((r) => r.summary.trim()).map((r) => (
+        <section key={r.brain} className="brain-record">
+          <h4 className="section-label"><BrainDot id={r.brain} always /> {list.find((b) => b.id === r.brain)?.name ?? r.brain}</h4>
+          <Markdown text={r.summary} />
+        </section>
+      ))}
+    </>
+  );
+}
+
 function EntryBody({ e, actions }: { e: EntryRecord; actions: RecordActions }) {
   const day = e.occurred?.slice(0, 10);
   const sub = [e.private ? "Private entry" : "Journal entry", e.type, e.fuzzy ? `~${day}` : null].filter(Boolean).join(" · ");
   return (
     <article className="record" aria-label={e.title}>
       <Head title={e.title} type={e.private ? "private" : "entry"} sub={sub} />
+      {e.brain && <p className="fine brains-line">In <BrainNames ids={[e.brain]} /></p>}
       {day && <div className="record-actions"><Chip target={{ kind: "date", id: day }} label={dateLabel(day)} />{e.tags?.map((t) => actions.tag
         ? <button key={t} type="button" className="tag linkbtn" title={`#${t} on the timeline`} onClick={() => actions.tag!(t)}>#{t}</button>
         : <span key={t} className="tag">#{t}</span>)}</div>}

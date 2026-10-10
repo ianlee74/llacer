@@ -779,6 +779,9 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .rail-add { font-size: 12px; }
 .newproj { display: flex; gap: 6px; padding: 0 4px 6px; }
 .newproj .btn-primary { flex: none; padding: 0 10px; min-height: 34px; }
+.newproj { flex-wrap: wrap; }
+.newproj input.fin { flex: 1 1 120px; min-width: 0; }
+.newproj select.fin { order: 3; flex: 1 0 100%; }
 .rail-empty { padding: 4px 8px; }
 .proj { display: grid; grid-template-columns: 28px 1fr auto; gap: 2px 9px; align-items: center; text-align: left; border: 1px solid transparent; background: none; border-radius: 10px; padding: 8px; cursor: pointer; width: 100%; }
 .proj:hover { background: var(--surface); }
@@ -1058,3 +1061,50 @@ textarea.fin { height: auto; padding: 8px 10px; }
 }
 
 .gender-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* brains: the masthead picker, badges, and the manager */
+.brain-picker { position: relative; }
+.brain-btn { color: var(--fg-2); border-style: solid; }
+.brain-btn.custom { color: var(--fg); border-color: var(--accent); }
+.brain-dots { display: inline-flex; gap: 3px; }
+.brain-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--fg-3)); flex: 0 0 auto; vertical-align: middle; margin-right: 5px; }
+.brain-dots .brain-dot { margin-right: 0; }
+.brain-menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 240px; max-width: calc(100vw - 32px);
+  background: var(--surface-solid); border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 10px 12px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / .18); display: grid; gap: 6px; font-size: 14px;
+}
+@media (max-width: 600px) { .brain-menu { position: fixed; left: 16px; right: 16px; top: 52px; min-width: 0; max-width: none; } }
+.brain-menu .section-label { margin: 0 0 2px; }
+.brain-row { display: flex; align-items: center; gap: 8px; }
+.brain-row label { display: flex; align-items: center; gap: 6px; flex: 1; cursor: pointer; min-width: 0; }
+.brain-menu .star { border: 0; background: none; font-size: 16px; line-height: 1; color: var(--fg-3); cursor: pointer; padding: 2px 4px; }
+.brain-menu .star.on { color: var(--accent); cursor: default; }
+.brain-menu .star:disabled:not(.on) { cursor: default; opacity: .5; }
+.brain-foot { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 8px; margin-top: 2px; font-size: 13px; }
+.brains-line { margin: -4px 0 8px; }
+.brain-names { display: inline-flex; flex-wrap: wrap; gap: 0 2px; }
+.brain-record .section-label { display: flex; align-items: center; }
+.manage-brains { display: grid; gap: 14px; }
+.manage-brains ul { display: grid; gap: 10px; }
+.manage-brains .brain-row { flex-wrap: wrap; gap: 6px 12px; }
+.manage-brains .brain-row > label, .manage-brains .brain-row > button, .manage-brains .brain-row > span { flex: 0 0 auto; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+.manage-brains .brain-row > input { flex: 1 1 140px; min-width: 0; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line-strong); background: transparent; color: inherit; font: inherit; }
+.manage-brains .brain-path { flex: 1 0 100%; overflow-wrap: anywhere; }
+.manage-brains .linkbtn.danger { color: var(--danger); }
+.add-brain { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.sheet.wide { width: min(560px, 100%); }
+.add-brain .seg { justify-self: start; flex-wrap: wrap; }
+.seg button[aria-checked="true"] { background: var(--surface-solid); color: var(--fg); box-shadow: 0 0 0 1px var(--line-strong); }
+.fine.warn { color: var(--danger); }
+.share-brains .links { display: grid; gap: 6px; }
+.share-brains .links .brain-row { flex-wrap: wrap; gap: 4px 12px; }
+.share-brains .link-form { display: grid; gap: 8px; }
+.share-brains .codes { display: grid; gap: 8px; }
+.share-brains .code-row { display: grid; gap: 2px; }
+.share-brains .code-line { display: flex; gap: 8px; align-items: center; }
+.share-brains .code-line code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); user-select: all; }
+
+/* Manage brains: typing a passphrase to remember, on the brain's own row. */
+.manage-brains .inline-form { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.manage-brains .inline-form input { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: transparent; color: inherit; font: inherit; max-width: 220px; }

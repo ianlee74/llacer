@@ -8,8 +8,8 @@ import type { Log } from "./log.ts";
 
 export interface AuditEvent {
   event: "unlock" | "lock" | "auto-lock" | "unlock-refused" | "signin" | "enroll" | "signout";
-  /** "local" (this PC), "remote" (signed in with a passkey) or "unlock page" (the PC's passphrase page). */
-  origin: "local" | "remote" | "unlock page" | "timer";
+  /** "local" (this PC), "remote" (signed in with a passkey), "unlock page" (the PC's passphrase page) or "link" (another computer's llacer). */
+  origin: "local" | "remote" | "unlock page" | "timer" | "link";
   /** The remote address. */
   ip?: string;
   /** The passkey a remote session signed in with. */
