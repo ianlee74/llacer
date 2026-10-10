@@ -14,10 +14,20 @@ import { uniq } from "./util.ts";
  * changed on both sides is kept and reported as a conflict.
  */
 
+export type Gender = "female" | "male";
+
+/** "female" or "male" from how it's written ("F", "Male", "woman", "she/her"); anything else is undefined. */
+export function normalizeGender(v: unknown): Gender | undefined {
+  const t = String(v ?? "").toLowerCase().trim();
+  if (/^(f|female|woman|girl|she(\/her)?)$/.test(t)) return "female";
+  if (/^(m|male|man|boy|he(\/him)?)$/.test(t)) return "male";
+  return undefined;
+}
+
 /** Contact fields from an address book. Titles, aliases and relations are handled by the importer. */
 export interface ContactFields {
   name?: NameParts;
-  gender?: string;
+  gender?: Gender;
   birthday?: string;
   photo?: string;
   job_title?: string;
@@ -69,7 +79,7 @@ export function contactFields(c: Contact): ContactFields {
       prefix: c.prefix, given: c.given, middle: c.middle, family: c.family, suffix: c.suffix,
       phonetic_given: c.phonetic_given, phonetic_family: c.phonetic_family, file_as: c.file_as,
     }),
-    gender: c.gender,
+    gender: normalizeGender(c.gender),
     birthday: c.birthday,
     photo: c.photo,
     job_title: c.job_title,

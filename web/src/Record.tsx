@@ -83,6 +83,7 @@ function TopicView({ slug, reloadKey, actions }: { slug: string; reloadKey: stri
       </div>
       <PrivateBox p={t.private} unlock={actions.unlock} />
       {t.summary.trim() && <Markdown text={t.summary} />}
+      {t.type === "people" && <GenderField key={t.slug} t={t} />}
       {t.facts.length > 0 && (
         <dl className="kv">
           {t.facts.map((f) => <div key={f.kind}><dt>{f.kind}</dt><dd>{f.value ?? (f.conflict ? "sources disagree" : "")}</dd></div>)}
@@ -120,6 +121,32 @@ function TopicView({ slug, reloadKey, actions }: { slug: string; reloadKey: stri
       </section>
       {t.hidden_private > 0 && <LockedNote unlock={actions.unlock} />}
     </article>
+  );
+}
+
+/** A person's gender, recorded or (dimmed) guessed from their family relations, and a way to set it. */
+function GenderField({ t }: { t: TopicRecord }) {
+  const [g, setG] = useState({ gender: t.gender, guessed: t.gender_guessed });
+  const [error, setError] = useState("");
+  const change = async (v: string) => {
+    setError("");
+    try {
+      const r = await api.family.setGender(t.slug, (v || null) as "female" | "male" | null);
+      setG({ gender: (r.gender ?? undefined) as TopicRecord["gender"], guessed: undefined });
+    } catch (e: any) { setError(e.message); }
+  };
+  return (
+    <div className="gender-row">
+      <label className="fam-field">Gender
+        <select value={g.guessed ? "" : g.gender ?? ""} onChange={(e) => change(e.target.value)}>
+          <option value="">{g.guessed ? `Not recorded (looks ${g.gender})` : "Not recorded"}</option>
+          <option value="female">Female</option>
+          <option value="male">Male</option>
+        </select>
+      </label>
+      {g.guessed && <button type="button" className="linkbtn" onClick={() => change(g.gender!)}>Record {g.gender}</button>}
+      {error && <span className="error">{error}</span>}
+    </div>
   );
 }
 
