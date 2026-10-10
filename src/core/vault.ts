@@ -230,7 +230,7 @@ export class Vault {
     return this;
   }
 
-  /** Re-reads .brain/config.json (a synced copy's changed). */
+  /** Re-reads .brain/config.json (it changed on disk). */
   async reloadConfig(): Promise<void> {
     this.config = { ...DEFAULT_CONFIG, ...JSON.parse(await readFile(this.configPath, "utf8")) };
   }
@@ -1544,7 +1544,6 @@ export class Vault {
         console.error(`llacer: cannot decrypt ${rel}: ${err.message}`);
       }
     }
-    // A read-only copy leaves these changes to the brain's own server (unlocked along with it).
     await this.redirectPrivateEntries();
     for (const e of this.allEntries(false)) await this.indexParts(e.meta);
     return this.privateEntries.size;

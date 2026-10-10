@@ -40,7 +40,7 @@ export function revOf(meta: Record<string, any>, body: string): string {
 /**
  * JSON with keys in a fixed order, and without the empty lists a file leaves out: the same
  * metadata gives the same fingerprint whether it was built in memory or read back from the file
- * (another process, or a brain's synced copy).
+ * (another process, or another computer's llacer).
  */
 function canonical(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map((x) => (x === undefined ? "null" : canonical(x))).join(",")}]`;
