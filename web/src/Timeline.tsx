@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type TimelineFacet, type TimelineLensItem, type TimelineResponse } from "./api.ts";
 import { useWidth } from "./River.tsx";
+import { BrainDot } from "./Brains.tsx";
 import { ZOOMS, type Selection, type TimelineFilter, type Zoom } from "./router.ts";
 
 const DAY_MS = 86_400_000;
@@ -411,7 +412,7 @@ export function Timeline({ reloadKey, zoom, at, filter, sel, onView, onFilter, o
           <ol className="tl-list">
             {visible.map((i) => (
               <li key={i.id}>
-                <button type="button" className="linkbtn" onClick={() => onItem(i)}>{i.private ? "Private: " : ""}{i.title}</button>
+                <BrainDot id={i.brain} /><button type="button" className="linkbtn" onClick={() => onItem(i)}>{i.private ? "Private: " : ""}{i.title}</button>
                 <span className="fine"> · {i.kind === "event" ? "event" : "entry"} · {when(i)}</span>
               </li>
             ))}

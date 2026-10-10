@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { area, curveMonotoneX, stack, stackOffsetSilhouette, stackOrderNone } from "d3-shape";
 import { api, EXPLORE_STREAMS, type ExploreItem, type ExploreStream, type RiverResponse, type RiverYearResponse, type StreamCounts } from "./api.ts";
+import { BrainDot } from "./Brains.tsx";
 
 export const STREAM_LABELS: Record<ExploreStream, string> = { people: "People", orgs: "Orgs", places: "Places", projects: "Projects", pets: "Pets", other: "Other" };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -241,7 +242,7 @@ function YearDetail({ year, first, last, hidden, reloadKey, onYear, onDate, onIt
       </button>
       {list.slice(0, 3).map((i) => (
         <button key={i.id} type="button" className={`named${i.private ? " priv" : ""}`} style={{ "--c": color(i.streams[0]) } as CSSProperties} onClick={() => onItem(i)}>
-          {i.kind === "event" ? "◆ " : ""}{i.title}
+          <BrainDot id={i.brain} />{i.kind === "event" ? "◆ " : ""}{i.title}
         </button>
       ))}
       {list.length > 3 && <div className="dots" aria-hidden="true">

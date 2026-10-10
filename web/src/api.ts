@@ -1,13 +1,13 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
-  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type ContextResponse, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
+  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type BrainsResponse, type ContextResponse, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
   type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
 export type {
-  Access, AuthState, ContextResponse, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
+  Access, AuthState, BrainStatus, BrainsResponse, ContextResponse, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
   Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, VaultRef,
   MapTiles, PlaceInfo, PlacesResponse, RoleHistory, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
@@ -32,14 +32,45 @@ export class Conflict extends Error {
 /** It's private and the private tier is locked. */
 export class Locked extends Error {}
 
+// The brains this tab reads (null: the enabled ones), sent with every request. Kept for the tab only.
+const BRAINS_KEY = "llacer.brains";
+let brainSelection: string[] | null = (() => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(BRAINS_KEY) ?? "null");
+    return Array.isArray(saved) && saved.length ? saved.map(String) : null;
+  } catch {
+    return null;
+  }
+})();
+
+export const getBrainSelection = () => brainSelection;
+export function setBrainSelection(ids: string[] | null): void {
+  brainSelection = ids?.length ? ids : null;
+  try {
+    if (brainSelection) sessionStorage.setItem(BRAINS_KEY, JSON.stringify(brainSelection));
+    else sessionStorage.removeItem(BRAINS_KEY);
+  } catch {
+    // Storage blocked: the selection lasts until the page reloads.
+  }
+}
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, {
     ...init,
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json", ...(init.method && init.method !== "GET" ? { [CSRF_HEADER]: "1" } : {}) },
+    headers: {
+      "Content-Type": "application/json",
+      ...(init.method && init.method !== "GET" ? { [CSRF_HEADER]: "1" } : {}),
+      ...(brainSelection ? { "x-llacer-brains": brainSelection.join(",") } : {}),
+    },
   });
   if (res.status === 401) throw new NotSignedIn();
   const data = await res.json().catch(() => ({}));
+  // A brain this tab chose was removed (on the PC, or in another tab): go back to the enabled ones.
+  if (res.status === 400 && brainSelection && /^No brain /.test(data.error ?? "")) {
+    setBrainSelection(null);
+    return call<T>(path, init);
+  }
   if (data.passkey_needed) throw new PasskeyNeeded(data.error);
   if (res.status === 409 && data.conflict) throw new Conflict(data.error, data.rev);
   if (res.status === 423) throw new Locked(data.error);
@@ -49,9 +80,22 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   context: () => call<ContextResponse>("/api/context"),
-  /** Unlocks with the vault passphrase typed into the web app. */
-  unlock: (passphrase: string) => call<{ status: "unlocked"; ttl_minutes: number }>("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase }) }),
-  lock: () => call<{ unlocked: false }>("/api/lock", { method: "POST" }),
+  /**
+   * Unlocks with the vault passphrase typed into the web app: every locked brain it opens (or just
+   * `brain`). `still_locked`: brains with another passphrase.
+   */
+  unlock: (passphrase: string, brain?: string) =>
+    call<{ status: "unlocked"; ttl_minutes: number; unlocked?: string[]; still_locked?: string[] }>("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase, brain }) }),
+  lock: (brain?: string) => call<{ unlocked: false }>("/api/lock", { method: "POST", body: JSON.stringify({ brain }) }),
+  brains: {
+    list: () => call<BrainsResponse>("/api/brains"),
+    /** Registers a vault folder (create: a new, empty vault there). This PC only. */
+    add: (b: { path: string; name?: string; color?: string; create?: boolean }) => send<BrainsResponse>("POST", "/api/brains", b),
+    update: (id: string, patch: { name?: string; color?: string; enabled?: boolean }) => send<BrainsResponse>("PATCH", `/api/brains/${enc(id)}`, patch),
+    setDefault: (id: string) => send<BrainsResponse>("POST", `/api/brains/${enc(id)}/default`, {}),
+    /** Unregisters it; its files stay where they are. */
+    remove: (id: string) => send<BrainsResponse>("DELETE", `/api/brains/${enc(id)}`),
+  },
   send: (req: JobRequest) => call<JobCreated>("/api/jobs", { method: "POST", body: JSON.stringify(req) }),
   suggestions: () => call<{ items: Suggestion[] }>("/api/suggestions"),
   refs: (topics: string[], entries: string[]) =>

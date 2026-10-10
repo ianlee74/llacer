@@ -11,7 +11,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
 import { toolWords, useChat, type Change, type Item, type Reply } from "./chat.ts";
-import { AddDeviceDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
+import { AddDeviceDialog, ManageBrainsDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
+import { BrainPicker, BrainsProvider } from "./Brains.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { Chip, Markdown, RefsProvider, type LinkTarget } from "./Markdown.tsx";
 import { Orb, type OrbState } from "./Orb.tsx";
@@ -77,6 +78,7 @@ export function App() {
   /** On the PC with remote access set up: the public origin, for "Add a device". */
   const [remoteOrigin, setRemoteOrigin] = useState<string | null>(null);
   const [addDevice, setAddDevice] = useState(false);
+  const [manageBrains, setManageBrains] = useState(false);
   /** Wide Converse: what's opened in the context panel. */
   const [aside, setAside] = useState<LinkTarget | null>(null);
   const wide = useMedia(WIDE);
@@ -324,15 +326,19 @@ export function App() {
     pathFrom: (slug) => setSearch({ pathFrom: slug }),
     unlock: () => setUnlockAsk({ reason: "The record leaves private entries out while they're locked." }),
   };
-  const reloadKey = ctx ? `${ctx.private_tier}:${ctx.counts.entries}:${ctx.counts.topics}` : "";
+  const reloadKey = ctx ? `${ctx.private_tier}:${ctx.counts.entries}:${ctx.counts.topics}:${ctx.selection?.join(",") ?? ""}` : "";
+  /** The brains read changed (picker, default brain, registry): reload what depends on them. */
+  const brainsChanged = () => { void refresh(); loadSuggestions(); };
 
   return (
+    <BrainsProvider ctx={ctx}>
     <RefsProvider onOpen={openChip}>
       <div className={`shell ${route.view}${talking ? " talking" : ""}`}>
       <header className="masthead">
         <div className="brand"><img src="/favicon.svg" alt="" /><span className="brand-name">llacer</span></div>
         {views}
         <div className="top-right">
+          <BrainPicker ctx={ctx} onChange={brainsChanged} onManage={isLocal && (ctx?.brains?.length ?? 0) > 0 ? () => setManageBrains(true) : undefined} />
           {nudgeUi}
           {lockUi}
           {isLocal && remoteOrigin && (
@@ -431,8 +437,10 @@ export function App() {
           onPick={picked} onClose={() => setSearch(null)} onUnlock={() => { setSearch(null); setUnlockAsk({}); }} />
       )}
       {addDevice && remoteOrigin && <AddDeviceDialog origin={remoteOrigin} onClose={() => setAddDevice(false)} />}
-      {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} />}
+      {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} brains={ctx?.brains} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} onProgress={() => void refresh()} />}
+      {manageBrains && <ManageBrainsDialog onClose={() => setManageBrains(false)} onChanged={brainsChanged} />}
     </RefsProvider>
+    </BrainsProvider>
   );
 }
 
