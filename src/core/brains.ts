@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { Vault } from "./vault.ts";
 import { defaultIndexPath } from "./store.ts";
+import { UnionView } from "./union.ts";
 import {
   brainIdFor, readAppConfig, readRegistry, samePath, validateRegistry, writeRegistry, type BrainDef, type Registry,
 } from "./app-config.ts";
@@ -98,6 +99,15 @@ export class BrainSet {
   select(ids?: string[]): Brain[] {
     if (!ids?.length) return this.enabled();
     return [...new Set(ids)].map((id) => this.get(id));
+  }
+
+  /**
+   * The selected brains (default: the enabled ones) read as one. The default brain comes first
+   * when selected, so its copy of a topic shared with another brain is the primary one.
+   */
+  view(ids?: string[]): UnionView {
+    const picked = this.select(ids).sort((a, b) => Number(b.def.id === this.defaultId) - Number(a.def.id === this.defaultId));
+    return new UnionView(picked.map((b) => ({ id: b.def.id, vault: b.vault })));
   }
 
   /** Opens the vaults of the given brains (default: the enabled ones plus the default brain). */

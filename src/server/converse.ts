@@ -1,6 +1,7 @@
 // Read-only helpers behind the Converse view: suggested prompts, and what `llacer:` links in
 // a reply point to (for citation chips). None of this calls the model.
 import type { Vault } from "../core/vault.ts";
+import type { VaultReader } from "../core/union.ts";
 import { plainParts } from "../shared/private-parts.ts";
 import { interviewAgenda } from "../core/interview.ts";
 import type { Peek, RefsResponse, Suggestion } from "../shared/api.ts";
@@ -48,7 +49,7 @@ export async function suggestions(vault: Vault, limit = 6): Promise<Suggestion[]
 }
 
 /** Titles and types for the topics and entries a reply links to. Private entries only while unlocked. */
-export function refs(vault: Vault, topics: string[], entries: string[]): RefsResponse {
+export function refs(vault: VaultReader, topics: string[], entries: string[]): RefsResponse {
   const out: RefsResponse = { topics: {}, entries: {} };
   for (const slug of topics.slice(0, 200)) {
     const t = vault.getTopic(slug);
@@ -67,7 +68,7 @@ const excerpt = (text: string, max = 700) => {
 };
 
 /** A quick look at a chip's target: `topic/<slug>` or `entry/<id>`. Null when it doesn't exist. */
-export async function peek(vault: Vault, ref: string): Promise<Peek | null> {
+export async function peek(vault: VaultReader, ref: string): Promise<Peek | null> {
   const m = /^(topic|entry)\/(.+)$/.exec(ref);
   if (!m) return null;
   const [, kind, id] = m;

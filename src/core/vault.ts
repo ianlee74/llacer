@@ -116,6 +116,8 @@ export interface TimelineItem {
   place?: string;
   said_by?: string;
   estimated?: boolean;
+  /** Which brain it's from (when several brains are read together). */
+  brain?: string;
 }
 
 /** A contact card from before contact records (one encrypted file per address-book contact). Read only to migrate. */

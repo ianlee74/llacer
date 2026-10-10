@@ -7,7 +7,7 @@
 // locked (allEntries, timeline, search). So while locked, nothing here can count, link, name
 // or find them; the responses carry only how many there are (`hidden_private`).
 import { FamilyGraph, isFamilyKind } from "../core/family.ts";
-import type { Vault } from "../core/vault.ts";
+import type { VaultReader } from "../core/union.ts";
 import { ConnectionGraph, connections } from "../core/connections.ts";
 import { endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
 import { resolveRole, roleSpan } from "../core/roles.ts";
@@ -24,7 +24,7 @@ const ordered = (set: Set<ExploreStream>) => EXPLORE_STREAMS.filter((s) => set.h
 const DAY_PRECISE = new Set([undefined, "exact", "day"]);
 
 /** Private entries the vault is hiding right now (0 when unlocked or without a private tier). */
-export async function hiddenPrivate(vault: Vault): Promise<number> {
+export async function hiddenPrivate(vault: VaultReader): Promise<number> {
   if (vault.session.unlocked || !vault.config.recipient) return 0;
   return (await vault.listPrivateStubs()).length;
 }
@@ -40,7 +40,7 @@ type Item = ExploreItem & { start: string; end: string; precision?: string; abou
  * Timeline items (entries, their events, contact records' dates) with the streams each involves,
  * and the topics (`about`) and tags each one touches.
  */
-function items(vault: Vault, q: { from?: string; to?: string; topic?: string; people?: string[]; tags?: string[] } = {}): Item[] {
+function items(vault: VaultReader, q: { from?: string; to?: string; topic?: string; people?: string[]; tags?: string[] } = {}): Item[] {
   const topics = vault.topicMap();
   const streams = (slugs: string[]) => {
     const set = new Set<ExploreStream>();
@@ -80,7 +80,7 @@ function add(counts: StreamCounts, streams: ExploreStream[]) {
 }
 
 /** Counts per year, from the first item's year to the last (empty years too, so gaps show). */
-export async function river(vault: Vault): Promise<RiverResponse> {
+export async function river(vault: VaultReader): Promise<RiverResponse> {
   const byYear = new Map<number, { counts: StreamCounts; items: number }>();
   for (const i of items(vault)) {
     const y = Number(i.start.slice(0, 4));
@@ -97,7 +97,7 @@ export async function river(vault: Vault): Promise<RiverResponse> {
 }
 
 /** One year by month. Items whose date spans more than one month count as "undated" in it. */
-export async function riverYear(vault: Vault, year: number, limit = 400): Promise<RiverYearResponse> {
+export async function riverYear(vault: VaultReader, year: number, limit = 400): Promise<RiverYearResponse> {
   const list = items(vault, { from: String(year), to: String(year) }).filter((i) => Number(i.start.slice(0, 4)) === year);
   const months = Array.from({ length: 12 }, (_, m) => ({ month: m + 1, counts: {} as StreamCounts, items: 0 }));
   const undated = { counts: {} as StreamCounts, items: 0 };
@@ -110,7 +110,7 @@ export async function riverYear(vault: Vault, year: number, limit = 400): Promis
 }
 
 /** What happened on a day, in a month or in a year. */
-export function onDate(vault: Vault, date: string, limit = 200): DateResponse {
+export function onDate(vault: VaultReader, date: string, limit = 200): DateResponse {
   const d = normalizeDate(date).slice(0, 10);
   const list = items(vault, { from: d, to: d });
   return { date: d, items: list.slice(0, limit).map(strip), total: list.length };
@@ -121,7 +121,7 @@ export function onDate(vault: Vault, date: string, limit = 200): DateResponse {
  * the same entries, as ConnectionGraph counts them). The best-connected `limit` topics are kept,
  * plus the `focus` topics (what Explore has selected) and everything linked to them.
  */
-export async function graph(vault: Vault, limit = 500, focus: string[] = []): Promise<GraphResponse> {
+export async function graph(vault: VaultReader, limit = 500, focus: string[] = []): Promise<GraphResponse> {
   const g = new ConnectionGraph(vault);
   const mentions = new Map<string, number>();
   for (const e of vault.allEntries()) for (const s of new Set(entrySlugs(e.meta))) mentions.set(s, (mentions.get(s) ?? 0) + 1);
@@ -164,7 +164,7 @@ export async function graph(vault: Vault, limit = 500, focus: string[] = []): Pr
 }
 
 /** The shortest ways from one topic to another, through relations and shared entries. */
-export async function path(vault: Vault, from: string, to: string): Promise<PathResponse | null> {
+export async function path(vault: VaultReader, from: string, to: string): Promise<PathResponse | null> {
   if (!vault.getTopic(from) || !vault.getTopic(to)) return null;
   const g = new ConnectionGraph(vault);
   const paths = from === to ? [] : g.paths(from, to, 6, 5);
@@ -178,7 +178,7 @@ export async function path(vault: Vault, from: string, to: string): Promise<Path
 const place = (a: any) => (a ? [a.city, a.state, a.country].filter(Boolean).join(", ") || undefined : undefined);
 
 /** A topic's whole record: its text, facts, relations, who it's with, and its timeline. */
-export async function topicRecord(vault: Vault, slug: string, limit = 60): Promise<TopicRecord | null> {
+export async function topicRecord(vault: VaultReader, slug: string, limit = 60): Promise<TopicRecord | null> {
   const t = vault.getTopic(slug);
   if (!t) return null;
   const r = vault.readTopic(slug, 0);
@@ -216,7 +216,7 @@ export async function topicRecord(vault: Vault, slug: string, limit = 60): Promi
 }
 
 /** A whole entry. A private one while locked says only that it's locked; an unknown one is null. */
-export async function entryRecord(vault: Vault, id: string): Promise<EntryRecord | null> {
+export async function entryRecord(vault: VaultReader, id: string): Promise<EntryRecord | null> {
   if (!vault.getEntry(id)) {
     const locked = !vault.session.unlocked && !!vault.config.recipient && (await vault.listPrivateStubs()).some((s) => s.id === id);
     return locked ? { id, title: "Private entry", private: true, locked: true } : null;
@@ -253,7 +253,7 @@ const day = (key: string) => key.slice(0, 10);
  * The zoomable timeline: the items in a window, the filtered set's extent and years (for gaps
  * and "fit"), and what each filter can choose from.
  */
-export async function timelineLens(vault: Vault, q: TimelineLensQuery): Promise<TimelineResponse> {
+export async function timelineLens(vault: VaultReader, q: TimelineLensQuery): Promise<TimelineResponse> {
   const from = q.from ? startKey(normalizeDate(q.from)) : "";
   const to = q.to ? endKey(normalizeDate(q.to)) : "";
   const limit = Math.max(1, Math.min(5000, q.limit ?? 2000));
@@ -310,7 +310,7 @@ const COARSE = new Set(["week", "month", "year", "decade", "approx"]);
  * Place topics (with coordinates where known, and how many entries involve each) and the
  * history of every role: which place was "home", or which org was "work", when.
  */
-export async function places(vault: Vault, tiles: MapTiles | null = null): Promise<PlacesResponse> {
+export async function places(vault: VaultReader, tiles: MapTiles | null = null): Promise<PlacesResponse> {
   const uses = new Map<string, { n: number; first: string; last: string }>();
   for (const e of vault.allEntries()) {
     const at = entryInterval(e.meta).start;
@@ -365,7 +365,7 @@ export async function places(vault: Vault, tiles: MapTiles | null = null): Promi
  * no visible entry uses and nobody set up (no kind, dates, parent or children) is left out: it
  * may have come from a private entry.
  */
-export async function tags(vault: Vault): Promise<TagsResponse> {
+export async function tags(vault: VaultReader): Promise<TagsResponse> {
   const reg = vault.tags;
   const direct = new Map<string, number>();
   const under = new Map<string, { n: number; first: string; last: string }>();
@@ -413,7 +413,7 @@ export async function tags(vault: Vault): Promise<TagsResponse> {
 const DATE_Q = /^\d{4}(-\d{2}(-\d{2})?)?$/;
 
 /** Topics and entries (the vault's own search, which skips private entries while locked), and a date. */
-export function search(vault: Vault, q: string, limit = 20): SearchResponse {
+export function search(vault: VaultReader, q: string, limit = 20): SearchResponse {
   const query = q.trim().slice(0, 200);
   const hits: SearchHit[] = [];
   if (DATE_Q.test(query)) {
@@ -458,7 +458,7 @@ const words = (s: string) => s.toLowerCase().replace(/[’']s\b/g, "").split(/[^
  * names (by title or alias, or a person's or pet's first name), the dates in it, and the word being
  * typed now as the start of a name. A short text is also searched as a whole, which finds entries.
  */
-export function mentions(vault: Vault, q: string, limit = 8): SearchResponse {
+export function mentions(vault: VaultReader, q: string, limit = 8): SearchResponse {
   const text = q.slice(0, 500);
   const said = words(text);
   const padded = ` ${said.join(" ")} `;
