@@ -643,6 +643,12 @@ export class LlacerServer {
         .filter((c) => c.turns > 0 || c.running);
       return send(res, 200, { items });
     }
+    // Make a conversation private by hand (it can't be made public again). Before its first message too.
+    if (POST && (m = /^\/api\/conversations\/([\w-]{1,100})\/private$/.exec(p))) {
+      if (!v.config.recipient) throw new HttpError(400, "The private tier isn't set up. Run `brain init`.");
+      await this.conversations.markPrivate(m[1], { create: true });
+      return send(res, 200, { id: m[1], private: true });
+    }
     if ((m = /^\/api\/conversations\/([\w-]{1,100})$/.exec(p))) {
       const id = m[1];
       if (GET) {

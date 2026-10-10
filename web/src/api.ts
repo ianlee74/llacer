@@ -60,6 +60,9 @@ export const api = {
   conversation: (id: string) => call<ConversationDoc>(`/api/conversations/${encodeURIComponent(id)}`),
   archiveConversation: (id: string, archived: boolean) =>
     call<{ id: string; archived: boolean }>(`/api/conversations/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ archived }) }),
+  /** Encrypts the conversation's history from now on (before its first message too). One way. */
+  makeConversationPrivate: (id: string) =>
+    call<{ id: string; private: true }>(`/api/conversations/${encodeURIComponent(id)}/private`, { method: "POST" }),
   deleteConversation: (id: string) => call<{ deleted: string }>(`/api/conversations/${encodeURIComponent(id)}`, { method: "DELETE" }),
   refs: (topics: string[], entries: string[]) =>
     call<RefsResponse>(`/api/refs?topics=${topics.map(encodeURIComponent).join(",")}&entries=${entries.map(encodeURIComponent).join(",")}`),

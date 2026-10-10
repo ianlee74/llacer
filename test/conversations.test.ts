@@ -36,8 +36,10 @@ async function setup(opts: { worker?: boolean } = {}) {
   const chat = async (text: string, conversation?: string) => {
     const job = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ text, conversation }) })).data;
     const res = await fetch(`${server.origin}/api/jobs/${job.id}/stream`, { headers: { cookie } });
-    await res.text();
-    return job as { id: string; conversation: string };
+    const stream = await res.text();
+    const said = stream.split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)))
+      .filter((e) => e.t === "text").map((e) => e.text).join("");
+    return { ...job, said } as { id: string; conversation: string; said: string };
   };
   /** The turn is stored just after its stream ends. */
   const stored = async (id: string, turns: number) => {
@@ -84,6 +86,37 @@ test("conversations: listed, reopened, archived and deleted", async () => {
     assert.equal((await api(`/api/conversations/${b.conversation}`)).status, 404);
     assert.ok(!(await readdir(server.conversations.dir)).includes(b.conversation), "its turns are gone");
     assert.equal((await api("/api/conversations/..%2F..%2Fx")).status, 404, "ids are checked");
+  } finally {
+    await close();
+  }
+});
+
+test("conversations: made private by hand, after some turns or before the first", async () => {
+  const { server, api, chat, stored, close } = await setup();
+  try {
+    const later = await chat("Some ordinary talk");
+    await stored(later.conversation, 1);
+    assert.equal((await api(`/api/conversations/${later.conversation}/private`, { method: "POST" })).status, 200);
+    const info = await stored(later.conversation, 1);
+    assert.equal(info.private, true);
+    assert.equal(info.title, null);
+    assert.deepEqual(await readdir(path.join(server.conversations.dir, later.conversation)), ["0001.age"]);
+    assert.equal((await api(`/api/conversations/${later.conversation}`)).status, 423);
+
+    // Before the first message: the title and every turn are encrypted from the start.
+    const id = "fresh-conversation-1";
+    assert.equal((await api(`/api/conversations/${id}/private`, { method: "POST" })).status, 200);
+    assert.ok(!(await api("/api/conversations")).data.items.some((c: any) => c.id === id), "not listed until something's said");
+    const first = await chat("A secret first message", id);
+    assert.match(first.said, /^turn 1: A secret first message/, "no talk of an earlier conversation");
+    const fresh = await stored(id, 1);
+    assert.equal(fresh.private, true);
+    assert.equal(fresh.title, null);
+    assert.ok(!(await readFile(path.join(server.conversations.dir, "index.json"), "utf8")).includes("secret first"));
+    assert.deepEqual(await readdir(path.join(server.conversations.dir, id)), ["0001.age"]);
+
+    assert.equal((await api("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase: PASSPHRASE }) })).data.status, "unlocked");
+    assert.equal((await api(`/api/conversations/${id}`)).data.info.title, "A secret first message");
   } finally {
     await close();
   }
