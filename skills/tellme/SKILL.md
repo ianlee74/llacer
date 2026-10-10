@@ -16,6 +16,7 @@ field shows what's open.
 | The user wants to… | Do |
 |---|---|
 | record something / journal / "remember that…" / tell about their day | **journal** skill |
+| "journal today", daily check-in, "what haven't I answered today" | **journal-today** skill |
 | record something private (including any entry that starts with "private"), or their own health/finance | **journal-private** skill |
 | scan, research, backfill, catch up from email/calendar/photos/repos | **research** skill |
 | review what research found | "Review research" below |

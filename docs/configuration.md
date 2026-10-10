@@ -8,7 +8,7 @@ in the app folder. Nothing here lives in the vault.
 | Variable | Used by | Default | What it does |
 |---|---|---|---|
 | `LLACER_VAULT` | everything | the vault saved by `brain setup`, else `~/llacer` | The vault folder. `--vault <path>` wins over it. |
-| `LLACER_DATA` | everything | `%LOCALAPPDATA%\llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, and remote access's files (below). |
+| `LLACER_DATA` | everything | `%USERPROFILE%\.llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, and remote access's files (below). |
 | `LLACER_INDEX` | everything | the app folder (Windows), `~/.cache/llacer` elsewhere | The search index file (a cache; safe to delete). |
 | `PORT` | `brain serve` | `4823` (`8080` in the container image) | The plain-HTTP port on 127.0.0.1 (this PC only), when `--port` isn't given. With `LLACER_BEHIND_PROXY`, the port the proxy forwards to instead (127.0.0.1 then gets a free port for the worker). |
 | `LLACER_PUBLIC_ORIGIN` | `brain serve`, `brain passkey add` | not set | Turns on remote access: the HTTPS address other devices use, like `https://llacer.example.com` (a port is optional; 443 by default). The server then also listens over HTTPS on that port on every interface, for that host name only. Its host name is the passkeys' relying-party ID. Needs the next two. See [remote-access.md](remote-access.md). |
@@ -26,6 +26,7 @@ in the app folder. Nothing here lives in the vault.
 | `ANTHROPIC_BASE_URL` | the API fallback | the Claude API | Read by the Anthropic SDK, for a proxy or gateway. |
 | `LLACER_MAP_TILES` | `brain serve` | not set (off) | A map tile server for Explore's Places lens, like `https://tile.openstreetmap.org/{z}/{x}/{y}.png` (`https://` with `{z}`, `{x}` and `{y}`). **A privacy choice:** each browser that shows the map then fetches images from that server, which sees the device's address and which area it's looking at. Unset, the lens draws the places' coordinates on a plain latitude/longitude grid and fetches nothing from elsewhere. Each device can still turn tiles off (the map's **Map tiles** button). Follow the tile server's usage policy. `off` turns it off when `config.json` sets it. |
 | `LLACER_MAP_TILES_ATTRIBUTION` | `brain serve` | `Map tiles: <host>` | The credit shown on the map, like `© OpenStreetMap contributors`. |
+| `LLACER_JOURNAL_NUDGE_HOURS` | `brain serve` | `4` | The journal nudge: after this many hours without a journal entry you wrote (research's don't count), the web app shows a ✎ indicator and Windows shows a toast. Only the latest is kept: a new one replaces the last, and writing an entry clears both. Still nothing hours later, it's raised again. Its **Journal now** opens the app and starts the daily check-in (the `journal-today` skill). `off` (or `0`) turns it off. No toasts in a container or off Windows; the indicator still shows. |
 | `LLACER_DENYLIST` | `npm run check:private`, the pre-commit hook | `<app folder>/denylist.txt` | Personal terms that must not be committed (contributors only). |
 
 ## Command-line flags
@@ -70,6 +71,7 @@ task); an environment variable wins over its key:
 | `listen_host` | `LLACER_LISTEN_HOST` |
 | `map_tiles` | `LLACER_MAP_TILES` |
 | `map_tiles_attribution` | `LLACER_MAP_TILES_ATTRIBUTION` |
+| `journal_nudge_hours` | `LLACER_JOURNAL_NUDGE_HOURS` |
 
 ```json
 {

@@ -36,6 +36,7 @@ import { AuditLog, type AuditEvent } from "./audit.ts";
 import type { RemoteSettings } from "./settings.ts";
 import { certProblems, readTls, watchTls } from "./tls.ts";
 import { logger, type Log } from "./log.ts";
+import type { JournalNudge } from "./nudges.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WEB_DIST = path.join(REPO, "web", "dist");
@@ -140,6 +141,8 @@ export interface LlacerServerOptions {
   log?: Log;
   /** Explore's map tiles from an external server (default: none, a plain grid). */
   mapTiles?: MapTiles | null;
+  /** The journal nudge (`brain serve` starts it): shown in /api/context. */
+  nudge?: JournalNudge | null;
 }
 
 export class LlacerServer {
@@ -460,6 +463,7 @@ export class LlacerServer {
             unlock_minutes: this.remote!.unlockMinutes,
             passkey_fresh_seconds: Math.max(0, Math.round((who.session!.verified + FRESH_MS - (this.opts.clock ?? Date.now)()) / 1000)),
           },
+        nudges: [this.opts.nudge?.active].filter((n) => !!n),
       };
       return send(res, 200, ctx);
     }
@@ -594,7 +598,7 @@ export class LlacerServer {
       } catch (err: any) {
         throw err instanceof HttpError ? err : new HttpError(400, err.message);
       }
-      const created: JobCreated = { id: job.id, conversation: job.conversation, mode: job.mode, engine: this.jobs.engine };
+      const created: JobCreated = { id: job.id, conversation: job.conversation, engine: this.jobs.engine };
       return send(res, 200, created);
     }
     if (GET && (m = /^\/api\/jobs\/([^/]+)\/stream$/.exec(p))) {
@@ -615,8 +619,8 @@ export class LlacerServer {
       const job = await this.jobs.next();
       if (gone && job) return this.jobs.requeue(job); // the worker hung up while we waited
       if (!job) { res.writeHead(204).end(); return; }
-      const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation, job.mode) };
-      return send(res, 200, { id: job.id, conversation: job.conversation, mode: job.mode, text: job.text, voice: job.voice, api_approved: job.api_approved, mcp });
+      const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation) };
+      return send(res, 200, { id: job.id, conversation: job.conversation, text: job.text, voice: job.voice, api_approved: job.api_approved, mcp });
     }
     if (req.method === "POST" && p === "/worker/status") {
       const b = await body(req);

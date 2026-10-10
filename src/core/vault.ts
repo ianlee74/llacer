@@ -162,7 +162,7 @@ export interface TopicDeleteResult extends TopicReferences {
 }
 
 export interface VaultOptions {
-  /** Where the persisted search/metadata index lives (default: %LOCALAPPDATA%). */
+  /** Where the persisted search/metadata index lives (default: the cache folder, see cacheDir). */
   indexPath?: string;
 }
 

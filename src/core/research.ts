@@ -10,6 +10,7 @@ import exifr from "exifr";
 import { atomicWrite, distanceKm, toPosix, ulid, type Coords } from "./util.ts";
 import { localIso } from "./time.ts";
 import { scanContacts } from "./contacts.ts";
+import { cacheDir } from "./app-config.ts";
 import type { Vault } from "./vault.ts";
 
 const run = promisify(execFile);
@@ -480,8 +481,7 @@ interface PhotoMeta { s: number; m: string; t?: string; lat?: number; lon?: numb
 const PHOTO_INDEX_VERSION = 2;
 
 function photoCachePath(): string {
-  const base = process.env.LOCALAPPDATA || path.join(os.homedir(), ".cache");
-  return path.join(base, "llacer", "photo-cache.json");
+  return path.join(cacheDir(), "photo-cache.json");
 }
 
 /** Date from names like 20240512_143000.jpg, IMG_20240512_143000, 2024-05-12 14.30.00. */

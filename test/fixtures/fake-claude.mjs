@@ -103,7 +103,7 @@ async function turn(message) {
       say(await call(name, json ? JSON.parse(json) : {}));
     } else {
       const ctx = JSON.parse(await call("get_context", {}));
-      for (const chunk of [`turn ${turns}: `, message, ` | entries=${ctx.counts.entries}`, ` | allowed=${flag("--allowedTools")}`, ` | persist=${!args.includes("--no-session-persistence")}`]) say(chunk);
+      for (const chunk of [`turn ${turns}: `, message, ` | entries=${ctx.counts.entries}`, ` | allowed=${flag("--allowedTools")}`, ` | persist=${!args.includes("--no-session-persistence")}`, ` | prompt=${/# tellme/.test(readFileSync(flag("--append-system-prompt-file"), "utf8")) ? "file" : "missing"}`]) say(chunk);
     }
     out({ type: "result", subtype: "success", is_error: false, num_turns: 2, duration_ms: 5, result: "ok" });
   } catch (err) {

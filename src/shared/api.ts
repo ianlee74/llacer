@@ -1,10 +1,6 @@
 // Types shared by the server (src/server), the engines (src/agent) and the web app (web/).
 // Type-only plus a few constants, so the web app can import it without pulling in Node code.
 
-export const JOB_MODES = ["ask", "journal", "private"] as const;
-/** Ask is read-only, Journal writes, Private writes encrypted. A conversation keeps its mode. */
-export type JobMode = (typeof JOB_MODES)[number];
-
 /** Something a tool touched, as the UI links it (`llacer:entry/<id>`, `llacer:topic/<slug>`) or lists it (a to-do). */
 export interface VaultRef {
   kind: "entry" | "topic" | "todo";
@@ -82,6 +78,18 @@ export interface ContextResponse {
   todos: Record<string, number>;
   engine: EngineStatus;
   access: Access;
+  /** Active nudges (src/server/nudges.ts): at most one of each kind. */
+  nudges: Nudge[];
+}
+
+/** A reminder `brain serve` raised by itself, e.g. no journal entry for a few hours. */
+export interface Nudge {
+  kind: "journal";
+  title: string;
+  message: string;
+  /** The last entry it's counting from (null: there's none yet). */
+  since: string | null;
+  raised_at: string;
 }
 
 /**
@@ -120,7 +128,6 @@ export interface PasskeyLink {
 
 export interface JobRequest {
   conversation?: string;
-  mode: JobMode;
   text: string;
   /** Spoken, and the reply will be read aloud, so Claude answers briefly, for the ear. */
   voice?: boolean;
@@ -139,7 +146,6 @@ export interface Suggestion {
   title: string;
   /** What's sent when it's tapped. */
   text: string;
-  mode: JobMode;
 }
 
 /** Titles and types for `llacer:` links, so chips get their topic type's color. */
@@ -170,7 +176,6 @@ export interface UnlockRequest {
 export interface JobCreated {
   id: string;
   conversation: string;
-  mode: JobMode;
   engine: EngineStatus;
 }
 

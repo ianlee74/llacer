@@ -2,19 +2,17 @@
 // Vault as the web UI. So unlocking in the UI unlocks the chat's tools too, and caches and
 // the index exist once.
 //
-// Each conversation gets its own bearer token, which carries the conversation's mode. The
-// tool policy for that mode is enforced here: tools outside it aren't registered at all.
+// Each conversation gets its own bearer token. The chat's tool policy is enforced here: tools
+// outside it aren't registered at all.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpServer, type McpContext, type McpServerOptions } from "../mcp/tools.ts";
 import { toolPolicy } from "../agent/prompts.ts";
-import type { JobMode } from "../shared/api.ts";
 
 export interface Grant {
   token: string;
   conversation: string;
-  mode: JobMode;
   lastUsed: number;
 }
 
@@ -28,14 +26,14 @@ export class McpTokens {
   }
 
   /** The conversation's token, issued on first use. */
-  issue(conversation: string, mode: JobMode): string {
+  issue(conversation: string): string {
     const now = Date.now();
     const existing = this.byConversation.get(conversation);
-    if (existing && existing.mode === mode && now - existing.lastUsed < this.idleMs) {
+    if (existing && now - existing.lastUsed < this.idleMs) {
       existing.lastUsed = now;
       return existing.token;
     }
-    const grant: Grant = { token: randomBytes(32).toString("hex"), conversation, mode, lastUsed: now };
+    const grant: Grant = { token: randomBytes(32).toString("hex"), conversation, lastUsed: now };
     this.byConversation.set(conversation, grant);
     return grant.token;
   }
@@ -75,7 +73,7 @@ export async function handleMcp(
       .end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: "Missing or expired llacer MCP token." }, id: null }));
     return;
   }
-  const server = createMcpServer(context.vault, { policy: toolPolicy(grant.mode), context, ...options?.(grant) });
+  const server = createMcpServer(context.vault, { policy: toolPolicy(), context, ...options?.(grant) });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on("close", () => {
     void transport.close();

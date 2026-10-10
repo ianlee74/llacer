@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 import { watch, mkdirSync, renameSync, rmSync, statSync, type FSWatcher } from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Entry, EntryEvent, EntryMeta, Role, Stop, Topic } from "./types.ts";
 import { toPosix } from "./util.ts";
+import { cacheDir } from "./app-config.ts";
 
 // The search/metadata index persisted outside the vault (never synced by OneDrive):
-//   %LOCALAPPDATA%\llacer\index-<hash of vault path>.sqlite
+//   <cache folder>/index-<hash of vault path>.sqlite (~\.llacer on Windows, ~/.cache/llacer elsewhere)
 // Markdown files stay the source of truth; this is a cache keyed by path + mtime + size.
 // Decrypted private entries are indexed only in a separate in-memory database.
 // Being a cache, a damaged index repairs itself: it's moved aside (index-….sqlite.corrupt) and
@@ -30,9 +30,8 @@ export interface Parsers {
 
 export function defaultIndexPath(root: string): string {
   if (process.env.LLACER_INDEX) return process.env.LLACER_INDEX;
-  const base = process.env.LOCALAPPDATA || path.join(os.homedir(), ".cache");
   const hash = createHash("sha1").update(path.resolve(root).toLowerCase()).digest("hex").slice(0, 12);
-  return path.join(base, "llacer", `index-${hash}.sqlite`);
+  return path.join(cacheDir(), `index-${hash}.sqlite`);
 }
 
 /** Text indexed for full-text search: body plus event, place and alias words. */
