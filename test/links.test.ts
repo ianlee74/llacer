@@ -114,6 +114,10 @@ test("links: a brain on another computer reads as one of this computer's brains"
     const sam = (await s.api("/api/explore/topic/sam")).data;
     assert.deepEqual(sam.brains, ["personal", "work"]);
 
+    // Suggestions draw on both brains' to-dos.
+    await s.work.todos.add({ todo_type: "question", title: "Who chairs the Acme board?", author: "agent" });
+    await until("the question to sync", async () => (await s.api("/api/suggestions")).data.items.some((x: any) => /Acme board/.test(x.title)));
+
     // The copy is read only: nothing on this computer writes it.
     await assert.rejects(atomicWrite(path.join(s.def.path, "journal", "x.md"), "no"), /copy of a brain/);
 

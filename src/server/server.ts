@@ -566,8 +566,10 @@ export class LlacerServer {
 
     // Converse: suggested prompts, and what a reply's llacer: links point to.
     if (GET && p === "/api/suggestions") {
-      await v.refresh();
-      return send(res, 200, { items: await suggestions(v) });
+      // The selected brains: the default one first (its story), the others' to-dos too.
+      const read = (await view()).brainIds().map((id) => this.brains.vault(id));
+      const [first, ...rest] = read.length ? read : [v];
+      return send(res, 200, { items: await suggestions(first, 6, rest) });
     }
     if (GET && p === "/api/refs") {
       const u = await view();

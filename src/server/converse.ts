@@ -13,9 +13,18 @@ const monthName = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1] ?? ""} $
  * Suggested prompts from the To Do list and the interview agenda: questions llacer has for the
  * user, gaps in the story, due tasks, and people with no known relationship. One of each kind
  * in turn, so a long list of one kind doesn't crowd out the rest. Ends with "Journal this".
+ * `others`: more brains read along with this one; their due tasks, questions and gaps join in
+ * (the story's timeline gaps and people come from the first brain, the default one).
  */
-export async function suggestions(vault: Vault, limit = 6): Promise<Suggestion[]> {
+export async function suggestions(vault: Vault, limit = 6, others: Vault[] = []): Promise<Suggestion[]> {
   const a = await interviewAgenda(vault, { limit: 3 });
+  for (const o of others) {
+    const b = await interviewAgenda(o, { limit: 2 }).catch(() => null); // one brain's trouble doesn't hide the rest
+    if (!b) continue;
+    a.due_tasks.items.push(...b.due_tasks.items);
+    a.questions.items.push(...b.questions.items);
+    a.gaps.items.push(...b.gaps.items);
+  }
   const seen = new Set<string>();
   const once = <T extends { id: string }>(items: T[]) => items.filter((t) => !seen.has(t.id) && seen.add(t.id));
 

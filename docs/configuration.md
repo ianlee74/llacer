@@ -92,6 +92,11 @@ tags and index.
   needs `brain`. Entries keep their ids, which are unique across brains.
 - **Unlocking:** a passphrase is tried on every locked brain, so brains that share one unlock
   together; the others are asked for by name.
+- **The Work view** shows today's log, projects, drafts and to-dos from every brain read, each with
+  its brain's dot. Something new goes to its project's brain (a new project to the brain picked
+  beside its name); a draft given a project in another brain moves there. **Converse's
+  suggestions** come from the default brain's agenda plus the other brains' to-dos, and **the
+  journal nudge** watches the default brain.
 - **On another computer:** a brain can be one that another computer's llacer serves (below).
 - **One folder only:** `--vault <path>` (or `LLACER_VAULT`) uses that folder as the only brain and
   never changes the registry. `brain setup` no longer writes `--vault` into Claude's config; a

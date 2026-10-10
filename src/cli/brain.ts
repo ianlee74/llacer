@@ -468,10 +468,10 @@ async function serve() {
   // Every enabled brain (and the default one) opens now; others open when a browser selects them.
   const brains = BrainSet.resolve({ vaultArg: values.vault });
   await brains.open();
-  const v = brains.default().vault; // the journal nudge watches the default brain (unless it's on another computer)
+  const v = brains.default().vault; // the journal nudge watches the default brain (its copy, if it's on another computer)
   // Toasts on the PC itself (Windows); a container has no desktop to show them on.
   const toasts = process.platform === "win32" && !remote?.proxy ? windowsToasts(() => `${server.origin}/?journal`, log) : null;
-  const nudge = nudgeHours && !v.readOnly ? new JournalNudge(v, { hours: nudgeHours, notifier: toasts, log }) : null;
+  const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier: toasts, log }) : null;
   const server = new LlacerServer(brains, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles, nudge, linkListen: lan });
   await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
   nudge?.start();

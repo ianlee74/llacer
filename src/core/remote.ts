@@ -201,6 +201,8 @@ export class Mirror {
           await mkdir(path.dirname(full), { recursive: true });
           const tmp = path.join(path.dirname(full), `.${path.basename(full)}.${process.pid}.sync`);
           await writeFile(tmp, Buffer.from(b64, "base64"));
+          // Keep the server's time: "when was this last written" reads the same on the copy.
+          await utimes(tmp, new Date(), new Date(mtime)).catch(() => {});
           await rename(tmp, full);
           state.files[p] = [size, mtime];
           changed.push(p);
