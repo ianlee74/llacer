@@ -121,7 +121,7 @@ export function onDate(vault: Vault, date: string, limit = 200): DateResponse {
  * the same entries, as ConnectionGraph counts them). The best-connected `limit` topics are kept,
  * plus the `focus` topics (what Explore has selected) and everything linked to them.
  */
-export async function graph(vault: Vault, limit = 250, focus: string[] = []): Promise<GraphResponse> {
+export async function graph(vault: Vault, limit = 500, focus: string[] = []): Promise<GraphResponse> {
   const g = new ConnectionGraph(vault);
   const mentions = new Map<string, number>();
   for (const e of vault.allEntries()) for (const s of new Set(entrySlugs(e.meta))) mentions.set(s, (mentions.get(s) ?? 0) + 1);
@@ -149,8 +149,14 @@ export async function graph(vault: Vault, limit = 250, focus: string[] = []): Pr
   const focused = focus.filter((s) => g.titles.has(s));
   for (const s of focused) kept.add(s);
   for (const e of edges) if (focused.includes(e.a) || focused.includes(e.b)) { kept.add(e.a); kept.add(e.b); }
+  // Links to topics left off the graph, so selecting a topic can bring them in.
+  const hidden = new Map<string, number>();
+  for (const e of edges) {
+    if (kept.has(e.a) && !kept.has(e.b)) hidden.set(e.a, (hidden.get(e.a) ?? 0) + 1);
+    if (kept.has(e.b) && !kept.has(e.a)) hidden.set(e.b, (hidden.get(e.b) ?? 0) + 1);
+  }
   return {
-    nodes: [...kept].map((slug) => ({ slug, title: g.name(slug), type: g.titles.get(slug)!.type, entries: mentions.get(slug) ?? 0, degree: degree.get(slug) ?? 0 })),
+    nodes: [...kept].map((slug) => ({ slug, title: g.name(slug), type: g.titles.get(slug)!.type, entries: mentions.get(slug) ?? 0, degree: degree.get(slug) ?? 0, hidden: hidden.get(slug) })),
     edges: edges.filter((e) => kept.has(e.a) && kept.has(e.b)),
     omitted: candidates.filter((s) => !kept.has(s)).length,
     hidden_private: await hiddenPrivate(vault),

@@ -258,6 +258,8 @@ export interface GraphNode {
   entries: number;
   /** Edges in the full graph (some may be cut by the node limit). */
   degree: number;
+  /** Edges to topics the node limit left off the graph. */
+  hidden?: number;
 }
 
 export interface GraphEdge {

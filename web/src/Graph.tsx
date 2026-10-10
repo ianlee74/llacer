@@ -51,11 +51,13 @@ export function Graph({ reloadKey, selected, path, onSelect, onPathTo, onClearPa
     api.explore.graph(focus).then((d) => live && (setData(d), setError("")), (e) => live && setError(e.message));
     return () => { live = false; };
   }, [reloadKey, focus]);
-  // A selection or path the graph left out: load it again with them in (and what they link to).
+  // A selection or path the graph left out, or a selection with links the graph left out: load
+  // it again with them in (and everything they link to).
   useEffect(() => {
     if (!data) return;
-    const has = new Set(data.nodes.map((n) => n.slug));
-    const missing = [selected, ...(path?.paths.flatMap((p) => p.path.map((s) => s.slug)) ?? [])].filter((s): s is string => !!s && !has.has(s));
+    const has = new Map(data.nodes.map((n) => [n.slug, n]));
+    const cut = selected && has.get(selected)?.hidden ? [selected] : [];
+    const missing = [selected, ...(path?.paths.flatMap((p) => p.path.map((s) => s.slug)) ?? [])].filter((s): s is string => !!s && !has.has(s)).concat(cut);
     if (missing.length) setFocus((f) => [...new Set([...(f?.split(",") ?? []), ...missing])].join(","));
   }, [data, selected, path]);
   const laid = useMemo(() => (data ? layout(data) : null), [data]);
