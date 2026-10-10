@@ -153,9 +153,9 @@ export class McpContext {
   }
 }
 
-function instructions(root: string, brains?: { list: string; default: string }): string {
+function instructions(root: string, brains?: { list: string; default: string; remote?: string }): string {
   return `llacer is the user's second brain: a chronological markdown vault (Obsidian-compatible) at ${root}.${brains ? `
-- Brains: the user keeps separate vaults ("brains") — ${brains.list}. Reads span the enabled ones unless \`brains\` names some; results say which brain each item is from. Writes go to ${brains.default} (the default brain) unless \`brain\` names another; changes to an existing entry, to-do or topic stay in its own brain, and a research run's entries go to the brain the run started in. A topic with the same slug in several brains is one topic when read together (each brain keeps its own record: read_topic \`records\`); to change it, say which \`brain\`. Keep work and personal matters in their own brains.` : ""}
+- Brains: the user keeps separate vaults ("brains") — ${brains.list}. Reads span the enabled ones unless \`brains\` names some; results say which brain each item is from. Writes go to ${brains.default} (the default brain) unless \`brain\` names another; changes to an existing entry, to-do or topic stay in its own brain, and a research run's entries go to the brain the run started in. A topic with the same slug in several brains is one topic when read together (each brain keeps its own record: read_topic \`records\`); to change it, say which \`brain\`. Keep work and personal matters in their own brains.${brains.remote ? ` ${brains.remote} ${brains.remote.includes(",") ? "are brains" : "is a brain"} on another computer: reads come from a synced copy, and changes go to that computer's llacer (they fail while it's off; say so rather than writing them elsewhere).` : ""}` : ""}
 - Journal entries: one file per entry, dated by \`occurred\` (when it happened). Add to the text with append_to_entry; rewrite it with edit_entry only when the user asks for a change (the previous text is kept in history: entry_history). A work entry has one \`project\` (a projects topic).
 - Projects: a projects topic can own ordered pages (Goals, a Mermaid diagram, a decision log…): list_project_pages / read_project_page / write_project_page. Templates (list_templates) give meeting notes and other repeated entries their shape.
 - Dated facts mentioned inside an entry ("grandma died 2009-11-02") go in \`events\`, each with its own date/precision, so they land in the right place on the timeline. Resolve relative dates ("last week") against the entry's occurred date.
@@ -224,7 +224,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
 
   const defaultVault = brainSet.default().vault;
   const server = new McpServer({ name: "llacer", version: "0.1.0" }, {
-    instructions: instructions(defaultVault.root, multi ? { list: ids, default: brainSet.defaultId } : undefined),
+    instructions: instructions(defaultVault.root, multi ? { list: ids, default: brainSet.defaultId, remote: brainSet.defs.filter((d) => d.url).map((d) => d.id).join(", ") || undefined } : undefined),
   });
 
   const json = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });

@@ -36,6 +36,9 @@ personal ones in the personal brain), rules, cursors and ledger.
   the same `brain` to `research_status`, `scan_local`, `research_seen`, `research_checkpoint` and
   `import_contacts`; `research_record` and `research_end` find the brain from `run_id`.
 - Never write what one brain's sources found into another brain.
+- A brain on another computer (`get_context` shows it with the rest) works the same: its research
+  tools run on that computer's server, so `scan_local` scans that computer's repos, photos and files.
+  If it can't be reached, skip it and say so in the report.
 
 ## Run protocol
 1. Call `research_begin` with `{ mode }` (and `brain`, with several brains). It returns the `run_id`, per-source `windows`

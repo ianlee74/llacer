@@ -18,6 +18,7 @@ in the app folder. Nothing here lives in the vault.
 | `LLACER_SESSION_IDLE_HOURS` | `brain serve` | `168` (7 days) | A remote sign-in ends after this long unused. |
 | `LLACER_SESSION_MAX_DAYS` | `brain serve` | `30` | A remote sign-in ends after this long, used or not. |
 | `LLACER_BEHIND_PROXY` | `brain serve`, `brain passkey add` | `false` | `true` when a reverse proxy in front of llacer ends TLS for `LLACER_PUBLIC_ORIGIN` (a container behind Azure Container Apps' ingress, Caddy, nginx…). llacer then listens over plain HTTP at `PORT` for the proxy, with the same passkey, CSRF and host rules as HTTPS, and needs no `LLACER_TLS_CERT`/`LLACER_TLS_KEY` (it refuses them). Requests must carry `X-Forwarded-Proto: https`; nothing on that port is ever treated as this PC, and `/mcp`, `/worker/*`, `/signin` and `/api/passkeys/link` aren't served there. Only expose that port to the proxy. See [container.md](container.md). |
+| `LLACER_LINK_LISTEN` | `brain serve`, `brain link add` | not set (off) | Lets other computers' llacer reach this one's brains over the local network (see *Brains on other computers*): a port (`4824`, every interface) or `host:port` (`192.168.1.20:4824`). Plain HTTP that serves only `/link` and `/healthz`; every link request is encrypted and authenticated with its own key. Allow the port through the firewall for your home network only. Not needed between two llacers on one computer, or over `LLACER_PUBLIC_ORIGIN`. |
 | `LLACER_LISTEN_HOST` | `brain serve` | `0.0.0.0` | With `LLACER_BEHIND_PROXY`: the address the proxy's listener binds to (`127.0.0.1` when the proxy runs beside llacer, for example). Not allowed without it. |
 | `LLACER_LOG_FORMAT` | `brain serve`, `brain worker` | `text` (`json` in the container image) | `json` prints one JSON object per line on stdout (`time`, `level`, `source`, `msg`, and an audit event's fields) for a log collector. Neither format ever includes request paths, vault content, passphrases, cookies or tokens. |
 | `ANTHROPIC_API_KEY` | `brain serve`, `brain worker` | not set | Turns on the API-key fallback (below). Never passed to Claude Code. |
@@ -56,10 +57,18 @@ in the app folder. Nothing here lives in the vault.
   for every registered brain (only the `--vault` folder if given; and `--claude`, `--model`,
   `--port` if given). It starts it right away too.
 
-`brain brains list | add <path> [--name N] [--color C] | remove <id> | enable <id> | disable <id> | default <id> | rename <id> --name N`
+`brain brains list | add <path> [--name N] [--color C] | connect <code> [--name N] [--color C] | remove <id> | enable <id> | disable <id> | default <id> | rename <id> --name N`
 
 - Manages the registered brains (below). `remove` only unregisters a brain; its files stay.
-  `brain init <path> --name N` creates a vault and registers it.
+  `brain init <path> --name N` creates a vault and registers it. `connect` adds a brain that
+  another computer's llacer serves, from a connection code made there.
+
+`brain link add [--brain ID] [--name N] | list | remove <id|name>`
+
+- Connection codes for other computers' llacer to use one of this computer's brains (default: the
+  default brain). `add` prints a code for each address this server can be reached at (the public
+  origin, the `LLACER_LINK_LISTEN` port on each network address, 127.0.0.1); it's shown once.
+  `remove` cuts that computer off.
 
 `--brain <id>` picks the brain `doctor`, `tag`, `index-photos` and `passphrase` work on (default:
 the default brain). `doctor` without it checks every brain.
@@ -83,15 +92,52 @@ tags and index.
   needs `brain`. Entries keep their ids, which are unique across brains.
 - **Unlocking:** a passphrase is tried on every locked brain, so brains that share one unlock
   together; the others are asked for by name.
+- **On another computer:** a brain can be one that another computer's llacer serves (below).
 - **One folder only:** `--vault <path>` (or `LLACER_VAULT`) uses that folder as the only brain and
   never changes the registry. `brain setup` no longer writes `--vault` into Claude's config; a
   registration from before brains that has it sees one brain (`brain doctor` says so, and
   `brain setup` offers to replace it).
 
+### Brains on other computers
+
+Each computer runs its own `brain serve` for the brains it keeps, say your personal brain at home
+and your work brain on the work laptop. Either can use the other's brains alongside its own:
+
+1. On the computer with the brain (the work laptop), make a connection code: **Manage brains →
+   Let another computer connect**, or `brain link add --name "Home PC"`. For another computer to
+   reach it, set `LLACER_LINK_LISTEN` there first (say `4824`), or use its remote access name
+   (`LLACER_PUBLIC_ORIGIN`). A code looks like `http://192.168.1.30:4824#llk1.3f9a1c20.…`.
+2. On the computer that will use it (home), paste it into **Manage brains → Add a brain → On
+   another computer**, or run `brain brains connect <code>`.
+
+How it works:
+
+- **Reads** use a read-only copy of the brain on this computer (`mirrors/<id>` in the cache folder; the app folder on Windows),
+  kept current within seconds while the other computer is on. Search, merged topics, connections and
+  the timeline work across both computers as with folders. While the other computer is off, its
+  copy still reads, as of the last sync; Manage brains and the picker say so.
+- **Changes** to that brain (from the web app or Claude's tools) go to its own server, which makes
+  them in its vault; they read back here at once. While it's off, they fail and say why.
+- **Unlocking** opens the copy here (the passphrase is checked on this computer) and also unlocks
+  the brain's own server over the link, so it can change private data. Locking locks both.
+- **The link** is encrypted and authenticated end to end with a key derived from the code's secret
+  (AES-256-GCM), with protection against replayed requests, so it's safe over plain HTTP on your
+  home network; over the internet, prefer the HTTPS remote-access name. The secret is kept in this
+  computer's `config.json` and never shown to browsers; the other computer keeps only the key, in
+  its `links.json`. Anyone with the code can read and change that brain, so treat it like a
+  password; `brain link remove` (or **Remove** in Manage brains) cuts it off.
+- **The two computers' clocks** must be within 5 minutes of each other.
+- **What it doesn't do:** a link reaches one brain (make one code per brain), research runs on the
+  brain's own computer (its sources are there), and a brain that is itself a copy can't be passed
+  on: connect to the computer that has it.
+- **A demo brain on the same computer** can simply be a folder (`brain brains add`); a second
+  `brain serve` on this computer works too, with the code's `http://127.0.0.1:…` address.
+
 ## The app folder's `config.json`
 
 Written by `brain setup` and `brain brains`, which save the registered brains (`brains`, each
-`{id, name, path, enabled, color?}`) and the `default_brain`. A file from before brains has a single
+`{id, name, path, enabled, color?}`, or `{id, name, url, token, enabled, color?}` for a brain on
+another computer) and the `default_brain`. A file from before brains has a single
 `vault` instead: it reads as one brain, `personal`, and is rewritten in the new form on the first
 change. You can add the remote access and map tile settings here instead of environment variables
 (handy for the background task); an environment variable wins over its key:
@@ -109,13 +155,15 @@ change. You can add the remote access and map tile settings here instead of envi
 | `map_tiles` | `LLACER_MAP_TILES` |
 | `map_tiles_attribution` | `LLACER_MAP_TILES_ATTRIBUTION` |
 | `journal_nudge_hours` | `LLACER_JOURNAL_NUDGE_HOURS` |
+| `link_listen` | `LLACER_LINK_LISTEN` |
 
 ```json
 {
   "brains": [
     { "id": "personal", "name": "Personal", "path": "C:\\Users\\maya\\llacer", "enabled": true },
     { "id": "work", "name": "Work", "path": "D:\\Work\\llacer", "enabled": true, "color": "#e8590c" },
-    { "id": "demo", "name": "Demo", "path": "C:\\Users\\maya\\llacer-demo", "enabled": false }
+    { "id": "demo", "name": "Demo", "path": "C:\\Users\\maya\\llacer-demo", "enabled": false },
+    { "id": "laptop", "name": "Laptop", "url": "http://192.168.1.30:4824", "token": "llk1.3f9a1c20.…", "enabled": true }
   ],
   "default_brain": "personal",
   "public_origin": "https://llacer.example.com",
@@ -133,7 +181,9 @@ None of these are in the vault, and none hold a secret that signs anyone in:
 | `passkeys.json` | The enrolled passkeys: name, credential ID, public key, sign counter, dates. |
 | `sessions.json` | Signed-in browsers: a hash of each cookie, its passkey, and when it signed in, was last seen, and last checked the passkey. |
 | `enrollment.json` | The pending `brain passkey add` link (a hash of it) and when it expires. Deleted once used. |
-| `unlock.log` | Every unlock, lock, automatic lock, refused unlock, passkey sign-in, enrollment and sign-out: time, where from (`local`, `remote` with the passkey's name and IP address, `unlock page`, `timer`). One JSON object per line. |
+| `links.json` | Connection codes made here (`brain link add`): each one's name, brain and key (derived from its secret; anyone with this file could use the links, so it's private like `config.json`), when it was made and last used. |
+| `mirrors\` | Read-only copies of brains on other computers, and what each holds. Safe to delete; they're fetched again. |
+| `unlock.log` | Every unlock, lock, automatic lock, refused unlock, passkey sign-in, enrollment and sign-out: time, where from (`local`, `remote` with the passkey's name and IP address, `unlock page`, `timer`, `link` with the connection's name and IP address). One JSON object per line. |
 | `service\` | `brain service`'s script and task definition, and the server's output (`serve.log`, `serve.err.log`). |
 
 ## Signing in

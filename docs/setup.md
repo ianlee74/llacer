@@ -60,6 +60,17 @@ vault; `brain brains default work` sends new entries there; `brain brains disabl
 brain out of reads unless a tab picks it. In the web app, the masthead's brain picker chooses what
 each tab reads, and **Manage brains** does the rest. See *Brains* in
 [configuration.md](configuration.md).
+
+A brain on another computer (a work laptop running its own `brain serve`): set
+`LLACER_LINK_LISTEN=4824` there, make a connection code with `brain link add --name "Home PC"`
+(or **Manage brains → Let another computer connect**), then on this computer:
+
+```bash
+brain brains connect "http://192.168.1.30:4824#llk1.…"
+```
+
+It reads like a local brain (from a copy kept current while the laptop is on), and changes go to
+the laptop. See *Brains on other computers* in [configuration.md](configuration.md).
 Every setting and environment variable is listed in [configuration.md](configuration.md).
 
 ## Optional: remote access
