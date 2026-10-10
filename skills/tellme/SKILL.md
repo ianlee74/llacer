@@ -19,6 +19,8 @@ field shows what's open.
 | "journal today", daily check-in, "what haven't I answered today" | **journal-today** skill |
 | record something private (including any entry that starts with "private"), or their own health/finance | **journal-private** skill |
 | scan, research, backfill, catch up from email/calendar/photos/repos | **research** skill |
+| "research <person>", "look up <person>", "find <person>'s LinkedIn/email" | **research-contact** skill |
+| "research <company>", "look up <company>", "what does <company> do" | **research-company** skill |
 | review what research found | "Review research" below |
 | add a to-do, "remind me to…", "what's on my list", mark something done | **todo** skill |
 | "interview me", "ask me your questions", fill in gaps, has time to talk about the past | **interview-me** skill |

@@ -398,6 +398,8 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
       new: [...pending.values()].filter((t) => CONTACT_TYPES.includes(t.meta.type) && !original.has(t.meta.slug)).length,
       orgs_new: [...pending.values()].filter((t) => t.meta.type === "orgs" && !original.has(t.meta.slug)).length,
       updated: [...pending.keys()].filter((k) => original.has(k)).length,
+      // Records this import creates, for the research-contact / research-company skills to fill in.
+      new_slugs: [...pending.values()].filter((t) => CONTACT_TYPES.includes(t.meta.type) && !original.has(t.meta.slug)).map((t) => ({ slug: t.meta.slug, type: t.meta.type })),
     },
     matched_existing: [...groups.values()].filter((g) => plan.has(g.key) && !plan.get(g.key)!.created).map((g) => ({ contact: g.merged.name, contact_ref: g.ref, topic: plan.get(g.key)!.slug, via: plan.get(g.key)!.via })),
     ambiguous,

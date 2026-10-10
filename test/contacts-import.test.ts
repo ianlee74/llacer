@@ -79,6 +79,10 @@ test("import: one public record per contact, notes encrypted, dates on the timel
   const res: any = await importContacts(v, r, { paths: [dir], run_id: run.run_id });
   assert.deepEqual(res.private_notes, { sidecar: 0, pending: 1 });
   assert.doesNotMatch(JSON.stringify(res), /123-45-6789|4321/, "no ID or code in the result");
+  assert.ok(res.records.new_slugs.some((x: any) => x.slug === "bob-smith" && x.type === "people"), "new records are named for enrichment");
+  assert.ok(!res.records.new_slugs.some((x: any) => x.slug === "jane-doe"), "an existing record isn't new");
+  assert.ok(res.records.new_slugs.some((x: any) => x.slug === "acme-widgets" && x.type === "orgs"));
+  assert.equal(res.records.new_slugs.length, res.records.new);
 
   const jane = v.getTopic("jane-doe")!;
   const m = jane.meta;
@@ -143,6 +147,7 @@ test("import: one public record per contact, notes encrypted, dates on the timel
   // Re-import: nothing duplicated, the note is not appended again.
   const again: any = await importContacts(v, r, { paths: [dir], run_id: run.run_id });
   assert.equal(again.records.new, 0);
+  assert.deepEqual(again.records.new_slugs, []);
   assert.deepEqual(again.conflicts, []);
   await unlock();
   assert.equal(((v.readTopic("jane-doe") as any).private.notes.match(/Gate code/g) ?? []).length, 1);
