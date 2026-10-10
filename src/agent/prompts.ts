@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ToolPolicy } from "../mcp/policy.ts";
+import type { EngineJob } from "./engine.ts";
 
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");
 
@@ -52,9 +53,30 @@ A message that starts with ${VOICE_TAG} was spoken, and your reply will be read 
 - Before saving a journal entry, say in one sentence what you'll save and ask; a yes is enough to save. Clear instructions (fixes, to-dos) you just do, then say what changed.
 - Never repeat the ${VOICE_TAG} tag.`;
 
-/** The user's message as Claude receives it. */
-export function userMessage(text: string, voice?: boolean): string {
-  return voice ? `${VOICE_TAG} ${text}` : text;
+/** How much of an earlier conversation to send when resuming it (the most recent part). */
+const RESUME_MAX_CHARS = 40_000;
+
+/**
+ * The user's message as Claude receives it. `history`: Claude no longer holds this conversation
+ * (it was idle, or the server restarted), so what was said comes first.
+ */
+export function userMessage(text: string, voice?: boolean, history?: EngineJob["history"]): string {
+  const message = voice ? `${VOICE_TAG} ${text}` : text;
+  if (!history) return message;
+  if (history === "locked") {
+    return `[This continues an earlier conversation. Its transcript is private and the vault is locked, so you don't have it. If you need it, say so; the user can unlock and send again.]\n\n${message}`;
+  }
+  let lines: string[] = [];
+  let size = 0;
+  for (const t of [...history].reverse()) {
+    const turn = `User: ${t.text}\n\nllacer: ${t.reply || "(no reply)"}`;
+    if (size + turn.length > RESUME_MAX_CHARS && lines.length) break;
+    lines = [turn, ...lines];
+    size += turn.length;
+  }
+  const cut = lines.length < history.length ? " (the most recent part)" : "";
+  return `[This continues an earlier conversation${cut}. What was said so far, for context; don't repeat it or redo what it already did:]\n\n`
+    + `${lines.join("\n\n---\n\n")}\n\n[The user's new message:]\n\n${message}`;
 }
 
 /** The UI shows a ```draft block as a draft card with Save and Change buttons. */

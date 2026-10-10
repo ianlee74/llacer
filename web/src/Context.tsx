@@ -1,10 +1,12 @@
 // Beside Converse on a wide screen: everything the conversation has touched (what llacer cited
 // and what it changed), and the whole record of whatever is opened from it, in place of the peek
-// sheet. On the widest screens a rail on the other side holds ideas to ask and the brain's counts.
+// sheet. On the widest screens a rail on the other side holds the conversations so far, ideas to
+// ask and the brain's counts.
 import { useMemo } from "react";
 import type { ContextResponse, Suggestion } from "./api.ts";
 import type { Item } from "./chat.ts";
 import { Chip, llacerLinks, type LinkTarget } from "./Markdown.tsx";
+import { ConversationList, type ConversationListProps } from "./Conversations.tsx";
 import { RecordPanel, type RecordActions } from "./Record.tsx";
 
 type Ref = LinkTarget & { label: string };
@@ -65,8 +67,11 @@ export function ConverseContext({ items, open, reloadKey, actions, onBack, onExp
   );
 }
 
-export function ConverseRail({ ctx, suggestions, showIdeas, busy, onSuggestion, onSearch, onVoice }: {
+export function ConverseRail({ ctx, suggestions, showIdeas, busy, history, onNew, onSuggestion, onSearch, onVoice }: {
   ctx: ContextResponse | null;
+  /** The conversations so far. */
+  history: ConversationListProps;
+  onNew(): void;
   suggestions: Suggestion[];
   /** Ideas sit here once a conversation is going (an empty one shows them in the middle). */
   showIdeas: boolean;
@@ -77,7 +82,14 @@ export function ConverseRail({ ctx, suggestions, showIdeas, busy, onSuggestion, 
 }) {
   const todos = ctx?.todos.open ?? 0;
   return (
-    <aside className="conv-rail" aria-label="Ideas and shortcuts">
+    <aside className="conv-rail" aria-label="Conversations, ideas and shortcuts">
+      <section className="cr-group cr-history">
+        <div className="cr-h">
+          <h2 className="eyebrow">Conversations</h2>
+          <button type="button" className="linkbtn" onClick={onNew}>+ New</button>
+        </div>
+        <ConversationList {...history} />
+      </section>
       {showIdeas && suggestions.length > 0 && (
         <section className="cr-group">
           <h2 className="eyebrow">Ideas</h2>

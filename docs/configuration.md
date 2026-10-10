@@ -134,7 +134,7 @@ Chat turns run in one of two engines:
      server's memory for that conversation only, never saved, and the next conversation asks again.
    - A conversation that has started on the API stays on it while its history lasts (15 minutes
      without a message), because switching back to Claude Code would lose what was said. Start a
-     new conversation (↺) to go back to Claude Code once it works.
+     new conversation (+ New conversation) to go back to Claude Code once it works.
    - Each reply shows the tokens it used and an estimated cost at list prices. That's a guide:
      the Claude Console shows what was actually billed.
    - It has the same llacer tools as Claude Code (through `/mcp`, with the same per-mode
@@ -153,6 +153,8 @@ always uses your claude.ai login and never bills the key without asking.
 Both engines send the conversation to Anthropic: your messages, llacer's system prompt (built
 from the skills), and the results of the tools Claude calls, which can include vault content
 (private entries only while the private tier is unlocked). With Claude Code that's under your
-Claude subscription's terms; with the API key, under the API's. llacer itself keeps the
-conversation in memory only (the job queue and the API engine's history) and writes none of it
-to disk.
+Claude subscription's terms; with the API key, under the API's. llacer keeps each conversation's
+turns in the app folder so it can be reopened from the history (encrypted once it has touched
+private data; see [SECURITY.md](../SECURITY.md)). When Claude no longer holds a conversation (15
+minutes without a message, or a restart), carrying it on sends the transcript so far (the most
+recent 40,000 characters) with the next message.

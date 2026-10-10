@@ -179,6 +179,39 @@ export interface JobCreated {
   engine: EngineStatus;
 }
 
+/** A conversation in the history list. */
+export interface ConversationInfo {
+  id: string;
+  /** From the first message. Null for a private conversation while locked. */
+  title: string | null;
+  created: string;
+  updated: string;
+  turns: number;
+  archived?: boolean;
+  /**
+   * Touched private data (ran while unlocked, or wrote something private): its transcript is
+   * encrypted, and reading it needs an unlock.
+   */
+  private?: boolean;
+  /** A turn is queued or running. */
+  running?: boolean;
+}
+
+/** One stored turn: what the user said and the events of llacer's reply (text merged). */
+export interface ConversationTurn {
+  at: string;
+  text: string;
+  voice?: boolean;
+  events: JobEvent[];
+}
+
+export interface ConversationDoc {
+  info: ConversationInfo;
+  turns: ConversationTurn[];
+  /** The turn in progress, to follow (GET /api/jobs/:id/stream). */
+  pending?: { job: string; text: string; voice?: boolean };
+}
+
 /** What to do when Claude Code isn't available (the router's error, and the chat after a "no" to API credits). */
 export const FIX_CLAUDE_CODE = [
   "To use your Claude subscription, install Claude Code (https://claude.com/claude-code), run `claude` in a terminal and sign in with /login, then send the message again. If it's installed somewhere else, start `brain serve --claude <path>`.",

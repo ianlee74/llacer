@@ -23,8 +23,9 @@ import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
 import { appDataDir } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { CSRF_HEADER, type AuthState, type ContextResponse, type EngineId, type JobCreated, type JobEvent, type MapTiles } from "../shared/api.ts";
-import { JobQueue } from "./jobs.ts";
+import { CSRF_HEADER, type AuthState, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type MapTiles } from "../shared/api.ts";
+import { JobQueue, type Job } from "./jobs.ts";
+import { ConversationLocked, ConversationStore, compactEvents } from "./conversations.ts";
 import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
 import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
@@ -37,6 +38,7 @@ import type { RemoteSettings } from "./settings.ts";
 import { certProblems, readTls, watchTls } from "./tls.ts";
 import { logger, type Log } from "./log.ts";
 import type { JournalNudge } from "./nudges.ts";
+import type { EngineJob } from "../agent/engine.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WEB_DIST = path.join(REPO, "web", "dist");
@@ -135,6 +137,8 @@ export interface LlacerServerOptions {
   tlsPollMs?: number;
   /** Where passkeys and sign-ins live (default: the app folder). */
   authDir?: string;
+  /** Converse's history (default: the app folder, per vault). */
+  conversationsDir?: string;
   /** The passkey sessions' clock (tests). */
   clock?: () => number;
   audit?: AuditLog;
@@ -154,6 +158,9 @@ export class LlacerServer {
   readonly remote: RemoteSettings | null;
   readonly auth: RemoteAuth | null;
   readonly audit: AuditLog;
+  readonly conversations: ConversationStore;
+  /** Conversations whose engine state (Claude's process or history) is alive in the worker. */
+  private live = new Set<string>();
   private server: Server | null = null;
   private https: HttpsServer | null = null;
   private proxy: Server | null = null;
@@ -167,6 +174,7 @@ export class LlacerServer {
   private onLocked = (reason: "timeout" | "manual") => {
     const by = this.lockOrigin ?? { origin: "local" as const, reason: "a llacer tool" };
     this.lockOrigin = null;
+    this.conversations.locked();
     this.audit.record(reason === "timeout" ? { event: "auto-lock", origin: "timer" } : { event: "lock", ...by });
   };
   port = 0;
@@ -186,6 +194,16 @@ export class LlacerServer {
     this.auth = this.remote ? new RemoteAuth(this.remote, { dir: opts.authDir, now: opts.clock }) : null;
     this.log = opts.log ?? logger("server");
     this.audit = opts.audit ?? new AuditLog({ log: this.log });
+    this.conversations = new ConversationStore(vault, opts.conversationsDir);
+    this.jobs.onFinish = (job) => void this.recordTurn(job).catch((err) => this.log(`llacer: couldn't save a conversation turn: ${err.message}`, { level: "warn" }));
+  }
+
+  /** A finished turn goes into its conversation's history (unless it didn't run: waiting for the OK to use API credits). */
+  private async recordTurn(job: Job): Promise<void> {
+    if (job.events.some((e) => e.t === "approval_needed")) return;
+    await this.conversations.append(job.conversation, {
+      at: new Date(job.created).toISOString(), text: job.text, voice: job.voice, events: compactEvents(job.events),
+    });
   }
 
   get origin(): string { return `http://${this.host}:${this.port}`; }
@@ -357,6 +375,10 @@ export class LlacerServer {
         },
       },
       onResult: (tool, args, outcome) => {
+        // Private data may now be in the conversation: from here on its history is encrypted.
+        if (this.vault.session.unlocked || args?.private === true || JSON.stringify(args ?? {}).includes("<private>")) {
+          void this.conversations.markPrivate(conversation).catch(() => {});
+        }
         this.jobs.note(conversation, toolResultEvent(this.vault, tool, args, outcome));
         void hidesPrivate(this.vault, tool, args, outcome).then((hidden) => {
           if (hidden) this.jobs.note(conversation, { t: "unlock_needed", tool });
@@ -609,8 +631,45 @@ export class LlacerServer {
       } catch (err: any) {
         throw err instanceof HttpError ? err : new HttpError(400, err.message);
       }
+      await this.conversations.begin(job.conversation, job.text);
       const created: JobCreated = { id: job.id, conversation: job.conversation, engine: this.jobs.engine };
       return send(res, 200, created);
+    }
+
+    // Converse's history: the list, one conversation's turns, archive, delete.
+    if (GET && p === "/api/conversations") {
+      const items = (await this.conversations.list())
+        .map((c) => (this.jobs.pending(c.id) ? { ...c, running: true } : c))
+        .filter((c) => c.turns > 0 || c.running);
+      return send(res, 200, { items });
+    }
+    if ((m = /^\/api\/conversations\/([\w-]{1,100})$/.exec(p))) {
+      const id = m[1];
+      if (GET) {
+        const info = await this.conversations.get(id);
+        if (!info) throw new HttpError(404, "No such conversation.");
+        let turns;
+        try {
+          turns = await this.conversations.turns(id);
+        } catch (err) {
+          if (err instanceof ConversationLocked) throw new HttpError(423, err.message);
+          throw err;
+        }
+        const job = this.jobs.pending(id);
+        const doc: ConversationDoc = { info: job ? { ...info, running: true } : info, turns, pending: job ? { job: job.id, text: job.text, voice: job.voice } : undefined };
+        return send(res, 200, doc);
+      }
+      if (req.method === "PATCH") {
+        const { archived } = await body(req);
+        if (typeof archived !== "boolean") throw new HttpError(400, "archived (true or false) is required.");
+        if (!(await this.conversations.setArchived(id, archived))) throw new HttpError(404, "No such conversation.");
+        return send(res, 200, { id, archived });
+      }
+      if (req.method === "DELETE") {
+        if (this.jobs.pending(id)) throw new HttpError(409, "llacer is still answering in this conversation. Delete it once the reply is in.");
+        if (!(await this.conversations.remove(id))) throw new HttpError(404, "No such conversation.");
+        return send(res, 200, { deleted: id });
+      }
     }
     if (GET && (m = /^\/api\/jobs\/([^/]+)\/stream$/.exec(p))) {
       if (!this.jobs.get(m[1])) throw new HttpError(404, "No such job (finished jobs are kept for an hour).");
@@ -631,7 +690,14 @@ export class LlacerServer {
       if (gone && job) return this.jobs.requeue(job); // the worker hung up while we waited
       if (!job) { res.writeHead(204).end(); return; }
       const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation) };
-      return send(res, 200, { id: job.id, conversation: job.conversation, text: job.text, voice: job.voice, api_approved: job.api_approved, mcp });
+      // Claude no longer holds this conversation (it went idle, or the server restarted): send what was said.
+      let history: EngineJob["history"];
+      if (!this.live.has(job.conversation)) {
+        const turns = await this.conversations.history(job.conversation).catch(() => []);
+        history = turns === "locked" ? "locked" : turns.length ? turns.map((t) => ({ text: t.text, reply: replyText(t.events) })) : undefined;
+        this.live.add(job.conversation);
+      }
+      return send(res, 200, { id: job.id, conversation: job.conversation, text: job.text, voice: job.voice, api_approved: job.api_approved, history, mcp });
     }
     if (req.method === "POST" && p === "/worker/status") {
       const b = await body(req);
@@ -642,6 +708,7 @@ export class LlacerServer {
     }
     if (req.method === "POST" && (m = /^\/worker\/conversations\/([^/]+)\/closed$/.exec(p))) {
       this.mcpTokens.revoke(decodeURIComponent(m[1]));
+      this.live.delete(decodeURIComponent(m[1]));
       return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && (m = /^\/worker\/jobs\/([^/]+)\/events$/.exec(p))) {
@@ -655,4 +722,11 @@ export class LlacerServer {
     }
     throw new HttpError(404, "Not found.");
   }
+}
+
+/** A stored reply's text, for resuming the conversation with Claude. */
+function replyText(events: JobEvent[]): string {
+  const text = events.filter((e) => e.t === "text").map((e) => e.text).join("");
+  const error = events.find((e): e is Extract<JobEvent, { t: "result" }> => e.t === "result" && !e.ok)?.error;
+  return text || (error ? `(no reply: ${error})` : "");
 }
