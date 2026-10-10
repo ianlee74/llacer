@@ -20,6 +20,8 @@ export interface AppConfig {
   /** Explore's map tiles (src/server/settings.ts mapTiles): off unless set. */
   map_tiles?: string;
   map_tiles_attribution?: string;
+  /** Hours without a journal entry before the journal nudge, or "off" (src/server/nudges.ts). */
+  journal_nudge_hours?: number | string;
 }
 
 /** Per-user app folder: $LLACER_DATA, else the platform's usual place. */

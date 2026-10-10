@@ -86,10 +86,15 @@ const JOURNAL = `## This conversation: journaling
 Follow these instructions (the "journal" skill). Show the draft and wait for "save" before calling create_entry.
 ${DRAFT}
 A message that starts with "Journal this:" comes from the Ask view: journal what follows it.
+"Journal today" (also what the UI's journal nudge sends) starts the daily check-in: follow the "journal-today" skill at the end, which saves through this journal flow. During the check-in, its checklist of every open question replaces the journal skill's one-question-at-a-time interview.
 
 ${PRIVATE_PARTS}
 
-${skill("journal")}`;
+${skill("journal")}
+
+### The daily check-in ("journal-today" skill)
+
+${skill("journal-today")}`;
 
 const PRIVATE = `## This conversation: a private journal entry
 Everything saved here is private: always create_entry with private: true. Follow the "journal-private" skill, which uses the "journal" flow below.

@@ -36,6 +36,7 @@ import { AuditLog, type AuditEvent } from "./audit.ts";
 import type { RemoteSettings } from "./settings.ts";
 import { certProblems, readTls, watchTls } from "./tls.ts";
 import { logger, type Log } from "./log.ts";
+import type { JournalNudge } from "./nudges.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WEB_DIST = path.join(REPO, "web", "dist");
@@ -140,6 +141,8 @@ export interface LlacerServerOptions {
   log?: Log;
   /** Explore's map tiles from an external server (default: none, a plain grid). */
   mapTiles?: MapTiles | null;
+  /** The journal nudge (`brain serve` starts it): shown in /api/context. */
+  nudge?: JournalNudge | null;
 }
 
 export class LlacerServer {
@@ -460,6 +463,7 @@ export class LlacerServer {
             unlock_minutes: this.remote!.unlockMinutes,
             passkey_fresh_seconds: Math.max(0, Math.round((who.session!.verified + FRESH_MS - (this.opts.clock ?? Date.now)()) / 1000)),
           },
+        nudges: [this.opts.nudge?.active].filter((n) => !!n),
       };
       return send(res, 200, ctx);
     }

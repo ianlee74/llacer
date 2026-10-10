@@ -6,7 +6,7 @@
     {
       "name": "llacer",
       "source": "./",
-      "description": "Llacer second-brain skills (tellme, journal, journal-private, research, todo, interview-me)."
+      "description": "Llacer second-brain skills (tellme, journal, journal-today, journal-private, research, todo, interview-me)."
     }
   ]
 }
