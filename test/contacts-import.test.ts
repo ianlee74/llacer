@@ -198,12 +198,15 @@ test("private notes and IDs: one API, queued while locked", async () => {
   assert.deepEqual((v.readTopic("sam-lee") as any).private, { locked: true, advice: (v.readTopic("sam-lee") as any).private.advice });
   await assert.rejects(v.upsertTopic({ type: "people", slug: "sam-lee", title: "Sam Lee", private: { replace_notes: "x" } }), /needs unlock/);
   await assert.rejects(v.upsertTopic({ type: "people", slug: "sam-lee", title: "Sam Lee", fields: { ids: [{ kind: "ssn", value: "1" }] } }), /would be public/);
-  await assert.rejects(v.upsertTopic({ type: "places", title: "Park", private: { notes: "x" } }), /Only contact records/);
+  assert.equal((await v.upsertTopic({ type: "places", title: "Park", private: { notes: "Gate code is on the fob." } })).private, "pending", "any topic can hold private notes");
 
   await unlock();
   const p = (v.readTopic("sam-lee") as any).private;
   assert.equal(p.notes.trim(), "Owes me $20.");
   assert.deepEqual(p.ids, [{ kind: "passport", value: "X1234567", expires: "2030-01-02" }]);
+  assert.match((v.readTopic("park") as any).private.notes, /Gate code/, "a place's private notes load at unlock too");
+  assert.ok(existsSync(v.p("topics", "places", "park.private.md.age")));
+  assert.doesNotMatch(await readFile(v.p("topics", "places", "park.md"), "utf8"), /Gate code/);
   assert.ok(v.search("X1234567").some((x: any) => x.slug === "sam-lee"));
   await v.upsertTopic({ type: "people", slug: "sam-lee", title: "Sam Lee", private: { remove_ids: ["X1234567"] } });
   assert.deepEqual((v.readTopic("sam-lee") as any).private.ids, []);

@@ -82,8 +82,10 @@ If the intent is unclear, ask one short question.
 - **Topics**: `upsert_topic`.
   - **Wrong type** (an orgs topic that's really a role, a people record for a business
     or a fake identity): `retype_topic({slug, type})`. It keeps the slug, id, fields,
-    relations, tags and every reference; private notes move with it (to people, orgs or
-    pets only). Never recreate it under a new slug and merge to change its type.
+    relations, tags and every reference; private notes and ID numbers move with it.
+    Never recreate it under a new slug and merge to change its type.
+  - **Private data on any topic**: `upsert_topic` `private` (notes, ID numbers) works for
+    every topic type, not just contacts: a place's gate code, a project's credentials note.
   - **Tags work on every topic type, people included** ("developers" on each developer).
     `list_topics({type, tags})` finds them; `remove_tags` takes one off.
   - **Relations**: change one with `add_relations` / `remove_relations`. A

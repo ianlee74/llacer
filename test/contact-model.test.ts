@@ -49,19 +49,22 @@ test("retype_topic: a topic changes type in place, keeping its slug, id and ever
   await assert.rejects(v.retypeTopic("developers", "ideas"), /already/);
 });
 
-test("retype_topic: a contact's private notes move with it, only to a contact type; a non-person loses its gender", async () => {
+test("retype_topic: private notes move with it, to any type; a non-person loses its gender", async () => {
   const { v, unlock } = await setup(card("FN:Nobody"));
   await unlock();
   await v.upsertTopic({ type: "people", title: "Sakurako Ito", fields: { gender: "female", job_title: "Operator" }, private: { notes: "Scam profile, see the texts." } });
-  await assert.rejects(v.retypeTopic("sakurako-ito", "ideas"), /only contact records/);
-  const res: any = await v.retypeTopic("sakurako-ito", "orgs");
+  const res: any = await v.retypeTopic("sakurako-ito", "ideas");
   assert.deepEqual(res.dropped, ["gender"]);
   assert.equal(res.private, "moved");
-  assert.ok(existsSync(v.p("topics", "orgs", "sakurako-ito.private.md.age")) && !existsSync(v.p("topics", "people", "sakurako-ito.private.md.age")));
+  assert.ok(existsSync(v.p("topics", "ideas", "sakurako-ito.private.md.age")) && !existsSync(v.p("topics", "people", "sakurako-ito.private.md.age")));
   assert.equal(v.getTopic("sakurako-ito")!.meta.gender, undefined);
   assert.equal(v.getTopic("sakurako-ito")!.meta.job_title, "Operator", "other fields stay");
   await v.loadPrivate();
   assert.match((v.readTopic("sakurako-ito") as any).private.notes, /Scam profile/);
+  // And a merge into a non-contact keeps them too.
+  await v.upsertTopic({ type: "ideas", title: "Scam research" });
+  await v.mergeTopics("sakurako-ito", "scam-research");
+  assert.match((v.readTopic("scam-research") as any).private.notes, /Scam profile/);
 });
 
 test("upsert_topic: relations are patched one at a time, so other employment stints survive", async () => {
