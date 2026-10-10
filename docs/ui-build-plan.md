@@ -388,7 +388,7 @@ Built. Notes from building it:
 - **Endpoints** (`src/server/explore.ts`, types in `src/shared/api.ts`), all `GET`, behind the
   same sign-in as the rest of `/api`: `/api/explore/river` (per-year counts by stream),
   `/api/explore/river/<year>` (per-month counts, items dated only to the year as "undated", and the
-  year's items), `/api/explore/date?d=`, `/api/explore/graph` (nodes and edges, the 250
+  year's items), `/api/explore/date?d=`, `/api/explore/graph` (nodes and edges, the 500
   best-connected topics by default, `?limit=` up to 1000), `/api/explore/path?from=&to=`
   (`ConnectionGraph.paths`, up to six hops), `/api/explore/topic/<slug>`, `/api/explore/entry/<id>`
   and `/api/explore/search?q=`.

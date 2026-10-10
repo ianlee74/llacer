@@ -101,6 +101,11 @@ test("Explore: the graph has relation and together edges, and paths between topi
     assert.equal(g.hidden_private, 2);
     const top3 = (await get("/api/explore/graph?limit=3")).data;
     assert.equal(top3.nodes.length, 3);
+    for (const n of top3.nodes) {
+      const off = g.edges.filter((e: any) => (e.a === n.slug) !== (e.b === n.slug) && ![e.a, e.b].every((s: string) => top3.nodes.some((m: any) => m.slug === s))).length;
+      assert.equal(n.hidden ?? 0, off, `${n.slug}'s links to topics left off the graph`);
+    }
+    assert.ok(g.nodes.every((n: any) => !n.hidden), "nothing cut: nothing hidden");
     const lonely = g.nodes.map((n: any) => n.slug).find((s: string) => !top3.nodes.some((n: any) => n.slug === s) && g.edges.some((e: any) => e.a === s || e.b === s));
     const focused = (await get(`/api/explore/graph?limit=3&focus=${lonely}`)).data;
     assert.ok(focused.nodes.some((n: any) => n.slug === lonely), "a selected topic is always on the graph");
