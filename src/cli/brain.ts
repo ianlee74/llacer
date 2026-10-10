@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// brain — llacer command line: setup, init, brains, doctor, tag, index-photos, passphrase, serve,
-// worker, passkey, service.
+// brain — llacer command line: setup, init, brains, link, doctor, tag, index-photos, passphrase,
+// serve, worker, passkey, service.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -10,7 +10,8 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Vault } from "../core/vault.ts";
-import { BrainSet, addBrain, removeBrain, setDefaultBrain, updateBrain } from "../core/brains.ts";
+import { BrainSet, addBrain, addRemoteBrain, removeBrain, setDefaultBrain, updateBrain } from "../core/brains.ts";
+import { LinkClient, formatCode } from "../core/link.ts";
 import { Research, indexPhotos } from "../core/research.ts";
 import { generateKeypair, openIdentity, protectIdentity } from "../core/crypto.ts";
 import { atomicWrite } from "../core/util.ts";
@@ -21,7 +22,8 @@ import { ClaudeCodeEngine } from "../agent/claude-code.ts";
 import { ApiEngine, apiSettings } from "../agent/api.ts";
 import { EngineRouter } from "../agent/router.ts";
 import { Worker } from "../agent/worker.ts";
-import { mapTiles, remoteSettings } from "../server/settings.ts";
+import { linkListen, mapTiles, remoteSettings } from "../server/settings.ts";
+import { createLink, linkAddresses, listLinks, removeLinks } from "../server/links.ts";
 import { JournalNudge, journalNudgeHours, windowsToasts } from "../server/nudges.ts";
 import { logFormat, logger, type LogFormat } from "../server/log.ts";
 import { ENROLL_MINUTES, createEnrollment, listPasskeys, removePasskeys } from "../server/auth.ts";
@@ -40,10 +42,17 @@ Usage:
   brain brains list                    The registered brains (personal, work, demo...)
   brain brains add <path> [--name N] [--color C]
                                        Register an existing vault as a brain
+  brain brains connect <code> [--name N] [--color C]
+                                       Use a brain another computer's llacer serves (the
+                                       connection code from "brain link add" there)
   brain brains remove <id>             Unregister a brain (its files stay where they are)
   brain brains enable|disable <id>     Include it in (or leave it out of) reads by default
   brain brains default <id>            Where new entries, to-dos and topics go
   brain brains rename <id> --name N
+  brain link add [--brain ID] [--name N]
+                                       A connection code for another computer's llacer to use
+                                       one of this computer's brains (default: the default brain)
+  brain link list | remove <id|name>   The connection codes made here; removing one cuts it off
   brain doctor [--brain ID]            Check every brain, or one (counts, broken links, role
                                        conflicts, entries copied into two brains)
   brain tag add <slug> [--name N] [--parent P]... [--alias A]...
@@ -72,7 +81,7 @@ API fallback: set ANTHROPIC_API_KEY to let chat use API credits when Claude Code
 LLACER_API_EFFORT (medium).
 
 Remote access (HTTPS + passkeys): LLACER_PUBLIC_ORIGIN, LLACER_TLS_CERT, LLACER_TLS_KEY; see
-docs/remote-access.md. In a container behind a TLS-ending proxy: LLACER_BEHIND_PROXY; see
+docs/remote-access.md. Other computers' llacer on the local network: LLACER_LINK_LISTEN (a port). In a container behind a TLS-ending proxy: LLACER_BEHIND_PROXY; see
 docs/container.md. All settings: docs/configuration.md`;
 
 const { values, positionals } = parseArgs({
@@ -109,7 +118,9 @@ function describeBrains(): string {
 /** The folder of the brain a command works on: --vault, else --brain, else the default brain. */
 function brainRoot(): string {
   const brains = BrainSet.resolve({ vaultArg: values.vault });
-  return values.brain && !values.vault ? brains.def(values.brain).path : brains.default().def.path;
+  const def = values.brain && !values.vault ? brains.def(values.brain) : brains.default().def;
+  if (def.url) throw new Error(`"${def.id}" is a brain on another computer (${def.url}). Run this there, or pick another with --brain.`);
+  return def.path;
 }
 
 /** Reads a line without echoing it (for passphrases). */
@@ -256,7 +267,8 @@ async function brainsCmd() {
     const reg = readRegistry();
     for (const b of reg.brains) {
       const ok = existsSync(path.join(b.path, ".brain", "config.json"));
-      console.log(`${b.id === reg.default_brain ? "*" : " "} ${b.id.padEnd(16)} ${b.name.padEnd(16)} ${b.enabled ? "enabled " : "disabled"} ${b.path}${ok ? "" : "  (no vault here)"}`);
+      const where = b.url ? `${b.url}${ok ? "" : "  (not copied yet)"}` : `${b.path}${ok ? "" : "  (no vault here)"}`;
+      console.log(`${b.id === reg.default_brain ? "*" : " "} ${b.id.padEnd(16)} ${b.name.padEnd(16)} ${b.enabled ? "enabled " : "disabled"} ${where}`);
     }
     if (!readAppConfig().brains?.length) console.log("\n(Not saved yet: this is the vault from before brains. Any change saves it.)");
     return;
@@ -267,9 +279,14 @@ async function brainsCmd() {
     const def = await addBrain({ path: full, name: values.name, color: values.color });
     return console.log(`Registered "${def.id}" (${def.name}).`);
   }
+  if (sub === "connect" && arg) {
+    const def = await addRemoteBrain({ code: arg, name: values.name, color: values.color });
+    return console.log(`Connected "${def.id}" (${def.name}) on ${def.url}. A copy for reading is kept in ${def.path}; changes go to that server.`);
+  }
   if (sub === "remove" && arg) {
+    const was = readRegistry().brains.find((b) => b.id === arg);
     await removeBrain(arg);
-    return console.log(`Unregistered "${arg}". Its files are untouched.`);
+    return console.log(was?.url ? `Disconnected "${arg}". Its server keeps it; delete ${was.path} to drop this computer's copy.` : `Unregistered "${arg}". Its files are untouched.`);
   }
   if ((sub === "enable" || sub === "disable") && arg) {
     await updateBrain(arg, { enabled: sub === "enable" });
@@ -283,7 +300,41 @@ async function brainsCmd() {
     await updateBrain(arg, { name: values.name, color: values.color });
     return console.log(`"${arg}" renamed to ${values.name}.`);
   }
-  throw new Error("Usage: brain brains list | add <path> [--name N] [--color C] | remove <id> | enable <id> | disable <id> | default <id> | rename <id> --name N");
+  throw new Error("Usage: brain brains list | add <path> [--name N] [--color C] | connect <code> [--name N] | remove <id> | enable <id> | disable <id> | default <id> | rename <id> --name N");
+}
+
+/** Connection codes for other computers' llacer (served by this computer's `brain serve`). */
+async function linkCmd() {
+  if (sub === "add") {
+    const brains = BrainSet.resolve({ vaultArg: values.vault });
+    const brain = values.brain ?? brains.defaultId;
+    const def = brains.def(brain);
+    if (def.url) throw new Error(`"${brain}" is itself a brain on another computer (${def.url}). Make the code there.`);
+    const remote = remoteSettings();
+    const lan = linkListen();
+    const info = await readFile(serverInfoPath(), "utf8").then((t) => JSON.parse(t) as ServerInfo, () => null);
+    const localPort = Number(info ? new URL(info.url).port : 0) || Number(values.port) || 4823;
+    const addresses = linkAddresses({ publicOrigin: remote?.origin, linkPort: lan?.port, linkHost: lan?.host, localPort });
+    const { link, token } = await createLink({ name: values.name ?? "", brain });
+    console.log(`A connection code for "${def.name}" (link ${link.id}, "${link.name}"). On the other computer run`);
+    console.log(`brain brains connect <code>, or paste the code into Manage brains → Connect.\n`);
+    for (const a of addresses) console.log(`  ${a.label}:\n    ${formatCode(a.url, token)}\n`);
+    if (!remote && !lan) console.log("Only another llacer on this computer can use it: set LLACER_LINK_LISTEN (a port, like 4824) or remote access for other computers, then restart brain serve.");
+    console.log("Keep it like a password: it reads and changes this brain. `brain link remove " + link.id + "` cuts it off.");
+    return;
+  }
+  if (!sub || sub === "list") {
+    const links = await listLinks();
+    if (!links.length) return console.log("No connection codes yet: brain link add [--brain ID] [--name N].");
+    for (const l of links) console.log(`${l.id}  ${l.name.padEnd(24)} brain ${l.brain.padEnd(12)} made ${l.created.slice(0, 10)}${l.last_used ? `, last used ${l.last_used.slice(0, 16).replace("T", " ")}` : ", never used"}`);
+    return;
+  }
+  if (sub === "remove" && arg) {
+    const gone = await removeLinks(arg);
+    if (!gone.length) throw new Error(`No link "${arg}". See brain link list.`);
+    return console.log(`Removed ${gone.map((l) => `"${l.name}" (${l.id})`).join(", ")}: it can't connect any more.`);
+  }
+  throw new Error("Usage: brain link add [--brain ID] [--name N] | list | remove <id|name>");
 }
 
 /**
@@ -302,13 +353,24 @@ async function doctor() {
   const owners = new Map<string, string[]>(); // entry id → brains
   const slugs = new Map<string, string[]>(); // topic slug → brains
   for (const d of brains.defs) {
-    if (!existsSync(path.join(d.path, ".brain", "config.json"))) {
+    if (d.url) {
+      // On another computer: is its server there, and how current is this computer's copy?
+      const hello = await new LinkClient(d.url, d.token!).call("hello", {}, { timeoutMs: 10_000 }).then((h) => ({ ok: true, h }), (err) => ({ ok: false, h: err.message }));
+      const state = await readFile(`${d.path}.state.json`, "utf8").then((t) => JSON.parse(t), () => null);
+      reports[d.id] = {
+        name: d.name, enabled: d.enabled, server: d.url, copy: d.path,
+        reachable: hello.ok, ...(hello.ok ? { brain_there: (hello.h as any).brain } : { problem: hello.h }),
+        copy_synced_at: state?.synced_at ?? "never", copy_files: state ? Object.keys(state.files ?? {}).length : 0,
+      };
+      if (!existsSync(path.join(d.path, ".brain", "config.json"))) continue;
+    } else if (!existsSync(path.join(d.path, ".brain", "config.json"))) {
       reports[d.id] = { vault: d.path, problem: "No llacer vault in this folder (moved, or a drive that isn't there). Fix the path or run: brain brains remove " + d.id };
       continue;
     }
     const v = brains.vault(d.id);
-    await brains.open([brains.get(d.id)]);
-    reports[d.id] = { name: d.name, enabled: d.enabled, default: d.id === brains.defaultId || undefined, ...(await vaultReport(v)) };
+    if (d.url) await v.open(); // its copy, without syncing it now
+    else await brains.open([brains.get(d.id)]);
+    if (!d.url) reports[d.id] = { name: d.name, enabled: d.enabled, default: d.id === brains.defaultId || undefined, ...(await vaultReport(v)) };
     for (const e of v.allEntries(false)) owners.set(e.meta.id, [...(owners.get(e.meta.id) ?? []), d.id]);
     for (const t of v.allTopics()) slugs.set(t.meta.slug, [...(slugs.get(t.meta.slug) ?? []), d.id]);
   }
@@ -401,15 +463,16 @@ async function serve() {
   const remote = remoteSettings(); // and a half-done remote access setup
   const tiles = mapTiles(); // and a bad LLACER_MAP_TILES
   const nudgeHours = journalNudgeHours(); // and a bad LLACER_JOURNAL_NUDGE_HOURS
+  const lan = linkListen(); // and a bad LLACER_LINK_LISTEN
   const log = logger("server", format);
   // Every enabled brain (and the default one) opens now; others open when a browser selects them.
   const brains = BrainSet.resolve({ vaultArg: values.vault });
   await brains.open();
-  const v = brains.default().vault; // the journal nudge watches the default brain
+  const v = brains.default().vault; // the journal nudge watches the default brain (unless it's on another computer)
   // Toasts on the PC itself (Windows); a container has no desktop to show them on.
   const toasts = process.platform === "win32" && !remote?.proxy ? windowsToasts(() => `${server.origin}/?journal`, log) : null;
-  const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier: toasts, log }) : null;
-  const server = new LlacerServer(brains, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles, nudge });
+  const nudge = nudgeHours && !v.readOnly ? new JournalNudge(v, { hours: nudgeHours, notifier: toasts, log }) : null;
+  const server = new LlacerServer(brains, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles, nudge, linkListen: lan });
   await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
   nudge?.start();
   if (remote?.proxy) {
@@ -425,6 +488,8 @@ async function serve() {
     }
   }
   if (remote && !server.auth!.passkeyCount) log("No passkeys yet: run `brain passkey add` to add one.");
+  if (lan) log(`Links: other computers' llacer can reach this one's brains on ${lan.host}:${server.linkPort} (codes from \`brain link add\`).`, { link_listen: `${lan.host}:${server.linkPort}` });
+  for (const [id, why] of brains.problems) log(`llacer: brain "${id}" isn't available: ${why}`, { level: "warn" });
   const worker = values["no-worker"] ? null : startWorker({ url: server.origin, worker_token: server.workerToken, pid: process.pid }, format);
   if (!values["no-open"] && !remote?.proxy) {
     const [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", '""', server.launchUrl]] : [process.platform === "darwin" ? "open" : "xdg-open", [server.launchUrl]];
@@ -500,6 +565,7 @@ try {
   else if (cmd === "setup") await setup();
   else if (cmd === "init") await init();
   else if (cmd === "brains") await brainsCmd();
+  else if (cmd === "link") await linkCmd();
   else if (cmd === "doctor") await doctor();
   else if (cmd === "tag") await tag();
   else if (cmd === "index-photos") await photos();

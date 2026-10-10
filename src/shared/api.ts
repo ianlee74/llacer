@@ -87,10 +87,43 @@ export interface BrainStatus {
   unlock_seconds_left: number;
   /** Open brains only. */
   counts?: { entries: number; topics: number; tags: number };
-  /** The folder (this PC only). */
+  /** The folder (this PC only). For a brain on another computer, this computer's copy of it. */
   path?: string;
-  /** False when the folder holds no llacer vault (moved, or a drive that isn't there). */
+  /** False when the folder holds no llacer vault (moved, or a drive that isn't there; no copy yet of a remote brain). */
   exists?: boolean;
+  /** Served by another computer's llacer: its address and how this computer's copy is doing. */
+  remote?: {
+    url: string;
+    state: "connecting" | "syncing" | "connected" | "offline" | "refused";
+    /** When the copy last matched the server. */
+    synced_at?: string;
+    error?: string;
+    progress?: { done: number; total: number };
+  };
+  /** Why it couldn't be opened. */
+  problem?: string;
+}
+
+/** A connection code made here, for another computer to reach one of this computer's brains. */
+export interface LinkInfo {
+  id: string;
+  name: string;
+  brain: string;
+  created: string;
+  last_used?: string;
+}
+
+/** GET /api/links (this PC only). */
+export interface LinksResponse {
+  links: LinkInfo[];
+  /** Where other computers can reach this server (each makes a different code). */
+  addresses: { label: string; url: string }[];
+}
+
+/** POST /api/links: the new link, and its connection code for each address (shown once). */
+export interface LinkCreated {
+  link: LinkInfo;
+  codes: { label: string; code: string }[];
 }
 
 /** GET /api/brains. */

@@ -167,10 +167,17 @@ export interface TopicDeleteResult extends TopicReferences {
 export interface VaultOptions {
   /** Where the persisted search/metadata index lives (default: the cache folder, see cacheDir). */
   indexPath?: string;
+  /**
+   * A copy of a brain that another computer's llacer serves (src/core/remote.ts): read only.
+   * Changes go to that server and come back with the next sync; nothing here writes the folder.
+   */
+  readOnly?: boolean;
 }
 
 export class Vault {
   readonly root: string;
+  /** A copy of a brain served by another computer (VaultOptions.readOnly). */
+  readonly readOnly: boolean;
   config: VaultConfig = { ...DEFAULT_CONFIG };
   tags = new TagRegistry();
   readonly session = new UnlockSession();
@@ -191,6 +198,7 @@ export class Vault {
 
   constructor(root = defaultVaultPath(), opts: VaultOptions = {}) {
     this.root = path.resolve(root);
+    this.readOnly = !!opts.readOnly;
     this.store = new Store(this.root, opts.indexPath ?? defaultIndexPath(this.root), {
       entry: (rel, text) => this.parseEntry(rel, text),
       topic: (rel, text) => this.parseTopic(rel, text),
@@ -222,11 +230,16 @@ export class Vault {
     if (!this.initialized) {
       throw new Error(`No llacer vault at ${this.root}. Run "brain init" first (or set LLACER_VAULT).`);
     }
-    this.config = { ...DEFAULT_CONFIG, ...JSON.parse(await readFile(this.configPath, "utf8")) };
+    await this.reloadConfig();
     await this.loadTags();
     await this.store.load();
     await this.flushTags();
     return this;
+  }
+
+  /** Re-reads .brain/config.json (a synced copy's changed). */
+  async reloadConfig(): Promise<void> {
+    this.config = { ...DEFAULT_CONFIG, ...JSON.parse(await readFile(this.configPath, "utf8")) };
   }
 
   close(): void {
@@ -271,7 +284,7 @@ export class Vault {
   }
 
   private async flushTags(): Promise<void> {
-    if (this.tagsToSave && existsSync(this.brainDir)) {
+    if (this.tagsToSave && !this.readOnly && existsSync(this.brainDir)) {
       this.tagsToSave = false;
       await this.saveTags();
     }
@@ -1533,7 +1546,8 @@ export class Vault {
         console.error(`llacer: cannot decrypt ${rel}: ${err.message}`);
       }
     }
-    await this.redirectPrivateEntries();
+    // A read-only copy leaves these changes to the brain's own server (unlocked along with it).
+    if (!this.readOnly) await this.redirectPrivateEntries();
     for (const e of this.allEntries(false)) await this.indexParts(e.meta);
     return this.privateEntries.size;
   }
@@ -1578,6 +1592,7 @@ export class Vault {
         console.error(`llacer: cannot decrypt ${rel}: ${err.message}`);
       }
     }
+    if (this.readOnly) return; // queued changes are merged by the brain's own server
     const touched = new Set<string>();
     const applied: string[] = [];
     const now = localIso();

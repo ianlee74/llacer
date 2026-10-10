@@ -84,8 +84,25 @@ export function uniq<T>(items: Iterable<T>): T[] {
 }
 
 // --- Files ------------------------------------------------------------------
+/** Folders llacer must never write to (a copy of a brain served by another computer), and why. */
+const readOnlyRoots = new Map<string, string>();
+
+/** Refuses atomicWrite under `root` from now on (`why` is the error); null allows it again. */
+export function setReadOnly(root: string, why: string | null): void {
+  const r = path.resolve(root);
+  if (why) readOnlyRoots.set(r, why);
+  else readOnlyRoots.delete(r);
+}
+
+function refuseReadOnly(file: string): void {
+  if (!readOnlyRoots.size) return;
+  const f = path.resolve(file);
+  for (const [root, why] of readOnlyRoots) if (f === root || f.startsWith(root + path.sep)) throw new Error(why);
+}
+
 /** Writes via temp file + rename so sync clients (OneDrive) never see a partial file. */
 export async function atomicWrite(file: string, data: string | Uint8Array): Promise<void> {
+  refuseReadOnly(file);
   await mkdir(path.dirname(file), { recursive: true });
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`);
   await writeFile(tmp, data);

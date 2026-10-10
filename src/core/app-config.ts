@@ -6,15 +6,23 @@ import os from "node:os";
 import path from "node:path";
 import { atomicWrite } from "./util.ts";
 
-/** A registered vault ("brain"): personal, work, demo… */
+/**
+ * A registered brain (personal, work, demo…): a vault folder on this computer, or a brain that
+ * another computer's llacer serves (`url` and `token`, from its connection code; see link.ts).
+ */
 export interface BrainDef {
   /** Stable: used in selections, write targets and badges. Never changes. */
   id: string;
   name: string;
+  /** The vault folder. For a brain on another computer, this computer's read-only copy of it (not saved). */
   path: string;
   /** Part of the default set of brains that reads span. */
   enabled: boolean;
   color?: string;
+  /** On another computer: the llacer server that serves it (http(s)://host:port). */
+  url?: string;
+  /** On another computer: the link's secret (llk1.…). Never shown to browsers. */
+  token?: string;
 }
 
 export interface AppConfig {
@@ -38,6 +46,11 @@ export interface AppConfig {
   map_tiles_attribution?: string;
   /** Hours without a journal entry before the journal nudge, or "off" (src/server/nudges.ts). */
   journal_nudge_hours?: number | string;
+  /**
+   * Where other computers' llacer reach the brains this one serves (links), besides the public
+   * origin: "4824" or "0.0.0.0:4824" (plain HTTP; the links are encrypted end to end).
+   */
+  link_listen?: string;
 }
 
 /**
@@ -170,13 +183,21 @@ export function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/** Where this computer keeps its read-only copy of a brain another computer serves (with the app folder when LLACER_DATA moves it). */
+export function mirrorDir(id: string): string {
+  return path.join(process.env.LLACER_DATA || cacheDir(), "mirrors", id);
+}
+
+/** A brain that another computer's llacer serves. */
+export const isRemoteDef = (b: Pick<BrainDef, "url">) => !!b.url;
+
 /**
  * The registered brains. A config from before brains (a single `vault`, or nothing) reads as one
  * brain, "personal"; it is saved in the new form only on the first change (writeRegistry).
  */
 export function readRegistry(cfg: AppConfig = readAppConfig()): Registry {
   const brains = cfg.brains?.length
-    ? cfg.brains.map((b) => ({ ...b, enabled: b.enabled !== false }))
+    ? cfg.brains.map((b) => ({ ...b, ...(b.url ? { path: mirrorDir(b.id) } : {}), enabled: b.enabled !== false }))
     : [{ id: "personal", name: "Personal", path: cfg.vault ?? DEFAULT_VAULT, enabled: true }];
   const fallback = brains.find((b) => b.enabled) ?? brains[0];
   const default_brain = brains.some((b) => b.id === cfg.default_brain) ? cfg.default_brain! : fallback.id;
@@ -190,6 +211,10 @@ export function validateRegistry(reg: Registry): void {
     if (ids.has(b.id)) throw new Error(`Two brains have the id "${b.id}".`);
     ids.add(b.id);
     if (!b.name?.trim()) throw new Error(`Brain "${b.id}" needs a name.`);
+    if (b.url !== undefined) {
+      if (!/^https?:\/\/[^/]+$/.test(b.url)) throw new Error(`Brain "${b.id}": the server address must be http(s)://host:port.`);
+      if (!b.token) throw new Error(`Brain "${b.id}" needs its link secret (from the connection code).`);
+    }
     const twin = reg.brains.slice(0, i).find((o) => samePath(o.path, b.path));
     if (twin) throw new Error(`Brains "${twin.id}" and "${b.id}" are the same folder (${b.path}).`);
   });
@@ -200,11 +225,13 @@ export function validateRegistry(reg: Registry): void {
 /** Saves the registry (dropping the pre-brains `vault` key). */
 export async function writeRegistry(reg: Registry): Promise<Registry> {
   const clean: Registry = {
-    brains: reg.brains.map((b) => ({ ...b, path: path.resolve(b.path) })),
+    brains: reg.brains.map((b) => ({ ...b, path: b.url ? mirrorDir(b.id) : path.resolve(b.path) })),
     default_brain: reg.default_brain,
   };
   validateRegistry(clean);
-  await writeAppConfig({ brains: clean.brains, default_brain: clean.default_brain, vault: undefined });
+  // A remote brain's copy is wherever this computer keeps copies: not saved.
+  const saved = clean.brains.map((b) => (b.url ? (({ path: _, ...rest }) => rest)(b) : b)) as BrainDef[];
+  await writeAppConfig({ brains: saved, default_brain: clean.default_brain, vault: undefined });
   return clean;
 }
 

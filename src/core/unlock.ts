@@ -11,6 +11,11 @@ export interface UnlockTarget {
   id: string;
   name?: string;
   vault: Vault;
+  /**
+   * Once the vault opened with the passphrase: what else to unlock with it (a remote brain's server,
+   * so it can change private data too). A failure there doesn't undo the unlock here.
+   */
+  after?: (passphrase: string, ttlMinutes: number) => Promise<void>;
 }
 
 export interface UnlockOutcome {
@@ -164,6 +169,7 @@ export class UnlockPrompt {
       loaded += await t.vault.loadPrivate();
       unlocked.push(t.id);
       ttl = Math.min(ttl, minutes);
+      await t.after?.(passphrase, minutes).catch((err) => console.error(`llacer: ${t.name ?? t.id}: unlocked here, but not on its server: ${err.message}`));
     }
     const still_locked = this.locked().map((t) => t.id);
     if (unlocked.length) {

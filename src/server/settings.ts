@@ -118,3 +118,18 @@ export function mapTiles(env: NodeJS.ProcessEnv = process.env, config: AppConfig
   const attribution = env.LLACER_MAP_TILES_ATTRIBUTION?.trim() || config.map_tiles_attribution?.trim() || `Map tiles: ${new URL(url.replace(/[{}]/g, "")).hostname}`;
   return { url, attribution, max_zoom: 19 };
 }
+
+/**
+ * Where other computers' llacer reach the brains this one serves (links: src/server/links.ts),
+ * besides the public origin: LLACER_LINK_LISTEN, else `link_listen`. "4824" listens on every
+ * interface; "192.168.1.20:4824" on one. Plain HTTP: each link request is sealed with its own key.
+ * Null (the default) when unset or "off".
+ */
+export function linkListen(env: NodeJS.ProcessEnv = process.env, config: AppConfig = readAppConfig()): { host: string; port: number } | null {
+  const raw = (env.LLACER_LINK_LISTEN?.trim() || String(config.link_listen ?? "").trim());
+  if (!raw || ["0", "false", "no", "off"].includes(raw.toLowerCase())) return null;
+  const m = /^(?:(\[[0-9a-f:]+\]|[\w.-]+):)?(\d{1,5})$/i.exec(raw);
+  const port = m ? Number(m[2]) : NaN;
+  if (!m || port < 1 || port > 65535) throw new Error(`LLACER_LINK_LISTEN must be a port ("4824") or host:port ("192.168.1.20:4824") (got "${raw}").`);
+  return { host: m[1]?.replace(/^\[|\]$/g, "") ?? "0.0.0.0", port };
+}

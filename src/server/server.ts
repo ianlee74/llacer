@@ -19,13 +19,15 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Vault } from "../core/vault.ts";
-import { BrainSet, addBrain, removeBrain, setDefaultBrain, updateBrain } from "../core/brains.ts";
+import { BrainSet, addBrain, addRemoteBrain, removeBrain, setDefaultBrain, updateBrain } from "../core/brains.ts";
+import { formatCode } from "../core/link.ts";
 import { UnlockPrompt } from "../core/unlock.ts";
 import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
 import { appDataDir } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { CSRF_HEADER, type AuthState, type BrainStatus, type BrainsResponse, type ContextResponse, type EngineId, type JobCreated, type JobEvent, type MapTiles } from "../shared/api.ts";
+import { CSRF_HEADER, type AuthState, type BrainStatus, type BrainsResponse, type ContextResponse, type EngineId, type JobCreated, type JobEvent, type LinkCreated, type LinksResponse, type MapTiles } from "../shared/api.ts";
+import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from "./links.ts";
 import { JobQueue } from "./jobs.ts";
 import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
 import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
@@ -99,8 +101,11 @@ function send(res: ServerResponse, status: number, data: unknown, headers: Recor
 const LOCAL_NAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const isLoopback = (addr = "") => addr === "::1" || /^(::ffff:)?127\./.test(addr);
 
-/** Which listener a request came in on: the PC's 127.0.0.1, HTTPS with llacer's certificate, or the TLS-ending proxy. */
-type Listener = "local" | "https" | "proxy";
+/**
+ * Which listener a request came in on: the PC's 127.0.0.1, HTTPS with llacer's certificate, the
+ * TLS-ending proxy, or the link listener (other computers' llacer only: /link and /healthz).
+ */
+type Listener = "local" | "https" | "proxy" | "link";
 
 /**
  * The value the nearest proxy added to an X-Forwarded-* header (the last one). Earlier values
@@ -145,6 +150,8 @@ export interface LlacerServerOptions {
   mapTiles?: MapTiles | null;
   /** The journal nudge (`brain serve` starts it): shown in /api/context. */
   nudge?: JournalNudge | null;
+  /** Where other computers' llacer reach this one's brains, besides the public origin (src/server/links.ts). */
+  linkListen?: { host: string; port: number } | null;
 }
 
 export class LlacerServer {
@@ -159,6 +166,9 @@ export class LlacerServer {
   private server: Server | null = null;
   private https: HttpsServer | null = null;
   private proxy: Server | null = null;
+  private linkServer: Server | null = null;
+  /** Other computers' llacer, reaching this one's brains (POST /link). */
+  readonly links: LinkServer;
   private unwatchTls: (() => void) | null = null;
   readonly brains: BrainSet;
   private webRoot: string;
@@ -173,6 +183,8 @@ export class LlacerServer {
   };
   port = 0;
   httpsPort = 0;
+  /** The link listener's port (opts.linkListen). */
+  linkPort = 0;
   /** Behind a proxy: the plain-HTTP port it forwards to. */
   proxyPort = 0;
   readonly host = "127.0.0.1";
@@ -193,6 +205,7 @@ export class LlacerServer {
     this.auth = this.remote ? new RemoteAuth(this.remote, { dir: opts.authDir, now: opts.clock }) : null;
     this.log = opts.log ?? logger("server");
     this.audit = opts.audit ?? new AuditLog({ log: this.log });
+    this.links = new LinkServer(this.brains, { dir: opts.authDir, audit: this.audit, log: (msg) => this.log(msg), unlockMinutes: this.remote?.unlockMinutes });
   }
 
   /** The default brain's vault: where writes go unless one names another brain. */
@@ -201,7 +214,7 @@ export class LlacerServer {
   }
 
   private unlockTargets() {
-    return this.brains.openBrains().map((b) => ({ id: b.def.id, name: b.def.name, vault: b.vault }));
+    return this.brains.unlockTargets();
   }
 
   get origin(): string { return `http://${this.host}:${this.port}`; }
@@ -237,6 +250,15 @@ export class LlacerServer {
     } else if (this.remote) {
       await this.startHttps(handler("https"));
     }
+    if (this.opts.linkListen) {
+      const { host, port: linkPort } = this.opts.linkListen;
+      this.linkServer = createServer(handler("link"));
+      await new Promise<void>((resolve, reject) => {
+        this.linkServer!.once("error", reject);
+        this.linkServer!.listen(linkPort, host, resolve);
+      });
+      this.linkPort = (this.linkServer.address() as any).port;
+    }
     for (const b of this.brains.openBrains()) b.vault.session.lockListeners.add(this.onLocked);
     this.brains.onOpen = (b) => b.vault.session.lockListeners.add(this.onLocked);
     this.context.unlock.onUnlock = (via, minutes) => {
@@ -271,7 +293,8 @@ export class LlacerServer {
     this.brains.onOpen = null;
     this.unwatchTls?.();
     this.jobs.close();
-    const servers = [this.server, this.https, this.proxy];
+    this.links.close();
+    const servers = [this.server, this.https, this.proxy, this.linkServer];
     for (const s of servers) s?.closeAllConnections();
     await Promise.all(servers.map((s) => new Promise<void>((resolve) => (s ? s.close(() => resolve()) : resolve()))));
     await this.auth?.settle();
@@ -325,6 +348,14 @@ export class LlacerServer {
       if (via === "local") this.caller(req, via);
       return this.health(req, res);
     }
+    // Other computers' llacer: every request is sealed with a link's key, so no host check (a
+    // browser can't make one) and no cookie. Any listener; the link listener serves nothing else.
+    if (p === "/link") {
+      const ip = req.socket.remoteAddress ?? "";
+      if (via === "local" && !isLoopback(ip)) throw new HttpError(403, "Bad host.");
+      return this.links.handle(req, res, ip);
+    }
+    if (via === "link") throw new HttpError(404, "Not found.");
     // Only answer to our own names, so another website can't reach us by DNS rebinding.
     const who = this.caller(req, via);
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -502,6 +533,8 @@ export class LlacerServer {
     }
     // The brain registry: list (any signed-in browser), change (this PC only).
     if (p === "/api/brains" || p.startsWith("/api/brains/")) return this.handleBrains(req, res, p, who, selection);
+    // Connection codes for other computers (this PC only).
+    if (p === "/api/links" || p.startsWith("/api/links/")) return this.handleLinks(req, res, p, who);
     // Unlock takes the passphrase from the web app's dialog. From another device it also needs a
     // passkey check (with user verification) from the last minute, and lasts the shorter remote
     // window. On this PC, without a passphrase, it opens the passphrase page instead. Either way
@@ -590,26 +623,30 @@ export class LlacerServer {
     // Family: a person's family tree, and the Family lens's editor (see family.ts).
     if (p === "/api/family" || p.startsWith("/api/family/")) {
       const u = await view();
-      // A change goes to the brain that has the person (the default brain for a new one).
-      const target = (slug: unknown): Vault => {
+      // A change goes to the brain that has the person (the default brain for a new one); for a
+      // brain on another computer, to its server.
+      const target = (slug: unknown) => {
         try {
-          return this.brains.writeTarget({ slug: typeof slug === "string" ? slug : undefined, selection }).vault;
+          return this.brains.writeTarget({ slug: typeof slug === "string" ? slug : undefined, selection });
         } catch (err: any) {
           throw new HttpError(409, err.message);
         }
       };
-      const run = async <T>(f: () => Promise<T>) => {
+      const change = async (slug: unknown, action: "add" | "remove" | "gender", args: any, local: (v: Vault) => Promise<unknown>) => {
+        const b = target(slug);
         try {
-          return send(res, 200, await f());
+          return send(res, 200, this.brains.isRemote(b.def.id) ? await this.brains.remote(b.def.id).forward("family", { action, args }) : await local(b.vault));
         } catch (err: any) {
-          throw err instanceof FamilyError ? new HttpError(err.status, err.message) : err;
+          if (err instanceof FamilyError || typeof err?.status === "number") throw new HttpError(err.status, err.message);
+          throw err;
         }
       };
-      if (POST && p === "/api/family/links") return run(async () => { const b = await body(req); return addFamilyLink(target(b.person), b); });
-      if (req.method === "DELETE" && p === "/api/family/links") return run(async () => { const b = await body(req); return removeFamilyLink(target(b.on), b); });
+      if (POST && p === "/api/family/links") { const b = await body(req); return change(b.person, "add", b, (v) => addFamilyLink(v, b)); }
+      if (req.method === "DELETE" && p === "/api/family/links") { const b = await body(req); return change(b.on, "remove", b, (v) => removeFamilyLink(v, b)); }
       if ((m = /^\/api\/family\/([^/]+)\/gender$/.exec(p)) && req.method === "PUT") {
         const slug = decodeURIComponent(m[1]);
-        return run(async () => setGender(target(slug), slug, (await body(req)).gender));
+        const { gender } = await body(req);
+        return change(slug, "gender", { slug, gender }, (v) => setGender(v, slug, gender));
       }
       // /api/family alone: the vault owner's (the record with relationship: self).
       if (GET && (m = /^\/api\/family(?:\/([^/]+))?$/.exec(p))) {
@@ -690,8 +727,41 @@ export class LlacerServer {
         counts: vault ? { entries: vault.allEntries(false).length, topics: vault.allTopics().length, tags: Object.keys(vault.tags.tags).length } : undefined,
         path: who.where === "local" ? d.path : undefined,
         exists: existsSync(path.join(d.path, ".brain", "config.json")),
+        ...(d.url ? { remote: { url: d.url, ...this.brains.remote(d.id).mirror.status } } : {}),
+        ...(this.brains.problems.has(d.id) ? { problem: this.brains.problems.get(d.id) } : {}),
       };
     });
+  }
+
+  /**
+   * GET /api/links: the connection codes made here, and the addresses other computers can use.
+   * POST /api/links {name, brain}: a new one (its codes are shown once). DELETE /api/links/<id>.
+   */
+  private async handleLinks(req: IncomingMessage, res: ServerResponse, p: string, who: Caller): Promise<void> {
+    if (who.where !== "local") throw new HttpError(404, "Not found.");
+    const dir = this.opts.authDir;
+    const addresses = () => linkAddresses({ publicOrigin: this.remote?.origin, linkPort: this.linkPort || undefined, linkHost: this.opts.linkListen?.host, localPort: this.port });
+    if (req.method === "GET" && p === "/api/links") {
+      const out: LinksResponse = { links: await listLinks(dir), addresses: addresses() };
+      return send(res, 200, out);
+    }
+    if (req.method === "POST" && p === "/api/links") {
+      const b = await body(req);
+      const brain = typeof b.brain === "string" ? b.brain : this.brains.defaultId;
+      if (!this.brains.has(brain)) throw new HttpError(400, "No such brain.");
+      if (this.brains.isRemote(brain)) throw new HttpError(400, "That brain is a copy of one on another computer. Make the code on that computer.");
+      const { link, token } = await createLink({ name: typeof b.name === "string" ? b.name : "", brain, dir });
+      const { key: _, ...info } = link;
+      const out: LinkCreated = { link: info, codes: addresses().map((a) => ({ label: a.label, code: formatCode(a.url, token) })) };
+      return send(res, 200, out);
+    }
+    const m = /^\/api\/links\/([^/]+)$/.exec(p);
+    if (req.method === "DELETE" && m) {
+      const gone = await removeLinks(decodeURIComponent(m[1]), dir);
+      if (!gone.length) throw new HttpError(404, "No such link.");
+      return send(res, 200, { links: await listLinks(dir), addresses: addresses() } satisfies LinksResponse);
+    }
+    throw new HttpError(405, "Not allowed.");
   }
 
   /**
@@ -721,6 +791,10 @@ export class LlacerServer {
     };
     const b = req.method === "GET" || req.method === "DELETE" ? {} : await body(req);
     const str = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : undefined);
+    if (req.method === "POST" && p === "/api/brains" && str(b.code)) {
+      // Another computer's brain, from its connection code: that server is asked first.
+      return change(() => addRemoteBrain({ code: str(b.code)!, name: str(b.name), color: str(b.color) }));
+    }
     if (req.method === "POST" && p === "/api/brains") {
       const folder = str(b.path);
       if (!folder || !path.isAbsolute(folder)) throw new HttpError(400, "Give the vault's full folder path.");

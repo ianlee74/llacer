@@ -3,10 +3,12 @@
 // A thin adapter over src/core.
 import { FamilyGraph, genders } from "../core/family.ts";
 import { existsSync } from "node:fs";
+import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { publicMeta, Vault } from "../core/vault.ts";
-import { BrainSet, type Brain } from "../core/brains.ts";
+import { BrainSet, RemoteCall, type Brain } from "../core/brains.ts";
+import { cacheDir } from "../core/app-config.ts";
 import type { VaultReader } from "../core/union.ts";
 import { Research, LOCAL_SOURCES } from "../core/research.ts";
 import { PRIORITIES, TODO_SORTS, TODO_STATUSES, TODO_TYPES, aboutTodos, countTodos, listTodos, type Todo } from "../core/todos.ts";
@@ -33,7 +35,7 @@ export class McpContext {
   /** `target`: the brains, or one Vault (`opened`: the caller already opened it; otherwise the first tool call does). */
   constructor(target: Vault | BrainSet, opts: { opened?: boolean; unlock?: UnlockPrompt } = {}) {
     this.brains = target instanceof BrainSet ? target : BrainSet.fromVault(target, {}, { opened: !!opts.opened });
-    this.unlock = opts.unlock ?? new UnlockPrompt(() => this.brains.openBrains().map((b) => ({ id: b.def.id, name: b.def.name, vault: b.vault })));
+    this.unlock = opts.unlock ?? new UnlockPrompt(() => this.brains.unlockTargets());
   }
 
   /** The default brain's vault: where writes go unless they name another brain. */
@@ -57,7 +59,9 @@ export class McpContext {
 
   geocoderFor(id: string): Geocoder {
     let g = this.geocoders.get(id);
-    if (!g) this.geocoders.set(id, (g = new Geocoder(this.brains.vault(id).root)));
+    // A remote brain's copy is read only: its lookups are cached on this computer instead.
+    const root = this.brains.isRemote(id) ? path.join(cacheDir(), "geocode", id) : this.brains.vault(id).root;
+    if (!g) this.geocoders.set(id, (g = new Geocoder(root)));
     return g;
   }
 
@@ -87,6 +91,14 @@ export class McpContext {
    * the rest to look.
    */
   async target(o: { brain?: string; entryId?: string; slug?: string; runId?: string; selection?: string[] } = {}): Promise<Brain> {
+    const b = await this.owner(o);
+    if (this.brains.isRemote(b.def.id)) throw new RemoteCall(b.def.id);
+    await b.vault.refresh();
+    return b;
+  }
+
+  /** Like target, but a brain on another computer is returned (its read-only copy) rather than forwarded. */
+  async owner(o: { brain?: string; entryId?: string; slug?: string; runId?: string; selection?: string[] } = {}): Promise<Brain> {
     await this.brains.open([...this.brains.select(o.selection), this.brains.default()]);
     let brain = o.brain;
     if (!brain && o.runId) brain = this.brains.defs.find((d) => this.researchFor(d.id).hasRun(o.runId!))?.id;
@@ -95,20 +107,34 @@ export class McpContext {
     }
     const b = this.brains.writeTarget({ ...o, brain });
     await this.brains.open([b]);
-    await b.vault.refresh();
     return b;
   }
 
-  /** The brain a to-do is in (the open brains are searched; then the rest). */
+  /** The brain a to-do is in (the open brains are searched; then the rest). One on another computer is forwarded (RemoteCall). */
   async brainOfTodo(id: string): Promise<Brain> {
     await this.brains.open();
     for (const pass of [this.brains.openBrains(), this.brains.defs.map((d) => this.brains.get(d.id))]) {
       for (const b of pass) {
         await this.brains.open([b]);
-        if ((await b.vault.todos.all()).some((t) => t.meta.id === id)) return b;
+        if (!this.brains.isOpen(b.def.id)) continue;
+        if ((await b.vault.todos.all()).some((t) => t.meta.id === id)) {
+          if (this.brains.isRemote(b.def.id)) throw new RemoteCall(b.def.id);
+          return b;
+        }
       }
     }
-    return this.brains.default(); // its own "not found" error says the rest
+    const d = this.brains.default();
+    if (this.brains.isRemote(d.def.id)) throw new RemoteCall(d.def.id);
+    return d; // its own "not found" error says the rest
+  }
+
+  /**
+   * Runs a tool on the server of a brain another computer serves (its single-brain tools there, so
+   * without `brain`/`brains`), then syncs this computer's copy of it.
+   */
+  async forward(brain: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
+    const { brain: _b, brains: _s, ...rest } = args;
+    return this.brains.remote(brain).forward("tool", { name: tool, args: rest });
   }
 
   /** Every to-do in the selected brains, and which brain each is in. */
@@ -158,6 +184,8 @@ export interface McpServerOptions {
   onResult?: (tool: string, args: any, outcome: { ok: true; result: unknown } | { ok: false; error: string }) => void;
   /** The brains reads span when a tool call doesn't name any (the web app's selection); default: the enabled ones. */
   selection?: string[];
+  /** Also collects each tool's handler here, by name, with its input checked (a link's tool calls: src/server/links.ts). */
+  collect?: Map<string, (args: unknown) => Promise<unknown>>;
 }
 
 /** Asks the user to unlock and waits briefly. UnlockPrompt is one. */
@@ -184,6 +212,12 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     : {}) as { brain: z.ZodOptional<z.ZodString> }; // absent with one brain
   const view = (sel?: string[]) => ctx.view(sel?.length ? sel : opts.selection);
   const targetOf = (o: { brain?: string; entryId?: string; slug?: string; runId?: string }) => ctx.target({ ...o, selection: opts.selection });
+  /** For reading by id: the brain it's in, a remote brain's copy included (nothing is forwarded). */
+  const readerOf = async (o: { entryId?: string }) => {
+    const b = await ctx.owner({ ...o, selection: opts.selection });
+    await b.vault.refresh();
+    return b;
+  };
   /** A write's result, saying which brain it went to (several brains only). */
   const tagged = <T>(b: Brain, result: T): T =>
     multi && result && typeof result === "object" && !Array.isArray(result) ? { ...result, brain: b.def.id } : result;
@@ -197,10 +231,24 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
 
   function tool<S extends z.ZodRawShape>(name: string, description: string, shape: S, handler: (args: z.infer<z.ZodObject<S>>) => Promise<unknown> | unknown) {
     if (!permits(policy, name)) return;
+    // A change for a brain on another computer runs there instead (RemoteCall), saying which brain.
+    const run = async (args: any) => {
+      try {
+        return await handler(args);
+      } catch (err) {
+        if (!(err instanceof RemoteCall)) throw err;
+        const result = await ctx.forward(err.brain, name, args);
+        return multi && result && typeof result === "object" && !Array.isArray(result) ? { ...result, brain: err.brain } : result;
+      }
+    };
+    if (opts.collect) {
+      const input = z.object(shape);
+      opts.collect.set(name, async (args) => run(input.parse(args ?? {})));
+    }
     server.registerTool(name, { description, inputSchema: shape } as any, (async (args: any) => {
       let result: unknown;
       try {
-        result = await handler(args);
+        result = await run(args);
       } catch (err: any) {
         opts.onResult?.(name, args, { ok: false, error: err.message });
         return { isError: true, content: [{ type: "text" as const, text: `Error: ${err.message}` }] };
@@ -300,7 +348,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   });
 
   tool("read_entry", "Read one entry (private entries and private parts need unlock).", { id: z.string() }, async ({ id }) => {
-    const b = await targetOf({ entryId: id });
+    const b = await readerOf({ entryId: id });
     const v = b.vault;
     const e = await v.loadEntry(id);
     const { body, hidden } = await v.revealBody(e);
@@ -322,7 +370,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     "Earlier versions of an entry's text, newest first; with `file`, that version's text (private ones need unlock).",
     { id: z.string(), file: z.string().optional().describe("A version's file, from the list") },
     async ({ id, file }) => {
-      const v = (await targetOf({ entryId: id })).vault;
+      const v = (await readerOf({ entryId: id })).vault;
       return file ? v.entryVersion(id, file) : { versions: await v.entryHistory(id) };
     },
   );
@@ -497,16 +545,21 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   tool("resolve_tags", "Map names/aliases to tag slugs, show implied parent categories, event tags covering a date, and known tags mentioned in text.", { names: z.array(z.string()).optional(), occurred: z.string().optional(), text: z.string().optional() }, async ({ names, occurred, text }) => (await ready()).resolveTags(names ?? [], occurred, text));
 
   tool("tag_entries", "Bulk add/remove tags on entries (new tags auto-register).", { ids: z.array(z.string()), add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() }, async ({ ids, add, remove }) => {
-    if (!multi) return (await ready()).tagEntries(ids, add, remove);
+    if (!multi) return (await targetOf({})).vault.tagEntries(ids, add, remove);
     // Entries in several brains: each brain tags its own (and registers new tags in its own registry).
     const groups = new Map<string, { brain: Brain; ids: string[] }>();
     for (const id of ids) {
-      const b = await targetOf({ entryId: id });
+      const b = await ctx.owner({ entryId: id, selection: opts.selection });
       if (!groups.has(b.def.id)) groups.set(b.def.id, { brain: b, ids: [] });
       groups.get(b.def.id)!.ids.push(id);
     }
     const results = [];
-    for (const g of groups.values()) results.push(tagged(g.brain, await g.brain.vault.tagEntries(g.ids, add, remove)));
+    for (const g of groups.values()) {
+      const r = brainSet.isRemote(g.brain.def.id)
+        ? await ctx.forward(g.brain.def.id, "tag_entries", { ids: g.ids, add, remove })
+        : await g.brain.vault.tagEntries(g.ids, add, remove);
+      results.push(tagged(g.brain, r));
+    }
     return results.length === 1 ? results[0] : { by_brain: results };
   });
 
@@ -595,7 +648,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   );
 
   tool("reorder_todos", "Set the user's own order: these items first, in this order (list_todos sort: order).", { ids: z.array(z.string()) }, async ({ ids }) => {
-    if (!ids.length) return (await ready()).todos.reorder(ids);
+    if (!ids.length) return (await targetOf({})).vault.todos.reorder(ids);
     const b = await ctx.brainOfTodo(ids[0]); // the user's order is kept per brain
     return b.vault.todos.reorder(ids);
   });
