@@ -5,7 +5,7 @@
 // project, else the one named (`brain`), else the default brain.
 //
 // Each brain answers with handleWork (work.ts), unchanged: a folder on this computer directly; a
-// brain on another computer from its synced copy for reading and through its server for changes.
+// brain on another computer through its server (every request, as nothing of it is kept here).
 // With one brain read, requests pass straight through and answers are exactly as before.
 import { BrainSet, type Brain } from "../core/brains.ts";
 import { compareTodos, TODO_SORTS, type TodoSort } from "../core/todos.ts";
@@ -48,11 +48,6 @@ class Across {
     // `brain` picks where a request goes; the brain itself never sees it.
     const r: WorkRequest = { ...given, body: async () => { const b = await given.body(); if (b && typeof b === "object" && "brain" in b) { const { brain: _, ...rest } = b; return rest; } return b; } };
     if (!this.brains.isRemote(b.def.id)) return handleWork(b.vault, r);
-    if (r.method === "GET") {
-      // Read from the synced copy; anything that would write there goes to the server instead.
-      const local = await handleWork(b.vault, r);
-      if (!(local.status >= 400 && /copy of a brain/.test(String((local.data as any)?.error)))) return local;
-    }
     try {
       return await this.brains.remote(b.def.id).forward<WorkReply>("work", { method: r.method, path: r.path, query: r.query.toString(), body: r.method === "GET" || r.method === "DELETE" ? undefined : await r.body() });
     } catch (err: any) {
@@ -80,26 +75,32 @@ class Across {
   /** The brain with a project (a selected one first, the default brain first among them). */
   private projectBrain(slug: string | undefined): Brain | undefined {
     if (!slug) return undefined;
-    const isProject = (b: Brain) => this.brains.isOpen(b.def.id) && b.vault.getTopic(slug)?.meta.type === "projects";
+    const isProject = (b: Brain) => this.brains.isOpen(b.def.id) && b.reader.getTopic(slug)?.meta.type === "projects";
     return this.picked.find(isProject) ?? this.brains.openBrains().find(isProject);
   }
 
   private async entryBrain(id: string): Promise<Brain | undefined> {
     const all = [...this.picked, ...this.brains.openBrains().filter((b) => !this.picked.includes(b))];
-    return all.find((b) => b.vault.getEntry(id))
-      ?? (await firstAsync(all, async (b) => (await b.vault.listPrivateStubs()).some((x) => x.id === id)));
+    return all.find((b) => b.reader.getEntry(id))
+      ?? (await firstAsync(all, async (b) => (await b.reader.listPrivateStubs().catch(() => [])).some((x) => x.id === id)));
+  }
+
+  /** A brain's own list of something (drafts, templates): asked the way the view asks it. */
+  private async listed<T>(b: Brain, path: string): Promise<T[]> {
+    const r = await this.ask(b, { method: "GET", path, query: new URLSearchParams(), body: async () => ({}) });
+    return r.status === 200 ? ((r.data as { items: T[] }).items ?? []) : [];
   }
 
   private async draftBrain(id: string): Promise<Brain | undefined> {
-    return firstAsync(this.picked, async (b) => (await b.vault.drafts.list()).some((d) => d.meta.id === id));
+    return firstAsync(this.picked, async (b) => (await this.listed<WorkDraft>(b, "/drafts")).some((d) => d.id === id));
   }
 
   private async todoBrain(id: string): Promise<Brain | undefined> {
-    return firstAsync(this.picked, async (b) => (await b.vault.todos.all()).some((t) => t.meta.id === id));
+    return firstAsync(this.picked, async (b) => (await b.reader.todos.all()).some((t) => t.meta.id === id));
   }
 
   private async templateBrain(slug: string): Promise<Brain | undefined> {
-    return firstAsync(this.picked, async (b) => (await b.vault.templates.list()).some((t) => t.slug === slug && !(t as any).builtin));
+    return firstAsync(this.picked, async (b) => (await this.listed<TemplateInfo>(b, "/templates")).some((t) => t.slug === slug && !t.builtin));
   }
 
   /** Something new: the brain named, else its project's, else the default brain. */

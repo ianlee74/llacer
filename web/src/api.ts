@@ -1,6 +1,6 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
-  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type BrainsResponse, type LinkCreated, type LinksResponse, type ContextResponse, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
+  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type BrainsResponse, type LinkCreated, type LinksResponse, type UnlockResponse, type ContextResponse, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
   type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
 } from "../../src/shared/api.ts";
@@ -8,7 +8,7 @@ import { startAuthentication, startRegistration } from "@simplewebauthn/browser"
 
 export type {
   Access, AuthState, BrainStatus, BrainsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
-  Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, VaultRef,
+  Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
   MapTiles, PlaceInfo, PlacesResponse, RoleHistory, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
 export { EXPLORE_STREAMS, PRIORITIES } from "../../src/shared/api.ts";
@@ -82,15 +82,19 @@ export const api = {
   context: () => call<ContextResponse>("/api/context"),
   /**
    * Unlocks with the vault passphrase typed into the web app: every locked brain it opens (or just
-   * `brain`). `still_locked`: brains with another passphrase.
+   * `brain`), then the brains whose passphrases are remembered. `still_locked`: brains with another
+   * passphrase; with `remember`, the one typed for `brain` is kept for next time.
    */
-  unlock: (passphrase: string, brain?: string) =>
-    call<{ status: "unlocked"; ttl_minutes: number; unlocked?: string[]; still_locked?: string[] }>("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase, brain }) }),
+  unlock: (passphrase: string, brain?: string, remember?: boolean) =>
+    call<UnlockResponse>("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase, brain, remember }) }),
   lock: (brain?: string) => call<{ unlocked: false }>("/api/lock", { method: "POST", body: JSON.stringify({ brain }) }),
   brains: {
     list: () => call<BrainsResponse>("/api/brains"),
-    /** Registers a vault folder (create: a new, empty vault there), or another computer's brain by its connection code. This PC only. */
-    add: (b: { path: string; name?: string; color?: string; create?: boolean } | { code: string; name?: string; color?: string }) => send<BrainsResponse>("POST", "/api/brains", b),
+    /** Registers a vault folder (create: a new, empty vault there), or another computer's brain by its connection code (its passphrase, checked there, is remembered). This PC only. */
+    add: (b: { path: string; name?: string; color?: string; create?: boolean } | { code: string; name?: string; color?: string; passphrase?: string }) => send<BrainsResponse>("POST", "/api/brains", b),
+    /** Remembers a brain's passphrase (checked first) under the default brain's key, or forgets it. This PC only. */
+    rememberPassphrase: (id: string, passphrase: string) => send<BrainsResponse>("POST", `/api/brains/${enc(id)}/passphrase`, { passphrase }),
+    forgetPassphrase: (id: string) => send<BrainsResponse>("DELETE", `/api/brains/${enc(id)}/passphrase`),
     update: (id: string, patch: { name?: string; color?: string; enabled?: boolean }) => send<BrainsResponse>("PATCH", `/api/brains/${enc(id)}`, patch),
     setDefault: (id: string) => send<BrainsResponse>("POST", `/api/brains/${enc(id)}/default`, {}),
     /** Unregisters it; its files stay where they are. */

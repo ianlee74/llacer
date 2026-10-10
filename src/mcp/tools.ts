@@ -35,7 +35,7 @@ export class McpContext {
   /** `target`: the brains, or one Vault (`opened`: the caller already opened it; otherwise the first tool call does). */
   constructor(target: Vault | BrainSet, opts: { opened?: boolean; unlock?: UnlockPrompt } = {}) {
     this.brains = target instanceof BrainSet ? target : BrainSet.fromVault(target, {}, { opened: !!opts.opened });
-    this.unlock = opts.unlock ?? new UnlockPrompt(() => this.brains.unlockTargets());
+    this.unlock = opts.unlock ?? new UnlockPrompt(() => this.brains.unlockTargets(), { defaultId: () => this.brains.defaultId });
   }
 
   /** The default brain's vault: where writes go unless they name another brain. */
@@ -53,13 +53,13 @@ export class McpContext {
 
   researchFor(id: string): Research {
     let r = this.researchers.get(id);
-    if (!r) this.researchers.set(id, (r = new Research(this.brains.vault(id))));
+    if (!r) this.researchers.set(id, (r = new Research(this.brains.vault(id)))); // RemoteCall for a brain on another computer: research runs there
     return r;
   }
 
   geocoderFor(id: string): Geocoder {
     let g = this.geocoders.get(id);
-    // A remote brain's copy is read only: its lookups are cached on this computer instead.
+    // A brain on another computer has no folder here: its lookups are cached in the cache folder instead.
     const root = this.brains.isRemote(id) ? path.join(cacheDir(), "geocode", id) : this.brains.vault(id).root;
     if (!g) this.geocoders.set(id, (g = new Geocoder(root)));
     return g;
@@ -97,12 +97,12 @@ export class McpContext {
     return b;
   }
 
-  /** Like target, but a brain on another computer is returned (its read-only copy) rather than forwarded. */
+  /** Like target, but a brain on another computer is returned (to read, through its catalogue and link) rather than forwarded. */
   async owner(o: { brain?: string; entryId?: string; slug?: string; runId?: string; selection?: string[] } = {}): Promise<Brain> {
     await this.brains.open([...this.brains.select(o.selection), this.brains.default()]);
     let brain = o.brain;
-    if (!brain && o.runId) brain = this.brains.defs.find((d) => this.researchFor(d.id).hasRun(o.runId!))?.id;
-    if (!brain && o.entryId && !this.brains.openBrains().some((b) => b.vault.getEntry(o.entryId!.split("#")[0]))) {
+    if (!brain && o.runId) brain = this.brains.defs.find((d) => !d.url && this.researchFor(d.id).hasRun(o.runId!))?.id;
+    if (!brain && o.entryId && !this.brains.openBrains().some((b) => b.reader.getEntry(o.entryId!.split("#")[0]))) {
       await this.brains.open(this.brains.defs.map((d) => this.brains.get(d.id)));
     }
     const b = this.brains.writeTarget({ ...o, brain });
@@ -117,7 +117,7 @@ export class McpContext {
       for (const b of pass) {
         await this.brains.open([b]);
         if (!this.brains.isOpen(b.def.id)) continue;
-        if ((await b.vault.todos.all()).some((t) => t.meta.id === id)) {
+        if ((await b.reader.todos.all()).some((t) => t.meta.id === id)) {
           if (this.brains.isRemote(b.def.id)) throw new RemoteCall(b.def.id);
           return b;
         }
@@ -130,7 +130,7 @@ export class McpContext {
 
   /**
    * Runs a tool on the server of a brain another computer serves (its single-brain tools there, so
-   * without `brain`/`brains`), then syncs this computer's copy of it.
+   * without `brain`/`brains`); its catalogue here is brought up to date before the answer returns.
    */
   async forward(brain: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
     const { brain: _b, brains: _s, ...rest } = args;
@@ -144,7 +144,8 @@ export class McpContext {
     const items: Todo[] = [];
     const brainOf = new Map<string, string>();
     for (const b of picked) {
-      for (const t of await b.vault.todos.all()) {
+      if (!this.brains.isOpen(b.def.id)) continue;
+      for (const t of await b.reader.todos.all()) {
         items.push(t);
         brainOf.set(t.meta.id, b.def.id);
       }
@@ -155,7 +156,7 @@ export class McpContext {
 
 function instructions(root: string, brains?: { list: string; default: string; remote?: string }): string {
   return `llacer is the user's second brain: a chronological markdown vault (Obsidian-compatible) at ${root}.${brains ? `
-- Brains: the user keeps separate vaults ("brains") — ${brains.list}. Reads span the enabled ones unless \`brains\` names some; results say which brain each item is from. Writes go to ${brains.default} (the default brain) unless \`brain\` names another; changes to an existing entry, to-do or topic stay in its own brain, and a research run's entries go to the brain the run started in. A topic with the same slug in several brains is one topic when read together (each brain keeps its own record: read_topic \`records\`); to change it, say which \`brain\`. Keep work and personal matters in their own brains.${brains.remote ? ` ${brains.remote} ${brains.remote.includes(",") ? "are brains" : "is a brain"} on another computer: reads come from a synced copy, and changes go to that computer's llacer (they fail while it's off; say so rather than writing them elsewhere).` : ""}` : ""}
+- Brains: the user keeps separate vaults ("brains") — ${brains.list}. Reads span the enabled ones unless \`brains\` names some; results say which brain each item is from. Writes go to ${brains.default} (the default brain) unless \`brain\` names another; changes to an existing entry, to-do or topic stay in its own brain, and a research run's entries go to the brain the run started in. A topic with the same slug in several brains is one topic when read together (each brain keeps its own record: read_topic \`records\`); to change it, say which \`brain\`. Keep work and personal matters in their own brains.${brains.remote ? ` ${brains.remote} ${brains.remote.includes(",") ? "are brains" : "is a brain"} on another computer: lists come from its catalogue here, texts and searches from that computer, and changes go to its llacer (reads of texts and changes fail while it's off; say so rather than writing them elsewhere).` : ""}` : ""}
 - Journal entries: one file per entry, dated by \`occurred\` (when it happened). Add to the text with append_to_entry; rewrite it with edit_entry only when the user asks for a change (the previous text is kept in history: entry_history). A work entry has one \`project\` (a projects topic).
 - Projects: a projects topic can own ordered pages (Goals, a Mermaid diagram, a decision log…): list_project_pages / read_project_page / write_project_page. Templates (list_templates) give meeting notes and other repeated entries their shape.
 - Dated facts mentioned inside an entry ("grandma died 2009-11-02") go in \`events\`, each with its own date/precision, so they land in the right place on the timeline. Resolve relative dates ("last week") against the entry's occurred date.
@@ -212,10 +213,10 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     : {}) as { brain: z.ZodOptional<z.ZodString> }; // absent with one brain
   const view = (sel?: string[]) => ctx.view(sel?.length ? sel : opts.selection);
   const targetOf = (o: { brain?: string; entryId?: string; slug?: string; runId?: string }) => ctx.target({ ...o, selection: opts.selection });
-  /** For reading by id: the brain it's in, a remote brain's copy included (nothing is forwarded). */
+  /** For reading by id: the brain it's in (one on another computer reads through its link; nothing is forwarded). */
   const readerOf = async (o: { entryId?: string }) => {
     const b = await ctx.owner({ ...o, selection: opts.selection });
-    await b.vault.refresh();
+    await b.reader.refresh();
     return b;
   };
   /** A write's result, saying which brain it went to (several brains only). */
@@ -349,7 +350,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
 
   tool("read_entry", "Read one entry (private entries and private parts need unlock).", { id: z.string() }, async ({ id }) => {
     const b = await readerOf({ entryId: id });
-    const v = b.vault;
+    const v = b.reader;
     const e = await v.loadEntry(id);
     const { body, hidden } = await v.revealBody(e);
     return {
@@ -370,7 +371,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     "Earlier versions of an entry's text, newest first; with `file`, that version's text (private ones need unlock).",
     { id: z.string(), file: z.string().optional().describe("A version's file, from the list") },
     async ({ id, file }) => {
-      const v = (await readerOf({ entryId: id })).vault;
+      const v = (await readerOf({ entryId: id })).reader;
       return file ? v.entryVersion(id, file) : { versions: await v.entryHistory(id) };
     },
   );
@@ -440,7 +441,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
 
   tool("read_topic", "The whole record for a topic: every field (for contacts: names, emails, phones, addresses, dates, relations...), its public notes (summary), derived facts (born/died... with conflicts), open to-dos and a chronological timeline of entries and events about it (latest 100 by default). For contacts, `private` holds ID numbers and private notes while unlocked; locked, it says whether there are any.", { slug: z.string(), timeline_limit: z.number().int().optional(), ...readBrains }, async ({ slug, timeline_limit, brains: sel }) => {
     const v = await view(sel);
-    const t = v.readTopic(slug, timeline_limit);
+    const t = await v.readTopic(slug, timeline_limit);
     return { ...t, open_todos: aboutTodos((await ctx.todosOf(t.brains ?? (sel?.length ? sel : opts.selection))).items, slug) };
   });
 

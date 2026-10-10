@@ -14,8 +14,8 @@ export interface BrainDef {
   /** Stable: used in selections, write targets and badges. Never changes. */
   id: string;
   name: string;
-  /** The vault folder. For a brain on another computer, this computer's read-only copy of it (not saved). */
-  path: string;
+  /** The vault folder. Absent for a brain on another computer (`url`): nothing of it is kept here but its catalogue (remote.ts). */
+  path?: string;
   /** Part of the default set of brains that reads span. */
   enabled: boolean;
   color?: string;
@@ -183,9 +183,13 @@ export function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-/** Where this computer keeps its read-only copy of a brain another computer serves (with the app folder when LLACER_DATA moves it). */
-export function mirrorDir(id: string): string {
-  return path.join(process.env.LLACER_DATA || cacheDir(), "mirrors", id);
+/**
+ * Where this computer keeps a remote brain's catalogue (remote.ts): next to the folder brains'
+ * indexes ($LLACER_INDEX's folder, else the cache folder).
+ */
+export function remoteIndexPath(id: string): string {
+  const dir = process.env.LLACER_INDEX ? path.dirname(path.resolve(process.env.LLACER_INDEX)) : cacheDir();
+  return path.join(dir, `remote-${id}.sqlite`);
 }
 
 /** A brain that another computer's llacer serves. */
@@ -197,7 +201,7 @@ export const isRemoteDef = (b: Pick<BrainDef, "url">) => !!b.url;
  */
 export function readRegistry(cfg: AppConfig = readAppConfig()): Registry {
   const brains = cfg.brains?.length
-    ? cfg.brains.map((b) => ({ ...b, ...(b.url ? { path: mirrorDir(b.id) } : {}), enabled: b.enabled !== false }))
+    ? cfg.brains.map((b) => ({ ...b, enabled: b.enabled !== false }))
     : [{ id: "personal", name: "Personal", path: cfg.vault ?? DEFAULT_VAULT, enabled: true }];
   const fallback = brains.find((b) => b.enabled) ?? brains[0];
   const default_brain = brains.some((b) => b.id === cfg.default_brain) ? cfg.default_brain! : fallback.id;
@@ -214,24 +218,25 @@ export function validateRegistry(reg: Registry): void {
     if (b.url !== undefined) {
       if (!/^https?:\/\/[^/]+$/.test(b.url)) throw new Error(`Brain "${b.id}": the server address must be http(s)://host:port.`);
       if (!b.token) throw new Error(`Brain "${b.id}" needs its link secret (from the connection code).`);
+      return;
     }
-    const twin = reg.brains.slice(0, i).find((o) => samePath(o.path, b.path));
+    if (!b.path) throw new Error(`Brain "${b.id}" needs its folder.`);
+    const twin = reg.brains.slice(0, i).find((o) => o.path && samePath(o.path, b.path!));
     if (twin) throw new Error(`Brains "${twin.id}" and "${b.id}" are the same folder (${b.path}).`);
   });
   if (!reg.brains.length) throw new Error("At least one brain must stay registered.");
   if (!ids.has(reg.default_brain)) throw new Error(`The default brain "${reg.default_brain}" isn't registered.`);
+  if (reg.brains.find((b) => b.id === reg.default_brain)?.url) throw new Error(`The default brain "${reg.default_brain}" is on another computer; the default brain (where new entries go, and whose key keeps the other brains' passphrases) must be a folder on this one.`);
 }
 
 /** Saves the registry (dropping the pre-brains `vault` key). */
 export async function writeRegistry(reg: Registry): Promise<Registry> {
   const clean: Registry = {
-    brains: reg.brains.map((b) => ({ ...b, path: b.url ? mirrorDir(b.id) : path.resolve(b.path) })),
+    brains: reg.brains.map((b) => (b.url ? (({ path: _, ...rest }) => rest)(b) : { ...b, path: path.resolve(b.path ?? "") })),
     default_brain: reg.default_brain,
   };
   validateRegistry(clean);
-  // A remote brain's copy is wherever this computer keeps copies: not saved.
-  const saved = clean.brains.map((b) => (b.url ? (({ path: _, ...rest }) => rest)(b) : b)) as BrainDef[];
-  await writeAppConfig({ brains: saved, default_brain: clean.default_brain, vault: undefined });
+  await writeAppConfig({ brains: clean.brains, default_brain: clean.default_brain, vault: undefined });
   return clean;
 }
 

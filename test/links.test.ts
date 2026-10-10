@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { generateKeypair, protectIdentity } from "../src/core/crypto.ts";
-import { readRegistry, writeRegistry } from "../src/core/app-config.ts";
+import { readRegistry, remoteIndexPath, writeRegistry } from "../src/core/app-config.ts";
 import { BrainSet, addRemoteBrain } from "../src/core/brains.ts";
+import * as keyring from "../src/core/keyring.ts";
 import { LinkClient, formatCode, linkKey, parseCode, parseToken, requestAad, seal } from "../src/core/link.ts";
-import { atomicWrite } from "../src/core/util.ts";
 import { createMcpServer } from "../src/mcp/tools.ts";
 import { LlacerServer } from "../src/server/server.ts";
 import { createLink, removeLinks } from "../src/server/links.ts";
@@ -24,17 +25,19 @@ const until = async (what: string, f: () => boolean | Promise<boolean>, ms = 15_
 
 /**
  * Two computers in one process: "the work PC" serves its work brain; "the home PC" has its
- * personal brain as a folder and the work brain through a connection code.
+ * personal brain as a folder and the work brain through a connection code. Each brain has its
+ * own passphrase.
  */
 async function setup() {
   process.env.LLACER_DATA = await mkdtemp(path.join(os.tmpdir(), "llacer-home-"));
   delete process.env.LLACER_VAULT;
   const workData = await mkdtemp(path.join(os.tmpdir(), "llacer-workpc-"));
-  const pass = "one passphrase for both";
+  const workPass = "the work passphrase";
+  const homePass = "the home passphrase";
   const keys = await generateKeypair();
   const work = await tempVault({ recipient: keys.recipient });
-  await writeFile(work.identityPath, await protectIdentity(keys.identity, pass));
-  await work.upsertTopic({ type: "people", slug: "sam", title: "Sam", summary: "PM at Acme." });
+  await writeFile(work.identityPath, await protectIdentity(keys.identity, workPass));
+  await work.upsertTopic({ type: "people", slug: "sam", title: "Sam", summary: "PM at Acme.", emails: [{ label: "work", value: "sam@acme.example" }] } as any);
   const kickoff = await work.createEntry({ title: "Acme kickoff", body: "Kickoff with Sam.", occurred: "2024-07-01", people: ["sam"] });
   await work.createEntry({ title: "Salary talk", body: "raise", occurred: "2024-07-02" }, { private: true });
   const workPc = new LlacerServer(BrainSet.fromVault(work, { id: "work", name: "Work" }), { authDir: workData, webRoot: path.join(workData, "no-web") });
@@ -44,7 +47,7 @@ async function setup() {
 
   const homeKeys = await generateKeypair();
   const personal = await tempVault({ recipient: homeKeys.recipient });
-  await writeFile(personal.identityPath, await protectIdentity(homeKeys.identity, pass));
+  await writeFile(personal.identityPath, await protectIdentity(homeKeys.identity, homePass));
   await personal.upsertTopic({ type: "people", slug: "sam", title: "Sam", summary: "Friend from school." });
   await personal.createEntry({ title: "Lake day", body: "Canoe with Sam.", occurred: "2024-06-01", people: ["sam"] });
   personal.close();
@@ -60,13 +63,14 @@ async function setup() {
     const res = await fetch(`${home.origin}${p}`, { ...init, headers });
     return { status: res.status, data: await res.json() as any };
   };
+  const post = (p: string, body: unknown, brainsHeader?: string) => api(p, { method: "POST", body: JSON.stringify(body), brains: brainsHeader });
   const close = async () => {
     await home.stop();
     brains.close();
     await workPc.stop().catch(() => {});
     workPc.brains.close();
   };
-  return { work, kickoff, workPc, workData, code, token, def, brains, home, api, pass, close };
+  return { work, kickoff, workPc, workData, code, token, def, brains, home, api, post, workPass, homePass, personalRoot: personal.root, close };
 }
 
 test("links: connection codes parse, and a sealed request only opens with its key, once", async () => {
@@ -94,12 +98,12 @@ test("links: connection codes parse, and a sealed request only opens with its ke
   }
 });
 
-test("links: a brain on another computer reads as one of this computer's brains", async () => {
+test("links: a brain on another computer reads as one of this computer's brains, from its catalogue and its own server", async () => {
   const s = await setup();
   try {
     assert.equal(s.def.id, "work");
     assert.equal(s.def.name, "Work", "named after the brain there");
-    assert.ok(!("path" in (await import("../src/core/app-config.ts")).readAppConfig().brains![1]), "the copy's folder isn't saved");
+    assert.ok(!("path" in (await import("../src/core/app-config.ts")).readAppConfig().brains![1]), "no folder of it here");
     const ctx = (await s.api("/api/context")).data as ContextResponse;
     assert.deepEqual(ctx.selection, ["personal", "work"]);
     assert.equal(ctx.counts.entries, 2, "both brains' public entries");
@@ -107,23 +111,35 @@ test("links: a brain on another computer reads as one of this computer's brains"
     const w = ctx.brains!.find((b) => b.id === "work")!;
     assert.equal(w.remote?.url, s.workPc.origin);
     assert.equal(w.remote?.state, "connected");
+    assert.equal(w.private_tier, "locked", "its lock state, as its server says");
     assert.ok(!JSON.stringify(ctx).includes(s.token), "the secret never reaches the browser");
 
+    // Search runs on the work PC's own index; the merged topic's details come from there too.
     const hits = (await s.api("/api/explore/search?q=kickoff")).data;
     assert.deepEqual(hits.hits.find((h: any) => h.kind === "entry")?.brains, ["work"]);
     const sam = (await s.api("/api/explore/topic/sam")).data;
     assert.deepEqual(sam.brains, ["personal", "work"]);
+    assert.deepEqual(sam.records.map((r: any) => r.summary), ["Friend from school.", "PM at Acme."]);
+    const entry = (await s.api(`/api/explore/entry/${s.kickoff.id}`)).data;
+    assert.match(entry.body, /Kickoff with Sam/, "the text, read on the work PC");
 
-    // Suggestions draw on both brains' to-dos.
+    // Nothing of the work brain's documents is on this computer: only its catalogue, without
+    // bodies, notes or contact details.
+    const catalogue = s.brains.reader("work");
+    assert.ok(!existsSync(path.join(process.env.LLACER_DATA!, "mirrors")), "no copy");
+    const saved = await readFile(path.join(process.env.LLACER_DATA!, "work-index.sqlite"), "latin1");
+    assert.ok(saved.includes("Acme kickoff"), "titles are in the catalogue");
+    assert.ok(!saved.includes("Kickoff with Sam"), "texts are not");
+    assert.ok(!saved.includes("PM at Acme"), "nor a topic's notes");
+    assert.ok(!saved.includes("sam@acme.example"), "nor contact details");
+    assert.equal((catalogue.getTopic("sam")!.meta as any).emails, undefined);
+    assert.ok(!catalogue.allEntries().some((e) => e.meta.title === "Salary talk"), "its private entries aren't listed while it's locked there");
+
+    // Suggestions draw on both brains' to-dos, and a change on the work PC shows up here by itself.
     await s.work.todos.add({ todo_type: "question", title: "Who chairs the Acme board?", author: "agent" });
-    await until("the question to sync", async () => (await s.api("/api/suggestions")).data.items.some((x: any) => /Acme board/.test(x.title)));
-
-    // The copy is read only: nothing on this computer writes it.
-    await assert.rejects(atomicWrite(path.join(s.def.path, "journal", "x.md"), "no"), /copy of a brain/);
-
-    // A change on the work PC shows up here by itself.
+    await until("the question to arrive", async () => (await s.api("/api/suggestions")).data.items.some((x: any) => /Acme board/.test(x.title)));
     await s.work.createEntry({ title: "Retro", body: "Went well.", occurred: "2024-07-05" });
-    await until("the new entry to sync", async () => (await s.api("/api/context")).data.counts.entries === 3);
+    await until("the new entry to arrive", async () => (await s.api("/api/context")).data.counts.entries === 3);
   } finally {
     await s.close();
   }
@@ -138,21 +154,23 @@ test("links: changes go to the brain's own server and read back at once", async 
     assert.equal(made.brain, "work");
     await s.work.refresh();
     assert.ok(s.work.getEntry(made.id), "written on the work PC");
-    assert.ok(s.brains.vault("work").getEntry(made.id), "and already in this computer's copy");
+    assert.ok(s.brains.reader("work").getEntry(made.id), "and already in this computer's catalogue");
 
     // By id: the change goes where the entry is.
     await tools.get("append_to_entry")!({ id: s.kickoff.id, text: "Follow-up booked." });
     await s.work.refresh();
     assert.match((await s.work.loadEntry(s.kickoff.id)).body, /Follow-up booked/);
-    // Reading by id uses the copy.
+    // Reading by id fetches the text from the work PC.
     const read = await tools.get("read_entry")!({ id: s.kickoff.id });
     assert.match(read.body, /Follow-up booked/);
     assert.equal(read.brain, "work");
+    assert.ok((await tools.get("entry_history")!({ id: s.kickoff.id })).versions);
 
     // A topic only the work PC has.
     await tools.get("upsert_topic")!({ type: "orgs", slug: "acme", title: "Acme", brain: "work" });
     await s.work.refresh();
     assert.ok(s.work.getTopic("acme"));
+    assert.ok(s.brains.reader("work").getTopic("acme"));
 
     // To-dos: listed across both, changed where they live.
     const todo = await tools.get("add_todo")!({ todo_type: "task", title: "Send the deck", brain: "work" });
@@ -171,36 +189,105 @@ test("links: changes go to the brain's own server and read back at once", async 
   }
 });
 
-test("links: one unlock opens this computer's copy and the work PC, and lock locks both", async () => {
+test("links: unlocking the default brain unlocks the work PC with its remembered passphrase", async () => {
   const s = await setup();
   try {
-    const r = await s.api("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase: s.pass }) });
-    assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.deepEqual(r.data.unlocked.sort(), ["personal", "work"]);
-    assert.ok(s.work.session.unlocked, "the work PC unlocked too");
+    // The home passphrase opens the personal brain only; the work PC has its own.
+    const first = await s.post("/api/unlock", { passphrase: s.homePass });
+    assert.equal(first.status, 200, JSON.stringify(first.data));
+    assert.deepEqual(first.data.unlocked, ["personal"]);
+    assert.deepEqual(first.data.still_locked, ["work"]);
+    assert.equal(first.data.can_remember, true);
+    // Asked again for Work: its passphrase goes to the work PC over the link, and is remembered.
+    const second = await s.post("/api/unlock", { passphrase: s.workPass, brain: "work", remember: true });
+    assert.equal(second.status, 200, JSON.stringify(second.data));
+    assert.deepEqual(second.data.unlocked, ["work"]);
+    assert.equal(second.data.remembered, true);
+    assert.ok(s.work.session.unlocked, "the work PC unlocked");
+    await until("the catalogue to say so", () => s.brains.reader("work").session.unlocked, 5_000);
     const priv = (await s.api("/api/explore/search?q=raise")).data;
-    assert.match(JSON.stringify(priv), /Salary talk/, "its private entry reads here, decrypted on this computer");
-    await s.api("/api/lock", { method: "POST", body: JSON.stringify({ brain: "work" }) });
+    assert.match(JSON.stringify(priv), /Salary talk/, "its private entry is found, searched on the work PC");
+    assert.ok(s.brains.reader("work").allEntries().some((e) => e.meta.title === "Salary talk"), "and listed here while unlocked there");
+    assert.equal((await s.api("/api/brains")).data.brains.find((b: any) => b.id === "work").remembered, true);
+
+    // Locking here locks the work PC; from then on, the home passphrase alone opens both.
+    await s.post("/api/lock", {});
     await until("the work PC to lock", () => !s.work.session.unlocked, 5_000);
+    const both = await s.post("/api/unlock", { passphrase: s.homePass });
+    assert.deepEqual(both.data.unlocked.sort(), ["personal", "work"]);
+    assert.deepEqual(both.data.still_locked, []);
+    assert.ok(s.work.session.unlocked);
+    await s.post("/api/lock", {});
+    await until("the work PC to lock", () => !s.work.session.unlocked, 5_000);
+
+    // A remembered passphrase that no longer works is reported, and the dialog asks again.
+    const recipient = JSON.parse(await readFile(path.join(s.personalRoot, ".brain", "config.json"), "utf8")).recipient;
+    await keyring.remember("work", "not the work passphrase any more", recipient);
+    const stale = await s.post("/api/unlock", { passphrase: s.homePass });
+    assert.deepEqual(stale.data.unlocked, ["personal"]);
+    assert.deepEqual(stale.data.still_locked, ["work"]);
+    assert.deepEqual(stale.data.forgotten, ["work"]);
+    assert.ok(!s.work.session.unlocked);
+
+    // Forgotten on request.
+    assert.equal((await s.api("/api/brains/work/passphrase", { method: "DELETE" })).status, 200);
+    assert.equal(keyring.remembered("work"), false);
+    await s.post("/api/lock", {});
   } finally {
     await s.close();
   }
 });
 
-test("links: with the work PC off, its copy still reads; changes say why they can't be made", async () => {
+test("links: a passphrase given when connecting is checked on the work PC, which locks again, and remembered", async () => {
+  const s = await setup();
+  try {
+    assert.equal((await s.api("/api/brains/work", { method: "DELETE" })).status, 200);
+    // Wrong: connected all the same, but not remembered, and the answer says so.
+    const wrong = await s.post("/api/brains", { code: s.code, passphrase: "wrong" });
+    assert.equal(wrong.status, 400, JSON.stringify(wrong.data));
+    assert.match(wrong.data.error, /isn't the passphrase/);
+    assert.equal(keyring.remembered("work"), false);
+    assert.equal((await s.api("/api/brains/work", { method: "DELETE" })).status, 200);
+    // Right: checked by unlocking there, locked again at once, and remembered here.
+    const right = await s.post("/api/brains", { code: s.code, passphrase: s.workPass });
+    assert.equal(right.status, 200, JSON.stringify(right.data));
+    assert.equal(right.data.brains.find((b: any) => b.id === "work").remembered, true);
+    assert.ok(!s.work.session.unlocked, "locked again on the work PC");
+    // Remembering for a folder brain works the same way: its identity file is opened with it.
+    const own = await s.post("/api/brains/personal/passphrase", { passphrase: s.homePass });
+    assert.equal(own.status, 400, "the default brain's passphrase is the one typed; it isn't kept under its own key");
+  } finally {
+    await s.close();
+  }
+});
+
+test("links: with the work PC off, its catalogue still lists; texts and changes say why they can't", async () => {
   const s = await setup();
   try {
     await s.workPc.stop();
     const ctx = (await s.api("/api/context")).data as ContextResponse;
-    assert.equal(ctx.counts.entries, 2, "read from the copy");
+    assert.equal(ctx.counts.entries, 2, "listed from the catalogue");
     const tools = new Map<string, (args: unknown) => Promise<any>>();
     createMcpServer(s.brains, { collect: tools });
     await assert.rejects(tools.get("create_entry")!({ title: "x", brain: "work" }), /Can't reach/);
-    await assert.rejects(s.brains.remote("work").mirror.syncNow(), /Can't reach/);
-    assert.equal(s.brains.remote("work").mirror.status.state, "offline");
+    await assert.rejects(tools.get("read_entry")!({ id: s.kickoff.id }), /can't be reached/);
+    await assert.rejects(s.brains.remote("work").vault.sync(), /Can't reach/);
+    assert.equal(s.brains.remote("work").vault.status.state, "offline");
+    const search = (await s.api("/api/explore/search?q=sam")).data;
+    assert.ok(search.hits.some((h: any) => h.kind === "topic"), "search still answers from the brains it can reach");
     // The personal brain is untouched by it.
     const mine = await tools.get("create_entry")!({ title: "Still works", occurred: "2024-08-01" });
     assert.equal(mine.brain, "personal");
+
+    // A new process starts from the saved catalogue, marked as of its fetch, without the work PC.
+    const again = BrainSet.resolve({ indexPath: (d) => path.join(process.env.LLACER_DATA!, `${d.id}-index.sqlite`) });
+    await again.open();
+    assert.ok(again.isOpen("work"));
+    assert.equal(again.reader("work").allEntries().length, 1);
+    assert.equal(again.remote("work").vault.status.state, "offline");
+    assert.ok(again.remote("work").vault.status.as_of);
+    again.close();
+    assert.equal(remoteIndexPath("work").endsWith("remote-work.sqlite"), true);
   } finally {
     await s.close();
   }

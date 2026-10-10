@@ -26,13 +26,14 @@ import { applyPrivatePatch, dateKind, emptyPrivate, normalizeGender, privateSear
 import { isBlock, parseParts, placeholder, replaceParts, revealed } from "../shared/private-parts.ts";
 import { entryRefs, mergeBodies, type MergeConflict, mergeTopicMeta, redirectEntry, redirectTopic, resolveRedirect } from "./topic-merge.ts";
 
-export { DEFAULT_VAULT } from "./app-config.ts";
+import { DEFAULT_VAULT } from "./app-config.ts";
+export { DEFAULT_VAULT };
 
 /** $LLACER_VAULT, else the default brain's folder (the vault saved by `brain setup`), else ~/llacer. */
 export function defaultVaultPath(): string {
   if (process.env.LLACER_VAULT) return process.env.LLACER_VAULT;
   const reg = readRegistry();
-  return reg.brains.find((b) => b.id === reg.default_brain)!.path;
+  return reg.brains.find((b) => b.id === reg.default_brain)?.path ?? DEFAULT_VAULT;
 }
 
 const DEFAULT_CONFIG: VaultConfig = {
@@ -167,17 +168,10 @@ export interface TopicDeleteResult extends TopicReferences {
 export interface VaultOptions {
   /** Where the persisted search/metadata index lives (default: the cache folder, see cacheDir). */
   indexPath?: string;
-  /**
-   * A copy of a brain that another computer's llacer serves (src/core/remote.ts): read only.
-   * Changes go to that server and come back with the next sync; nothing here writes the folder.
-   */
-  readOnly?: boolean;
 }
 
 export class Vault {
   readonly root: string;
-  /** A copy of a brain served by another computer (VaultOptions.readOnly). */
-  readonly readOnly: boolean;
   config: VaultConfig = { ...DEFAULT_CONFIG };
   tags = new TagRegistry();
   readonly session = new UnlockSession();
@@ -198,7 +192,6 @@ export class Vault {
 
   constructor(root = defaultVaultPath(), opts: VaultOptions = {}) {
     this.root = path.resolve(root);
-    this.readOnly = !!opts.readOnly;
     this.store = new Store(this.root, opts.indexPath ?? defaultIndexPath(this.root), {
       entry: (rel, text) => this.parseEntry(rel, text),
       topic: (rel, text) => this.parseTopic(rel, text),
@@ -284,7 +277,7 @@ export class Vault {
   }
 
   private async flushTags(): Promise<void> {
-    if (this.tagsToSave && !this.readOnly && existsSync(this.brainDir)) {
+    if (this.tagsToSave && existsSync(this.brainDir)) {
       this.tagsToSave = false;
       await this.saveTags();
     }
@@ -337,6 +330,11 @@ export class Vault {
 
   // --- Accessors -----------------------------------------------------------
   /** Entry metadata (bodies are loaded on demand with loadEntry). */
+  /** Changes whenever the vault's contents or lock state change (a union's merge cache key). */
+  changeKey(): string {
+    return `${this.store.topics.size}:${this.store.entries.size}:${this.session.unlocked}:${this.privateEntries.size}`;
+  }
+
   allEntries(includePrivate = true): EntryRef[] {
     const list: EntryRef[] = [...this.store.entries.values()].map((c) => c.item);
     if (includePrivate && this.session.unlocked) list.push(...this.privateEntries.values());
@@ -1547,7 +1545,7 @@ export class Vault {
       }
     }
     // A read-only copy leaves these changes to the brain's own server (unlocked along with it).
-    if (!this.readOnly) await this.redirectPrivateEntries();
+    await this.redirectPrivateEntries();
     for (const e of this.allEntries(false)) await this.indexParts(e.meta);
     return this.privateEntries.size;
   }
@@ -1592,7 +1590,6 @@ export class Vault {
         console.error(`llacer: cannot decrypt ${rel}: ${err.message}`);
       }
     }
-    if (this.readOnly) return; // queued changes are merged by the brain's own server
     const touched = new Set<string>();
     const applied: string[] = [];
     const now = localIso();

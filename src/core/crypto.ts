@@ -47,6 +47,8 @@ export class UnlockSession {
   onLock: (() => void) | null = null;
   /** Told about every lock that ends an unlock: "timeout" (the window ran out) or "manual". */
   readonly lockListeners = new Set<(reason: "timeout" | "manual") => void>();
+  /** Told about every unlock. */
+  readonly unlockListeners = new Set<() => void>();
 
   unlock(identity: string, ttlMinutes: number): void {
     this.identity = identity;
@@ -54,6 +56,7 @@ export class UnlockSession {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => this.lock("timeout"), ttlMinutes * 60_000);
     this.timer.unref();
+    for (const l of this.unlockListeners) l();
   }
 
   lock(reason: "timeout" | "manual" = "manual"): void {

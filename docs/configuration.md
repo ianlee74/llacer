@@ -117,14 +117,26 @@ and your work brain on the work laptop. Either can use the other's brains alongs
 
 How it works:
 
-- **Reads** use a read-only copy of the brain on this computer (`mirrors/<id>` in the cache folder; the app folder on Windows),
-  kept current within seconds while the other computer is on. Search, merged topics, connections and
-  the timeline work across both computers as with folders. While the other computer is off, its
-  copy still reads, as of the last sync; Manage brains and the picker say so.
+- **Nothing of its documents is copied here.** This computer keeps the brain's *catalogue*: the
+  index material the combined views need (each entry's and topic's frontmatter without its text,
+  encrypted parts or contact details; the to-dos' frontmatter; the tag definitions; whether its
+  private tier is unlocked), in memory and in `remote-<id>.sqlite` next to the folder brains'
+  indexes. It is fetched when llacer starts and kept current within seconds while the other
+  computer is on, so lists, merged topics, connections and the timeline work across both computers
+  as with folders. Private entries are listed only while that computer is unlocked, as there.
+- **Texts, searches and records** come from the other computer each time: an entry's text (and
+  history), a topic's notes and contact details, a search (which runs on that computer's own
+  index; the hits are interleaved with this computer's). Nothing of them is stored here.
+- **While the other computer is off**, lists still work from the catalogue (Manage brains and the
+  picker say "offline" and how old it is); texts, searches of it and changes say it can't be reached.
 - **Changes** to that brain (from the web app or Claude's tools) go to its own server, which makes
-  them in its vault; they read back here at once. While it's off, they fail and say why.
-- **Unlocking** opens the copy here (the passphrase is checked on this computer) and also unlocks
-  the brain's own server over the link, so it can change private data. Locking locks both.
+  them in its vault; its catalogue here is brought up to date before the answer comes back, so a
+  change reads back at once.
+- **Unlocking** sends the passphrase to the brain's own server over the encrypted link, which
+  unlocks there (the private data stays there; its private entries then list here and read from
+  there). Locking here locks it there. Give the passphrase once, when connecting or in the unlock
+  dialog with **Remember** ticked, and from then on unlocking the default brain unlocks it too
+  (below, *Remembered passphrases*).
 - **The link** is encrypted and authenticated end to end with a key derived from the code's secret
   (AES-256-GCM), with protection against replayed requests, so it's safe over plain HTTP on your
   home network; over the internet, prefer the HTTPS remote-access name. The secret is kept in this
@@ -133,10 +145,32 @@ How it works:
   password; `brain link remove` (or **Remove** in Manage brains) cuts it off.
 - **The two computers' clocks** must be within 5 minutes of each other.
 - **What it doesn't do:** a link reaches one brain (make one code per brain), research runs on the
-  brain's own computer (its sources are there), and a brain that is itself a copy can't be passed
-  on: connect to the computer that has it.
+  brain's own computer (its sources are there), a brain on another computer can't be the default
+  brain, and one can't be passed on: connect to the computer that has it.
 - **A demo brain on the same computer** can simply be a folder (`brain brains add`); a second
   `brain serve` on this computer works too, with the code's `http://127.0.0.1:…` address.
+
+### Remembered passphrases
+
+Each brain has its own passphrase. Rather than typing every one, give the other brains'
+passphrases once and llacer remembers them, each encrypted to the default brain's own key
+(`keyring\<id>.age` in the app folder): writing one needs only that public key, reading them
+needs the default brain's identity, which is in memory only while it is unlocked. So unlocking the
+default brain with its passphrase unlocks the other brains too: a folder brain with its identity
+file, a brain on another computer by sending its passphrase over the encrypted link. A remembered
+passphrase that stops working (changed on its computer) is reported and asked for again.
+
+- **Give one:** when connecting (the connect form's passphrase field, or `brain brains connect`
+  asks), in the unlock dialog's second step (**Remember this passphrase**, ticked by default), in
+  **Manage brains → Remember it**, or `brain brains passphrase <id>`. It is checked first: a brain
+  on another computer is unlocked there and locked again at once (unless it was unlocked already);
+  a folder brain's identity file is opened with it.
+- **Forget one:** **Manage brains → Forget**, `brain brains passphrase <id> --forget`, or by
+  removing the brain.
+- **Changing the default brain** re-encrypts them to the new default's key while the old default
+  is unlocked; otherwise they are forgotten (the server log says so) and must be given again.
+- The default brain must be a folder on this computer with a private tier for any of this; its own
+  passphrase is never stored.
 
 ## The app folder's `config.json`
 
@@ -187,7 +221,8 @@ None of these are in the vault, and none hold a secret that signs anyone in:
 | `sessions.json` | Signed-in browsers: a hash of each cookie, its passkey, and when it signed in, was last seen, and last checked the passkey. |
 | `enrollment.json` | The pending `brain passkey add` link (a hash of it) and when it expires. Deleted once used. |
 | `links.json` | Connection codes made here (`brain link add`): each one's name, brain and key (derived from its secret; anyone with this file could use the links, so it's private like `config.json`), when it was made and last used. |
-| `mirrors\` | Read-only copies of brains on other computers, and what each holds. Safe to delete; they're fetched again. |
+| `keyring\` | Other brains' remembered passphrases, one file per brain, each encrypted to the default brain's key (readable only while it is unlocked). |
+| `remote-<id>.sqlite` | A brain on another computer's catalogue (titles, dates, tags, links; no texts), in the cache folder next to the indexes. Safe to delete; it's fetched again. |
 | `unlock.log` | Every unlock, lock, automatic lock, refused unlock, passkey sign-in, enrollment and sign-out: time, where from (`local`, `remote` with the passkey's name and IP address, `unlock page`, `timer`, `link` with the connection's name and IP address). One JSON object per line. |
 | `service\` | `brain service`'s script and task definition, and the server's output (`serve.log`, `serve.err.log`). |
 

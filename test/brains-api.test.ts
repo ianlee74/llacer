@@ -33,7 +33,7 @@ async function setup() {
     ],
     default_brain: "personal",
   });
-  const brains = BrainSet.resolve({ indexPath: (d) => path.join(path.dirname(d.path), `${d.id}-api.sqlite`) });
+  const brains = BrainSet.resolve({ indexPath: (d) => path.join(path.dirname(d.path!), `${d.id}-api.sqlite`) });
   await brains.open();
   const server = new LlacerServer(brains, { webRoot: path.join(process.env.LLACER_DATA, "no-web") });
   await server.start(0);

@@ -11,12 +11,14 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Vault } from "../core/vault.ts";
 import { BrainSet, addBrain, addRemoteBrain, removeBrain, setDefaultBrain, updateBrain } from "../core/brains.ts";
+import * as keyring from "../core/keyring.ts";
+import type { MemberVault } from "../core/union.ts";
 import { LinkClient, formatCode } from "../core/link.ts";
 import { Research, indexPhotos } from "../core/research.ts";
 import { generateKeypair, openIdentity, protectIdentity } from "../core/crypto.ts";
 import { atomicWrite } from "../core/util.ts";
 import { stopRequested } from "../core/shutdown.ts";
-import { appConfigPath, readAppConfig, readRegistry, samePath } from "../core/app-config.ts";
+import { appConfigPath, readAppConfig, readRegistry, remoteIndexPath, samePath } from "../core/app-config.ts";
 import { LlacerServer, browserToken, serverInfoPath, type ServerInfo } from "../server/server.ts";
 import { ClaudeCodeEngine } from "../agent/claude-code.ts";
 import { ApiEngine, apiSettings } from "../agent/api.ts";
@@ -45,6 +47,10 @@ Usage:
   brain brains connect <code> [--name N] [--color C]
                                        Use a brain another computer's llacer serves (the
                                        connection code from "brain link add" there)
+  brain brains passphrase <id> [--forget]
+                                       Remember a brain's passphrase (checked, then kept
+                                       encrypted under the default brain's key), so unlocking
+                                       the default brain unlocks it too; --forget drops it
   brain brains remove <id>             Unregister a brain (its files stay where they are)
   brain brains enable|disable <id>     Include it in (or leave it out of) reads by default
   brain brains default <id>            Where new entries, to-dos and topics go
@@ -99,6 +105,7 @@ const { values, positionals } = parseArgs({
     "no-worker": { type: "boolean" },
     "no-open": { type: "boolean" },
     "new-token": { type: "boolean" },
+    forget: { type: "boolean" },
     "no-qr": { type: "boolean" },
     claude: { type: "string" },
     model: { type: "string" },
@@ -109,7 +116,7 @@ const [cmd, sub, arg] = positionals;
 function describeBrains(): string {
   try {
     const b = BrainSet.resolve({ vaultArg: values.vault });
-    return b.defs.map((d) => `${d.id}${d.id === b.defaultId ? " (default)" : ""}${d.enabled ? "" : " (disabled)"}: ${d.path}`).join("; ");
+    return b.defs.map((d) => `${d.id}${d.id === b.defaultId ? " (default)" : ""}${d.enabled ? "" : " (disabled)"}: ${d.url ?? d.path}`).join("; ");
   } catch (err: any) {
     return err.message;
   }
@@ -119,7 +126,7 @@ function describeBrains(): string {
 function brainRoot(): string {
   const brains = BrainSet.resolve({ vaultArg: values.vault });
   const def = values.brain && !values.vault ? brains.def(values.brain) : brains.default().def;
-  if (def.url) throw new Error(`"${def.id}" is a brain on another computer (${def.url}). Run this there, or pick another with --brain.`);
+  if (def.url || !def.path) throw new Error(`"${def.id}" is a brain on another computer (${def.url}). Run this there, or pick another with --brain.`);
   return def.path;
 }
 
@@ -194,7 +201,7 @@ async function setup() {
   const answer = await ask("Vault folder", values.vault ?? brainRoot());
   const vaultPath = path.resolve(answer.replace(/^~(?=$|[\\/])/, os.homedir()));
   await init(vaultPath);
-  const id = readRegistry().brains.find((b) => samePath(b.path, vaultPath))!.id;
+  const id = readRegistry().brains.find((b) => b.path && samePath(b.path, vaultPath))!.id;
   await setDefaultBrain(id);
   console.log(`Saved as this computer's default brain, "${id}" (${appConfigPath()}).\n`);
 
@@ -255,7 +262,7 @@ async function init(target = sub ?? values.vault ?? brainRoot()) {
 /** Registers a freshly initialized vault as a brain (unless it already is one). */
 async function register(root: string) {
   const reg = readRegistry();
-  const known = reg.brains.find((b) => samePath(b.path, root));
+  const known = reg.brains.find((b) => b.path && samePath(b.path, root));
   if (known) return console.log(`Brain: "${known.id}".`);
   const def = await addBrain({ path: root, name: values.name, color: values.color });
   if (readRegistry().default_brain === def.id) return console.log(`Registered as the brain "${def.id}" (the default).`);
@@ -266,8 +273,9 @@ async function brainsCmd() {
   if (!sub || sub === "list") {
     const reg = readRegistry();
     for (const b of reg.brains) {
-      const ok = existsSync(path.join(b.path, ".brain", "config.json"));
-      const where = b.url ? `${b.url}${ok ? "" : "  (not copied yet)"}` : `${b.path}${ok ? "" : "  (no vault here)"}`;
+      const where = b.url
+        ? `${b.url}${existsSync(remoteIndexPath(b.id)) ? "" : "  (not fetched yet)"}${keyring.remembered(b.id) ? "  (passphrase remembered)" : ""}`
+        : `${b.path}${existsSync(path.join(b.path!, ".brain", "config.json")) ? "" : "  (no vault here)"}${keyring.remembered(b.id) ? "  (passphrase remembered)" : ""}`;
       console.log(`${b.id === reg.default_brain ? "*" : " "} ${b.id.padEnd(16)} ${b.name.padEnd(16)} ${b.enabled ? "enabled " : "disabled"} ${where}`);
     }
     if (!readAppConfig().brains?.length) console.log("\n(Not saved yet: this is the vault from before brains. Any change saves it.)");
@@ -281,12 +289,21 @@ async function brainsCmd() {
   }
   if (sub === "connect" && arg) {
     const def = await addRemoteBrain({ code: arg, name: values.name, color: values.color });
-    return console.log(`Connected "${def.id}" (${def.name}) on ${def.url}. A copy for reading is kept in ${def.path}; changes go to that server.`);
+    console.log(`Connected "${def.id}" (${def.name}) on ${def.url}. Its catalogue is kept here; texts come from that computer, and changes go to it.`);
+    if (process.stdin.isTTY) {
+      const pass = await secret("Its passphrase, to remember here (Enter to skip): ");
+      if (pass) await rememberPassphrase(def.id, pass);
+    }
+    return;
+  }
+  if (sub === "passphrase" && arg) {
+    if (values.forget) return console.log((await keyring.forget(arg)) ? `Forgot the passphrase of "${arg}".` : `No passphrase was remembered for "${arg}".`);
+    return rememberPassphrase(arg, await secret(`Passphrase of "${arg}": `));
   }
   if (sub === "remove" && arg) {
     const was = readRegistry().brains.find((b) => b.id === arg);
     await removeBrain(arg);
-    return console.log(was?.url ? `Disconnected "${arg}". Its server keeps it; delete ${was.path} to drop this computer's copy.` : `Unregistered "${arg}". Its files are untouched.`);
+    return console.log(was?.url ? `Disconnected "${arg}". Its server keeps it; its catalogue here is gone.` : `Unregistered "${arg}". Its files are untouched.`);
   }
   if ((sub === "enable" || sub === "disable") && arg) {
     await updateBrain(arg, { enabled: sub === "enable" });
@@ -300,7 +317,33 @@ async function brainsCmd() {
     await updateBrain(arg, { name: values.name, color: values.color });
     return console.log(`"${arg}" renamed to ${values.name}.`);
   }
-  throw new Error("Usage: brain brains list | add <path> [--name N] [--color C] | connect <code> [--name N] | remove <id> | enable <id> | disable <id> | default <id> | rename <id> --name N");
+  throw new Error("Usage: brain brains list | add <path> [--name N] [--color C] | connect <code> [--name N] | passphrase <id> [--forget] | remove <id> | enable <id> | disable <id> | default <id> | rename <id> --name N");
+}
+
+/**
+ * Remembers a brain's passphrase (keyring.ts), encrypted to the default brain's key, after checking
+ * it: a brain on another computer is unlocked on its server over the link (and locked again at
+ * once unless it was unlocked already); a folder brain's identity file is opened with it.
+ */
+async function rememberPassphrase(id: string, passphrase: string) {
+  const reg = readRegistry();
+  const def = reg.brains.find((b) => b.id === id);
+  if (!def) throw new Error(`No brain "${id}".`);
+  if (id === reg.default_brain) throw new Error("That's the default brain: its passphrase is the one you type; the others are remembered under its key.");
+  const home = reg.brains.find((b) => b.id === reg.default_brain)!;
+  const recipient = JSON.parse(await readFile(path.join(home.path!, ".brain", "config.json"), "utf8").catch(() => "{}")).recipient;
+  if (!recipient) throw new Error(`The default brain "${home.id}" has no private tier, so there is no key to keep other passphrases under. Run brain init for it first.`);
+  if (def.url) {
+    const client = new LinkClient(def.url, def.token!);
+    const hello = await client.call<{ brain: { private_tier: string } }>("hello", {}, { timeoutMs: 15_000 });
+    await client.call("unlock", { passphrase, minutes: 1 }, { timeoutMs: 30_000 }).catch((err) => { throw new Error(err.status === 403 ? `That isn't the passphrase of "${def.name}".` : err.message); });
+    if (hello.brain.private_tier !== "unlocked") await client.call("lock").catch(() => {});
+  } else {
+    const file = await readFile(path.join(def.path!, ".brain", "identity.age")).catch(() => { throw new Error(`"${def.name}" has no private tier.`); });
+    await openIdentity(new Uint8Array(file), passphrase).catch(() => { throw new Error(`That isn't the passphrase of "${def.name}".`); });
+  }
+  await keyring.remember(id, passphrase, recipient);
+  console.log(`Remembered the passphrase of "${id}": unlocking "${home.id}" unlocks it too.`);
 }
 
 /** Connection codes for other computers' llacer (served by this computer's `brain serve`). */
@@ -353,24 +396,30 @@ async function doctor() {
   const owners = new Map<string, string[]>(); // entry id → brains
   const slugs = new Map<string, string[]>(); // topic slug → brains
   for (const d of brains.defs) {
+    let v: MemberVault;
     if (d.url) {
-      // On another computer: is its server there, and how current is this computer's copy?
-      const hello = await new LinkClient(d.url, d.token!).call("hello", {}, { timeoutMs: 10_000 }).then((h) => ({ ok: true, h }), (err) => ({ ok: false, h: err.message }));
-      const state = await readFile(`${d.path}.state.json`, "utf8").then((t) => JSON.parse(t), () => null);
+      // On another computer: is its server there, and how current is its catalogue here?
+      const r = brains.remote(d.id);
+      r.vault.load();
+      const ok = await r.vault.sync().then(() => true, () => false);
       reports[d.id] = {
-        name: d.name, enabled: d.enabled, server: d.url, copy: d.path,
-        reachable: hello.ok, ...(hello.ok ? { brain_there: (hello.h as any).brain } : { problem: hello.h }),
-        copy_synced_at: state?.synced_at ?? "never", copy_files: state ? Object.keys(state.files ?? {}).length : 0,
+        name: d.name, enabled: d.enabled, server: d.url,
+        reachable: ok, ...(ok ? {} : { problem: r.vault.status.error }),
+        catalogue_as_of: r.vault.status.as_of ?? "never",
+        catalogue: r.vault.ready ? { entries: r.vault.allEntries(false).length, topics: r.vault.allTopics().length, todos: (await r.vault.todos.all()).length } : undefined,
+        passphrase_remembered: keyring.remembered(d.id),
       };
-      if (!existsSync(path.join(d.path, ".brain", "config.json"))) continue;
-    } else if (!existsSync(path.join(d.path, ".brain", "config.json"))) {
+      if (!r.vault.ready) continue;
+      v = r.vault;
+    } else if (!existsSync(path.join(d.path!, ".brain", "config.json"))) {
       reports[d.id] = { vault: d.path, problem: "No llacer vault in this folder (moved, or a drive that isn't there). Fix the path or run: brain brains remove " + d.id };
       continue;
+    } else {
+      await brains.open([brains.get(d.id)]);
+      const vault = brains.vault(d.id);
+      reports[d.id] = { name: d.name, enabled: d.enabled, default: d.id === brains.defaultId || undefined, passphrase_remembered: keyring.remembered(d.id) || undefined, ...(await vaultReport(vault)) };
+      v = vault;
     }
-    const v = brains.vault(d.id);
-    if (d.url) await v.open(); // its copy, without syncing it now
-    else await brains.open([brains.get(d.id)]);
-    if (!d.url) reports[d.id] = { name: d.name, enabled: d.enabled, default: d.id === brains.defaultId || undefined, ...(await vaultReport(v)) };
     for (const e of v.allEntries(false)) owners.set(e.meta.id, [...(owners.get(e.meta.id) ?? []), d.id]);
     for (const t of v.allTopics()) slugs.set(t.meta.slug, [...(slugs.get(t.meta.slug) ?? []), d.id]);
   }
@@ -468,7 +517,7 @@ async function serve() {
   // Every enabled brain (and the default one) opens now; others open when a browser selects them.
   const brains = BrainSet.resolve({ vaultArg: values.vault });
   await brains.open();
-  const v = brains.default().vault; // the journal nudge watches the default brain (its copy, if it's on another computer)
+  const v = brains.default().vault; // the journal nudge watches the default brain
   // Toasts on the PC itself (Windows); a container has no desktop to show them on.
   const toasts = process.platform === "win32" && !remote?.proxy ? windowsToasts(() => `${server.origin}/?journal`, log) : null;
   const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier: toasts, log }) : null;

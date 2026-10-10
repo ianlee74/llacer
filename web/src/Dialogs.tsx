@@ -42,7 +42,8 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
   const [passphrase, setPassphrase] = useState("");
   const [error, setError] = useState("");
   /** The brain still to unlock after the first passphrase opened others, and what happened so far. */
-  const [next, setNext] = useState<{ brain: string; done: string } | null>(null);
+  const [next, setNext] = useState<{ brain: string; done: string; canRemember: boolean } | null>(null);
+  const [remember, setRemember] = useState(true);
   const nameOf = (id: string) => brains.find((b) => b.id === id)?.name ?? id;
   const [busy, setBusy] = useState(false);
   const [freshUntil, setFreshUntil] = useState(() => (remote ? Date.now() + remote.passkey_fresh_seconds * 1000 : Infinity));
@@ -87,10 +88,17 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
     setBusy(true);
     setError("");
     try {
-      const r = await api.unlock(passphrase, next?.brain);
+      const r = await api.unlock(passphrase, next?.brain, next ? remember : undefined);
       setPassphrase("");
       if (r.still_locked?.length) {
-        setNext({ brain: r.still_locked[0], done: `${(r.unlocked ?? []).map(nameOf).join(", ")} unlocked.` });
+        const notes = [
+          `${(r.unlocked ?? []).map(nameOf).join(", ")} unlocked.`,
+          r.forgotten?.length ? `The remembered passphrase of ${r.forgotten.map(nameOf).join(", ")} no longer works.` : "",
+          r.unreachable?.length ? `${r.unreachable.map(nameOf).join(", ")} can't be reached right now.` : "",
+        ].filter(Boolean).join(" ");
+        const ask = r.still_locked.find((id) => !r.unreachable?.includes(id));
+        if (!ask) { onUnlocked(); return; }
+        setNext({ brain: ask, done: notes, canRemember: !!r.can_remember });
         setBusy(false);
         onProgress?.();
         input.current?.focus();
@@ -133,12 +141,15 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
               <input ref={input} type="password" name="passphrase" autoComplete="current-password" value={passphrase}
                 onChange={(e) => setPassphrase(e.target.value)} required aria-invalid={!!error} />
             </label>
+            {next?.canRemember && (
+              <label className="fine"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember this passphrase (kept encrypted under the default brain's key, so unlocking it unlocks {nameOf(next.brain)} too)</label>
+            )}
             {error && <p className="error" role="alert">{error}</p>}
             <p className="fine">
               {remote
                 ? `It goes to llacer on your PC over HTTPS and is never sent to Claude. Private data locks again after ${remote.unlock_minutes} minute${remote.unlock_minutes === 1 ? "" : "s"}, or when you lock it.`
                 : "It stays on this PC and is never sent to Claude. Private data locks again after a while, or when you lock it."}
-              {elsewhere.length > 0 && ` ${elsewhere.join(" and ")} ${elsewhere.length === 1 ? "is" : "are"} on another computer: it unlocks there too, over the encrypted link.`}
+              {elsewhere.length > 0 && ` ${elsewhere.join(" and ")} ${elsewhere.length === 1 ? "is" : "are"} on another computer: the passphrase goes to it over the encrypted link, and it unlocks there.`}
             </p>
             <div className="row">
               <button type="button" className="btn-ghost" onClick={next ? onUnlocked : onClose}>{next ? "Skip" : "Cancel"}</button>

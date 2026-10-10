@@ -87,21 +87,41 @@ export interface BrainStatus {
   unlock_seconds_left: number;
   /** Open brains only. */
   counts?: { entries: number; topics: number; tags: number };
-  /** The folder (this PC only). For a brain on another computer, this computer's copy of it. */
+  /** The folder (this PC only); none for a brain on another computer. */
   path?: string;
-  /** False when the folder holds no llacer vault (moved, or a drive that isn't there; no copy yet of a remote brain). */
+  /** False when the folder holds no llacer vault (moved, or a drive that isn't there), or a remote brain's catalogue was never fetched. */
   exists?: boolean;
-  /** Served by another computer's llacer: its address and how this computer's copy is doing. */
+  /** Served by another computer's llacer: its address and whether it can be reached. */
   remote?: {
     url: string;
-    state: "connecting" | "syncing" | "connected" | "offline" | "refused";
-    /** When the copy last matched the server. */
-    synced_at?: string;
+    state: "connecting" | "connected" | "offline" | "refused";
+    /** When its catalogue (what lists here are made from) was last fetched. */
+    as_of?: string;
     error?: string;
-    progress?: { done: number; total: number };
   };
   /** Why it couldn't be opened. */
   problem?: string;
+  /** Its passphrase is remembered here, under the default brain's key (this PC only). */
+  remembered?: boolean;
+}
+
+/** POST /api/unlock. */
+export interface UnlockResponse {
+  status: "unlocked";
+  private_entries?: number;
+  ttl_minutes: number;
+  /** Brains this passphrase (or a remembered one) opened; several brains only. */
+  unlocked?: string[];
+  /** Brains still locked (another passphrase): the dialog asks for them one by one. */
+  still_locked?: string[];
+  /** Brains on other computers that couldn't be reached. */
+  unreachable?: string[];
+  /** Brains whose remembered passphrase no longer works. */
+  forgotten?: string[];
+  /** The passphrase just typed for `brain` was remembered (or couldn't be). */
+  remembered?: boolean;
+  /** Passphrases can be remembered here (the default brain is on this PC with a private tier). */
+  can_remember?: boolean;
 }
 
 /** A connection code made here, for another computer to reach one of this computer's brains. */

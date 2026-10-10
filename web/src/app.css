@@ -1054,3 +1054,7 @@ textarea.fin { height: auto; padding: 8px 10px; }
 .share-brains .code-row { display: grid; gap: 2px; }
 .share-brains .code-line { display: flex; gap: 8px; align-items: center; }
 .share-brains .code-line code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); user-select: all; }
+
+/* Manage brains: typing a passphrase to remember, on the brain's own row. */
+.manage-brains .inline-form { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.manage-brains .inline-form input { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: transparent; color: inherit; font: inherit; max-width: 220px; }

@@ -21,10 +21,10 @@ test("unlock: one passphrase opens every brain that shares it; the others stay l
   const demo = await privateBrain("a different phrase");
   const plain = await tempVault(); // no private tier at all
   const targets: UnlockTarget[] = [
-    { id: "personal", name: "Personal", vault: personal },
-    { id: "work", name: "Work", vault: work },
-    { id: "demo", name: "Demo", vault: demo },
-    { id: "plain", name: "Plain", vault: plain },
+    { id: "personal", name: "Personal", kind: "folder", vault: personal },
+    { id: "work", name: "Work", kind: "folder", vault: work },
+    { id: "demo", name: "Demo", kind: "folder", vault: demo },
+    { id: "plain", name: "Plain", kind: "folder", vault: plain },
   ];
   const prompt = new UnlockPrompt(() => targets, { open: () => {} });
   const unlocks: string[][] = [];
@@ -63,7 +63,7 @@ test("unlock page: a passphrase that opens some brains keeps the page open for t
   const a = await privateBrain("first passphrase");
   const b = await privateBrain("second passphrase");
   let url = "";
-  const prompt = new UnlockPrompt(() => [{ id: "a", name: "Alpha", vault: a }, { id: "b", name: "Beta", vault: b }], { open: (u) => { url = u; } });
+  const prompt = new UnlockPrompt(() => [{ id: "a", name: "Alpha", kind: "folder", vault: a }, { id: "b", name: "Beta", kind: "folder", vault: b }], { open: (u) => { url = u; } });
   const waiting = prompt.request(5_000);
   while (!url) await new Promise((r) => setTimeout(r, 10));
   const page = await (await fetch(url)).text();

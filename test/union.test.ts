@@ -54,13 +54,13 @@ test("union: timeline and lists span both brains, newest or oldest first, each i
   assert.equal(birthdays.length, 1, "a merged contact's birthday appears once");
 });
 
-test("union: search interleaves both brains' hits and finds a merged topic once", () => {
-  const hits = union.search("sam");
+test("union: search interleaves both brains' hits and finds a merged topic once", async () => {
+  const hits = await union.search("sam");
   assert.ok(hits.some((h) => h.kind === "journal" && h.brain === "personal"));
   assert.ok(hits.some((h) => h.kind === "journal" && h.brain === "work"));
   assert.equal(hits.filter((h) => h.kind === "topic").length, 1);
-  assert.deepEqual(union.search("kickoff").map((h) => h.brain), ["work"]);
-  assert.ok(exploreSearch(union, "kickoff").hits.length >= 1);
+  assert.deepEqual((await union.search("kickoff")).map((h) => h.brain), ["work"]);
+  assert.ok((await exploreSearch(union, "kickoff")).hits.length >= 1);
 });
 
 test("union: a shared slug connects brains (theo → sam → acme)", () => {
@@ -77,7 +77,7 @@ test("union: Explore's graph and the family tree read every brain", async () => 
 });
 
 test("union: reading a merged topic gives each brain's record and everything about it", async () => {
-  const t = union.readTopic("sam");
+  const t = await union.readTopic("sam");
   assert.deepEqual(t.brains, ["personal", "work"]);
   assert.deepEqual(t.records!.map((r) => [r.brain, r.summary]), [["personal", "Friend from school."], ["work", "PM on the Acme account."]]);
   assert.equal(t.timeline.filter((i) => i.item === "entry").length, 2);
@@ -99,7 +99,7 @@ test("BrainSet.view: the selected (or enabled) brains, default brain first", asy
     ],
     default_brain: "work",
   });
-  const set = BrainSet.resolve({ indexPath: (d) => path.join(path.dirname(d.path), `${d.id}-view.sqlite`) });
+  const set = BrainSet.resolve({ indexPath: (d) => path.join(path.dirname(d.path!), `${d.id}-view.sqlite`) });
   await set.open();
   assert.deepEqual(set.view().brainIds(), ["work", "personal"]);
   assert.deepEqual(set.view(["personal"]).brainIds(), ["personal"]);

@@ -14,6 +14,7 @@ import { localIso, startKey } from "./time.ts";
 import { uniq } from "./util.ts";
 import type { EntryRef } from "./store.ts";
 import type { Entry, TagDef, Topic } from "./types.ts";
+import type { Todo } from "./todos.ts";
 
 /** One brain's part of a merged topic. */
 export interface TopicPart {
@@ -29,6 +30,8 @@ export type UnionTopic = Topic & { brains: string[]; parts: TopicPart[]; conflic
  * one; a UnionView is several brains read together. Lock state reads as one: `session.unlocked`
  * is true only when every brain with a private tier is unlocked.
  */
+export type MaybePromise<T> = T | Promise<T>;
+
 export interface VaultReader {
   readonly session: { readonly unlocked: boolean };
   readonly config: { readonly recipient?: string };
@@ -53,8 +56,9 @@ export interface VaultReader {
   expandTags: Vault["expandTags"];
   findTopic: Vault["findTopic"];
   findBySource(ref: string): (ReturnType<Vault["findBySource"]>[number] & { brain?: string })[];
-  search(query: string, q?: Parameters<Vault["search"]>[1]): (ReturnType<Vault["search"]>[number] & { brain?: string })[];
-  readTopic(slug: string, timelineLimit?: number): ReturnType<Vault["readTopic"]> & { brains?: string[]; records?: TopicRecordPart[]; conflicts?: MergeConflict[] };
+  /** May be a promise: a brain on another computer searches there (await it either way). */
+  search(query: string, q?: Parameters<Vault["search"]>[1]): MaybePromise<(ReturnType<Vault["search"]>[number] & { brain?: string })[]>;
+  readTopic(slug: string, timelineLimit?: number): MaybePromise<ReturnType<Vault["readTopic"]> & { brains?: string[]; records?: TopicRecordPart[]; conflicts?: MergeConflict[] }>;
   /** The brains read (a UnionView; a plain Vault has none). */
   brainIds?(): string[];
   /** Which brain an entry is in (a UnionView). */
@@ -69,9 +73,35 @@ export interface TopicRecordPart {
   private?: ReturnType<Vault["readTopic"]>["private"];
 }
 
+/**
+ * What a union needs from each brain: a Vault (a folder on this computer), or a RemoteVault (a
+ * brain another computer serves: its catalogue here, the rest fetched over the link).
+ */
+export interface MemberVault {
+  readonly session: { readonly unlocked: boolean; readonly remaining: number; lock(reason?: "timeout" | "manual"): void; readonly lockListeners: Set<(reason: "timeout" | "manual") => void> };
+  readonly config: { readonly recipient?: string; readonly unlock_ttl_minutes?: number };
+  readonly tags: TagRegistry;
+  readonly todos: { all(): Promise<Todo[]>; about(ref: string): Promise<unknown> };
+  /** Changes whenever what the brain holds (or its lock state) changes: the union's merge cache key. */
+  changeKey(): string;
+  refresh(): Promise<void>;
+  allEntries: Vault["allEntries"];
+  allTopics(): Topic[];
+  getTopic(slug: string): Topic | undefined;
+  getEntry: Vault["getEntry"];
+  loadEntry: Vault["loadEntry"];
+  revealBody: Vault["revealBody"];
+  listPrivateStubs: Vault["listPrivateStubs"];
+  entryHistory: Vault["entryHistory"];
+  entryVersion: Vault["entryVersion"];
+  findBySource: Vault["findBySource"];
+  search(query: string, q?: Parameters<Vault["search"]>[1]): MaybePromise<ReturnType<Vault["search"]>>;
+  readTopic(slug: string, timelineLimit?: number): MaybePromise<ReturnType<Vault["readTopic"]>>;
+}
+
 export interface Member {
   id: string;
-  vault: Vault;
+  vault: MemberVault;
 }
 
 /**
@@ -116,7 +146,7 @@ export class UnionView implements VaultReader {
   // --- Merged topics and tags (cached until any brain's files change) ------------------
   private merged() {
     // Every store hands out the same topic objects until a file changes, so their identity is the key.
-    const key = this.members.map((m) => `${m.id}:${m.vault.store.topics.size}:${m.vault.store.entries.size}:${m.vault.session.unlocked}`).join("|");
+    const key = this.members.map((m) => `${m.id}:${m.vault.changeKey()}`).join("|");
     const fresh = this.cache && this.cache.key === key && this.members.every((m) => m.vault.allTopics().every((t) => this.cache!.topics.get(t.meta.slug)?.parts.some((p) => p.topic === t)));
     if (fresh) return this.cache!;
     const topics = new Map<string, UnionTopic>();
@@ -237,11 +267,15 @@ export class UnionView implements VaultReader {
    * Each brain's hits in its own rank order, interleaved by reciprocal rank (bm25 scores from
    * different indexes can't be compared). Ties go to the brain listed first.
    */
-  search(query: string, q: Parameters<Vault["search"]>[1] = {}): (ReturnType<Vault["search"]>[number] & { brain?: string })[] {
+  async search(query: string, q: Parameters<Vault["search"]>[1] = {}): Promise<(ReturnType<Vault["search"]>[number] & { brain?: string })[]> {
     const limit = q.limit ?? 20;
     if (!this.tagged) return this.members[0].vault.search(query, q);
+    // A brain on another computer that can't be reached just has no hits.
+    const each = await Promise.all(this.members.map(async (m) => {
+      try { return await m.vault.search(query, { ...q, limit }); } catch { return []; }
+    }));
     const scored = this.members.flatMap((m, b) =>
-      m.vault.search(query, { ...q, limit }).map((hit, i) => ({ hit: { ...hit, brain: m.id }, score: 1 / (60 + i), b })));
+      each[b].map((hit, i) => ({ hit: { ...hit, brain: m.id }, score: 1 / (60 + i), b })));
     scored.sort((x, y) => y.score - x.score || x.b - y.b);
     const seen = new Set<string>(); // a merged topic matched in two brains is one hit
     const out = [];
@@ -256,14 +290,15 @@ export class UnionView implements VaultReader {
   }
 
   /** The merged topic: its fields, everything about it in every brain, and each brain's own record. */
-  readTopic(slug: string, timelineLimit = 100) {
+  async readTopic(slug: string, timelineLimit = 100) {
     const t = this.getTopic(slug);
     if (!t) throw new Error(`Topic "${slug}" not found.`);
-    const records: TopicRecordPart[] = t.parts.map((p) => {
-      const own = this.members.find((m) => m.id === p.brain)!.vault.readTopic(slug, 0);
-      return { brain: p.brain, meta: own.meta, summary: own.summary, path: own.path, private: own.private };
-    });
-    const primary = this.members.find((m) => m.id === t.brains[0])!.vault.readTopic(slug, 0);
+    const records: TopicRecordPart[] = [];
+    for (const p of t.parts) {
+      const own = await this.members.find((m) => m.id === p.brain)!.vault.readTopic(slug, 0);
+      records.push({ brain: p.brain, meta: own.meta, summary: own.summary, path: own.path, private: own.private });
+    }
+    const primary = await this.members.find((m) => m.id === t.brains[0])!.vault.readTopic(slug, 0);
     const all = this.timeline({ topic: slug });
     const timeline = all.slice(Math.max(0, all.length - timelineLimit));
     const nowKey = startKey(localIso());

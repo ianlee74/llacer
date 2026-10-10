@@ -41,15 +41,14 @@ function since(iso?: string): string {
   return min < 1 ? "just now" : min < 90 ? `${min} min ago` : min < 48 * 60 ? `${Math.round(min / 60)} h ago` : `${Math.round(min / 1440)} d ago`;
 }
 
-/** How a brain on another computer is doing: "connected", "offline (copy from 2 h ago)", "syncing 40%". Empty for a folder. */
+/** How a brain on another computer is doing: "connected", "can't reach it (lists as of 2 h ago)". Empty for a folder. */
 export function remoteState(b: BrainStatus): string {
   const r = b.remote;
   if (!r) return "";
-  if (r.state === "syncing") return r.progress?.total ? `syncing ${Math.round((100 * r.progress.done) / r.progress.total)}%` : "syncing";
   if (r.state === "connected") return "connected";
   if (r.state === "connecting") return "connecting…";
-  const copy = b.exists ? ` (showing its copy from ${since(r.synced_at)})` : " (no copy yet)";
-  return r.state === "offline" ? `can't reach it${copy}` : `refused: ${r.error ?? "the server said no"}${copy}`;
+  const lists = b.exists ? ` (lists as of ${since(r.as_of)}; texts and changes need it)` : " (nothing fetched from it yet)";
+  return r.state === "offline" ? `can't reach it${lists}` : `refused: ${r.error ?? "the server said no"}${lists}`;
 }
 
 /** "Personal · Work": the brains something is in, each with its dot. */
@@ -125,12 +124,12 @@ export function BrainPicker({ ctx, onChange, onManage }: { ctx: ContextResponse 
                 <span className="brain-dot" style={{ "--c": brainColor(b, i) } as CSSProperties} aria-hidden="true" />
                 <span>{b.name}</span>
                 {b.private_tier === "locked" && b.open && <span className="fine" title="Its private data is locked"> ◌</span>}
-                {b.remote && b.remote.state !== "connected" && <span className={`fine${b.remote.state === "offline" || b.remote.state === "refused" ? " warn" : ""}`} title={remoteState(b)}> {b.remote.state === "syncing" ? "syncing" : b.remote.state === "connecting" ? "…" : "offline"}</span>}
+                {b.remote && b.remote.state !== "connected" && <span className={`fine${b.remote.state === "offline" || b.remote.state === "refused" ? " warn" : ""}`} title={remoteState(b)}> {b.remote.state === "connecting" ? "…" : "offline"}</span>}
                 {!b.exists && !b.remote && <span className="fine"> (folder missing)</span>}
               </label>
-              <button type="button" className={`star${b.default ? " on" : ""}`} disabled={b.default || !local}
+              <button type="button" className={`star${b.default ? " on" : ""}`} disabled={b.default || !local || !!b.remote}
                 onClick={() => makeDefault(b.id)}
-                title={b.default ? "New entries, to-dos and topics go here (the default brain)" : local ? `Make ${b.name} the default brain` : "Change the default brain on the PC"}
+                title={b.default ? "New entries, to-dos and topics go here (the default brain)" : b.remote ? "A brain on another computer can't be the default brain" : local ? `Make ${b.name} the default brain` : "Change the default brain on the PC"}
                 aria-label={b.default ? `${b.name} is the default brain` : `Make ${b.name} the default brain`}>
                 {b.default ? "★" : "☆"}
               </button>
@@ -158,6 +157,10 @@ export function ManageBrains({ onChanged }: { onChanged(): void }) {
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [create, setCreate] = useState(false);
+  const [passphrase, setPassphrase] = useState("");
+  const [remember, setRemember] = useState(true);
+  /** The brain whose passphrase is being typed to remember (Manage brains → Remember). */
+  const [asking, setAsking] = useState<string | null>(null);
 
   const load = () => api.brains.list().then((r) => { setList(r.brains); setPinned(r.pinned); }, (err) => setError(err.message));
   useEffect(() => { void load(); }, []);
@@ -179,19 +182,30 @@ export function ManageBrains({ onChanged }: { onChanged(): void }) {
   async function add(e: FormEvent) {
     e.preventDefault();
     const named = name.trim() || undefined;
-    if (await run(() => api.brains.add(mode === "code" ? { code: code.trim(), name: named } : { path: folder.trim(), name: named, create }))) {
+    if (await run(() => api.brains.add(mode === "code" ? { code: code.trim(), name: named, passphrase: remember && passphrase ? passphrase : undefined } : { path: folder.trim(), name: named, create }))) {
       setFolder("");
       setCode("");
       setName("");
       setCreate(false);
+      setPassphrase("");
     }
   }
-  // A brain on another computer syncing its first copy: look again shortly.
+  async function rememberFor(e: FormEvent) {
+    e.preventDefault();
+    if (!asking || !passphrase) return;
+    const id = asking;
+    if (await run(() => api.brains.rememberPassphrase(id, passphrase))) {
+      setAsking(null);
+      setPassphrase("");
+    }
+  }
+  // A brain on another computer being reached for the first time: look again shortly.
   useEffect(() => {
-    if (!list?.some((b) => b.remote && (b.remote.state === "syncing" || b.remote.state === "connecting"))) return;
+    if (!list?.some((b) => b.remote && b.remote.state === "connecting")) return;
     const t = setTimeout(() => void load(), 2000);
     return () => clearTimeout(t);
   }, [list]);
+  const canRemember = !!list?.some((b) => b.default && !b.remote && b.private_tier !== "not set up");
 
   if (!list) return error ? <p className="error">{error}</p> : <p className="fine">Loading…</p>;
   if (pinned) return <p>llacer was started with <code>--vault</code>, so it uses that one folder. Start it without to manage brains.</p>;
@@ -206,7 +220,7 @@ export function ManageBrains({ onChanged }: { onChanged(): void }) {
             <label className="fine" title="Read it unless a tab chooses otherwise">
               <input type="checkbox" checked={b.enabled} disabled={busy || b.default} onChange={() => run(() => api.brains.update(b.id, { enabled: !b.enabled }))} aria-label={`${b.name}: enabled`} /> enabled
             </label>
-            {b.default ? <span className="fine">★ default</span> : (
+            {b.default ? <span className="fine">★ default</span> : b.remote ? null : (
               <button type="button" className="linkbtn" disabled={busy} onClick={() => run(() => api.brains.setDefault(b.id))}>Make default</button>
             )}
             {!b.default && (
@@ -216,10 +230,26 @@ export function ManageBrains({ onChanged }: { onChanged(): void }) {
             {b.remote
               ? <small className="fine brain-path">On another computer, <span className="mono">{b.remote.url}</span>: {remoteState(b)}</small>
               : <small className="fine mono brain-path">{b.path}{b.exists ? "" : " — no vault here"}</small>}
+            {!b.default && b.private_tier !== "not set up" && canRemember && (
+              <small className="fine brain-path">
+                {b.remembered
+                  ? <>Passphrase remembered · <button type="button" className="linkbtn" disabled={busy} onClick={() => run(() => api.brains.forgetPassphrase(b.id))}>Forget</button></>
+                  : asking === b.id
+                    ? (
+                      <form className="inline-form" onSubmit={rememberFor}>
+                        <input type="password" autoFocus autoComplete="off" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} placeholder={`Passphrase of ${b.name}`} aria-label={`Passphrase of ${b.name}`} />
+                        <button className="linkbtn" disabled={busy || !passphrase}>Remember</button>
+                        <button type="button" className="linkbtn" onClick={() => { setAsking(null); setPassphrase(""); }}>Cancel</button>
+                      </form>
+                    )
+                    : <>Passphrase not remembered · <button type="button" className="linkbtn" disabled={busy} onClick={() => { setAsking(b.id); setPassphrase(""); }}>Remember it</button></>}
+              </small>
+            )}
             {b.problem && b.exists && <small className="error brain-path">{b.problem}</small>}
           </li>
         ))}
       </ul>
+      {canRemember && <p className="fine">A remembered passphrase is kept encrypted under the default brain's key: unlocking the default brain unlocks that brain too.</p>}
       <form className="add-brain" onSubmit={add}>
         <h4 className="section-label">Add a brain</h4>
         <div className="seg" role="radiogroup" aria-label="Where the brain is">
@@ -236,7 +266,14 @@ export function ManageBrains({ onChanged }: { onChanged(): void }) {
         <label className="field"><span>Name</span>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={mode === "code" ? "Its name there" : "Work"} /></label>
         {mode === "folder" && <label className="fine"><input type="checkbox" checked={create} onChange={(e) => setCreate(e.target.checked)} /> Create a new, empty vault there (add a private tier later with <code>brain init</code>)</label>}
-        {mode === "code" && <p className="fine">This computer keeps a read-only copy of it for reading, current within seconds while the other computer is on; changes go to that computer.</p>}
+        {mode === "code" && canRemember && (
+          <>
+            <label className="field"><span>Its passphrase (optional)</span>
+              <input type="password" autoComplete="off" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} placeholder="Checked on that computer, then kept here encrypted" /></label>
+            <label className="fine"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember its passphrase, so unlocking the default brain unlocks it too</label>
+          </>
+        )}
+        {mode === "code" && <p className="fine">Nothing of it is copied here but its index (titles, dates, tags, links). Its texts, searches and changes go to that computer, so they need it on; lists keep working from the index while it's off.</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="row"><button className="btn-primary" disabled={busy || !(mode === "code" ? code.trim() : folder.trim())}>{mode === "code" ? "Connect" : "Add"}</button></div>
       </form>

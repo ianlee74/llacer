@@ -187,7 +187,7 @@ const place = (a: any) => (a ? [a.city, a.state, a.country].filter(Boolean).join
 export async function topicRecord(vault: VaultReader, slug: string, limit = 60): Promise<TopicRecord | null> {
   const t = vault.getTopic(slug);
   if (!t) return null;
-  const r = vault.readTopic(slug, 0);
+  const r = await vault.readTopic(slug, 0);
   const c = connections(vault, { slug, limit: 12 }) as any;
   const timeline = items(vault, { topic: slug }).reverse();
   const m = t.meta;
@@ -422,7 +422,7 @@ export async function tags(vault: VaultReader): Promise<TagsResponse> {
 const DATE_Q = /^\d{4}(-\d{2}(-\d{2})?)?$/;
 
 /** Topics and entries (the vault's own search, which skips private entries while locked), and a date. */
-export function search(vault: VaultReader, q: string, limit = 20): SearchResponse {
+export async function search(vault: VaultReader, q: string, limit = 20): Promise<SearchResponse> {
   const query = q.trim().slice(0, 200);
   const hits: SearchHit[] = [];
   if (DATE_Q.test(query)) {
@@ -440,7 +440,7 @@ export function search(vault: VaultReader, q: string, limit = 20): SearchRespons
       .slice(0, 8);
     for (const t of named) hits.push({ kind: "topic", id: t.meta.slug, title: t.meta.title, type: t.meta.type, brains: topicBrains(vault, t.meta.slug) });
   }
-  for (const r of vault.search(query, { limit: limit * 2 }) as any[]) {
+  for (const r of (await vault.search(query, { limit: limit * 2 })) as any[]) {
     if (r.kind === "topic" || r.kind === "contact") {
       if (!r.slug || hits.some((h) => h.kind === "topic" && h.id === r.slug)) continue;
       hits.push({ kind: "topic", id: r.slug, title: vault.getTopic(r.slug)?.meta.title ?? r.title, type: r.type, snippet: r.snippet, brains: topicBrains(vault, r.slug) });
@@ -467,7 +467,7 @@ const words = (s: string) => s.toLowerCase().replace(/[’']s\b/g, "").split(/[^
  * names (by title or alias, or a person's or pet's first name), the dates in it, and the word being
  * typed now as the start of a name. A short text is also searched as a whole, which finds entries.
  */
-export function mentions(vault: VaultReader, q: string, limit = 8): SearchResponse {
+export async function mentions(vault: VaultReader, q: string, limit = 8): Promise<SearchResponse> {
   const text = q.slice(0, 500);
   const said = words(text);
   const padded = ` ${said.join(" ")} `;
@@ -497,7 +497,7 @@ export function mentions(vault: VaultReader, q: string, limit = 8): SearchRespon
   }
   // A few words: what Ctrl K used to find, entries included.
   if (said.length && said.length <= 3) {
-    const whole = search(vault, text, limit);
+    const whole = await search(vault, text, limit);
     whole.hits.forEach((h, i) => add(h, 1 - i / 100));
   }
   const hits = scored.sort((a, b) => b.score - a.score || a.hit.title.localeCompare(b.hit.title)).slice(0, limit).map((s) => s.hit);

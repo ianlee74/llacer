@@ -69,8 +69,10 @@ A brain on another computer (a work laptop running its own `brain serve`): set
 brain brains connect "http://192.168.1.30:4824#llk1.…"
 ```
 
-It reads like a local brain (from a copy kept current while the laptop is on), and changes go to
-the laptop. See *Brains on other computers* in [configuration.md](configuration.md).
+It reads like a local brain: its index (titles, dates, tags, links) is kept here and current while
+the laptop is on; texts, searches and changes go to the laptop. Give its passphrase when asked
+and unlocking your own brain unlocks it too. See *Brains on other computers* in
+[configuration.md](configuration.md).
 Every setting and environment variable is listed in [configuration.md](configuration.md).
 
 ## Optional: remote access

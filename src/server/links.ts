@@ -5,24 +5,26 @@
 // its name, the one brain it reaches, and the key derived from its secret (the secret itself isn't
 // kept). Removing an entry cuts that computer off at once.
 //
-// What a link can do, all on its one brain: read the vault's files (a list, then the files: the
-// other computer keeps a read-only copy), run llacer's tools (the same as Claude's), make the
-// Family and Work views' changes, and unlock or lock the private tier with the passphrase typed on
-// the other computer. It can't manage brains, passkeys or other links.
+// What a link can do, all on its one brain: fetch the brain's catalogue (remote.ts: the index
+// material, never the documents) and read one thing at a time (an entry's text, a topic's record,
+// a search), run llacer's tools (the same as Claude's), make the Family and Work views' changes,
+// and unlock or lock the private tier with the passphrase typed on the other computer. It can't
+// manage brains, passkeys or other links. Every change's answer carries the catalogue version
+// afterwards, so the other computer fetches it before showing the result.
 import { watch, type FSWatcher } from "node:fs";
-import { mkdir, readFile, readdir, stat } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { appDataDir } from "../core/app-config.ts";
-import { BrainSet } from "../core/brains.ts";
+import { BrainSet, type Brain } from "../core/brains.ts";
 import {
   CLOCK_SKEW_MS, answerAad, formatToken, linkKey, newLinkToken, requestAad, seal, unseal, type LinkAnswer, type LinkRequest, type Sealed,
 } from "../core/link.ts";
-import type { Manifest, ManifestFile } from "../core/remote.ts";
+import { catalogueOf, type Catalogue, type CatalogueAnswer } from "../core/remote.ts";
 import { UnlockPrompt } from "../core/unlock.ts";
-import { atomicWrite, toPosix } from "../core/util.ts";
+import { atomicWrite } from "../core/util.ts";
+import type { Vault } from "../core/vault.ts";
 import { McpContext, createMcpServer } from "../mcp/tools.ts";
 import { addFamilyLink, removeFamilyLink, setGender, FamilyError } from "./family.ts";
 import { handleWork } from "./work.ts";
@@ -96,56 +98,27 @@ export function linkAddresses(o: { publicOrigin?: string; linkPort?: number; lin
   return out;
 }
 
-// --- The vault's file list, for copies --------------------------------------------------------
+// --- The catalogue, kept current on the other computer with a long poll ----------------------
 
-/** Never part of a copy: version control, editor state, the trash, temp files. */
-const SKIP_DIRS = new Set([".git", ".obsidian", ".trash", "node_modules", ".brain/trash"]);
-const MAX_FILE = 64 * 1024 * 1024;
-
-async function manifestOf(root: string): Promise<Manifest> {
-  const files: ManifestFile[] = [];
-  const walk = async (dir: string, rel: string) => {
-    let items;
-    try {
-      items = await readdir(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const d of items) {
-      const r = rel ? `${rel}/${d.name}` : d.name;
-      if (d.isDirectory()) {
-        if (SKIP_DIRS.has(r) || (!rel && d.name.startsWith(".") && d.name !== ".brain")) continue;
-        await walk(path.join(dir, d.name), r);
-      } else if (d.isFile()) {
-        if (d.name.startsWith(".") && (d.name.endsWith(".tmp") || d.name.endsWith(".sync"))) continue; // a write in progress
-        const s = await stat(path.join(dir, d.name)).catch(() => null);
-        if (!s || s.size > MAX_FILE) continue;
-        files.push([r, s.size, Math.round(s.mtimeMs)]);
-      }
-    }
-  };
-  await walk(root, "");
-  files.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-  const version = createHash("sha256").update(JSON.stringify(files)).digest("base64url").slice(0, 22);
-  return { version, files };
-}
-
-/** Wakes long polls when something in a vault changes (a recursive watch; a timer where there's none). */
+/** Wakes long polls when something in a vault changes (a recursive watch, and the lock; a timer where there's no watcher). */
 class Changes {
   private watcher: FSWatcher | null = null;
   private waiters = new Set<() => void>();
   closed = false;
-  constructor(root: string) {
+  constructor(vault: Vault) {
     try {
-      this.watcher = watch(root, { recursive: true, persistent: false }, () => {
-        for (const w of this.waiters) w();
-        this.waiters.clear();
-      });
+      this.watcher = watch(vault.root, { recursive: true, persistent: false }, () => this.wake());
       this.watcher.on("error", () => { this.watcher?.close(); this.watcher = null; });
       this.watcher.unref();
     } catch {
       this.watcher = null;
     }
+    vault.session.lockListeners.add(() => this.wake());
+    vault.session.unlockListeners.add(() => this.wake());
+  }
+  wake(): void {
+    for (const w of this.waiters) w();
+    this.waiters.clear();
   }
   /** Resolves on the next change, or after `ms` (sooner without a watcher, to look again). */
   next(ms: number): Promise<void> {
@@ -190,6 +163,8 @@ export class LinkServer {
   private cache: { mtime: number; links: StoredLink[] } = { mtime: -1, links: [] };
   private nonces = new Map<string, number>();
   private changes = new Map<string, Changes>();
+  /** Each brain's last catalogue, reused while nothing changed (its version is what long polls compare). */
+  private catalogues = new Map<string, { key: string; cat: Catalogue }>();
   private contexts = new Map<string, { ctx: McpContext; tools: Map<string, (args: unknown) => Promise<unknown>>; unlock: UnlockPrompt }>();
   private lastUsedWrites = new Map<string, number>();
 
@@ -259,14 +234,32 @@ export class LinkServer {
     await writeLinks(all, this.opts.dir).catch(() => {});
   }
 
-  /** The link's brain: a folder on this computer, open. */
+  /** The link's brain: a folder on this computer, open and current. */
   private async vaultOf(link: StoredLink) {
     if (!this.brains.has(link.brain)) throw new LinkHttpError(404, `The brain "${link.brain}" isn't on this server any more.`);
-    if (this.brains.isRemote(link.brain)) throw new LinkHttpError(400, `"${link.brain}" is itself a copy of a brain on another computer; connect to that one.`);
+    if (this.brains.isRemote(link.brain)) throw new LinkHttpError(400, `"${link.brain}" is itself on another computer; connect to that one.`);
     const b = this.brains.get(link.brain);
     await this.brains.open([b]);
     if (!this.brains.isOpen(b.def.id)) throw new LinkHttpError(503, this.brains.problems.get(b.def.id) ?? `"${b.def.name}" can't be opened.`);
+    await b.vault.refresh();
     return b;
+  }
+
+  /** The brain's catalogue now (rebuilt when its contents, to-dos or lock state changed). */
+  private async catalogueFor(b: Brain): Promise<Catalogue> {
+    const todos = await b.vault.todos.all();
+    const key = `${b.vault.changeKey()}:${b.vault.session.unlocked ? b.vault.session.remaining : 0}:${todos.length}:${todos.map((t) => t.meta.updated).sort().pop() ?? ""}`;
+    const c = this.catalogues.get(b.def.id);
+    if (c && c.key === key) return c.cat;
+    const cat = await catalogueOf(b.vault, { id: b.def.id, name: b.def.name });
+    this.catalogues.set(b.def.id, { key, cat });
+    return cat;
+  }
+
+  /** A change's answer, with the catalogue version it left the brain at. */
+  private async versioned<T extends object>(b: Brain, result: T): Promise<T & { version: string }> {
+    await b.vault.refresh();
+    return { ...result, version: (await this.catalogueFor(b)).version };
   }
 
   /** Each linked brain's own single-brain tools and unlock, shared by every request to it. */
@@ -297,65 +290,70 @@ export class LinkServer {
           brain: { id: b.def.id, name: b.def.name, private_tier: !v.config.recipient ? "not set up" : v.session.unlocked ? "unlocked" : "locked" },
         };
       }
-      case "manifest": {
+      case "catalogue": {
+        // The brain's catalogue, or (`since` its version here, `wait` seconds) only once it changes.
         const b = await this.vaultOf(link);
-        const root = b.vault.root;
-        let m = await manifestOf(root);
+        let cat = await this.catalogueFor(b);
         const wait = Math.min(Math.max(Number(args.wait) || 0, 0), 30) * 1000;
-        if (wait && args.since === m.version) {
-          let changes = this.changes.get(root);
-          if (!changes) this.changes.set(root, (changes = new Changes(root)));
+        if (wait && args.since === cat.version) {
+          let changes = this.changes.get(b.def.id);
+          if (!changes) this.changes.set(b.def.id, (changes = new Changes(b.vault)));
           const deadline = Date.now() + wait;
-          while (m.version === args.since && Date.now() < deadline && !changes.closed) {
+          while (cat.version === args.since && Date.now() < deadline && !changes.closed) {
             await changes.next(deadline - Date.now());
             await new Promise((resolve) => setTimeout(resolve, 150)); // let a burst of writes finish
-            m = await manifestOf(root);
+            await b.vault.refresh();
+            cat = await this.catalogueFor(b);
           }
         }
-        return m.version === args.since ? { version: m.version, unchanged: true } : m;
+        const answer: CatalogueAnswer = cat.version === args.since ? { version: cat.version, unchanged: true } : cat;
+        return answer;
       }
-      case "files": {
+      case "read": {
+        // One thing, read here and sent back; nothing of it is kept on the other computer.
         const b = await this.vaultOf(link);
-        const root = path.resolve(b.vault.root);
-        const paths: unknown[] = Array.isArray(args.paths) ? args.paths.slice(0, 1000) : [];
-        const files: [string, string, number, number][] = [];
-        let bytes = 0;
-        for (const p of paths) {
-          if (typeof p !== "string" || p.includes("\0") || p.includes("\\")) continue;
-          const full = path.resolve(root, ...p.split("/"));
-          if (!full.startsWith(root + path.sep) || toPosix(path.relative(root, full)) !== p) continue;
-          if ([...SKIP_DIRS].some((d) => p === d || p.startsWith(d + "/"))) continue;
-          const s = await stat(full).catch(() => null);
-          if (!s?.isFile() || s.size > MAX_FILE) continue; // gone since the list: the copy drops it
-          if (bytes && bytes + s.size > 16 * 1024 * 1024) break; // the rest in the next request
-          const data = await readFile(full);
-          bytes += data.length;
-          files.push([p, data.toString("base64"), s.size, Math.round(s.mtimeMs)]);
+        const v = b.vault;
+        switch (args.what) {
+          case "entry": {
+            const e = await v.loadEntry(String(args.id));
+            const { body, hidden } = await v.revealBody(e);
+            return { meta: e.meta, body, path: e.path, hidden };
+          }
+          case "history":
+            return args.file ? v.entryVersion(String(args.id), String(args.file)) : v.entryHistory(String(args.id));
+          case "search":
+            return v.search(String(args.query ?? ""), args.q ?? {});
+          case "topic":
+            return v.readTopic(String(args.slug), Number(args.timelineLimit ?? 100));
+          case "private_stubs":
+            return v.listPrivateStubs(args.from ? String(args.from) : undefined, args.to ? String(args.to) : undefined);
+          default:
+            throw new LinkHttpError(400, `Can't read "${args.what}".`);
         }
-        return { files };
       }
       case "tool": {
         const c = await this.contextOf(link);
         const run = c.tools.get(String(args.name));
         if (!run) throw new LinkHttpError(404, `No tool "${args.name}".`);
-        return run(args.args ?? {});
+        const result = await run(args.args ?? {});
+        return result && typeof result === "object" && !Array.isArray(result) ? this.versioned(c.brain, result) : result;
       }
       case "family": {
         const b = await this.vaultOf(link);
-        await b.vault.refresh();
         const a = args.args ?? {};
-        if (args.action === "add") return addFamilyLink(b.vault, a);
-        if (args.action === "remove") return removeFamilyLink(b.vault, a);
-        if (args.action === "gender") return setGender(b.vault, String(a.slug), a.gender);
-        throw new LinkHttpError(400, "Unknown family change.");
+        const result = args.action === "add" ? await addFamilyLink(b.vault, a)
+          : args.action === "remove" ? await removeFamilyLink(b.vault, a)
+          : args.action === "gender" ? await setGender(b.vault, String(a.slug), a.gender)
+          : (() => { throw new LinkHttpError(400, "Unknown family change."); })();
+        return this.versioned(b, result as object);
       }
       case "work": {
         const b = await this.vaultOf(link);
-        await b.vault.refresh();
-        return handleWork(b.vault, {
+        const reply = await handleWork(b.vault, {
           method: String(args.method ?? "GET"), path: String(args.path ?? "/"),
           query: new URLSearchParams(String(args.query ?? "")), body: async () => args.body ?? {},
         });
+        return args.method && args.method !== "GET" ? this.versioned(b, reply) : reply;
       }
       case "unlock": {
         const c = await this.contextOf(link);
@@ -368,7 +366,7 @@ export class LinkServer {
           throw new LinkHttpError(403, res.error);
         }
         this.opts.audit?.record({ event: "unlock", ...by, minutes: res.ttl_minutes });
-        return { unlocked: true, ttl_minutes: res.ttl_minutes };
+        return this.versioned(c.brain, { unlocked: true, ttl_minutes: res.ttl_minutes });
       }
       case "lock": {
         const b = await this.vaultOf(link);
@@ -376,7 +374,7 @@ export class LinkServer {
           b.vault.session.lock();
           this.opts.audit?.record({ event: "lock", origin: "link", ip, reason: `"${link.name}"` });
         }
-        return { unlocked: false };
+        return this.versioned(b, { unlocked: false });
       }
       default:
         throw new LinkHttpError(400, `Unknown request "${r.op}".`);
