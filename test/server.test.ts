@@ -131,10 +131,10 @@ test("Converse round trip: worker → Claude Code engine (fake claude) → /mcp 
     const tools = await chat("tools", conv);
     const names = tools.text.split(",");
     assert.ok(names.includes("search") && names.includes("read_entry") && names.includes("create_entry"));
-    assert.ok(!names.includes("delete_topic") && !names.includes("reject_entry"));
-    assert.ok(names.includes("merge_topics") && names.includes("merge_tags"), "merges are allowed (the prompt confirms first)");
-    const destroy = await chat(`call delete_topic {"slug":"maya-ortiz"}`, conv);
-    assert.match(destroy.text, /error: .*delete_topic/i);
+    assert.ok(!names.includes("reject_entry") && !names.includes("import_contacts"));
+    assert.ok(names.includes("merge_topics") && names.includes("merge_tags") && names.includes("delete_topic"), "merges and topic deletes are allowed (the prompt confirms first)");
+    const destroy = await chat(`call reject_entry {"id":"x"}`, conv);
+    assert.match(destroy.text, /error: .*reject_entry/i);
     const found = await chat(`call search {"query":"Pine Lake"}`, conv);
     assert.match(found.text, /Lake day with Maya Ortiz/);
 
@@ -257,16 +257,18 @@ test("browser sign-in code persists until rotated", async () => {
 
 test("prompts, tool policy and stream-json translation", () => {
   assert.equal(toolPolicy().allow, undefined);
-  assert.ok(toolPolicy().deny!.includes("delete_topic"));
+  assert.ok(toolPolicy().deny!.includes("reject_entry"));
+  assert.ok(!toolPolicy().deny!.includes("delete_topic") && !toolPolicy().deny!.includes("retype_topic"));
   assert.deepEqual(cliToolFlags().allowed, ["mcp__llacer"]);
-  assert.ok(cliToolFlags().denied.includes("mcp__llacer__delete_topic"));
-  assert.ok(!cliToolFlags().denied.includes("mcp__llacer__merge_topics"));
+  assert.ok(cliToolFlags().denied.includes("mcp__llacer__reject_entry"));
+  assert.ok(!cliToolFlags().denied.includes("mcp__llacer__merge_topics") && !cliToolFlags().denied.includes("mcp__llacer__delete_topic"));
   const prompt = systemPrompt();
   assert.match(prompt, /\*\*asks something\*\*/, "questions get answers");
   assert.match(prompt, /Never call create_entry before the user says "save"/, "journal entries wait for approval");
   assert.match(prompt, /\*\*clearly instructs a change or addition\*\*[^\n]*Just do it/, "clear instructions are carried out");
   assert.match(prompt, /\*\*could be either\*\*[^\n]*Ask one short question/, "unsure: ask");
-  assert.match(prompt, /### Merges: always confirm first/, "merges wait for a yes");
+  assert.match(prompt, /### Merges and deletes: always confirm first/, "merges and deletes wait for a yes");
+  assert.match(prompt, /retype_topic keeps its slug/, "a wrong type is fixed in place");
   assert.match(prompt, /# tellme/);
   assert.match(prompt, /# journal\n/);
   assert.match(prompt, /# todo/);

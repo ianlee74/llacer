@@ -74,6 +74,20 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
        the kept topic's value wins). Only merge when the evidence is clear (same email,
        phone, or the source says so); otherwise file a question with both slugs in
        `about_topics`. A topic that should not exist at all → `delete_topic`.
+     - **Jobs and roles**: when a source shows someone's role at a company, record the
+       stint, not just a title. Each stint is its own `works-at` relation, added with
+       `upsert_topic` `add_relations` (never a whole `fields.relations` list, which
+       replaces the others): `{kind: "works-at", with: <org slug>, label: <title then>,
+       from, to}`. A later title at the same company is another stint; never fold the
+       history into one value. Set `job_title` only when it's their *current* title, and
+       never to a generic or class title ("Developer", "Engineering", "Staff").
+     - **No organizations from generic nouns.** An orgs topic is a real, named
+       organization (a company, a troop, a team, a school). A trade, a role or a contact
+       label is not one: "Plumber", "Recruiter", "Concrete", "Landscaping", "Veterinary
+       Services", "Attorney at Law", "Building Inspector Tullahoma", "Brick Pavers",
+       "Developers". A class of job titles ("Developers" for Software Developer, Senior
+       Software Developer, Software Architect…) is a **tag on the people** (people carry
+       tags like any topic), never an org and never a `job_title`.
      - tags → `resolve_tags`; event tags that cover the date (trips) are suggested
        automatically
      - **Tags are categories and events, never people.** Put people in `people`, not
@@ -94,12 +108,35 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
      never paste them.
    - **Contacts**: the user keeps **everything** about everyone they know. Don't filter.
      1. `import_contacts({dry_run: true, run_id})` first. Check `matched_existing`,
-        `merged` and `ambiguous`:
+        `merged`, `ambiguous` and the classification sections:
         - A contact that should belong to an existing topic but didn't match (maiden or
           married names, "Sr."/"Jr.", the user's own card) → pass
           `links: {contact_ref: slug}`. `"new"` forces a separate topic.
         - A wrong match or merge → link it to `"new"` (or the right slug).
         - If you can't tell, ask the user (interactive) or file one batched question.
+        - `labels`: how each Google Contacts label was read. A label is a grouping, not
+          automatically an organization: real organizations (Troop 158, Code Scouts) get
+          an orgs topic and `member-of` links; a kind of person (Developers) becomes a tag
+          on each member; `unclear` ones become To Do questions instead of guesses. When
+          the user answers (or the dry run shows a wrong call), pass
+          `classify: {labels: {"<label>": "org" | "tag" | "tag:<slug>" | "ignore"}}`; the
+          answer is kept in `.brain/research/contacts-map.yaml`. `classify.organizations`
+          does the same for organization values (trades such as "Plumber" become tags
+          automatically), and `classify.contacts` ({contact_ref: people | orgs | skip})
+          for contacts.
+        - `skipped`: nameless contacts (only a phone number or email) get no record;
+          contacts whose record the user deleted aren't recreated. Name a skipped one as
+          `people` in `classify.contacts` only if the user knows who it is.
+        - `reclassify`: records of the wrong type, e.g. an alert sender or a business
+          filed as a person. Confirm with the user, then `retype_topic` (it keeps the
+          slug and everything that points at it). A fake identity or other non-person
+          the importer can't recognize: `classify.contacts` it as `orgs` or `skip`, and
+          `retype_topic` its record.
+        - `orphaned_orgs`: organizations an import made that nothing points at any more
+          (often a label now read as a tag, or a trade). Suggest `delete_topic`; don't
+          delete unasked.
+        - `suppressed`: what the user removed or deleted since the last import (relations,
+          tags, records, organizations). It stays removed; nothing to do.
      2. `import_contacts({run_id, links})` writes one **contact record** per person or
         organization (its topic). The record is the single starting point for everything
         about them: names, emails, phones, addresses, websites, dates (birthday,
@@ -115,6 +152,8 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
         ("Spouse: X", "late husband Walter") → add `relations` with `upsert_topic` (one
         side only). Then `genders` for the people still without one: set the clear
         ones (family `guess`, Mr/Mrs, an unambiguous given name) and leave the rest.
+        Never give a gender to something that isn't a person: skip `not_people`, and
+        `retype_topic` them; clear a gender listed in `misfiled`.
      4. **Only ID numbers and private notes are private.** Never copy them into public
         fields, entries or titles. ID numbers go in `upsert_topic` `private.ids`; private
         remarks in `private.notes`. Everything else about a contact belongs on the record.

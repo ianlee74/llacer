@@ -80,12 +80,25 @@ If the intent is unclear, ask one short question.
   - Tags are data. The user can add them any time, here, in Obsidian, or with
     `brain tag add`.
 - **Topics**: `upsert_topic`.
+  - **Wrong type** (an orgs topic that's really a role, a people record for a business
+    or a fake identity): `retype_topic({slug, type})`. It keeps the slug, id, fields,
+    relations, tags and every reference; private notes move with it (to people, orgs or
+    pets only). Never recreate it under a new slug and merge to change its type.
+  - **Tags work on every topic type, people included** ("developers" on each developer).
+    `list_topics({type, tags})` finds them; `remove_tags` takes one off.
+  - **Relations**: change one with `add_relations` / `remove_relations`. A
+    `fields.relations` list replaces the whole list and silently drops the rest.
+  - **Jobs**: `job_title` is the current title only. Each stint at a company is its
+    own `works-at` relation with `label` (the title then), `from` and `to`; never
+    flatten the history into one value. A class of titles ("Developers") is a tag.
   - `merge_topics` when two topics are the same thing under different names: the
     duplicate's fields, notes and names fold into the kept one and every reference is
     re-pointed. `delete_topic` for one that shouldn't exist (refuses while referenced).
   - people: `relationship`, `met`, `birthday`, `gender` (female | male), `contact_ref`
   - `genders` lists people with no gender, with clues (given name, Mr/Mrs, family
     relations), and sets them in bulk. Set only the clear ones; ask about the rest.
+    It leaves out records that aren't people (`not_people`: retype them) and reports
+    non-person records with a gender (`misfiled`): never give those a gender.
   - projects: `status` (idea | active | paused | done | dropped)
   - pets: `breed`, `vet`, `trainer`
   - media: `status`, `rating`

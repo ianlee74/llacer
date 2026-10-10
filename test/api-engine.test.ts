@@ -123,7 +123,8 @@ test("API engine: the request (model, effort, thinking, caching, fallbacks) and 
     assert.deepEqual(req.system, [{ type: "text", text: systemPrompt(), cache_control: { type: "ephemeral" } }]);
     const names = req.tools.map((t: any) => t.name);
     assert.ok(names.includes("search") && names.includes("read_entry"));
-    assert.ok(names.includes("create_entry") && !names.includes("delete_topic"), "the server's policy: no destructive tools");
+    assert.ok(names.includes("create_entry") && !names.includes("reject_entry"), "the server's policy: no destructive tools");
+    assert.ok(names.includes("delete_topic") && names.includes("retype_topic"), "topic deletes are allowed (the prompt confirms first)");
     assert.deepEqual(req.tools.at(-1).cache_control, { type: "ephemeral" }, "the tool list is cached");
     assert.equal(req.tools.filter((t: any) => t.cache_control).length, 1);
     assert.equal(req.tools.find((t: any) => t.name === "search").input_schema.type, "object");
@@ -134,8 +135,8 @@ test("API engine: the request (model, effort, thinking, caching, fallbacks) and 
     assert.deepEqual(fake.calls[1].system, req.system);
 
     // No destructive tools, whatever the model asks for: the server never registered them.
-    const destroy = await chat(`call delete_topic {"slug":"maya-ortiz"}`, conv);
-    assert.match(destroy.text, /result: error: .*delete_topic/i);
+    const destroy = await chat(`call reject_entry {"id":"x"}`, conv);
+    assert.match(destroy.text, /result: error: .*reject_entry/i);
 
     // Writing works.
     const saved = await chat(`call create_entry {"title":"Coffee with Priya Raman","body":"At Northwind Labs."}`, conv);

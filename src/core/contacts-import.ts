@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { contactKey, findVcards, maskIds, parseVcards, type Contact } from "./contacts.ts";
 import { relationKind, type Relation } from "./connections.ts";
 import { contactFields, mergeBase, mergeFields, type Conflict, type MergeBase } from "./contact-record.ts";
+import { classifyContact, classifyLabel, classifyOrganization, isRealName, readContactsMap, updateContactsMap, type ContactsMap } from "./contacts-classify.ts";
 import { localIso } from "./time.ts";
 import { atomicWrite, normName, slugify, toPosix, ulid, uniq } from "./util.ts";
 import { CONTACT_TYPES, type ContactPrivatePatch, type Topic, type TopicMeta } from "./types.ts";
@@ -15,6 +16,12 @@ import type { Vault } from "./vault.ts";
  * there (edits by hand or by research win over the address book; disagreements
  * become To Do questions). The address book's notes go to the encrypted private
  * notes. Dates live on the record and show on the timeline from there.
+ *
+ * Not everything becomes a person or an organization (contacts-classify.ts): labels for a kind
+ * of person (Developers) and organization values that are trades (Plumber) become tags, alert
+ * senders become orgs, nameless contacts are skipped, and unclear labels become questions.
+ * Cleanups survive the next import: a relation or tag the import added and the user removed,
+ * and a record or organization the import created and the user deleted, stay gone.
  */
 
 const SYSTEM_GROUPS = /^(mycontacts|starred|starred in android|other contacts|imported .*|device contacts.*|friends|family|coworkers)$/i;
@@ -28,17 +35,31 @@ export interface ImportOptions {
   dry_run?: boolean;
   /** Already-parsed contacts (e.g. from legacy contact cards) instead of reading `paths`. */
   contacts?: { contact: Contact; file: string }[];
+  /** Answers saved to contacts-map.yaml before importing (a dry run only tries them). */
+  classify?: Partial<ContactsMap>;
 }
 
 interface Group { key: string; ref: string; cards: Contact[]; files: Set<string>; merged: Contact }
 
-/** Fingerprints of each record's address-book values at the last import, by slug. */
-type BaseFile = Record<string, MergeBase & { refs: string[]; imported: string }>;
+/**
+ * Fingerprints of each record's address-book values at the last import, by slug, plus the
+ * relations ("kind|with") and tags the address book offered then: one of those missing from the
+ * record now was removed by hand, and isn't added back.
+ */
+type BaseFile = Record<string, MergeBase & { refs: string[]; imported: string; relations?: string[]; tags?: string[] }>;
 const basePath = (vault: Vault) => vault.p(".brain", "contacts-base.json");
+/** Organizations the import created (from labels and organization values), so a deleted one stays deleted. */
+const orgsPath = (vault: Vault) => vault.p(".brain", "contacts-orgs.json");
 
-async function readBase(vault: Vault): Promise<BaseFile> {
-  try { return JSON.parse(await readFile(basePath(vault), "utf8")); } catch { return {}; }
+async function readJson<T>(file: string): Promise<T | undefined> {
+  try { return JSON.parse(await readFile(file, "utf8")); } catch { return undefined; }
 }
+const readBase = async (vault: Vault): Promise<BaseFile> => (await readJson<BaseFile>(basePath(vault))) ?? {};
+
+/** Summaries the import gives the organizations it creates. */
+const LABEL_SUMMARY = (label: string) => `Contact group "${label}" in Google Contacts.`;
+const ORG_SUMMARY = "Organization from Google Contacts.";
+const importedOrg = (t: Topic) => t.meta.type === "orgs" && (t.body.startsWith('Contact group "') || t.body.startsWith(ORG_SUMMARY));
 
 /** Name without titles or suffixes, plus the suffixes (so "John Smith Jr." never matches "John Smith Sr."). */
 function nameParts(name: string): { core: string; loose: string; suffixes: string[] } {
@@ -89,13 +110,7 @@ function mergeContacts(cards: Contact[]): Contact {
   };
 }
 
-/** A display name that is really an email address or phone number is no name: it must not become a title. */
-export function isRealName(name: string | undefined): name is string {
-  if (!name?.trim()) return false;
-  if (/[^\s@]+@[^\s@]+\.[^\s@]+/.test(name)) return false;
-  // A phone number ("555-555-0100 ext 12") has no letters besides an extension marker.
-  return /\p{L}/u.test(name.replace(/\b(ext|x)\b/gi, ""));
-}
+export { isRealName };
 
 const isOrg = (c: Contact) => !!c.org && !c.given && !c.family && (!c.name || normName(c.name) === normName(c.org));
 
@@ -120,6 +135,13 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
     groups.set(key, g);
   }
   for (const g of groups.values()) g.merged = mergeContacts(g.cards);
+
+  // The user's answers about what labels, organization values and contacts are.
+  const map = opts.classify && !opts.dry_run ? await updateContactsMap(vault, opts.classify) : await readContactsMap(vault);
+  if (opts.classify && opts.dry_run) for (const k of ["labels", "organizations", "contacts"] as const) Object.assign(map[k], opts.classify[k] ?? {});
+  const redirects = await vault.topicRedirects();
+  const trashed = (slug: string) => existsSync(vault.p(".brain", "trash", "topics", `${slug}.md`));
+  const base = await readBase(vault);
 
   // 2. Match contacts to records.
   const topics = new Map(vault.allTopics().map((t) => [t.meta.slug, t]));
@@ -148,21 +170,42 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
     return {};
   };
 
+  // Records an earlier import wrote, by contact_ref: one that is gone now was deleted (or merged).
+  const importedRef = new Map<string, string>();
+  for (const [slug, b] of Object.entries(base)) for (const ref of b.refs ?? []) importedRef.set(ref, slug);
+
   const plan = new Map<string, { slug: string; type: string; title: string; via: string; created: boolean }>();
   const claimed = new Set<string>(); // slugs created in this import
   const ambiguous: { contact: string; contact_ref: string; candidates: string }[] = [];
+  const skipped: { contact: string; contact_ref: string; reason: string; record?: string }[] = [];
+  const reclassify: { topic: string; type: string; suggested: string; reason: string }[] = [];
   for (const g of [...groups.values()].sort((a, b) => (b.merged.groups.includes("starred") ? 1 : 0) - (a.merged.groups.includes("starred") ? 1 : 0))) {
     const c = g.merged;
     // A company card often has only ORG: the organization is its name.
     const name = isRealName(c.name) ? c.name : isRealName(c.org) ? c.org : undefined;
-    const type = isOrg(c) ? "orgs" : "people";
+    const kind = classifyContact(c, g.ref, map, isOrg(c));
+    const shown = name ?? c.emails[0]?.value ?? c.phones[0]?.value ?? g.ref;
     const forced = opts.links?.[g.ref];
+    if (kind.kind === "skip" && !forced) {
+      skipped.push({ contact: shown, contact_ref: g.ref, reason: kind.reason!, record: byRef.get(g.ref) });
+      continue;
+    }
+    const type = kind.kind === "orgs" ? "orgs" : "people";
     let slug: string | undefined, via = "";
-    if (forced && forced !== "new") { slug = forced; via = "link"; }
+    const gone = !forced && !byRef.has(g.ref) ? importedRef.get(g.ref) : undefined;
+    if (gone && !topics.has(gone)) {
+      const to = redirects[gone];
+      if (to && topics.has(to)) { slug = to; via = "merged"; }
+      else { skipped.push({ contact: shown, contact_ref: g.ref, reason: `its record "${gone}" was deleted` }); continue; }
+    }
+    if (slug) { /* followed a merge */ }
+    else if (forced && forced !== "new") { slug = forced; via = "link"; }
     else if (!forced && byRef.has(g.ref)) { slug = byRef.get(g.ref); via = "contact_ref"; }
     else if (!forced && name) {
       const hit = lookup(name);
-      if (hit.slug && topics.get(hit.slug)?.meta.type === type) { slug = hit.slug; via = hit.via!; }
+      // A sender now read as an org may already have a people record: that's the one (flagged below).
+      const hitType = hit.slug ? topics.get(hit.slug)?.meta.type : undefined;
+      if (hit.slug && (hitType === type || (kind.reason && type === "orgs" && hitType === "people"))) { slug = hit.slug; via = hit.via!; }
       else if (hit.via?.startsWith("ambiguous")) ambiguous.push({ contact: name, contact_ref: g.ref, candidates: hit.via.slice(11) });
     }
     // No name: a record titled by its email or phone, kept out of name matching.
@@ -177,19 +220,21 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
       claimed.add(slug);
       if (name) indexName(slug, name);
     }
-    plan.set(g.key, { slug, type: topics.get(slug)?.meta.type ?? type, title, via, created });
+    const has = topics.get(slug)?.meta.type ?? type;
+    if (has !== type && has === "people") reclassify.push({ topic: slug, type: has, suggested: type, reason: kind.reason ?? "an organization card" });
+    plan.set(g.key, { slug, type: has, title, via, created });
   }
 
   // Cards for one record merge into one view of what the address book says about it.
   const bySlug = new Map<string, Group[]>();
   for (const g of groups.values()) {
+    if (!plan.has(g.key)) continue;
     const slug = plan.get(g.key)!.slug;
     bySlug.set(slug, [...(bySlug.get(slug) ?? []), g]);
   }
 
   // 3. Build record updates.
   const now = localIso();
-  const base = await readBase(vault);
   const nextBase: BaseFile = { ...base };
   const pending = new Map<string, Topic>();
   const getTopic = (slug: string, type: string, title: string, summary: string): Topic => {
@@ -205,25 +250,65 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
     topics.set(slug, t);
     return t;
   };
-  const orgTopic = (name: string, summary: string): string => {
+  const createdOrgs: Record<string, string> = (await readJson<Record<string, string>>(orgsPath(vault))) ?? {};
+  const suppressed = { relations: [] as string[], tags: [] as string[], orgs: [] as string[] };
+  /** The org topic for a name; undefined when the import made it before and the user deleted it. */
+  const orgTopic = (name: string, summary: string): string | undefined => {
     const hit = lookup(name);
     if (hit.slug && topics.get(hit.slug)?.meta.type === "orgs") return hit.slug;
     let slug = slugify(name, 80);
     if (topics.get(slug) && topics.get(slug)!.meta.type !== "orgs") slug = `${slug}-org`;
-    if (!topics.has(slug)) { getTopic(slug, "orgs", name, summary); indexName(slug, name); }
+    if (!topics.has(slug)) {
+      const to = redirects[slug];
+      if (to && topics.has(to)) return to;
+      if (createdOrgs[slug] || trashed(slug)) {
+        if (!suppressed.orgs.includes(slug)) suppressed.orgs.push(slug);
+        return undefined;
+      }
+      getTopic(slug, "orgs", name, summary);
+      indexName(slug, name);
+      createdOrgs[slug] = name;
+    }
     return slug;
   };
   // Relations the address book supplies this time, by record; older address-book relations not in it are dropped.
   const fresh = new Map<string, Set<string>>();
+  const offered = new Map<string, { relations: Set<string>; tags: Set<string> }>();
+  const offer = (slug: string) => {
+    if (!offered.has(slug)) offered.set(slug, { relations: new Set(), tags: new Set() });
+    return offered.get(slug)!;
+  };
   const addRelation = (t: Topic, r: Relation) => {
+    const key = `${r.kind}|${r.with}`;
+    offer(t.meta.slug).relations.add(key);
+    // Offered last time but missing from the record now: the user removed it.
+    const before = (topics.get(t.meta.slug)?.meta.relations ?? []) as Relation[];
+    if (original.has(t.meta.slug) && base[t.meta.slug]?.relations?.includes(key) && !before.some((x) => `${x.kind}|${x.with}` === key)) {
+      suppressed.relations.push(`${t.meta.slug} ${r.kind} ${r.with}`);
+      return;
+    }
     const list: Relation[] = [...(t.meta.relations ?? [])];
     const same = list.find((x) => x.kind === r.kind && x.with === r.with);
     if (!same) list.push(r);
     else if (!same.source || same.source.startsWith("contacts:")) Object.assign(same, r);
     t.meta.relations = list;
     if (!fresh.has(t.meta.slug)) fresh.set(t.meta.slug, new Set());
-    fresh.get(t.meta.slug)!.add(`${r.kind}|${r.with}`);
+    fresh.get(t.meta.slug)!.add(key);
   };
+  const newTags = new Set<string>();
+  const addTag = (t: Topic, tag: string) => {
+    offer(t.meta.slug).tags.add(tag);
+    const before = topics.get(t.meta.slug)?.meta.tags ?? [];
+    if (original.has(t.meta.slug) && base[t.meta.slug]?.tags?.includes(tag) && !before.includes(tag)) {
+      suppressed.tags.push(`${t.meta.slug} ${tag}`);
+      return;
+    }
+    if (!(t.meta.tags ?? []).includes(tag)) t.meta.tags = [...(t.meta.tags ?? []), tag];
+    newTags.add(tag);
+  };
+  // Labels that may or may not be organizations: asked about, members not linked meanwhile.
+  const askLabels = new Map<string, string[]>();
+  const labelKinds = { orgs: new Set<string>(), tags: new Set<string>(), ignored: new Set<string>() };
   const conflicts: (Conflict & { topic: string; title: string })[] = [];
   const privatePatches: ContactPrivatePatch[] = [];
 
@@ -242,12 +327,29 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
       m.aliases = uniq([...(m.aliases ?? []), ...[c.name, c.nickname, c.given && c.family ? `${c.given} ${c.family}` : undefined].filter((x): x is string => !!x && x !== m.title)]);
     }
     const theirs = contactFields(c);
+    // Only people and pets have a gender; on anything else it's a sign the record is misfiled.
+    if ((p.type !== "people" && p.type !== "pets") || reclassify.some((x) => x.topic === slug)) delete theirs.gender;
     for (const x of mergeFields(m, theirs, base[slug])) conflicts.push({ ...x, topic: slug, title: m.title });
     nextBase[slug] = { ...mergeBase(theirs), refs, imported: now };
     if (c.note) privatePatches.push({ topic: slug, google_note: c.note, google_note_label: `From Google Contacts (${now.slice(0, 10)})` });
-    if (p.type === "people") {
-      if (c.org) addRelation(t, { kind: "works-at", with: orgTopic(c.org, "Organization from Google Contacts."), title: c.job_title, source: refs[0] });
-      for (const label of labels) addRelation(t, { kind: "member-of", with: orgTopic(label, `Contact group "${label}" in Google Contacts.`), source: refs[0] });
+    if (p.type === "people" && !reclassify.some((x) => x.topic === slug)) {
+      if (c.org) {
+        // A trade or role in the organization field ("Plumber") is a tag, not a company.
+        const k = classifyOrganization(c.org, map);
+        if (k.as === "tag") addTag(t, k.tag);
+        const org = k.as === "org" ? orgTopic(c.org, ORG_SUMMARY) : undefined;
+        if (org) addRelation(t, { kind: "works-at", with: org, title: c.job_title, source: refs[0] });
+      }
+      for (const label of labels) {
+        const existingOrg = topics.get(lookup(label).slug ?? slugify(label, 80))?.meta.type === "orgs";
+        const k = classifyLabel(label, map, existingOrg);
+        if (k.as === "ask") { askLabels.set(label, [...(askLabels.get(label) ?? []), slug]); continue; }
+        if (k.as === "ignore") { labelKinds.ignored.add(label); continue; }
+        if (k.as === "tag") { labelKinds.tags.add(label); addTag(t, k.tag); continue; }
+        labelKinds.orgs.add(label);
+        const org = orgTopic(label, LABEL_SUMMARY(label));
+        if (org) addRelation(t, { kind: "member-of", with: org, source: refs[0] });
+      }
     }
     // Relationships named on cards ("Spouse: Jane Doe").
     for (const r of c.related) {
@@ -266,7 +368,18 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
     const rels = ((m.relations ?? []) as Relation[]).filter((r) => !r.source || !refs.includes(r.source) || keep.has(`${r.kind}|${r.with}`));
     if (rels.length) m.relations = rels;
     else delete m.relations;
+    const o = offered.get(slug);
+    if (o?.relations.size) nextBase[slug].relations = [...o.relations];
+    if (o?.tags.size) nextBase[slug].tags = [...o.tags];
   }
+
+  // Organizations an import made that nothing points at any more (e.g. a label now read as a tag).
+  const view = new Map(topics);
+  for (const [k, t] of pending) view.set(k, t);
+  const pointed = new Set<string>();
+  for (const t of view.values()) for (const r of (t.meta.relations ?? []) as Relation[]) pointed.add(r.with);
+  for (const e of vault.allEntries(false)) for (const s of [...(e.meta.topics ?? []), ...(e.meta.people ?? [])]) pointed.add(s);
+  const orphanedOrgs = [...view.values()].filter((t) => importedOrg(t) && !pointed.has(t.meta.slug) && !(t.meta.sources ?? []).length).map((t) => t.meta.slug).sort();
 
   // Dates written only in notes, for the agent to place (IDs masked).
   const DATE_IN_TEXT = /\b(\d{1,2}\/\d{1,2}\/\d{2,4}|\d{4}-\d{2}-\d{2}|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2},? \d{4})\b/i;
@@ -286,8 +399,21 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
       orgs_new: [...pending.values()].filter((t) => t.meta.type === "orgs" && !original.has(t.meta.slug)).length,
       updated: [...pending.keys()].filter((k) => original.has(k)).length,
     },
-    matched_existing: [...groups.values()].filter((g) => !plan.get(g.key)!.created).map((g) => ({ contact: g.merged.name, contact_ref: g.ref, topic: plan.get(g.key)!.slug, via: plan.get(g.key)!.via })),
+    matched_existing: [...groups.values()].filter((g) => plan.has(g.key) && !plan.get(g.key)!.created).map((g) => ({ contact: g.merged.name, contact_ref: g.ref, topic: plan.get(g.key)!.slug, via: plan.get(g.key)!.via })),
     ambiguous,
+    // How labels were read: organizations (member-of), tags on their members, ignored, or unclear (asked).
+    labels: {
+      orgs: [...labelKinds.orgs].sort(), tags: [...labelKinds.tags].sort(), ignored: [...labelKinds.ignored].sort(),
+      unclear: [...askLabels].map(([label, members]) => ({ label, members: members.length })),
+    },
+    // Contacts with no record written: nameless ones, those classified "skip", those whose record was deleted.
+    skipped,
+    // Records of the wrong type for what the contact is: retype_topic them (or classify the contact as people).
+    reclassify,
+    // What the user removed or deleted since the last import, and so not added back.
+    suppressed,
+    // Organizations an import made that nothing points at any more: delete_topic them if they're junk.
+    orphaned_orgs: orphanedOrgs,
     // Several cards on one record: usually duplicates of one person in the address book.
     merged: [...bySlug].filter(([, gs]) => gs.length > 1).map(([topic, gs]) => ({ topic, contacts: gs.map((g) => g.merged.name) })),
     conflicts: conflicts.map(({ topic, field, ours, theirs }) => ({ topic, field, kept: ours, address_book: theirs })),
@@ -295,12 +421,17 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
   };
   if (opts.dry_run) return { dry_run: true, ...summary, notes_with_dates: notesWithDates.length };
 
-  // 4. Write: records, base, private notes, conflict questions, ledger.
+  // 4. Write: tags, records, base, private notes, questions, ledger.
+  if (newTags.size) {
+    vault.tags.ensure([...newTags]);
+    await vault.saveTags();
+  }
   for (const t of pending.values()) {
     t.meta.updated = now;
     await vault.saveTopic(t);
   }
   await atomicWrite(basePath(vault), JSON.stringify(nextBase, null, 1));
+  await atomicWrite(orgsPath(vault), JSON.stringify(createdOrgs, null, 1));
   const privateWrites = { sidecar: 0, pending: 0 };
   for (const patch of privatePatches) privateWrites[(await vault.updateContactPrivate(patch)).written]++;
   for (const x of conflicts) {
@@ -310,6 +441,15 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
       details: `The record has \`${show(x.ours)}\`; Google Contacts has \`${show(x.theirs)}\`. The record's value was kept. Update [[${x.topic}]] (upsert_topic) or Google Contacts so they agree.`,
       about_topics: [x.topic],
       options: [show(x.ours), show(x.theirs)],
+      tags: ["contacts"],
+    });
+  }
+  for (const [label, members] of askLabels) {
+    await vault.todos.add({
+      todo_type: "question",
+      title: `Is the Google Contacts label "${label}" an organization, or a kind of person?`,
+      details: `${members.length} contact(s) carry it, e.g. ${members.slice(0, 5).map((s) => `[[${s}]]`).join(", ")}. An organization (a troop, a team, a club, a company) becomes an orgs topic its members are linked to with member-of; a kind of person (a role like "Developers", an interest) becomes a tag on each member; or the label can be ignored. Until then the members aren't linked. Apply the answer with import_contacts({classify: {labels: {"${label}": "org" | "tag" | "ignore"}}}); it's kept in .brain/research/contacts-map.yaml.`,
+      options: ["org", "tag", "ignore"],
       tags: ["contacts"],
     });
   }
