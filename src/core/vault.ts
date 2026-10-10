@@ -23,7 +23,8 @@ import { CONTACT_TYPES } from "./types.ts";
 import type {
   ContactId, ContactPrivate, ContactPrivatePatch, Entry, EntryEvent, EntryMeta, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
 } from "./types.ts";
-import { applyPrivatePatch, dateKind, emptyPrivate, privateSearchText } from "./contact-record.ts";
+import { applyPrivatePatch, dateKind, emptyPrivate, normalizeGender, privateSearchText } from "./contact-record.ts";
+import { isBlock, parseParts, placeholder, replaceParts, revealed } from "../shared/private-parts.ts";
 import { entryRefs, mergeBodies, type MergeConflict, mergeTopicMeta, redirectEntry, redirectTopic, resolveRedirect } from "./topic-merge.ts";
 
 export const DEFAULT_VAULT = path.join(os.homedir(), "llacer");
@@ -161,7 +162,7 @@ export interface TopicDeleteResult extends TopicReferences {
 }
 
 export interface VaultOptions {
-  /** Where the persisted search/metadata index lives (default: %LOCALAPPDATA%). */
+  /** Where the persisted search/metadata index lives (default: the cache folder, see cacheDir). */
   indexPath?: string;
 }
 
@@ -182,6 +183,7 @@ export class Vault {
   private privateEntries = new Map<string, Entry>(); // by id; only while unlocked
   private contactPrivate = new Map<string, ContactPrivate>(); // by topic slug; only while unlocked
   private legacyCards = new Map<string, LegacyContactCard>(); // by contact key; only while unlocked
+  private partText = new Map<string, string>(); // a private part's ciphertext → its text; only while unlocked
   private tagsMtime = -1;
 
   constructor(root = defaultVaultPath(), opts: VaultOptions = {}) {
@@ -196,6 +198,7 @@ export class Vault {
       this.privateEntries.clear();
       this.contactPrivate.clear();
       this.legacyCards.clear();
+      this.partText.clear();
     };
   }
 
@@ -395,7 +398,7 @@ export class Vault {
     };
     meta.events = this.normalizeEvents(input.events ?? [], []);
     this.resolvePlaceRefs(meta, warnings);
-    const body = (input.body ?? "").trim();
+    const body = opts.private ? unwrapParts((input.body ?? "").trim()) : await this.sealParts(meta, (input.body ?? "").trim(), warnings);
     meta.topics = this.linkedTopics(meta, body, input.topics ?? [], warnings);
     if (meta.occurred_precision && !PRECISIONS.includes(meta.occurred_precision)) {
       throw new Error(`occurred_precision must be one of ${PRECISIONS.join(", ")}`);
@@ -525,16 +528,19 @@ export class Vault {
 
   private async writeEntry(meta: EntryMeta, body: string, rel?: string): Promise<string> {
     rel ??= this.entryRel(meta, ".md", "journal", slugify(meta.title, 50));
+    body = await this.sealParts(meta, body);
     const text = stringifyDoc(meta, withGenerated(body, renderGenerated(meta, this)));
     await atomicWrite(this.p(rel), text);
     const s = await stat(this.p(rel));
     this.store.putEntry({ meta, body, path: rel }, s.mtimeMs, s.size);
+    await this.indexParts(meta);
     return rel;
   }
 
   private async writePrivate(meta: EntryMeta, body: string, rel?: string): Promise<string> {
     if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"brain init\" to create the keypair.");
     meta.private = true;
+    body = unwrapParts(body);
     rel ??= this.entryRel(meta, ".md.age", "private", meta.id);
     const text = stringifyDoc(meta, withGenerated(body, renderGenerated(meta, this)));
     await atomicWrite(this.p(rel), await encryptText(text, this.config.recipient));
@@ -566,12 +572,14 @@ export class Vault {
       throw new ConflictError(`"${m.title}" was changed somewhere else (at ${m.updated}). Reload it before editing.`, this.entryRev(entry));
     }
     const warnings: string[] = [];
-    if (patch.body !== undefined && patch.body.trim() !== entry.body.trim()) {
+    // The text as the caller read it: with its private parts in place while unlocked.
+    const shown = (await this.revealBody(entry)).body;
+    if (patch.body !== undefined && patch.body.trim() !== shown.trim() && patch.body.trim() !== entry.body.trim()) {
       await this.history.keep(`entries/${id}`, stringifyDoc(m, entry.body), { encrypt: !!m.private });
       // Topics that came only from the old text's [[links]] go with it.
       const old = new Set(wikilinks(entry.body));
       const kept = m.topics.filter((t) => !old.has(t));
-      entry.body = patch.body.trim();
+      entry.body = m.private ? patch.body.trim() : await this.sealParts(m, patch.body.trim(), warnings);
       m.edited = localIso();
       m.topics = this.linkedTopics(m, entry.body, kept, warnings);
     }
@@ -587,6 +595,85 @@ export class Vault {
   /** The entry's content fingerprint, for editEntry's `expected_rev`. */
   entryRev(entry: Entry): string {
     return revOf(entry.meta, entry.body);
+  }
+
+  // --- Inline private parts ------------------------------------------------------
+  /**
+   * Encrypts the `<private>…</private>` parts of a public entry's text into `meta.private_parts`
+   * and leaves `<private id="p1"/>` in their place. Placeholders keep their part; a part whose
+   * text didn't change keeps its ciphertext; parts no longer in the text are dropped.
+   */
+  private async sealParts(meta: EntryMeta, body: string, warnings: string[] = []): Promise<string> {
+    const parts = parseParts(body);
+    if (!parts.length && !meta.private_parts) return body;
+    const old: Record<string, string> = meta.private_parts ?? {};
+    const next: Record<string, string> = {};
+    let n = Object.keys(old).reduce((max, id) => Math.max(max, Number(id.slice(1)) || 0), 0);
+    const sealed = new Map<number, string>(); // a part's start → its id
+    for (const p of parts) {
+      if (p.text === undefined) {
+        if (p.id && old[p.id] && !next[p.id]) next[p.id] = old[p.id];
+        else warnings.push(`Unknown private part "${p.id ?? ""}" was dropped.`);
+        continue;
+      }
+      const text = p.text.trim();
+      if (!text) continue;
+      const same = p.id && old[p.id] && !next[p.id] ? p.id : undefined;
+      const id = same ?? `p${++n}`;
+      if (same && this.partText.get(old[same]) === text) next[id] = old[same];
+      else {
+        if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"brain init\" to create the keypair.");
+        next[id] = Buffer.from(await encryptText(text, this.config.recipient)).toString("base64");
+        if (this.session.unlocked) this.partText.set(next[id], text);
+      }
+      sealed.set(p.start, id);
+    }
+    meta.private_parts = Object.keys(next).length ? next : undefined;
+    return replaceParts(body, (p) => {
+      const id = p.text === undefined ? (p.id && next[p.id] ? p.id : undefined) : sealed.get(p.start);
+      return id ? placeholder(id) : "";
+    });
+  }
+
+  /**
+   * An entry's text as a reader sees it: while unlocked, its private parts in place
+   * (`<private id="p1">…</private>`); while locked, placeholders, counted in `hidden`.
+   */
+  async revealBody(entry: Entry): Promise<{ body: string; hidden: number }> {
+    const parts = entry.meta.private_parts;
+    if (entry.meta.private || !parts || !Object.keys(parts).length) return { body: entry.body, hidden: 0 };
+    if (!this.session.unlocked) return { body: entry.body, hidden: Object.keys(parts).length };
+    const texts = new Map<string, string>();
+    for (const [id, ct] of Object.entries(parts)) texts.set(id, await this.partPlain(ct as string));
+    const body = replaceParts(entry.body, (p) => {
+      const text = p.text === undefined && p.id ? texts.get(p.id) : undefined;
+      return text === undefined ? entry.body.slice(p.start, p.end) : revealed(p.id!, text, isBlock(entry.body, p));
+    });
+    return { body, hidden: 0 };
+  }
+
+  private async partPlain(ciphertext: string): Promise<string> {
+    let text = this.partText.get(ciphertext);
+    if (text === undefined) {
+      try {
+        text = await decryptText(new Uint8Array(Buffer.from(ciphertext, "base64")), this.session.key());
+      } catch (err: any) {
+        console.error(`llacer: cannot decrypt a private part: ${err.message}`);
+        text = "";
+      }
+      this.partText.set(ciphertext, text);
+    }
+    return text;
+  }
+
+  /** Private parts are searchable (in memory) while unlocked. */
+  private async indexParts(meta: EntryMeta): Promise<void> {
+    if (!this.session.unlocked || meta.private) return;
+    const cts = Object.values(meta.private_parts ?? {}) as string[];
+    if (!cts.length) return this.store.removePrivate(`parts:${meta.id}`);
+    const texts: string[] = [];
+    for (const ct of cts) texts.push(await this.partPlain(ct));
+    this.store.putPrivateDoc(`parts:${meta.id}`, "parts", meta.title ?? "", texts.join("\n\n"));
   }
 
   /** Earlier versions of an entry's text, newest first. */
@@ -607,8 +694,9 @@ export class Vault {
   async appendToEntry(id: string, text: string): Promise<Entry> {
     await this.refresh();
     const entry = await this.loadEntry(id);
-    entry.body = `${entry.body.trim()}\n\n## Addendum ${localIso()}\n\n${text.trim()}`;
     const warnings: string[] = [];
+    entry.body = `${entry.body.trim()}\n\n## Addendum ${localIso()}\n\n${text.trim()}`;
+    if (!entry.meta.private) entry.body = await this.sealParts(entry.meta, entry.body, warnings);
     entry.meta.topics = this.linkedTopics(entry.meta, entry.body, entry.meta.topics, warnings);
     await this.saveEntry(entry);
     return entry;
@@ -710,7 +798,7 @@ export class Vault {
       .filter((e) => !q.research_run || e.meta.research_run === q.research_run)
       .sort((a, b) => startKey(b.meta.occurred).localeCompare(startKey(a.meta.occurred)));
     const offset = q.offset ?? 0;
-    return list.slice(offset, offset + (q.limit ?? 50)).map((e) => ({ ...e.meta, path: e.path }));
+    return list.slice(offset, offset + (q.limit ?? 50)).map((e) => ({ ...publicMeta(e.meta), path: e.path }));
   }
 
   expandTags(tags?: string[]): Set<string> | null {
@@ -818,8 +906,11 @@ export class Vault {
     const range = q.from || q.to ? this.queryRange(q.from, q.to) : null;
     const topicsById = new Map(this.allTopics().map((t) => [t.meta.id, t]));
     const out = [];
+    const seen = new Set<string>(); // entries already in the results
     for (const r of rows) {
-      if (q.kind && r.kind !== q.kind) continue;
+      // A match in a public entry's private parts is a match in that entry.
+      const kind = r.kind === "parts" ? "journal" : r.kind;
+      if (q.kind && kind !== q.kind) continue;
       if (r.kind === "contact") {
         if (range) continue;
         // A match in a contact's private notes or ID numbers: point at the contact record.
@@ -830,10 +921,13 @@ export class Vault {
         const t = topicsById.get(r.id);
         out.push({ kind: "topic", id: r.id, slug: t?.meta.slug, type: t?.meta.type, title: r.title, snippet: r.snippet });
       } else {
-        const e = this.getEntry(r.id);
+        const id = r.id.replace(/^parts:/, "");
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const e = this.getEntry(id);
         if (!e) continue;
         if (range && !overlaps(entryInterval(e.meta), range)) continue;
-        out.push({ kind: r.kind, id: r.id, title: r.title, occurred: e.meta.occurred, tags: e.meta.tags, path: e.path, snippet: r.snippet });
+        out.push({ kind, id, title: r.title, occurred: e.meta.occurred, tags: e.meta.tags, path: e.path, snippet: r.snippet });
       }
       if (out.length >= (q.limit ?? 20)) break;
     }
@@ -903,6 +997,14 @@ export class Vault {
       created: existing?.meta.created ?? now,
       updated: now,
     } as TopicMeta;
+    if ("gender" in fields) {
+      // Stored as "female" or "male"; null or "" clears it.
+      const raw = fields.gender;
+      const g = normalizeGender(raw);
+      if (g) (meta as any).gender = g;
+      else if (raw === null || raw === undefined || raw === "") delete (meta as any).gender;
+      else throw new Error(`gender is "female" or "male" (got "${raw}"); pass null to clear it.`);
+    }
     let body = existing?.body ?? "";
     if (input.summary !== undefined) {
       body = input.append_summary && body ? `${body.trim()}\n\n${input.summary.trim()}` : input.summary;
@@ -956,13 +1058,19 @@ export class Vault {
     for (const e of this.allEntries()) {
       if (entryRefs(e.meta, e.body ?? "").includes(slug)) entries.push(await this.loadEntry(e.meta.id));
       else if (e.body === undefined && link.test(await readFile(this.p(e.path), "utf8").catch(() => ""))) entries.push(await this.loadEntry(e.meta.id));
+      else if (e.meta.private_parts && this.session.unlocked) {
+        // [[links]] inside a public entry's private parts.
+        const full = await this.loadEntry(e.meta.id);
+        if (link.test((await this.revealBody(full)).body)) entries.push(full);
+      }
     }
     const points = (s: string) => (s === slug ? "\0" : s);
     const topics = this.allTopics().filter((t) => t.meta.slug !== slug && redirectTopic(structuredClone(t.meta), points));
     const todos = (await this.todos.all()).filter((t) => (t.meta.about_topics ?? []).includes(slug));
     const tags = Object.entries(this.tags.tags).filter(([, d]) => tagTopicIs(d.topic, slug)).map(([s]) => s);
-    // Locked: private entries can't be read. Merges re-point them at the next unlock.
-    const privateUnchecked = !this.session.unlocked && !!this.config.recipient && (await this.listPrivateStubs()).length > 0;
+    // Locked: private entries and private parts can't be read. Merges re-point them at the next unlock.
+    const privateUnchecked = !this.session.unlocked && !!this.config.recipient
+      && ((await this.listPrivateStubs()).length > 0 || this.allEntries(false).some((e) => e.meta.private_parts));
     return { entries, topics, todos, tags, privateUnchecked };
   }
 
@@ -1013,7 +1121,8 @@ export class Vault {
     redirects[from] = into;
     await this.saveRedirects(redirects);
     for (const e of refs.entries) {
-      e.body = redirectEntry(e.meta, e.body, map).body;
+      // While unlocked, [[links]] inside private parts are re-pointed too (saving re-encrypts them).
+      e.body = redirectEntry(e.meta, (await this.revealBody(e)).body, map).body;
       await this.saveEntry(e);
     }
     for (const t of topics) {
@@ -1427,6 +1536,7 @@ export class Vault {
     }
     await this.redirectPrivateEntries();
     await this.retagPrivateEntries();
+    for (const e of this.allEntries(false)) await this.indexParts(e.meta);
     return this.privateEntries.size;
   }
 
@@ -1434,13 +1544,16 @@ export class Vault {
   private async retagPrivateEntries(): Promise<void> {
     for (const e of this.privateEntries.values()) {
       const tags = uniq(e.meta.tags.map((t) => (this.tags.has(t) ? t : this.tags.lookup(t) ?? t)));
-      if (tags.join(" ") === e.meta.tags.join(" ")) continue;
+      if (tags.join("\0") === e.meta.tags.join("\0")) continue;
       e.meta.tags = tags;
       await this.saveEntry(e);
     }
   }
 
-  /** Topics merged while locked: re-point the private entries that still name the old slug. */
+  /**
+   * Topics merged while locked: re-point the private entries, and the [[links]] inside public
+   * entries' private parts, that still name the old slug.
+   */
   private async redirectPrivateEntries(): Promise<void> {
     const redirects = await this.topicRedirects();
     if (!Object.keys(redirects).length) return;
@@ -1448,6 +1561,15 @@ export class Vault {
     for (const e of this.privateEntries.values()) {
       if (!entryRefs(e.meta, e.body).some((s) => redirects[s])) continue;
       e.body = redirectEntry(e.meta, e.body, map).body;
+      await this.saveEntry(e);
+    }
+    for (const ref of this.allEntries(false)) {
+      if (!ref.meta.private_parts) continue;
+      const e = await this.loadEntry(ref.meta.id);
+      const shown = (await this.revealBody(e)).body;
+      const inParts = parseParts(shown).flatMap((p) => (p.text === undefined ? [] : wikilinks(p.text)));
+      if (!inParts.some((s) => redirects[s])) continue;
+      e.body = redirectEntry(e.meta, shown, map).body;
       await this.saveEntry(e);
     }
   }
@@ -1552,7 +1674,7 @@ function briefReferences(refs: { entries: Entry[]; topics: Topic[]; todos: { met
     topics: refs.topics.map((t) => t.meta.slug),
     todos: refs.todos.map((t) => ({ id: t.meta.id, title: t.meta.title, status: t.meta.status })),
     tags: refs.tags,
-    private_unchecked: refs.privateUnchecked ? "Locked: private entries were not checked. Merges re-point them at the next unlock." : undefined,
+    private_unchecked: refs.privateUnchecked ? "Locked: private entries and private parts of entries were not checked. Merges re-point them at the next unlock." : undefined,
   };
 }
 
@@ -1632,4 +1754,16 @@ function renderGenerated(m: EntryMeta, vault: Vault): string {
     }
   }
   return parts.join("\n").trim();
+}
+
+/** A private entry is encrypted whole, so its own `<private>` marks are just text. */
+function unwrapParts(body: string): string {
+  return replaceParts(body, (p) => p.text?.trim() ?? "");
+}
+
+/** Entry metadata to hand out: the private parts' ciphertext becomes their count. */
+export function publicMeta(meta: EntryMeta): EntryMeta {
+  if (!meta.private_parts) return meta;
+  const { private_parts, ...rest } = meta;
+  return { ...rest, private_parts: Object.keys(private_parts).length } as EntryMeta;
 }

@@ -1,10 +1,6 @@
 // Types shared by the server (src/server), the engines (src/agent) and the web app (web/).
 // Type-only plus a few constants, so the web app can import it without pulling in Node code.
 
-export const JOB_MODES = ["ask", "journal", "private"] as const;
-/** Ask is read-only, Journal writes, Private writes encrypted. A conversation keeps its mode. */
-export type JobMode = (typeof JOB_MODES)[number];
-
 /** Something a tool touched, as the UI links it (`llacer:entry/<id>`, `llacer:topic/<slug>`) or lists it (a to-do). */
 export interface VaultRef {
   kind: "entry" | "topic" | "todo";
@@ -82,6 +78,18 @@ export interface ContextResponse {
   todos: Record<string, number>;
   engine: EngineStatus;
   access: Access;
+  /** Active nudges (src/server/nudges.ts): at most one of each kind. */
+  nudges: Nudge[];
+}
+
+/** A reminder `brain serve` raised by itself, e.g. no journal entry for a few hours. */
+export interface Nudge {
+  kind: "journal";
+  title: string;
+  message: string;
+  /** The last entry it's counting from (null: there's none yet). */
+  since: string | null;
+  raised_at: string;
 }
 
 /**
@@ -120,7 +128,6 @@ export interface PasskeyLink {
 
 export interface JobRequest {
   conversation?: string;
-  mode: JobMode;
   text: string;
   /** Spoken, and the reply will be read aloud, so Claude answers briefly, for the ear. */
   voice?: boolean;
@@ -139,7 +146,6 @@ export interface Suggestion {
   title: string;
   /** What's sent when it's tapped. */
   text: string;
-  mode: JobMode;
 }
 
 /** Titles and types for `llacer:` links, so chips get their topic type's color. */
@@ -170,7 +176,6 @@ export interface UnlockRequest {
 export interface JobCreated {
   id: string;
   conversation: string;
-  mode: JobMode;
   engine: EngineStatus;
 }
 
@@ -253,6 +258,8 @@ export interface GraphNode {
   entries: number;
   /** Edges in the full graph (some may be cut by the node limit). */
   degree: number;
+  /** Edges to topics the node limit left off the graph. */
+  hidden?: number;
 }
 
 export interface GraphEdge {
@@ -302,7 +309,12 @@ export interface TopicRecord {
   summary: string;
   /** Births, moves… gathered from entries and the record ("conflict": sources disagree). */
   facts: { kind: string; value?: string; conflict?: boolean }[];
-  relations: { kind: string; with: string; title: string; type?: string; label?: string }[];
+  relations: { kind: string; with: string; title: string; type?: string; label?: string; /** A family relation (shown under Family). */ family?: true }[];
+  /** People only: "female" or "male", recorded or (`gender_guessed`) inferred from a prefix or family relation. */
+  gender?: "female" | "male";
+  gender_guessed?: true;
+  /** People only: every relative, nearest first (see FamilyPerson). */
+  family?: { slug: string; title: string; relation: string; generation: number; via?: string[] }[];
   /** People it shares the most entries with. */
   together: { with: string; title: string; type?: string; count: number; last?: string }[];
   /** Newest first. */
@@ -327,6 +339,8 @@ export interface EntryRecord {
   body?: string;
   private?: boolean;
   locked?: boolean;
+  /** Private parts of a public entry left out (as placeholders) because the private tier is locked. */
+  private_parts_hidden?: number;
 }
 
 /** An item on the zoomable timeline: an ExploreItem with the interval its date can mean. */
@@ -445,7 +459,10 @@ export interface SearchHit {
   private?: boolean;
 }
 
-/** GET /api/explore/search?q=: topics and entries (the vault's search), and a date if it reads as one. */
+/**
+ * GET /api/explore/search?q=: topics and entries (the vault's search), and a date if it reads as one.
+ * GET /api/explore/mentions?q=: the topics and dates a sentence names (the ask box's jump-to list).
+ */
 export interface SearchResponse {
   q: string;
   hits: SearchHit[];
@@ -581,3 +598,44 @@ export interface TemplateInfo {
 }
 
 export interface VersionInfo { at: string; file: string; encrypted?: boolean }
+
+/** A person on a family tree. */
+export interface FamilyPerson {
+  slug: string;
+  title: string;
+  /** How they're related to the tree's focus: "grandmother", "first cousin", "self"… */
+  relation: string;
+  /** Generations above the focus (negative: below). */
+  generation: number;
+  gender?: "female" | "male";
+  born?: string;
+  died?: string;
+  focus?: boolean;
+  /** The people the relation goes through, nearest first. */
+  via?: string[];
+}
+
+/** A link on a family tree. `parent`/`grandparent`: a is the elder. */
+export interface FamilyLinkView {
+  a: string;
+  b: string;
+  type: "parent" | "grandparent" | "spouse" | "ex-spouse" | "sibling";
+  /** The record that states it (removing it edits that record). */
+  on?: string;
+  /** The kind as `on`'s record states it. */
+  kind: string;
+  /** Follows from a person's `relationship` to the vault owner; edit that field to change it. */
+  derived?: boolean;
+  mod?: "step" | "half";
+}
+
+/** GET /api/family/<slug>: a person's whole family tree (every generation). */
+export interface FamilyTreeResponse {
+  focus: string;
+  /** The vault owner (relationship: self), if any. */
+  self?: string;
+  people: FamilyPerson[];
+  links: FamilyLinkView[];
+  /** The kinds the editor can record. */
+  kinds: string[];
+}

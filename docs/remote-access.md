@@ -107,7 +107,7 @@ renews them on its own timer. (Give your user read access to the key.)
 ## 4. Turn on HTTPS in llacer
 
 Set three settings, as user environment variables or in the app folder's `config.json`
-(`%LOCALAPPDATA%\llacer\config.json` on Windows). The file is easier for the background task:
+(`%USERPROFILE%\.llacer\config.json` on Windows). The file is easier for the background task:
 
 ```json
 {
@@ -145,7 +145,7 @@ This creates a Windows scheduled task, `llacer`, that runs `brain serve` each ti
 to Windows, **as you** (Claude Code's login is yours), never as SYSTEM, in a hidden window, with
 no time limit, also on battery. It restarts the server if it crashes. `brain service status`
 shows whether it's running, `brain service remove` removes it, and the server's output goes to
-`%LOCALAPPDATA%\llacer\service\serve.log`.
+`%USERPROFILE%\.llacer\service\serve.log`.
 
 It uses the vault from when you installed it (`--vault`) and reads the remote settings from
 `config.json`. Run `brain service install` again after changing the vault or moving the repository.
@@ -228,7 +228,7 @@ From the phone on cellular, with the VPN on:
 3. Unlock private data: llacer asks for the passkey first (it must be from the last minute),
    then the vault passphrase. A remote unlock lasts 5 minutes (`LLACER_REMOTE_UNLOCK_MINUTES`),
    and *Lock now* is always in the header. Every unlock and lock is written, with where it came
-   from, to `%LOCALAPPDATA%\llacer\unlock.log` and to the server's output.
+   from, to `%USERPROFILE%\.llacer\unlock.log` and to the server's output.
 4. Wait 5 minutes: private data locks again by itself.
 5. Split tunnel: a "what's my IP" site shows your mobile carrier's address, not your home's.
 6. Turn the VPN off: llacer is unreachable.

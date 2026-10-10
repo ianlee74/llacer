@@ -1,6 +1,6 @@
 {
   "name": "llacer",
   "version": "0.2.0",
-  "description": "Llacer second-brain skills: tellme (router), journal, journal-private, research, todo, interview-me. Requires the llacer MCP server.",
+  "description": "Llacer second-brain skills: tellme (router), journal, journal-today, journal-private, research, todo, interview-me. Requires the llacer MCP server.",
   "author": { "name": "Ian Lee" }
 }

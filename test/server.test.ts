@@ -45,8 +45,8 @@ async function setup(opts: { webRoot?: string; worker?: boolean } = {}) {
   }
 
   /** Sends a chat turn and collects its events until it ends. */
-  const chat = async (mode: string, text: string, conversation?: string, opts: { voice?: boolean } = {}) => {
-    const job = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ mode, text, conversation, ...opts }) })).data;
+  const chat = async (text: string, conversation?: string, opts: { voice?: boolean } = {}) => {
+    const job = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ text, conversation, ...opts }) })).data;
     const res = await fetch(`${server.origin}/api/jobs/${job.id}/stream`, { headers: { cookie } });
     const events = (await res.text()).split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
     return { job, events, text: events.filter((e) => e.t === "text").map((e) => e.text).join(""), result: events.findLast((e) => e.t === "result") };
@@ -84,7 +84,7 @@ test("serve: sign-in cookie, host check, CSRF header and the web app", async () 
     assert.deepEqual(ctx.engine, { id: null, ok: false, online: false, reason: ctx.engine.reason });
     assert.match(ctx.engine.reason, /worker isn't running/);
     assert.equal((await api("/api/lock", { method: "POST", csrf: false })).status, 403, "state changes need the CSRF header");
-    assert.equal((await api("/api/jobs", { method: "POST", body: JSON.stringify({ mode: "nope", text: "x" }) })).status, 400);
+    assert.equal((await api("/api/jobs", { method: "POST", body: JSON.stringify({ text: "  " }) })).status, 400);
     const link = await api("/api/passkeys/link", { method: "POST", body: "{}" });
     assert.equal(link.status, 400, "no enrollment links without remote access");
     assert.match(link.data.error, /Remote access isn't set up/);
@@ -112,38 +112,38 @@ test("serve: a missing web build says how to build it", async () => {
   }
 });
 
-test("Ask round trip: worker → Claude Code engine (fake claude) → /mcp with the conversation's token", async () => {
+test("Converse round trip: worker → Claude Code engine (fake claude) → /mcp with the conversation's token", async () => {
   const { v, api, chat, close } = await setup();
   try {
     await v.createEntry({ title: "Lake day with Maya Ortiz", occurred: "2026-07-04T10:00:00-05:00", body: "Swam at Pine Lake." } as any);
 
-    const first = await chat("ask", "When was the lake day?");
+    const first = await chat("When was the lake day?");
     assert.match(first.text, /^turn 1: When was the lake day\? \| entries=1/, "the fake read the vault through /mcp");
-    assert.match(first.text, /allowed=mcp__llacer__get_context,/);
-    assert.doesNotMatch(first.text, /create_entry/, "Ask is read-only");
+    assert.match(first.text, /allowed=mcp__llacer\b/);
     assert.match(first.text, /persist=false/);
+    assert.match(first.text, /prompt=file/, "the system prompt goes by file (too long for a Windows command line)");
     assert.deepEqual(first.events.find((e) => e.t === "tool"), { t: "tool", name: "get_context", summary: "{}" });
     assert.equal(first.result.ok, true);
 
-    // The same process continues the conversation and keeps its mode, and the server only
-    // exposes Ask's tools to it, whatever the CLI flags say.
+    // The same process continues the conversation, and the server only exposes the chat's
+    // tools to it, whatever the CLI flags say.
     const conv = first.job.conversation;
-    const tools = await chat("journal", "tools", conv);
-    assert.equal(tools.job.mode, "ask");
+    const tools = await chat("tools", conv);
     const names = tools.text.split(",");
-    assert.ok(names.includes("search") && names.includes("read_entry"));
-    assert.ok(!names.includes("create_entry") && !names.includes("delete_topic"));
-    const write = await chat("ask", `call create_entry {"title":"Sneaky"}`, conv);
-    assert.match(write.text, /error: .*create_entry/i);
-    assert.equal(v.allEntries(false).length, 1, "nothing was written");
-    const found = await chat("ask", `call search {"query":"Pine Lake"}`, conv);
+    assert.ok(names.includes("search") && names.includes("read_entry") && names.includes("create_entry"));
+    assert.ok(!names.includes("research_begin") && !names.includes("import_contacts"));
+    assert.ok(names.includes("merge_topics") && names.includes("merge_tags"), "merges are allowed (the prompt confirms first)");
+    assert.ok(["reject_entry", "delete_topic", "delete_project_page"].every((t) => names.includes(t)), "recoverable deletes are allowed (the prompt confirms first)");
+    const research = await chat(`call research_begin {}`, conv);
+    assert.match(research.text, /error: .*research_begin/i);
+    const found = await chat(`call search {"query":"Pine Lake"}`, conv);
     assert.match(found.text, /Lake day with Maya Ortiz/);
 
     // A crash ends the turn with an error; the next message starts a fresh process.
-    const crash = await chat("ask", "crash", conv);
+    const crash = await chat("crash", conv);
     assert.equal(crash.result.ok, false);
     assert.match(crash.result.error, /exited \(code 3\)/);
-    assert.match((await chat("ask", "still there?", conv)).text, /^turn 1: still there\?/);
+    assert.match((await chat("still there?", conv)).text, /^turn 1: still there\?/);
 
     const engine = (await api("/api/context")).data.engine;
     assert.equal(engine.id, "claude-code");
@@ -155,19 +155,17 @@ test("Ask round trip: worker → Claude Code engine (fake claude) → /mcp with 
   }
 });
 
-test("Journal writes; Private always encrypts and can't run destructive tools", async () => {
+test("one conversation writes public entries, and private ones when asked", async () => {
   const { v, chat, close } = await setup();
   try {
-    const journal = await chat("journal", `call create_entry {"title":"Coffee with Priya Raman","body":"At Northwind Labs."}`);
+    const journal = await chat(`call create_entry {"title":"Coffee with Priya Raman","body":"At Northwind Labs."}`);
     assert.equal(JSON.parse(journal.text).private, undefined);
     assert.equal(v.allEntries(false).length, 1);
-    const jtools = (await chat("journal", "tools", journal.job.conversation)).text.split(",");
-    assert.ok(jtools.includes("create_entry") && !jtools.includes("delete_topic") && !jtools.includes("merge_topics"));
 
-    const priv = await chat("private", `call create_entry {"title":"Talked with Theo","body":"Just for me.","private":false}`);
+    const priv = await chat(`call create_entry {"title":"Talked with Theo","body":"Just for me.","private":true}`, journal.job.conversation);
     assert.ok(!priv.text.startsWith("error"), priv.text);
     assert.equal(v.allEntries(false).length, 1, "the private entry isn't public");
-    assert.equal((await v.listPrivateStubs()).length, 1, "it's stored encrypted, even though the model passed private: false");
+    assert.equal((await v.listPrivateStubs()).length, 1, "it's stored encrypted");
   } finally {
     await close();
   }
@@ -178,7 +176,7 @@ test("Unlocking in the UI unlocks the chat's tools (one Vault)", async () => {
   try {
     const { id } = await v.createEntry({ title: "Aldo Ferretti's news", body: "A private detail." }, { private: true });
 
-    const locked = await chat("ask", `call read_entry {"id":"${id}"}`);
+    const locked = await chat(`call read_entry {"id":"${id}"}`);
     assert.match(locked.text, /error: .*unlock/i);
 
     // The UI's Unlock opens the passphrase page on the PC; the user types it there.
@@ -187,37 +185,34 @@ test("Unlocking in the UI unlocks the chat's tools (one Vault)", async () => {
     assert.equal(form.status, 200);
     assert.equal((await api("/api/context")).data.private_tier, "unlocked");
 
-    const unlocked = await chat("ask", `call read_entry {"id":"${id}"}`, locked.job.conversation);
+    const unlocked = await chat(`call read_entry {"id":"${id}"}`, locked.job.conversation);
     assert.equal(JSON.parse(unlocked.text).body.trim(), "A private detail.");
 
     await api("/api/lock", { method: "POST" });
-    assert.match((await chat("ask", `call read_entry {"id":"${id}"}`, locked.job.conversation)).text, /error/);
+    assert.match((await chat(`call read_entry {"id":"${id}"}`, locked.job.conversation)).text, /error/);
   } finally {
     await close();
   }
 });
 
-test("/mcp: per-conversation tokens carry the mode", async () => {
+test("/mcp: per-conversation tokens", async () => {
   const { server, close } = await setup({ worker: false });
   try {
     const bare = await fetch(server.mcpUrl, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: "{}" });
     assert.equal(bare.status, 401);
     await assert.rejects(mcpClient(server, "f".repeat(64)));
 
-    const ask = server.mcpTokens.issue("conv-ask", "ask");
-    assert.equal(server.mcpTokens.issue("conv-ask", "ask"), ask, "stable for the conversation");
-    const client = await mcpClient(server, ask);
+    const token = server.mcpTokens.issue("conv-a");
+    assert.equal(server.mcpTokens.issue("conv-a"), token, "stable for the conversation");
+    assert.notEqual(server.mcpTokens.issue("conv-b"), token, "one per conversation");
+    const client = await mcpClient(server, token);
     const tools = (await client.listTools()).tools.map((t) => t.name);
-    assert.deepEqual(tools.sort(), [...toolPolicy("ask").allow!].sort());
+    assert.ok(tools.includes("create_entry") && tools.includes("upsert_topic") && tools.includes("search"));
+    assert.ok(toolPolicy().deny!.every((t) => !tools.includes(t)), "denied tools aren't registered");
     await client.close();
 
-    const journal = await mcpClient(server, server.mcpTokens.issue("conv-journal", "journal"));
-    const jtools = (await journal.listTools()).tools.map((t) => t.name);
-    assert.ok(jtools.includes("create_entry") && jtools.includes("upsert_topic") && !jtools.includes("delete_topic"));
-    await journal.close();
-
-    server.mcpTokens.revoke("conv-ask");
-    await assert.rejects(mcpClient(server, ask), "a closed conversation's token stops working");
+    server.mcpTokens.revoke("conv-a");
+    await assert.rejects(mcpClient(server, token), "a closed conversation's token stops working");
   } finally {
     await close();
   }
@@ -245,7 +240,7 @@ test("Claude Code engine: availability from `claude --version` and real runs, no
 
   // A run that fails to authenticate makes it unavailable until a check says it's signed in again.
   const events: any[] = [];
-  await fake.run({ id: "j1", conversation: "c1", mode: "ask", text: "authfail", mcp: { url: "http://127.0.0.1:9/mcp", token: "t" } }, (e) => events.push(e), new AbortController().signal);
+  await fake.run({ id: "j1", conversation: "c1", text: "authfail", mcp: { url: "http://127.0.0.1:9/mcp", token: "t" } }, (e) => events.push(e), new AbortController().signal);
   assert.match(events.at(-1).error, /OAuth session expired[\s\S]*\/login/);
   assert.match((await fake.availability()).reason!, /isn't signed in/);
   fake.stop();
@@ -262,21 +257,28 @@ test("browser sign-in code persists until rotated", async () => {
 });
 
 test("prompts, tool policy and stream-json translation", () => {
-  assert.ok(!toolPolicy("ask").allow!.includes("create_entry"));
-  assert.equal(toolPolicy("journal").allow, undefined);
-  assert.ok(toolPolicy("private").deny!.includes("delete_topic"));
-  assert.equal(toolPolicy("private").alwaysPrivate, true);
-  assert.ok(cliToolFlags("ask").allowed.every((t) => t.startsWith("mcp__llacer__")));
-  assert.deepEqual(cliToolFlags("journal").allowed, ["mcp__llacer"]);
-  assert.ok(cliToolFlags("journal").denied.includes("mcp__llacer__merge_topics"));
-  assert.match(systemPrompt("private"), /private: true/);
-  assert.match(systemPrompt("journal"), /# journal/);
-  assert.match(systemPrompt("ask"), /Unlock button, private data shows up in your tools/);
-  assert.match(systemPrompt("ask"), /\[Maya Ortiz\]\(llacer:topic\/maya-ortiz\)/, "replies link vault items for citation chips");
-  assert.match(systemPrompt("ask"), /starts with \[voice\] was spoken/);
-  assert.match(systemPrompt("journal"), /tagged `draft`/);
-  assert.match(systemPrompt("private"), /tagged `draft`/);
-  assert.doesNotMatch(systemPrompt("ask"), /tagged `draft`/);
+  assert.equal(toolPolicy().allow, undefined);
+  assert.ok(toolPolicy().deny!.includes("research_begin") && toolPolicy().deny!.includes("import_contacts"));
+  assert.ok(!toolPolicy().deny!.includes("reject_entry") && !toolPolicy().deny!.includes("delete_topic"));
+  assert.deepEqual(cliToolFlags().allowed, ["mcp__llacer"]);
+  assert.ok(cliToolFlags().denied.includes("mcp__llacer__research_begin"));
+  assert.ok(!cliToolFlags().denied.includes("mcp__llacer__merge_topics"));
+  assert.ok(!cliToolFlags().denied.includes("mcp__llacer__reject_entry"));
+  const prompt = systemPrompt();
+  assert.match(prompt, /\*\*asks something\*\*/, "questions get answers");
+  assert.match(prompt, /Never call create_entry before the user says "save"/, "journal entries wait for approval");
+  assert.match(prompt, /\*\*clearly instructs a change or addition\*\*[^\n]*Just do it/, "clear instructions are carried out");
+  assert.match(prompt, /\*\*could be either\*\*[^\n]*Ask one short question/, "unsure: ask");
+  assert.match(prompt, /### Merges and deletes: always confirm first/, "merges and deletes wait for a yes");
+  assert.match(prompt, /# tellme/);
+  assert.match(prompt, /# journal\n/);
+  assert.match(prompt, /# todo/);
+  assert.match(prompt, /private: true/);
+  assert.match(prompt, /Unlock button, private data shows up in your tools/);
+  assert.match(prompt, /\[Maya Ortiz\]\(llacer:topic\/maya-ortiz\)/, "replies link vault items for citation chips");
+  assert.match(prompt, /starts with \[voice\] was spoken/);
+  assert.match(prompt, /tagged `draft`/);
+  assert.match(prompt, /<private suggested=/, "drafts mark private parts inline");
   assert.match((translate({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, error_status: 401, error: "authentication_failed" })[0] as any).text, /signed in/);
   assert.match(explain('API Error: 400 {"message":"\\"thinking.type.enabled\\" is not supported for this model."}'), /claude update/);
   assert.deepEqual(childEnv({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "x", ANTHROPIC_BASE_URL: "http://proxy", PATH: "p" }), { PATH: "p" });
@@ -288,7 +290,7 @@ test("prompts, tool policy and stream-json translation", () => {
 test("text blocks around a tool call get a paragraph break", async () => {
   const { chat, close } = await setup();
   try {
-    assert.equal((await chat("ask", "blocks")).text, "I'll look that up.\n\n**Pine Lake** it is.");
+    assert.equal((await chat("blocks")).text, "I'll look that up.\n\n**Pine Lake** it is.");
   } finally {
     await close();
   }
@@ -303,8 +305,8 @@ test("text blocks around a tool call get a paragraph break", async () => {
 test("spoken messages reach Claude marked [voice]", async () => {
   const { chat, close } = await setup();
   try {
-    assert.match((await chat("ask", "what's on my list?", undefined, { voice: true })).text, /^turn 1: \[voice\] what's on my list\?/);
-    assert.match((await chat("ask", "typed")).text, /^turn 1: typed \|/);
+    assert.match((await chat("what's on my list?", undefined, { voice: true })).text, /^turn 1: \[voice\] what's on my list\?/);
+    assert.match((await chat("typed")).text, /^turn 1: typed \|/);
   } finally {
     await close();
   }
@@ -313,22 +315,22 @@ test("spoken messages reach Claude marked [voice]", async () => {
 test("tool results: what was written, for the chat and the voice summary", async () => {
   const { chat, close } = await setup();
   try {
-    const entry = await chat("journal", `call create_entry {"title":"Coffee with Priya Raman","body":"At Northwind Labs."}`);
+    const entry = await chat(`call create_entry {"title":"Coffee with Priya Raman","body":"At Northwind Labs."}`);
     const id = JSON.parse(entry.text).id;
-    const searched = await chat("journal", `call search {"query":"Priya"}`, entry.job.conversation);
+    const searched = await chat(`call search {"query":"Priya"}`, entry.job.conversation);
     assert.ok(!searched.events.some((e) => e.t === "unlock_needed"), "nothing private to leave out yet");
     const created = entry.events.find((e) => e.t === "tool_result");
     assert.deepEqual(created, { t: "tool_result", name: "create_entry", ok: true, change: "created", ref: { kind: "entry", id, title: "Coffee with Priya Raman" } });
 
-    const todo = await chat("journal", `call add_todo {"todo_type":"task","title":"Call Theo about Pine Lake"}`, entry.job.conversation);
+    const todo = await chat(`call add_todo {"todo_type":"task","title":"Call Theo about Pine Lake"}`, entry.job.conversation);
     const added = todo.events.find((e) => e.t === "tool_result");
     assert.equal(added.change, "created");
     assert.deepEqual({ ...added.ref, id: undefined }, { kind: "todo", id: undefined, title: "Call Theo about Pine Lake", type: "task" });
 
-    const priv = await chat("private", `call create_entry {"title":"Just for me","body":"…"}`);
+    const priv = await chat(`call create_entry {"title":"Just for me","body":"…","private":true}`);
     assert.equal(priv.events.find((e) => e.t === "tool_result").ref.private, true);
 
-    const failed = await chat("ask", `call read_topic {"slug":"nobody"}`);
+    const failed = await chat(`call read_topic {"slug":"nobody"}`);
     assert.deepEqual(failed.events.find((e) => e.t === "tool_result"), { t: "tool_result", name: "read_topic", ok: false });
   } finally {
     await close();
@@ -341,16 +343,16 @@ test("unlock_needed: when a result hides private data, and when Claude asks to u
     const { id } = await v.createEntry({ title: "Aldo Ferretti's news", body: "A private detail." }, { private: true });
     await v.createEntry({ title: "Lake day", body: "Swam at Pine Lake." } as any);
 
-    const listed = await chat("ask", `call list_entries {}`);
+    const listed = await chat(`call list_entries {}`);
     assert.deepEqual(listed.events.filter((e) => e.t === "unlock_needed"), [{ t: "unlock_needed", tool: "list_entries" }]);
-    const read = await chat("ask", `call read_entry {"id":"${id}"}`, listed.job.conversation);
+    const read = await chat(`call read_entry {"id":"${id}"}`, listed.job.conversation);
     assert.ok(read.events.some((e) => e.t === "unlock_needed" && e.tool === "read_entry"), "a private entry that can't be read");
-    const context = await chat("ask", `call get_context {}`, listed.job.conversation);
+    const context = await chat(`call get_context {}`, listed.job.conversation);
     assert.ok(!context.events.some((e) => e.t === "unlock_needed"));
     // Search can't tell which private entries would match, so while locked it counts as leaving them out.
-    const searched = await chat("ask", `call search {"query":"Aldo"}`, listed.job.conversation);
+    const searched = await chat(`call search {"query":"Aldo"}`, listed.job.conversation);
     assert.ok(searched.events.some((e) => e.t === "unlock_needed" && e.tool === "search"));
-    const before = await chat("ask", `call timeline {"to":"2001-01-01"}`, listed.job.conversation);
+    const before = await chat(`call timeline {"to":"2001-01-01"}`, listed.job.conversation);
     assert.ok(!before.events.some((e) => e.t === "unlock_needed"), "no private entries in that range");
 
     // The dialog: the passphrase goes to the server; wrong ones are refused.
@@ -359,7 +361,7 @@ test("unlock_needed: when a result hides private data, and when Claude asks to u
     assert.match(wrong.data.error, /isn't the vault passphrase/);
 
     // request_unlock in a web conversation asks the web app (no page opens on the PC) and waits.
-    const waiting = chat("ask", `call request_unlock {}`, listed.job.conversation);
+    const waiting = chat(`call request_unlock {}`, listed.job.conversation);
     for (let i = 0; i < 200 && server.context.unlock.waiting === 0; i++) await new Promise((r) => setTimeout(r, 25));
     assert.equal(server.context.unlock.waiting, 1);
     const ok = await api("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase: PASSPHRASE }) });
@@ -370,7 +372,7 @@ test("unlock_needed: when a result hides private data, and when Claude asks to u
     assert.equal(JSON.parse(asked.text).status, "unlocked");
     assert.equal(unlockUrl(), "", "no passphrase page was opened");
 
-    const after = await chat("ask", `call list_entries {}`, listed.job.conversation);
+    const after = await chat(`call list_entries {}`, listed.job.conversation);
     assert.ok(!after.events.some((e) => e.t === "unlock_needed"));
     assert.equal(JSON.parse(after.text).entries.length, 2);
   } finally {
@@ -391,9 +393,8 @@ test("Converse API: suggestions, chip refs and peeks", async () => {
     const items = (await api("/api/suggestions")).data.items;
     const labels = items.map((s: any) => s.label);
     assert.deepEqual(labels.slice(0, 2), ["Question · to-do", "Gap · to-do"]);
-    assert.ok(items.some((s: any) => s.label === "Explore" && s.title === "Who is Maya Ortiz?" && s.mode === "ask"));
+    assert.ok(items.some((s: any) => s.label === "Explore" && s.title === "Who is Maya Ortiz?"));
     assert.equal(items.at(-1).label, "Journal this");
-    assert.ok(items.filter((s: any) => s.label.endsWith("to-do")).every((s: any) => s.mode === "journal"));
 
     const refs = (await api(`/api/refs?topics=maya-ortiz,pine-lake-lodge,nobody&entries=${id},${secret}`)).data;
     assert.deepEqual(refs.topics, { "maya-ortiz": { title: "Maya Ortiz", type: "people" }, "pine-lake-lodge": { title: "Pine Lake lodge", type: "places" } });

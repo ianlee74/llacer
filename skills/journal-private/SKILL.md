@@ -12,6 +12,10 @@ it saves with **`create_entry({..., private: true})`**.
 If the entry text starts with "private" (followed by a colon, dash, comma or just a space),
 that word is the instruction, not content: strip it before writing the entry.
 
+**Only part of it is private?** Then it doesn't need to be a private entry: use **journal**
+and wrap that part in `<private>…</private>` (see its Sensitivity check). A private entry is
+encrypted whole, so don't mark `<private>` parts inside one.
+
 ## Key facts
 - **Writing never needs an unlock.** The entry is encrypted to the vault's public key.
   Don't call `request_unlock` just to write.

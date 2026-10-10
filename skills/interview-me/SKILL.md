@@ -39,8 +39,11 @@ Uses the `llacer` MCP tools. Follow the **todo** skill for resolving to-dos and
    then the big moments.
 5. **People without a relationship**: "Who is Aldo Ferretti to you?" Then
    `upsert_topic({type: "people", slug, title, fields: {relationship, met?}})`.
-6. **Low-confidence entries**: confirm or correct, then set `confidence` or `review`.
-7. **Role conflicts** (two homes at once): ask which is right, then `set_role`.
+6. **People without a gender** (`genders`): set the clear ones yourself (a `guess` from
+   family relations, a Mr/Mrs prefix, an unambiguous given name); ask about the rest in
+   one batch ("Are Jordan Reyes and Casey Lin men or women?").
+7. **Low-confidence entries**: confirm or correct, then set `confidence` or `review`.
+8. **Role conflicts** (two homes at once): ask which is right, then `set_role`.
 
 Group related items into one question when that's natural ("These four questions are all
 about the 2017 Madison trip. What was the occasion, and who went?").

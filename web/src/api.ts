@@ -1,13 +1,13 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
-  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type ContextResponse, type DateResponse, type EntryRecord, type GraphResponse, type JobCreated, type JobEvent,
+  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type ContextResponse, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
   type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
 export type {
-  Access, AuthState, ContextResponse, DateResponse, EntryRecord, ExploreItem, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, JobMode, PathResponse,
+  Access, AuthState, ContextResponse, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
   Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, VaultRef,
   MapTiles, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
@@ -102,6 +102,7 @@ export const api = {
     topic: (slug: string) => call<TopicRecord>(`/api/explore/topic/${encodeURIComponent(slug)}`),
     entry: (id: string) => call<EntryRecord>(`/api/explore/entry/${encodeURIComponent(id)}`),
     search: (q: string) => call<SearchResponse>(`/api/explore/search?q=${encodeURIComponent(q)}`),
+    mentions: (q: string) => call<SearchResponse>(`/api/explore/mentions?q=${encodeURIComponent(q)}`),
     timeline: (q: { from?: string; to?: string; people?: string[]; tags?: string[]; places?: string[]; limit?: number }) =>
       call<TimelineResponse>(`/api/explore/timeline?${new URLSearchParams(Object.entries(q).flatMap(([k, v]) =>
         v === undefined || (Array.isArray(v) && !v.length) || v === "" ? [] : [[k, Array.isArray(v) ? v.join(",") : String(v)]]))}`),
@@ -109,6 +110,15 @@ export const api = {
     tags: () => call<TagsResponse>("/api/explore/tags"),
     /** Merges tag `from` into `into`. */
     mergeTags: (from: string, into: string) => post<TagMerge>("/api/explore/tags/merge", { from, into }),
+  },
+  family: {
+    /** A person's whole family tree; with no slug, the vault owner's. */
+    tree: (slug?: string) => call<FamilyTreeResponse>(`/api/family${slug ? `/${enc(slug)}` : ""}`),
+    /** Records that `other` (or a new person) is `person`'s <kind>, on `person`'s record. */
+    link: (l: { person: string; kind: string; other?: string; new_person?: { title: string; gender?: string } }) =>
+      send<{ person: string; kind: string; other: string; created: boolean }>("POST", "/api/family/links", l),
+    unlink: (l: { on: string; kind: string; with: string }) => send<{ removed: number }>("DELETE", "/api/family/links", l),
+    setGender: (slug: string, gender: "female" | "male" | null) => send<{ gender: string | null }>("PUT", `/api/family/${enc(slug)}/gender`, { gender }),
   },
   signOut: () => call<{ ok: true }>("/api/auth/signout", { method: "POST" }),
 };

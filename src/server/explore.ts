@@ -6,6 +6,7 @@
 // Private entries come only from the vault, which leaves them out while the private tier is
 // locked (allEntries, timeline, search). So while locked, nothing here can count, link, name
 // or find them; the responses carry only how many there are (`hidden_private`).
+import { FamilyGraph, isFamilyKind } from "../core/family.ts";
 import type { Vault } from "../core/vault.ts";
 import { ConnectionGraph, connections } from "../core/connections.ts";
 import { endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
@@ -120,7 +121,7 @@ export function onDate(vault: Vault, date: string, limit = 200): DateResponse {
  * the same entries, as ConnectionGraph counts them). The best-connected `limit` topics are kept,
  * plus the `focus` topics (what Explore has selected) and everything linked to them.
  */
-export async function graph(vault: Vault, limit = 250, focus: string[] = []): Promise<GraphResponse> {
+export async function graph(vault: Vault, limit = 500, focus: string[] = []): Promise<GraphResponse> {
   const g = new ConnectionGraph(vault);
   const mentions = new Map<string, number>();
   for (const e of vault.allEntries()) for (const s of new Set(entrySlugs(e.meta))) mentions.set(s, (mentions.get(s) ?? 0) + 1);
@@ -148,8 +149,14 @@ export async function graph(vault: Vault, limit = 250, focus: string[] = []): Pr
   const focused = focus.filter((s) => g.titles.has(s));
   for (const s of focused) kept.add(s);
   for (const e of edges) if (focused.includes(e.a) || focused.includes(e.b)) { kept.add(e.a); kept.add(e.b); }
+  // Links to topics left off the graph, so selecting a topic can bring them in.
+  const hidden = new Map<string, number>();
+  for (const e of edges) {
+    if (kept.has(e.a) && !kept.has(e.b)) hidden.set(e.a, (hidden.get(e.a) ?? 0) + 1);
+    if (kept.has(e.b) && !kept.has(e.a)) hidden.set(e.b, (hidden.get(e.b) ?? 0) + 1);
+  }
   return {
-    nodes: [...kept].map((slug) => ({ slug, title: g.name(slug), type: g.titles.get(slug)!.type, entries: mentions.get(slug) ?? 0, degree: degree.get(slug) ?? 0 })),
+    nodes: [...kept].map((slug) => ({ slug, title: g.name(slug), type: g.titles.get(slug)!.type, entries: mentions.get(slug) ?? 0, degree: degree.get(slug) ?? 0, hidden: hidden.get(slug) })),
     edges: edges.filter((e) => kept.has(e.a) && kept.has(e.b)),
     omitted: candidates.filter((s) => !kept.has(s)).length,
     hidden_private: await hiddenPrivate(vault),
@@ -178,6 +185,7 @@ export async function topicRecord(vault: Vault, slug: string, limit = 60): Promi
   const c = connections(vault, { slug, limit: 12 }) as any;
   const timeline = items(vault, { topic: slug }).reverse();
   const m = t.meta;
+  const graph = m.type === "people" ? new FamilyGraph(vault.allTopics()) : undefined;
   return {
     slug, title: m.title, type: m.type,
     aliases: m.aliases?.length ? m.aliases : undefined,
@@ -190,8 +198,14 @@ export async function topicRecord(vault: Vault, slug: string, limit = 60): Promi
     // A works-at relation's own `title` is the job title: it becomes the label.
     relations: c.relations.map((x: any) => {
       const title = vault.getTopic(x.with)?.meta.title ?? x.with;
-      return { kind: x.kind, with: x.with, title, type: x.type, label: x.label ?? (x.title !== title ? x.title : undefined) };
+      const family = m.type === "people" && x.type === "people" && isFamilyKind(x.kind) ? true : undefined;
+      return { kind: x.kind, with: x.with, title, type: x.type, label: x.label ?? (x.title !== title ? x.title : undefined), family };
     }),
+    gender: graph?.gender.get(slug),
+    gender_guessed: graph?.guessed.has(slug) || undefined,
+    family: graph
+      ? graph.kin(slug).map((k) => ({ slug: k.slug, title: k.title, relation: k.relation, generation: k.generation, via: k.via.length ? k.via.map((v) => v.title) : undefined }))
+      : undefined,
     together: c.together.people.slice(0, 12).map((x: any) => ({ with: x.with, title: x.title, type: vault.getTopic(x.with)?.meta.type, count: x.count, last: x.last })),
     timeline: timeline.slice(0, limit).map(strip),
     timeline_total: timeline.length,
@@ -208,6 +222,7 @@ export async function entryRecord(vault: Vault, id: string): Promise<EntryRecord
     return locked ? { id, title: "Private entry", private: true, locked: true } : null;
   }
   const e = await vault.loadEntry(id);
+  const { body, hidden } = await vault.revealBody(e);
   const m = e.meta;
   const topics = [...new Set(entrySlugs(m))].flatMap((s) => {
     const t = vault.getTopic(s);
@@ -217,7 +232,7 @@ export async function entryRecord(vault: Vault, id: string): Promise<EntryRecord
     id, title: m.title, occurred: m.occurred, fuzzy: DAY_PRECISE.has(m.occurred_precision) ? undefined : true,
     type: m.type, tags: m.tags?.length ? m.tags : undefined, topics,
     events: m.events?.length ? m.events.map((ev) => ({ id: ev.id, date: ev.date, summary: (ev as any).summary, kind: ev.kind })) : undefined,
-    body: e.body, private: m.private || undefined,
+    body, private: m.private || undefined, private_parts_hidden: hidden || undefined,
   };
 }
 
@@ -428,4 +443,54 @@ export function search(vault: Vault, q: string, limit = 20): SearchResponse {
     if (hits.length >= limit) break;
   }
   return { q: query, hits: hits.slice(0, limit), private_skipped: !vault.session.unlocked && !!vault.config.recipient };
+}
+
+/** Words too common to stand for a topic on their own ("the lake" isn't a jump to "Pine Lake lodge"). */
+const STOP = new Set(("the and for with what when where who whom why how did does was were are is has have had you your our ours "
+  + "his her hers its they them their this that these those from about into onto over under after before then than not but "
+  + "all any can could would should will just some last next day days week weeks month months year years time today "
+  + "tomorrow yesterday home work new old one two get got see saw tell told me my mine").split(" "));
+const DATE_IN_TEXT = /\b((?:18|19|20|21)\d{2}(?:-\d{2}(?:-\d{2})?)?)\b/g;
+const words = (s: string) => s.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/**
+ * What a sentence being typed mentions, for the jump-to list under the ask box: the topics it
+ * names (by title or alias, or a person's or pet's first name), the dates in it, and the word being
+ * typed now as the start of a name. A short text is also searched as a whole, which finds entries.
+ */
+export function mentions(vault: Vault, q: string, limit = 8): SearchResponse {
+  const text = q.slice(0, 500);
+  const said = words(text);
+  const padded = ` ${said.join(" ")} `;
+  // The word under the caret (the text doesn't end in a space or punctuation): match it as a prefix.
+  const typing = /[\p{L}\p{N}]$/u.test(text) ? said.at(-1) ?? "" : "";
+  const scored: { hit: SearchHit; score: number }[] = [];
+  const add = (hit: SearchHit, score: number) => {
+    const had = scored.find((s) => s.hit.kind === hit.kind && s.hit.id === hit.id);
+    if (had) had.score = Math.max(had.score, score);
+    else scored.push({ hit, score });
+  };
+  for (const m of text.matchAll(DATE_IN_TEXT)) {
+    try {
+      const d = normalizeDate(m[1]);
+      add({ kind: "date", id: d, title: d, date: d }, 2);
+    } catch { /* not a real date */ }
+  }
+  for (const t of vault.allTopics()) {
+    const hit: SearchHit = { kind: "topic", id: t.meta.slug, title: t.meta.title, type: t.meta.type };
+    const names = [t.meta.title, ...(t.meta.aliases ?? [])].map((n) => words(String(n))).filter((n) => n.length);
+    const whole = names.find((n) => padded.includes(` ${n.join(" ")} `));
+    if (whole) { add(hit, 3); continue; }
+    // The first word of a name: a first name ("maya" for Maya Ortiz), or "northwind" for Northwind Labs.
+    const first = names.map((n) => n[0]).find((w) => w.length >= 3 && !STOP.has(w) && padded.includes(` ${w} `));
+    if (first) { add(hit, t.meta.type === "people" || t.meta.type === "pets" ? 2 : 1); continue; }
+    if (typing.length >= 2 && names.some((n) => n.some((w) => w.startsWith(typing)))) add(hit, 4);
+  }
+  // A few words: what Ctrl K used to find, entries included.
+  if (said.length && said.length <= 3) {
+    const whole = search(vault, text, limit);
+    whole.hits.forEach((h, i) => add(h, 1 - i / 100));
+  }
+  const hits = scored.sort((a, b) => b.score - a.score || a.hit.title.localeCompare(b.hit.title)).slice(0, limit).map((s) => s.hit);
+  return { q: text, hits, private_skipped: !vault.session.unlocked && !!vault.config.recipient };
 }

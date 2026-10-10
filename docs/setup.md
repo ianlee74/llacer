@@ -38,7 +38,7 @@ before replacing an existing Claude registration. Pass `--vault <path>` to skip 
 | Your data | The vault folder: `journal/`, `private/`, `topics/`, `todos/`, `templates/`, `.brain/` |
 | Private key | `<vault>/.brain/identity.age`, encrypted with your passphrase |
 | Research settings | `<vault>/.brain/research/sources.yaml` and `rules.md` |
-| This computer's settings | `config.json` in `%LOCALAPPDATA%\llacer` (Windows), `~/.config/llacer` (Linux) or `~/Library/Application Support/llacer` (macOS). Override the folder with `LLACER_DATA`. |
+| This computer's settings | `config.json` in `%USERPROFILE%\.llacer` (Windows), `~/.config/llacer` (Linux) or `~/Library/Application Support/llacer` (macOS). Override the folder with `LLACER_DATA`. On Windows it isn't in AppData because programs started by the Claude desktop app (a packaged app) have their AppData writes redirected to a private copy that other programs can't see. Older versions used `%LOCALAPPDATA%\llacer`, and the first run copies its files across. |
 | Search index (a cache) | The same app folder on Windows (`index-<hash>.sqlite`), `~/.cache/llacer` elsewhere. Override with `LLACER_INDEX`. Safe to delete; it's rebuilt. |
 
 The vault is chosen in this order: `--vault <path>`, then `$LLACER_VAULT`, then the saved

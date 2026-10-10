@@ -1,5 +1,5 @@
-// Ctrl K: jump to a person, place, entry or date. Uses the vault's own search, which leaves
-// private entries out while they're locked. Also picks the other end of a path.
+// Picking a topic, entry or date by name: the other end of a path. (Jumping to one is the ask
+// box's list: Omnibox.) Uses the vault's own search, which leaves private entries out while locked.
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, type SearchHit, type SearchResponse } from "./api.ts";
 import { TYPE_NAMES } from "./Dialogs.tsx";
@@ -48,14 +48,7 @@ export function SearchPalette({ title, topicsOnly, onPick, onClose, onUnlock }: 
         <ul id="palette-list" role="listbox" className="palette-list">
           {hits.map((h, i) => (
             <li key={`${h.kind}/${h.id}`} id={`hit-${i}`} role="option" aria-selected={i === active}>
-              <button type="button" onMouseEnter={() => setActive(i)} onClick={() => onPick(h)}>
-                <span className={`dot ${h.kind === "topic" ? (TYPED.has(h.type ?? "") ? `c-${h.type}` : "c-none") : h.private ? "c-private" : h.kind === "date" ? "date" : "c-entry"}`} aria-hidden="true" />
-                <span className="hit-main">
-                  <b>{h.kind === "date" ? dateLabel(h.id) : h.title}</b>
-                  {h.snippet && <small className="snippet">{h.snippet.replace(/[«»]/g, "")}</small>}
-                </span>
-                <small className="hit-kind">{h.kind === "topic" ? TYPE_NAMES[h.type ?? ""] ?? h.type : h.kind === "date" ? "Date" : `${h.private ? "Private" : "Entry"}${h.date ? ` · ${h.date.slice(0, 10)}` : ""}`}</small>
-              </button>
+              <HitButton hit={h} onHover={() => setActive(i)} onPick={() => onPick(h)} />
             </li>
           ))}
         </ul>
@@ -66,5 +59,19 @@ export function SearchPalette({ title, topicsOnly, onPick, onClose, onUnlock }: 
         {!res && <p className="fine palette-note">Try a name, a word from an entry, or a date like 2025-09.</p>}
       </div>
     </div>
+  );
+}
+
+/** One search hit: a colored dot for its kind, its title and snippet, and what it is. */
+export function HitButton({ hit: h, onHover, onPick }: { hit: SearchHit; onHover(): void; onPick(): void }) {
+  return (
+    <button type="button" tabIndex={-1} onMouseEnter={onHover} onMouseDown={(e) => e.preventDefault()} onClick={onPick}>
+      <span className={`dot ${h.kind === "topic" ? (TYPED.has(h.type ?? "") ? `c-${h.type}` : "c-none") : h.private ? "c-private" : h.kind === "date" ? "date" : "c-entry"}`} aria-hidden="true" />
+      <span className="hit-main">
+        <b>{h.kind === "date" ? dateLabel(h.id) : h.title}</b>
+        {h.snippet && <small className="snippet">{h.snippet.replace(/[«»]/g, "")}</small>}
+      </span>
+      <small className="hit-kind">{h.kind === "topic" ? TYPE_NAMES[h.type ?? ""] ?? h.type : h.kind === "date" ? "Date" : `${h.private ? "Private" : "Entry"}${h.date ? ` · ${h.date.slice(0, 10)}` : ""}`}</small>
+    </button>
   );
 }

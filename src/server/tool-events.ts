@@ -76,7 +76,7 @@ export async function hidesPrivate(vault: Vault, tool: string, args: any, outcom
   if (UNLOCK_TOOLS.has(tool) || vault.session.unlocked || !vault.config.recipient) return false;
   if (!outcome.ok) return /unlock/i.test(outcome.error);
   const text = JSON.stringify(outcome.result ?? null);
-  if (/"private_hidden":\s*[1-9]|"locked":\s*true|request_unlock|"privateUnchecked":\s*true/.test(text)) return true;
+  if (/"private_(?:parts_)?hidden":\s*[1-9]|"locked":\s*true|request_unlock|"privateUnchecked":\s*true/.test(text)) return true;
   if (!READS_ENTRIES.has(tool)) return false;
   const range = tool === "timeline" ? [args?.from, args?.to] : [];
   return (await vault.listPrivateStubs(...range)).length > 0;

@@ -45,6 +45,7 @@ async function everything(get: (p: string) => Promise<{ status: number; data: an
     "/api/explore/topic/maya-ortiz", "/api/explore/topic/aldo-ferretti", "/api/explore/topic/pine-lake-lodge",
     "/api/explore/date?d=2026-04-12", "/api/explore/date?d=2023",
     "/api/explore/timeline", "/api/explore/timeline?from=2023&to=2026-04", "/api/explore/timeline?people=aldo-ferretti", "/api/explore/places", "/api/explore/tags", `/api/explore/search?q=${SECRET}`, "/api/explore/search?q=surprise",
+    `/api/explore/mentions?q=${SECRET}`, `/api/explore/mentions?q=what about ${SECRET} and maya`,
     ...ids.map((id) => `/api/explore/entry/${id}`),
   ];
   const out: Record<string, any> = {};
@@ -100,6 +101,11 @@ test("Explore: the graph has relation and together edges, and paths between topi
     assert.equal(g.hidden_private, 2);
     const top3 = (await get("/api/explore/graph?limit=3")).data;
     assert.equal(top3.nodes.length, 3);
+    for (const n of top3.nodes) {
+      const off = g.edges.filter((e: any) => (e.a === n.slug) !== (e.b === n.slug) && ![e.a, e.b].every((s: string) => top3.nodes.some((m: any) => m.slug === s))).length;
+      assert.equal(n.hidden ?? 0, off, `${n.slug}'s links to topics left off the graph`);
+    }
+    assert.ok(g.nodes.every((n: any) => !n.hidden), "nothing cut: nothing hidden");
     const lonely = g.nodes.map((n: any) => n.slug).find((s: string) => !top3.nodes.some((n: any) => n.slug === s) && g.edges.some((e: any) => e.a === s || e.b === s));
     const focused = (await get(`/api/explore/graph?limit=3&focus=${lonely}`)).data;
     assert.ok(focused.nodes.some((n: any) => n.slug === lonely), "a selected topic is always on the graph");
@@ -198,6 +204,15 @@ test("Explore: records, entries, dates and search", async () => {
     assert.deepEqual(s.hits[0], { kind: "topic", id: "maya-ortiz", title: "Maya Ortiz", type: "people" });
     assert.ok((await get("/api/explore/search?q=varnish")).data.hits.some((h: any) => h.kind === "entry" && h.title === "Canoe on the water"));
     assert.deepEqual((await get("/api/explore/search?q=2025-09")).data.hits[0], { kind: "date", id: "2025-09", title: "2025-09", date: "2025-09" });
+
+    // The ask box's jump-to list: what a sentence names, wherever it names it.
+    const said = async (q: string) => (await get(`/api/explore/mentions?q=${encodeURIComponent(q)}`)).data.hits.map((h: any) => `${h.kind}/${h.id}`);
+    const asked = await said("When did Maya's dog June last swim at Pine Lake lodge in 2025-09? ");
+    for (const h of ["topic/maya-ortiz", "topic/june", "topic/pine-lake-lodge", "date/2025-09"]) assert.ok(asked.includes(h), `${h} in ${asked}`);
+    assert.ok(!asked.includes("topic/theo"), "only what's named");
+    assert.equal((await said("did I see the lake with "))[0], undefined, "common words alone name nothing");
+    assert.equal((await said("what did Theo and pri"))[0], "topic/priya-raman", "the word being typed comes first");
+    assert.ok((await said("varnish")).includes(`entry/${v.allEntries().find((e) => e.meta.title === "Canoe on the water")!.meta.id}`), "a few words also find entries");
   } finally {
     await close();
   }
@@ -345,12 +360,13 @@ test("Explore: a locked vault leaks nothing private; unlocked shows it", async (
     v.session.lock();
 
     const locked = await everything(get, privateIds);
-    delete locked[`/api/explore/search?q=${SECRET}`].q; // the query itself
+    for (const p of [`/api/explore/search?q=${SECRET}`, `/api/explore/mentions?q=${SECRET}`, `/api/explore/mentions?q=what about ${SECRET} and maya`]) delete locked[p].q; // the query itself
     const text = JSON.stringify(Object.values(locked));
     assert.doesNotMatch(text, new RegExp(SECRET), "no private titles, bodies or snippets");
     assert.doesNotMatch(text, /2023-08-30|2026-04-12T/, "no private dates");
     assert.deepEqual(locked[`/api/explore/search?q=${SECRET}`].hits, []);
     assert.equal(locked[`/api/explore/search?q=${SECRET}`].private_skipped, true);
+    assert.deepEqual(locked[`/api/explore/mentions?q=what about ${SECRET} and maya`].hits.map((h: any) => h.id), ["maya-ortiz"]);
     assert.deepEqual(locked["/api/explore/date?d=2026-04-12"].items, []);
     assert.deepEqual(locked["/api/explore/river/2023"].items, []);
     assert.equal(locked["/api/explore/timeline"].first, "2024-03-01", "the private 2023 entry doesn't stretch the timeline");
