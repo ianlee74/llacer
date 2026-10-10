@@ -7,7 +7,7 @@
 // locked (allEntries, timeline, search). So while locked, nothing here can count, link, name
 // or find them; the responses carry only how many there are (`hidden_private`).
 import { FamilyGraph, isFamilyKind } from "../core/family.ts";
-import type { Vault } from "../core/vault.ts";
+import type { VaultReader } from "../core/union.ts";
 import { contactCard } from "./contact.ts";
 import { ConnectionGraph, connections } from "../core/connections.ts";
 import { endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
@@ -24,8 +24,13 @@ const streamOf = (type?: string): ExploreStream => (type && NAMED.has(type) ? (t
 const ordered = (set: Set<ExploreStream>) => EXPLORE_STREAMS.filter((s) => set.has(s));
 const DAY_PRECISE = new Set([undefined, "exact", "day"]);
 
+/** Several brains read together: results say which brain they're from. */
+const multi = (v: VaultReader) => (v.brainIds?.().length ?? 1) > 1;
+const topicBrains = (v: VaultReader, slug: string): string[] | undefined => (multi(v) ? (v.getTopic(slug) as { brains?: string[] } | undefined)?.brains : undefined);
+const entryBrain = (v: VaultReader, id: string): string | undefined => (multi(v) ? v.brainOfEntry?.(id) : undefined);
+
 /** Private entries the vault is hiding right now (0 when unlocked or without a private tier). */
-export async function hiddenPrivate(vault: Vault): Promise<number> {
+export async function hiddenPrivate(vault: VaultReader): Promise<number> {
   if (vault.session.unlocked || !vault.config.recipient) return 0;
   return (await vault.listPrivateStubs()).length;
 }
@@ -41,7 +46,7 @@ type Item = ExploreItem & { start: string; end: string; precision?: string; abou
  * Timeline items (entries, their events, contact records' dates) with the streams each involves,
  * and the topics (`about`) and tags each one touches.
  */
-function items(vault: Vault, q: { from?: string; to?: string; topic?: string; people?: string[]; tags?: string[] } = {}): Item[] {
+function items(vault: VaultReader, q: { from?: string; to?: string; topic?: string; people?: string[]; tags?: string[] } = {}): Item[] {
   const topics = vault.topicMap();
   const streams = (slugs: string[]) => {
     const set = new Set<ExploreStream>();
@@ -66,6 +71,7 @@ function items(vault: Vault, q: { from?: string; to?: string; topic?: string; pe
       kind: i.item, id: i.id, entry_id: i.entry_id, topic: i.topic,
       title: i.title, date: i.date, fuzzy: DAY_PRECISE.has(i.precision) ? undefined : true,
       what: i.kind, streams: s.length ? s : ["other"], private: i.private || undefined,
+      brain: multi(vault) ? i.brain : undefined,
       start: i.start, end: i.end, precision: i.precision,
       // An event belongs where its entry was too (a place filter finds both).
       about: i.item === "event" ? [...new Set([...about, ...entryTopics])] : about,
@@ -81,7 +87,7 @@ function add(counts: StreamCounts, streams: ExploreStream[]) {
 }
 
 /** Counts per year, from the first item's year to the last (empty years too, so gaps show). */
-export async function river(vault: Vault): Promise<RiverResponse> {
+export async function river(vault: VaultReader): Promise<RiverResponse> {
   const byYear = new Map<number, { counts: StreamCounts; items: number }>();
   for (const i of items(vault)) {
     const y = Number(i.start.slice(0, 4));
@@ -98,7 +104,7 @@ export async function river(vault: Vault): Promise<RiverResponse> {
 }
 
 /** One year by month. Items whose date spans more than one month count as "undated" in it. */
-export async function riverYear(vault: Vault, year: number, limit = 400): Promise<RiverYearResponse> {
+export async function riverYear(vault: VaultReader, year: number, limit = 400): Promise<RiverYearResponse> {
   const list = items(vault, { from: String(year), to: String(year) }).filter((i) => Number(i.start.slice(0, 4)) === year);
   const months = Array.from({ length: 12 }, (_, m) => ({ month: m + 1, counts: {} as StreamCounts, items: 0 }));
   const undated = { counts: {} as StreamCounts, items: 0 };
@@ -111,7 +117,7 @@ export async function riverYear(vault: Vault, year: number, limit = 400): Promis
 }
 
 /** What happened on a day, in a month or in a year. */
-export function onDate(vault: Vault, date: string, limit = 200): DateResponse {
+export function onDate(vault: VaultReader, date: string, limit = 200): DateResponse {
   const d = normalizeDate(date).slice(0, 10);
   const list = items(vault, { from: d, to: d });
   return { date: d, items: list.slice(0, limit).map(strip), total: list.length };
@@ -122,7 +128,7 @@ export function onDate(vault: Vault, date: string, limit = 200): DateResponse {
  * the same entries, as ConnectionGraph counts them). The best-connected `limit` topics are kept,
  * plus the `focus` topics (what Explore has selected) and everything linked to them.
  */
-export async function graph(vault: Vault, limit = 500, focus: string[] = []): Promise<GraphResponse> {
+export async function graph(vault: VaultReader, limit = 500, focus: string[] = []): Promise<GraphResponse> {
   const g = new ConnectionGraph(vault);
   const mentions = new Map<string, number>();
   for (const e of vault.allEntries()) for (const s of new Set(entrySlugs(e.meta))) mentions.set(s, (mentions.get(s) ?? 0) + 1);
@@ -157,7 +163,7 @@ export async function graph(vault: Vault, limit = 500, focus: string[] = []): Pr
     if (kept.has(e.b) && !kept.has(e.a)) hidden.set(e.b, (hidden.get(e.b) ?? 0) + 1);
   }
   return {
-    nodes: [...kept].map((slug) => ({ slug, title: g.name(slug), type: g.titles.get(slug)!.type, entries: mentions.get(slug) ?? 0, degree: degree.get(slug) ?? 0, hidden: hidden.get(slug) })),
+    nodes: [...kept].map((slug) => ({ slug, title: g.name(slug), type: g.titles.get(slug)!.type, entries: mentions.get(slug) ?? 0, degree: degree.get(slug) ?? 0, hidden: hidden.get(slug), brains: topicBrains(vault, slug) })),
     edges: edges.filter((e) => kept.has(e.a) && kept.has(e.b)),
     omitted: candidates.filter((s) => !kept.has(s)).length,
     hidden_private: await hiddenPrivate(vault),
@@ -165,7 +171,7 @@ export async function graph(vault: Vault, limit = 500, focus: string[] = []): Pr
 }
 
 /** The shortest ways from one topic to another, through relations and shared entries. */
-export async function path(vault: Vault, from: string, to: string): Promise<PathResponse | null> {
+export async function path(vault: VaultReader, from: string, to: string): Promise<PathResponse | null> {
   if (!vault.getTopic(from) || !vault.getTopic(to)) return null;
   const g = new ConnectionGraph(vault);
   const paths = from === to ? [] : g.paths(from, to, 6, 5);
@@ -179,16 +185,18 @@ export async function path(vault: Vault, from: string, to: string): Promise<Path
 const place = (a: any) => (a ? [a.city, a.state, a.country].filter(Boolean).join(", ") || undefined : undefined);
 
 /** A topic's whole record: its text, facts, relations, who it's with, and its timeline. */
-export async function topicRecord(vault: Vault, slug: string, limit = 60): Promise<TopicRecord | null> {
+export async function topicRecord(vault: VaultReader, slug: string, limit = 60): Promise<TopicRecord | null> {
   const t = vault.getTopic(slug);
   if (!t) return null;
-  const r = vault.readTopic(slug, 0);
+  const r = await vault.readTopic(slug, 0);
   const c = connections(vault, { slug, limit: 12 }) as any;
   const timeline = items(vault, { topic: slug }).reverse();
   const m = t.meta;
   const graph = m.type === "people" ? new FamilyGraph(vault.allTopics()) : undefined;
+  const records = multi(vault) && r.records && r.records.length > 1 ? r.records.map((x) => ({ brain: x.brain, summary: x.summary })) : undefined;
   return {
     slug, title: m.title, type: m.type,
+    brains: topicBrains(vault, slug), records,
     aliases: m.aliases?.length ? m.aliases : undefined,
     roles: m.roles?.length ? m.roles.map((x) => ({ name: x.name, from: x.from, to: x.to })) : undefined,
     status: typeof m.status === "string" ? m.status : undefined,
@@ -219,7 +227,7 @@ export async function topicRecord(vault: Vault, slug: string, limit = 60): Promi
 }
 
 /** A whole entry. A private one while locked says only that it's locked; an unknown one is null. */
-export async function entryRecord(vault: Vault, id: string): Promise<EntryRecord | null> {
+export async function entryRecord(vault: VaultReader, id: string): Promise<EntryRecord | null> {
   if (!vault.getEntry(id)) {
     const locked = !vault.session.unlocked && !!vault.config.recipient && (await vault.listPrivateStubs()).some((s) => s.id === id);
     return locked ? { id, title: "Private entry", private: true, locked: true } : null;
@@ -236,6 +244,7 @@ export async function entryRecord(vault: Vault, id: string): Promise<EntryRecord
     type: m.type, tags: m.tags?.length ? m.tags : undefined, topics,
     events: m.events?.length ? m.events.map((ev) => ({ id: ev.id, date: ev.date, summary: (ev as any).summary, kind: ev.kind })) : undefined,
     body, private: m.private || undefined, private_parts_hidden: hidden || undefined,
+    brain: entryBrain(vault, id),
   };
 }
 
@@ -256,7 +265,7 @@ const day = (key: string) => key.slice(0, 10);
  * The zoomable timeline: the items in a window, the filtered set's extent and years (for gaps
  * and "fit"), and what each filter can choose from.
  */
-export async function timelineLens(vault: Vault, q: TimelineLensQuery): Promise<TimelineResponse> {
+export async function timelineLens(vault: VaultReader, q: TimelineLensQuery): Promise<TimelineResponse> {
   const from = q.from ? startKey(normalizeDate(q.from)) : "";
   const to = q.to ? endKey(normalizeDate(q.to)) : "";
   const limit = Math.max(1, Math.min(5000, q.limit ?? 2000));
@@ -313,7 +322,7 @@ const COARSE = new Set(["week", "month", "year", "decade", "approx"]);
  * Place topics (with coordinates where known, and how many entries involve each) and the
  * history of every role: which place was "home", or which org was "work", when.
  */
-export async function places(vault: Vault, tiles: MapTiles | null = null): Promise<PlacesResponse> {
+export async function places(vault: VaultReader, tiles: MapTiles | null = null): Promise<PlacesResponse> {
   const uses = new Map<string, { n: number; first: string; last: string }>();
   for (const e of vault.allEntries()) {
     const at = entryInterval(e.meta).start;
@@ -368,7 +377,7 @@ export async function places(vault: Vault, tiles: MapTiles | null = null): Promi
  * no visible entry uses and nobody set up (no kind, dates, parent or children) is left out: it
  * may have come from a private entry.
  */
-export async function tags(vault: Vault): Promise<TagsResponse> {
+export async function tags(vault: VaultReader): Promise<TagsResponse> {
   const reg = vault.tags;
   const direct = new Map<string, number>();
   const under = new Map<string, { n: number; first: string; last: string }>();
@@ -416,7 +425,7 @@ export async function tags(vault: Vault): Promise<TagsResponse> {
 const DATE_Q = /^\d{4}(-\d{2}(-\d{2})?)?$/;
 
 /** Topics and entries (the vault's own search, which skips private entries while locked), and a date. */
-export function search(vault: Vault, q: string, limit = 20): SearchResponse {
+export async function search(vault: VaultReader, q: string, limit = 20): Promise<SearchResponse> {
   const query = q.trim().slice(0, 200);
   const hits: SearchHit[] = [];
   if (DATE_Q.test(query)) {
@@ -432,16 +441,16 @@ export function search(vault: Vault, q: string, limit = 20): SearchResponse {
       .filter((t) => words.every((w) => [t.meta.title, ...(t.meta.aliases ?? []), t.meta.slug].some((n) => String(n).toLowerCase().includes(w))))
       .sort((a, b) => a.meta.title.localeCompare(b.meta.title))
       .slice(0, 8);
-    for (const t of named) hits.push({ kind: "topic", id: t.meta.slug, title: t.meta.title, type: t.meta.type });
+    for (const t of named) hits.push({ kind: "topic", id: t.meta.slug, title: t.meta.title, type: t.meta.type, brains: topicBrains(vault, t.meta.slug) });
   }
-  for (const r of vault.search(query, { limit: limit * 2 }) as any[]) {
+  for (const r of (await vault.search(query, { limit: limit * 2 })) as any[]) {
     if (r.kind === "topic" || r.kind === "contact") {
       if (!r.slug || hits.some((h) => h.kind === "topic" && h.id === r.slug)) continue;
-      hits.push({ kind: "topic", id: r.slug, title: vault.getTopic(r.slug)?.meta.title ?? r.title, type: r.type, snippet: r.snippet });
+      hits.push({ kind: "topic", id: r.slug, title: vault.getTopic(r.slug)?.meta.title ?? r.title, type: r.type, snippet: r.snippet, brains: topicBrains(vault, r.slug) });
     } else {
       const e = vault.getEntry(r.id);
       if (!e) continue;
-      hits.push({ kind: "entry", id: r.id, title: r.title, date: r.occurred, snippet: r.snippet, private: e.meta.private || undefined });
+      hits.push({ kind: "entry", id: r.id, title: r.title, date: r.occurred, snippet: r.snippet, private: e.meta.private || undefined, brains: multi(vault) && r.brain ? [r.brain] : undefined });
     }
     if (hits.length >= limit) break;
   }
@@ -461,7 +470,7 @@ const words = (s: string) => s.toLowerCase().replace(/[’']s\b/g, "").split(/[^
  * names (by title or alias, or a person's or pet's first name), the dates in it, and the word being
  * typed now as the start of a name. A short text is also searched as a whole, which finds entries.
  */
-export function mentions(vault: Vault, q: string, limit = 8): SearchResponse {
+export async function mentions(vault: VaultReader, q: string, limit = 8): Promise<SearchResponse> {
   const text = q.slice(0, 500);
   const said = words(text);
   const padded = ` ${said.join(" ")} `;
@@ -491,7 +500,7 @@ export function mentions(vault: Vault, q: string, limit = 8): SearchResponse {
   }
   // A few words: what Ctrl K used to find, entries included.
   if (said.length && said.length <= 3) {
-    const whole = search(vault, text, limit);
+    const whole = await search(vault, text, limit);
     whole.hits.forEach((h, i) => add(h, 1 - i / 100));
   }
   const hits = scored.sort((a, b) => b.score - a.score || a.hit.title.localeCompare(b.hit.title)).slice(0, limit).map((s) => s.hit);

@@ -267,36 +267,16 @@ export class Todos {
   }
 
   async list(q: TodoQuery = {}) {
-    const status = q.status ?? "open";
-    const dueBy = q.due_before ? endKey(normalizeDate(q.due_before)) : null;
-    const all = (await this.all())
-      .filter((t) => status === "all" || t.meta.status === status)
-      .filter((t) => !q.todo_type || t.meta.todo_type === q.todo_type)
-      .filter((t) => !q.about || isAbout(t.meta, q.about))
-      .filter((t) => !q.research_run || t.meta.research_run === q.research_run)
-      .filter((t) => !q.author || t.meta.author === q.author)
-      .filter((t) => !dueBy || (!!t.meta.due && startKey(t.meta.due) <= dueBy))
-      .sort(SORTS[q.sort ?? "urgency"] ?? byUrgency)
-      .map((t) => ({ ...brief(t.meta), path: t.path }));
-    return page(all, q.offset ?? 0, q.limit ?? 50);
+    return listTodos(await this.all(), q);
   }
 
   /** Open items linked to an entry, event or topic (shown when reading it). */
   async about(ref: string) {
-    return (await this.all()).filter((t) => t.meta.status === "open" && isAbout(t.meta, ref)).sort(byUrgency).map((t) => brief(t.meta));
+    return aboutTodos(await this.all(), ref);
   }
 
   async counts() {
-    const open = (await this.all()).filter((t) => t.meta.status === "open");
-    const today = endKey(localIso().slice(0, 10));
-    const by = (type: TodoType) => open.filter((t) => t.meta.todo_type === type).length;
-    return {
-      open: open.length,
-      questions: by("question"),
-      tasks: by("task"),
-      gaps: by("gap"),
-      due: open.filter((t) => t.meta.due && startKey(t.meta.due) <= today).length,
-    };
+    return countTodos(await this.all());
   }
 
   async update(id: string, patch: Partial<TodoInput> & { status?: TodoStatus; append_details?: string }) {
@@ -494,11 +474,53 @@ const SORTS: Record<TodoSort, (a: Todo, b: Todo) => number> = {
   due: (a, b) => byDue(a, b) || byPriority(a, b) || byAge(a, b),
 };
 
+/** A sort's comparator on bare fields (to merge lists from several brains in the same order). */
+export function compareTodos(sort: TodoSort = "urgency"): (a: Pick<TodoMeta, "due" | "priority" | "created" | "order">, b: Pick<TodoMeta, "due" | "priority" | "created" | "order">) => number {
+  const f = SORTS[sort] ?? byUrgency;
+  return (a, b) => f({ meta: a } as Todo, { meta: b } as Todo);
+}
+
 function brief(m: TodoMeta) {
   return {
     id: m.id, todo_type: m.todo_type, status: m.status, title: m.title, created: m.created, due: m.due,
     priority: m.priority, order: m.order, author: m.author, origin: m.origin, about_entries: m.about_entries,
     about_events: m.about_events, about_topics: m.about_topics, gap_from: m.gap_from, gap_to: m.gap_to,
     options: m.options, answer: m.answer, resolved: m.resolved, repeat: m.repeat,
+  };
+}
+
+// --- Queries over a set of items: one vault's, or several brains' read together -------------
+
+/** The To Do list's query: open by default, filtered, sorted (urgency unless `sort` says otherwise) and paged. */
+export function listTodos(items: Todo[], q: TodoQuery = {}) {
+  const status = q.status ?? "open";
+  const dueBy = q.due_before ? endKey(normalizeDate(q.due_before)) : null;
+  const all = items
+    .filter((t) => status === "all" || t.meta.status === status)
+    .filter((t) => !q.todo_type || t.meta.todo_type === q.todo_type)
+    .filter((t) => !q.about || isAbout(t.meta, q.about))
+    .filter((t) => !q.research_run || t.meta.research_run === q.research_run)
+    .filter((t) => !q.author || t.meta.author === q.author)
+    .filter((t) => !dueBy || (!!t.meta.due && startKey(t.meta.due) <= dueBy))
+    .sort(SORTS[q.sort ?? "urgency"] ?? byUrgency)
+    .map((t) => ({ ...brief(t.meta), path: t.path }));
+  return page(all, q.offset ?? 0, q.limit ?? 50);
+}
+
+/** Open items linked to an entry, event or topic. */
+export function aboutTodos(items: Todo[], ref: string) {
+  return items.filter((t) => t.meta.status === "open" && isAbout(t.meta, ref)).sort(byUrgency).map((t) => brief(t.meta));
+}
+
+export function countTodos(items: Todo[]) {
+  const open = items.filter((t) => t.meta.status === "open");
+  const today = endKey(localIso().slice(0, 10));
+  const by = (type: TodoType) => open.filter((t) => t.meta.todo_type === type).length;
+  return {
+    open: open.length,
+    questions: by("question"),
+    tasks: by("task"),
+    gaps: by("gap"),
+    due: open.filter((t) => t.meta.due && startKey(t.meta.due) <= today).length,
   };
 }

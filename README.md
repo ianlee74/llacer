@@ -11,7 +11,7 @@
 
 A personal second brain that keeps everything in time order. It's a folder of plain
 markdown files (the *vault*, wherever you choose; `brain setup` asks) that Obsidian can
-open as a vault. An MCP server lets Claude read and write it, and seven skills drive it.
+open as a vault. An MCP server lets Claude read and write it, and nine skills drive it.
 
 ## Layout
 ```
@@ -72,6 +72,13 @@ open as a vault. An MCP server lets Claude read and write it, and seven skills d
   check-in" entry for the day, with health kept private. Once they're all answered, it
   asks llacer's most important research question, then the next, one at a time, until you
   say stop.
+- **Contact and company look-ups.** When research creates a person or an organization,
+  `research-contact` looks the person up on the public web for their profiles (LinkedIn,
+  GitHub, X, Mastodon, Bluesky, a personal site) and a published email, and
+  `research-company` fills in an organization's type (public, private, nonprofit…), stock
+  ticker, size, industry, headquarters, website and jobs page. Both are bounded (about a
+  minute each), write only confirmed matches, stamp the record `researched`, and turn a
+  doubtful match into a question. Say "research <name>" to run either by hand.
 - **Journal nudge.** After 4 hours without an entry, `brain serve` shows a ✎ indicator in
   the web app and a Windows toast. Only the latest is kept (a new one replaces the last),
   writing an entry clears it, and **Journal now** starts the daily check-in

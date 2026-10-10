@@ -1,8 +1,11 @@
 // Read-only helpers behind the Converse view: suggested prompts, and what `llacer:` links in
 // a reply point to (for citation chips). None of this calls the model.
 import type { Vault } from "../core/vault.ts";
+import type { MemberVault, VaultReader } from "../core/union.ts";
 import { plainParts } from "../shared/private-parts.ts";
 import { interviewAgenda } from "../core/interview.ts";
+import { listTodos } from "../core/todos.ts";
+import { localIso } from "../core/time.ts";
 import type { Peek, RefsResponse, Suggestion } from "../shared/api.ts";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -13,9 +16,18 @@ const monthName = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1] ?? ""} $
  * user, gaps in the story, due tasks, and people with no known relationship. One of each kind
  * in turn, so a long list of one kind doesn't crowd out the rest. Ends with "Journal this".
  * Each is a question llacer asks (`ask`): the conversation opens with it, and the user answers.
+ * `others`: more brains read along with this one; their due tasks, questions and gaps join in
+ * (the story's timeline gaps and people come from the first brain, the default one).
  */
-export async function suggestions(vault: Vault, limit = 6): Promise<Suggestion[]> {
+export async function suggestions(vault: Vault, limit = 6, others: MemberVault[] = []): Promise<Suggestion[]> {
   const a = await interviewAgenda(vault, { limit: 3 });
+  for (const o of others) {
+    const items = await o.todos.all().catch(() => null); // one brain's trouble doesn't hide the rest
+    if (!items) continue;
+    a.due_tasks.items.push(...listTodos(items, { due_before: localIso().slice(0, 10), limit: 2 }).items);
+    a.questions.items.push(...listTodos(items, { todo_type: "question", limit: 2 }).items);
+    a.gaps.items.push(...listTodos(items, { todo_type: "gap", limit: 2 }).items);
+  }
   const seen = new Set<string>();
   const once = <T extends { id: string }>(items: T[]) => items.filter((t) => !seen.has(t.id) && seen.add(t.id));
 
@@ -58,7 +70,7 @@ export async function suggestions(vault: Vault, limit = 6): Promise<Suggestion[]
 }
 
 /** Titles and types for the topics and entries a reply links to. Private entries only while unlocked. */
-export function refs(vault: Vault, topics: string[], entries: string[]): RefsResponse {
+export function refs(vault: VaultReader, topics: string[], entries: string[]): RefsResponse {
   const out: RefsResponse = { topics: {}, entries: {} };
   for (const slug of topics.slice(0, 200)) {
     const t = vault.getTopic(slug);
@@ -77,7 +89,7 @@ const excerpt = (text: string, max = 700) => {
 };
 
 /** A quick look at a chip's target: `topic/<slug>` or `entry/<id>`. Null when it doesn't exist. */
-export async function peek(vault: Vault, ref: string): Promise<Peek | null> {
+export async function peek(vault: VaultReader, ref: string): Promise<Peek | null> {
   const m = /^(topic|entry)\/(.+)$/.exec(ref);
   if (!m) return null;
   const [, kind, id] = m;

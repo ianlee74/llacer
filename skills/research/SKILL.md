@@ -20,12 +20,29 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
   - Everything else is saved with `review: "pending"`, `author: "agent"`.
   - Sensitive items (the user's health or finances, or sensitive matters about others) are
     **always** saved with `create_entry({private: true})`, `review: "pending"`.
-  - Respect a budget: about 40 items per source per run. Stop cleanly.
+  - Respect a budget: about 40 items per source per run, and for enrichment (see
+    "New people and organizations") 10 people and 5 organizations per run. Stop cleanly.
   - **Never wait on the user.** When something only they can settle comes up, file a
     question (see "Questions" below) and keep going.
 
+## Several brains
+The user may keep separate vaults ("brains"), e.g. personal and work. `get_context` lists them
+under `brains` (with one brain there's no list, and none of this applies). Each brain has its own
+sources (its `.brain/research/sources.yaml`: the work Gmail and calendar in the work brain, the
+personal ones in the personal brain), rules, cursors and ledger.
+- Run the protocol below **once per brain**, passing `brain` to `research_begin`; a nightly run
+  goes through every brain in turn. Ask which brain only when the user names a source and it's
+  unclear.
+- Entries and to-dos created with the run's `research_run` go to that brain by themselves. Pass
+  the same `brain` to `research_status`, `scan_local`, `research_seen`, `research_checkpoint` and
+  `import_contacts`; `research_record` and `research_end` find the brain from `run_id`.
+- Never write what one brain's sources found into another brain.
+- A brain on another computer (`get_context` shows it with the rest) works the same: its research
+  tools run on that computer's server, so `scan_local` scans that computer's repos, photos and files.
+  If it can't be reached, skip it and say so in the report.
+
 ## Run protocol
-1. Call `research_begin` with `{ mode }`. It returns the `run_id`, per-source `windows`
+1. Call `research_begin` with `{ mode }` (and `brain`, with several brains). It returns the `run_id`, per-source `windows`
    (`forward`: new since last run; `backfill`: walks from the most recent to the oldest,
    with no lower date limit), `rules`, and `sources`.
    - **Always work newest → oldest.** Backfill keeps going back until the source has nothing
@@ -66,7 +83,9 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
      - `occurred` = when it happened (not now)
      - `author: "agent"`, `confidence`, `research_run: run_id`, `sources: [{type, ref, title}]`
      - `itinerary` from calendar locations, booking emails and photo clusters
-     - people → `find_topic` (create person topics only when clearly significant)
+     - people → `find_topic` (create person topics only when clearly significant).
+       A person or organization record you **create** here goes through enrichment
+       (see "New people and organizations" below).
      - **Duplicate topics**: when two topics turn out to be the same person, place or
        thing under different names ("Bobby" and "Bob Smith", "acme-corp" and "acme"),
        `merge_topics` the newer or thinner one into the better one. Run it with
@@ -146,6 +165,8 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
         To Do questions (`conflicts`). Existing public notes (the body) are kept.
         The address book's **notes** go to the encrypted **private notes** (queued while
         locked, merged at the next unlock). Re-running never duplicates anything.
+        `records.new_slugs` lists the people and organizations the import created:
+        enrich them (see "New people and organizations"), within the budget.
      3. `notes_with_dates` lists dates written only in notes (IDs masked). Add each one
         to the record's `dates` (`upsert_topic` `fields.dates`, the whole list) or to
         `birthday`. Skip ID issue and expiry dates. Relationships named in notes
@@ -162,6 +183,24 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
         it without `dry_run`.
      - `connections({slug})` shows how someone relates to others and who they appear
        with; `connections({slug, other})` finds the shortest paths between two people.
+   - **New people and organizations**: whenever a run **creates** a person or an
+     organization record (from a contacts import, or a `find_topic` miss that led to
+     `upsert_topic` while recording an email, calendar or git item), fill in what the
+     sources didn't give before moving on:
+     - a person → the **`research-contact`** skill: public profiles (LinkedIn, GitHub, X,
+       Mastodon, Bluesky, a personal site) and a published email, written to `handles`,
+       `websites` and `emails`. At most **one minute per contact**.
+     - an organization → the **`research-company`** skill: `company_type`, `ticker`,
+       `size`, `industry`, `headquarters` and `websites` labeled `website` and `jobs`.
+     - Both set `researched` on the record, so a record that already carries a recent
+       `researched` date is skipped. Existing records that lack it may be enriched too
+       when the budget has room (`list_topics({type})`, newest first), but new records
+       come first.
+     - Unattended: only confirmed matches are written; a probable match becomes a
+       question (see below). Never spend the run's budget on a common name with nothing
+       to disambiguate it.
+     - Never enrich a `people` record the user has marked, or that research classified,
+       as not a real person (alert senders, fake identities): `retype_topic` it instead.
    - **Questions**: when an entry hinges on something you can't tell from the sources, don't
      guess and don't drop it. Typical cases: who an unnamed person is, which of two people,
      whether a booking actually happened, the real date or place, or whether it's worth

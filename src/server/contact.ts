@@ -8,6 +8,7 @@ import type { Relation } from "../core/connections.ts";
 import { isFamilyKind } from "../core/family.ts";
 import { localIso, today } from "../core/time.ts";
 import { CONTACT_TYPES, type ContactId, type Topic } from "../core/types.ts";
+import type { VaultReader } from "../core/union.ts";
 import { slugify, uniq } from "../core/util.ts";
 import type { Vault } from "../core/vault.ts";
 import type { ContactAddress, ContactCard, ContactDate, ContactIdNumber, ContactPatch, ContactRelation, ContactUpdate, ContactValue, Employment } from "../shared/api.ts";
@@ -39,8 +40,11 @@ const isWorkStint = (r: Relation) => r.kind === "works-at";
 /** A relation the card edits: not family (the Family lens's) and not works-at (the employer's). */
 const isOther = (r: Relation) => !isWorkStint(r) && !isFamilyKind(r.kind);
 
+/** What reading a card needs: a vault, or a view across brains. */
+type Reader = Pick<VaultReader, "getTopic">;
+
 /** What a works-at relation says, with the organization's current name. */
-function employment(vault: Vault, r: Relation): Employment {
+function employment(vault: Reader, r: Relation): Employment {
   return {
     slug: r.with, title: vault.getTopic(r.with)?.meta.title ?? r.with,
     job_title: r.label ?? r.title ?? undefined, from: r.from, to: r.to,
@@ -48,7 +52,7 @@ function employment(vault: Vault, r: Relation): Employment {
 }
 
 /** A contact record's card; undefined for topics that aren't contact records. */
-export function contactCard(vault: Vault, t: Topic): ContactCard | undefined {
+export function contactCard(vault: Reader, t: Topic): ContactCard | undefined {
   const m = t.meta;
   if (!CONTACT_TYPES.includes(m.type)) return undefined;
   const list = (k: string): ContactValue[] => (Array.isArray(m[k]) ? m[k] : []).filter((x: any) => x && typeof x.value === "string" && x.value.trim())

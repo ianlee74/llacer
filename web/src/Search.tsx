@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, type SearchHit, type SearchResponse } from "./api.ts";
 import { TYPE_NAMES } from "./Dialogs.tsx";
 import { dateLabel } from "./Record.tsx";
+import { BrainDot } from "./Brains.tsx";
 
 const TYPED = new Set(["people", "places", "orgs", "projects", "pets"]);
 
@@ -71,7 +72,7 @@ export function HitButton({ hit: h, onHover, onPick }: { hit: SearchHit; onHover
         <b>{h.kind === "date" ? dateLabel(h.id) : h.title}</b>
         {h.snippet && <small className="snippet">{h.snippet.replace(/[«»]/g, "")}</small>}
       </span>
-      <small className="hit-kind">{h.kind === "topic" ? TYPE_NAMES[h.type ?? ""] ?? h.type : h.kind === "date" ? "Date" : `${h.private ? "Private" : "Entry"}${h.date ? ` · ${h.date.slice(0, 10)}` : ""}`}</small>
+      <small className="hit-kind">{h.brains?.map((b) => <BrainDot key={b} id={b} />)}{h.kind === "topic" ? TYPE_NAMES[h.type ?? ""] ?? h.type : h.kind === "date" ? "Date" : `${h.private ? "Private" : "Entry"}${h.date ? ` · ${h.date.slice(0, 10)}` : ""}`}</small>
     </button>
   );
 }

@@ -251,6 +251,11 @@ export class Research {
     return { run_id: runId, ended: true };
   }
 
+  /** Whether this vault's research has a run with this id (so its entries belong here). */
+  hasRun(runId: string): boolean {
+    return /^[\w.-]+$/.test(runId) && existsSync(this.file("runs", `${runId}.json`));
+  }
+
   async status() {
     await this.ensureFiles();
     const cursors = await this.cursors();

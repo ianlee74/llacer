@@ -15,6 +15,7 @@ import { nonPersonReason } from "./contacts-classify.ts";
 import type { Topic } from "./types.ts";
 import { localIso } from "./time.ts";
 import type { Vault } from "./vault.ts";
+import type { VaultReader } from "./union.ts";
 
 export type { Gender };
 
@@ -266,7 +267,7 @@ export function kinName(steps: string, o: { gender?: Gender; viaGender?: (Gender
 }
 
 /** The family graph of a vault's people. */
-export function familyGraph(vault: Vault): FamilyGraph {
+export function familyGraph(vault: VaultReader): FamilyGraph {
   return new FamilyGraph(vault.allTopics());
 }
 

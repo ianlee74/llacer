@@ -17,6 +17,8 @@ export interface Job {
   opening?: Opening;
   /** The user agreed to use API credits for this conversation. */
   api_approved?: boolean;
+  /** The brains the turn's tools read (the web app's selection). */
+  brains?: string[];
   status: "queued" | "running" | "done" | "error";
   created: number;
   finished?: number;
@@ -65,7 +67,7 @@ export class JobQueue {
    * Queues a message. `approve_api` records the
    * user's yes to API credits for this conversation (and only this one).
    */
-  add(input: { conversation?: string; text: string; voice?: boolean; opening?: unknown; approve_api?: boolean }): Job {
+  add(input: { conversation?: string; text: string; voice?: boolean; opening?: unknown; approve_api?: boolean; brains?: unknown }): Job {
     if (!input.text?.trim()) throw new Error("text is required");
     if (input.conversation && !/^[\w-]{1,100}$/.test(input.conversation)) throw new Error("Bad conversation id.");
     const conversation = input.conversation || randomUUID();
@@ -74,6 +76,7 @@ export class JobQueue {
       id: randomUUID(), conversation, text: input.text.trim(), voice: input.voice === true || undefined,
       opening: opening(input.opening),
       api_approved: this.apiApproved.has(conversation) || undefined, status: "queued", created: Date.now(), events: [],
+      brains: Array.isArray(input.brains) && input.brains.length && input.brains.every((b) => typeof b === "string") ? input.brains : undefined,
     };
     this.jobs.set(job.id, job);
     this.prune();

@@ -20,10 +20,12 @@ node src/cli/brain.ts setup        # or `npm link` once, then: brain setup
 2. **Private tier passphrase.** It protects the key that encrypts private entries and contacts'
    ID numbers and private notes. It's never stored and can't be recovered, so keep it in a
    password manager. Use 12 or more characters; a few random words works well.
-3. **Default vault.** The folder is saved as this computer's default (see *What lives where*), so
-   the `brain` commands and the MCP server find it without extra flags.
+3. **Default brain.** The folder is registered as a brain and made this computer's default (see
+   *What lives where*), so the `brain` commands and the MCP server find it without extra flags.
 4. **Claude Code.** If the `claude` command is available, setup offers to register the MCP server
-   at user scope. This runs `claude mcp add -s user llacer -- node <repo>/src/mcp/server.ts --vault <vault>`.
+   at user scope. This runs `claude mcp add -s user llacer -- node <repo>/src/mcp/server.ts`, which
+   serves every registered brain. A registration from an older setup that ends in `--vault <vault>`
+   sees only that vault: setup offers to replace it.
 5. **Skills.** In a Claude Code session, run `/plugin marketplace add <repo>`, then
    `/plugin install llacer@llacer-local`.
 6. **Claude Desktop** (optional). Setup prints a snippet for `claude_desktop_config.json`
@@ -41,8 +43,36 @@ before replacing an existing Claude registration. Pass `--vault <path>` to skip 
 | This computer's settings | `config.json` in `%USERPROFILE%\.llacer` (Windows), `~/.config/llacer` (Linux) or `~/Library/Application Support/llacer` (macOS). Override the folder with `LLACER_DATA`. On Windows it isn't in AppData because programs started by the Claude desktop app (a packaged app) have their AppData writes redirected to a private copy that other programs can't see. Older versions used `%LOCALAPPDATA%\llacer`, and the first run copies its files across. |
 | Search index (a cache) | The same app folder on Windows (`index-<hash>.sqlite`), `~/.cache/llacer` elsewhere. Override with `LLACER_INDEX`. Safe to delete; it's rebuilt. |
 
-The vault is chosen in this order: `--vault <path>`, then `$LLACER_VAULT`, then the saved
-default, then `~/llacer`.
+llacer uses `--vault <path>` (one folder), else `$LLACER_VAULT` (one folder), else the registered
+brains, else `~/llacer`.
+
+## More brains: personal, work, demo
+
+Keep separate vaults and read them together:
+
+```bash
+brain init "D:\Work\llacer" --name Work
+```
+
+That creates the vault (with its own private-tier passphrase; using the same one as another brain
+lets one unlock open both) and registers it. `brain brains add <folder>` registers an existing
+vault; `brain brains default work` sends new entries there; `brain brains disable demo` leaves a
+brain out of reads unless a tab picks it. In the web app, the masthead's brain picker chooses what
+each tab reads, and **Manage brains** does the rest. See *Brains* in
+[configuration.md](configuration.md).
+
+A brain on another computer (a work laptop running its own `brain serve`): set
+`LLACER_LINK_LISTEN=4824` there, make a connection code with `brain link add --name "Home PC"`
+(or **Manage brains → Let another computer connect**), then on this computer:
+
+```bash
+brain brains connect "http://192.168.1.30:4824#llk1.…"
+```
+
+It reads like a local brain: its index (titles, dates, tags, links) is kept here and current while
+the laptop is on; texts, searches and changes go to the laptop. Give its passphrase when asked
+and unlocking your own brain unlocks it too. See *Brains on other computers* in
+[configuration.md](configuration.md).
 Every setting and environment variable is listed in [configuration.md](configuration.md).
 
 ## Optional: remote access

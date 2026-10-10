@@ -2,7 +2,7 @@ import { roleSpan } from "./roles.ts";
 import { interval, overlaps } from "./time.ts";
 import type { Topic } from "./types.ts";
 import { normName, uniq } from "./util.ts";
-import type { Vault } from "./vault.ts";
+import type { VaultReader } from "./union.ts";
 
 /**
  * A stored connection on a topic: `relations: [{kind, with, ...}]`.
@@ -75,7 +75,7 @@ type Span = { start: string; end: string };
 const ALWAYS: Span = { start: "0000-01-01T00:00:00", end: "9999-12-31T23:59:59" };
 
 /** Everyone (people and pets) who took part in an entry or one of its events. */
-function participants(vault: Vault, meta: any, beings: Set<string>): string[] {
+function participants(vault: VaultReader, meta: any, beings: Set<string>): string[] {
   const all = [...(meta.people ?? []), ...(meta.topics ?? []).filter((t: string) => beings.has(t)), ...(meta.events ?? []).flatMap((e: any) => e.people ?? [])];
   return uniq(all);
 }
@@ -108,7 +108,7 @@ export class ConnectionGraph {
   /** Every relation between known topics once, as the side that states it says it. */
   readonly stated: StatedRelation[] = [];
 
-  constructor(vault: Vault) {
+  constructor(vault: VaultReader) {
     const topics = vault.allTopics();
     for (const t of topics) this.titles.set(t.meta.slug, { title: t.meta.title, type: t.meta.type });
     for (const t of topics) {
@@ -162,7 +162,7 @@ export class ConnectionGraph {
    * - where a pet lived: its own lives-at relations, else its owners' homes while it was around
    *   (its dates and the entries it's in); and the pets that lived in one place at the same time.
    */
-  private derive(topics: Topic[], entries: ReturnType<Vault["allEntries"]>) {
+  private derive(topics: Topic[], entries: ReturnType<VaultReader["allEntries"]>) {
     const typeOf = (s: string) => this.titles.get(s)?.type;
     const self = topics.find((t) => t.meta.type === "people" && (t.meta as any).relationship === "self")?.meta.slug;
     const derived = (a: string, b: string, kind: string, label?: string, span?: Span) => {
@@ -320,7 +320,7 @@ export class ConnectionGraph {
 const pairKey = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
 /** How a topic connects to others, or how two topics connect. */
-export function connections(vault: Vault, q: { slug: string; other?: string; limit?: number; max_depth?: number }) {
+export function connections(vault: VaultReader, q: { slug: string; other?: string; limit?: number; max_depth?: number }) {
   const g = new ConnectionGraph(vault);
   const t = vault.getTopic(q.slug);
   if (!t) throw new Error(`Topic "${q.slug}" not found.`);

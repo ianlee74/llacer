@@ -70,8 +70,93 @@ export interface EngineStatus extends Availability {
   online: boolean;
 }
 
+/** A registered brain (personal, work, demo…) as the web app sees it. */
+export interface BrainStatus {
+  id: string;
+  name: string;
+  color?: string;
+  /** In the default set of brains reads span. */
+  enabled: boolean;
+  /** Where new entries, to-dos and topics go. */
+  default: boolean;
+  /** Part of what this request read (the selection, else the enabled brains). */
+  selected: boolean;
+  /** Its vault is open in this server (it was enabled or selected). */
+  open: boolean;
+  private_tier: "unlocked" | "locked" | "not set up";
+  unlock_seconds_left: number;
+  /** Open brains only. */
+  counts?: { entries: number; topics: number; tags: number };
+  /** The folder (this PC only); none for a brain on another computer. */
+  path?: string;
+  /** False when the folder holds no llacer vault (moved, or a drive that isn't there), or a remote brain's catalogue was never fetched. */
+  exists?: boolean;
+  /** Served by another computer's llacer: its address and whether it can be reached. */
+  remote?: {
+    url: string;
+    state: "connecting" | "connected" | "offline" | "refused";
+    /** When its catalogue (what lists here are made from) was last fetched. */
+    as_of?: string;
+    error?: string;
+  };
+  /** Why it couldn't be opened. */
+  problem?: string;
+  /** Its passphrase is remembered here, under the default brain's key (this PC only). */
+  remembered?: boolean;
+}
+
+/** POST /api/unlock. */
+export interface UnlockResponse {
+  status: "unlocked";
+  private_entries?: number;
+  ttl_minutes: number;
+  /** Brains this passphrase (or a remembered one) opened; several brains only. */
+  unlocked?: string[];
+  /** Brains still locked (another passphrase): the dialog asks for them one by one. */
+  still_locked?: string[];
+  /** Brains on other computers that couldn't be reached. */
+  unreachable?: string[];
+  /** Brains whose remembered passphrase no longer works. */
+  forgotten?: string[];
+  /** The passphrase just typed for `brain` was remembered (or couldn't be). */
+  remembered?: boolean;
+  /** Passphrases can be remembered here (the default brain is on this PC with a private tier). */
+  can_remember?: boolean;
+}
+
+/** A connection code made here, for another computer to reach one of this computer's brains. */
+export interface LinkInfo {
+  id: string;
+  name: string;
+  brain: string;
+  created: string;
+  last_used?: string;
+}
+
+/** GET /api/links (this PC only). */
+export interface LinksResponse {
+  links: LinkInfo[];
+  /** Where other computers can reach this server (each makes a different code). */
+  addresses: { label: string; url: string }[];
+}
+
+/** POST /api/links: the new link, and its connection code for each address (shown once). */
+export interface LinkCreated {
+  link: LinkInfo;
+  codes: { label: string; code: string }[];
+}
+
+/** GET /api/brains. */
+export interface BrainsResponse {
+  brains: BrainStatus[];
+  default_brain: string;
+  /** Started with --vault (or LLACER_VAULT): one brain, and the registry can't be changed here. */
+  pinned: boolean;
+}
+
 export interface ContextResponse {
   now: string;
+  /** Across the brains read: "locked" while any of them is. */
   private_tier: "unlocked" | "locked" | "not set up";
   unlock_seconds_left: number;
   counts: { entries: number; topics: number; tags: number };
@@ -80,6 +165,11 @@ export interface ContextResponse {
   access: Access;
   /** Active nudges (src/server/nudges.ts): at most one of each kind. */
   nudges: Nudge[];
+  /** Every registered brain; counts and topics above are across the selected ones. */
+  brains?: BrainStatus[];
+  default_brain?: string;
+  /** The brains this request read. */
+  selection?: string[];
 }
 
 /** A reminder `brain serve` raised by itself, e.g. no journal entry for a few hours. */
@@ -150,6 +240,8 @@ export interface JobRequest {
    * event). Kept in the server's memory for this conversation only.
    */
   approve_api?: boolean;
+  /** The brains the turn's tools read (the web app's selection); absent: the enabled ones. */
+  brains?: string[];
 }
 
 /** A suggested prompt for Converse, from the To Do list and the interview agenda. */
@@ -268,6 +360,8 @@ export interface ExploreItem {
   what?: string;
   streams: ExploreStream[];
   private?: boolean;
+  /** Which brain it's from (when several are read). */
+  brain?: string;
 }
 
 export interface RiverYear {
@@ -314,6 +408,8 @@ export interface GraphNode {
   degree: number;
   /** Edges to topics the node limit left off the graph. */
   hidden?: number;
+  /** The brains it's in (when several are read). */
+  brains?: string[];
 }
 
 export interface GraphEdge {
@@ -354,6 +450,10 @@ export interface TopicRecord {
   slug: string;
   title: string;
   type: string;
+  /** The brains it's in (when several are read); the first one's record is the primary. */
+  brains?: string[];
+  /** In more than one brain: each brain's own text. */
+  records?: { brain: string; summary: string }[];
   aliases?: string[];
   roles?: { name: string; from?: string; to?: string }[];
   status?: string;
@@ -550,6 +650,8 @@ export interface EntryRecord {
   locked?: boolean;
   /** Private parts of a public entry left out (as placeholders) because the private tier is locked. */
   private_parts_hidden?: number;
+  /** Which brain it's in (when several are read). */
+  brain?: string;
 }
 
 /** An item on the zoomable timeline: an ExploreItem with the interval its date can mean. */
@@ -666,6 +768,8 @@ export interface SearchHit {
   date?: string;
   snippet?: string;
   private?: boolean;
+  /** The brains it's in (when several are read). */
+  brains?: string[];
 }
 
 /**
@@ -706,6 +810,8 @@ export interface WorkEntry {
   updated: string;
   /** The content fingerprint to send back as `expected_rev` when saving. */
   rev?: string;
+  /** The brain it's in (when the Work view reads several). */
+  brain?: string;
 }
 
 export interface WorkDraft {
@@ -719,6 +825,9 @@ export interface WorkDraft {
   view?: "inline" | "panel" | "full";
   body: string;
   rev: string;
+  brain?: string;
+  /** Saved with a project in another brain: the draft moved there, with a new id (this was its old one). */
+  moved_from?: string;
 }
 
 export interface WorkTodo {
@@ -736,6 +845,7 @@ export interface WorkTodo {
   tags?: string[];
   /** Its details (Markdown): only when one to-do is fetched (GET /api/work/todos/<id>). */
   notes?: string;
+  brain?: string;
 }
 
 /** Something due at a time today: a to-do with a due time (or due today, all day). */
@@ -745,6 +855,7 @@ export interface Reminder {
   /** "HH:mm", or absent for all day. */
   time?: string;
   project?: string;
+  brain?: string;
 }
 
 /** GET /api/work/today?date= */
@@ -757,7 +868,7 @@ export interface TodayResponse {
   /** Work to-dos that matter today: P1s, due within two days, questions, and anything added today. */
   todos: WorkTodo[];
   /** Open work to-dos not shown above, per project ("+6 more"). */
-  more: { project?: string; title?: string; count: number }[];
+  more: { project?: string; title?: string; count: number; brain?: string }[];
   /** The private tier is locked: private entries aren't shown. */
   locked: boolean;
 }
@@ -769,6 +880,7 @@ export interface WorkProject {
   entries: number;
   last?: string;
   open_todos: number;
+  brain?: string;
 }
 
 export interface PageInfo { slug: string; title: string; order: number; created: string; updated: string }
@@ -794,6 +906,7 @@ export interface ProjectHub {
   related: { slug: string; title: string; type: string; count: number }[];
   pages: PageInfo[];
   locked: boolean;
+  brain?: string;
 }
 
 export interface TemplateInfo {
@@ -804,6 +917,8 @@ export interface TemplateInfo {
   panel?: boolean;
   body: string;
   builtin?: boolean;
+  /** The brain a template of the user's own is in (built-ins are in every brain). */
+  brain?: string;
 }
 
 export interface VersionInfo { at: string; file: string; encrypted?: boolean }

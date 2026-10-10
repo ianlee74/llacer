@@ -1,6 +1,5 @@
 import { readFile, rename, stat, mkdir, unlink } from "node:fs/promises";
 import { existsSync, readdirSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
 import { parseDoc, stringifyDoc, wikilinks } from "./frontmatter.ts";
@@ -18,7 +17,7 @@ import { UnlockSession, decryptText, encryptText } from "./crypto.ts";
 import { Store, defaultIndexPath, type EntryRef } from "./store.ts";
 import { Todos } from "./todos.ts";
 import { ConflictError, Drafts, History, ProjectPages, Templates, revOf, type Version } from "./work.ts";
-import { readAppConfig } from "./app-config.ts";
+import { readRegistry } from "./app-config.ts";
 import { CONTACT_TYPES } from "./types.ts";
 import type { Relation } from "./connections.ts";
 import type {
@@ -28,11 +27,14 @@ import { applyPrivatePatch, dateKind, emptyPrivate, normalizeGender, privateSear
 import { isBlock, parseParts, placeholder, replaceParts, revealed } from "../shared/private-parts.ts";
 import { entryRefs, mergeBodies, type MergeConflict, mergeTopicMeta, redirectEntry, redirectTopic, resolveRedirect } from "./topic-merge.ts";
 
-export const DEFAULT_VAULT = path.join(os.homedir(), "llacer");
+import { DEFAULT_VAULT } from "./app-config.ts";
+export { DEFAULT_VAULT };
 
-/** $LLACER_VAULT, else the vault saved by `brain setup`, else ~/llacer. */
+/** $LLACER_VAULT, else the default brain's folder (the vault saved by `brain setup`), else ~/llacer. */
 export function defaultVaultPath(): string {
-  return process.env.LLACER_VAULT || readAppConfig().vault || DEFAULT_VAULT;
+  if (process.env.LLACER_VAULT) return process.env.LLACER_VAULT;
+  const reg = readRegistry();
+  return reg.brains.find((b) => b.id === reg.default_brain)?.path ?? DEFAULT_VAULT;
 }
 
 const DEFAULT_CONFIG: VaultConfig = {
@@ -116,6 +118,8 @@ export interface TimelineItem {
   place?: string;
   said_by?: string;
   estimated?: boolean;
+  /** Which brain it's from (when several brains are read together). */
+  brain?: string;
 }
 
 /** A contact card from before contact records (one encrypted file per address-book contact). Read only to migrate. */
@@ -220,11 +224,16 @@ export class Vault {
     if (!this.initialized) {
       throw new Error(`No llacer vault at ${this.root}. Run "brain init" first (or set LLACER_VAULT).`);
     }
-    this.config = { ...DEFAULT_CONFIG, ...JSON.parse(await readFile(this.configPath, "utf8")) };
+    await this.reloadConfig();
     await this.loadTags();
     await this.store.load();
     await this.flushTags();
     return this;
+  }
+
+  /** Re-reads .brain/config.json (it changed on disk). */
+  async reloadConfig(): Promise<void> {
+    this.config = { ...DEFAULT_CONFIG, ...JSON.parse(await readFile(this.configPath, "utf8")) };
   }
 
   close(): void {
@@ -322,6 +331,11 @@ export class Vault {
 
   // --- Accessors -----------------------------------------------------------
   /** Entry metadata (bodies are loaded on demand with loadEntry). */
+  /** Changes whenever the vault's contents or lock state change (a union's merge cache key). */
+  changeKey(): string {
+    return `${this.store.topics.size}:${this.store.entries.size}:${this.session.unlocked}:${this.privateEntries.size}`;
+  }
+
   allEntries(includePrivate = true): EntryRef[] {
     const list: EntryRef[] = [...this.store.entries.values()].map((c) => c.item);
     if (includePrivate && this.session.unlocked) list.push(...this.privateEntries.values());

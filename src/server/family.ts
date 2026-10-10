@@ -8,6 +8,7 @@ import { localIso } from "../core/time.ts";
 import type { Topic } from "../core/types.ts";
 import { slugify } from "../core/util.ts";
 import type { Vault } from "../core/vault.ts";
+import type { VaultReader } from "../core/union.ts";
 import type { FamilyLinkView, FamilyPerson, FamilyTreeResponse } from "../shared/api.ts";
 
 export class FamilyError extends Error {
@@ -45,12 +46,12 @@ function linkView(from: string, l: { to: string; steps: string; mod?: string; on
 }
 
 /** The vault owner's record (relationship: self), if any. */
-export function selfSlug(vault: Vault): string | undefined {
+export function selfSlug(vault: VaultReader): string | undefined {
   return vault.allTopics().find((t) => t.meta.type === "people" && (t.meta as any).relationship === "self")?.meta.slug;
 }
 
 /** `slug`'s family tree: every relative, however many generations away, and the links between them. */
-export function familyTree(vault: Vault, slug: string): FamilyTreeResponse | null {
+export function familyTree(vault: VaultReader, slug: string): FamilyTreeResponse | null {
   const t = vault.getTopic(slug);
   if (!t || t.meta.type !== "people") return null;
   const g = new FamilyGraph(vault.allTopics());
