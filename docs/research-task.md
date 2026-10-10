@@ -59,3 +59,24 @@ Follow the `llacer:research` skill exactly, in **unattended** mode, using the `l
 6. Call `research_end` with per-source counts (auto-saved, pending, private pending, skipped) and how far the backfill has reached.
 7. Final message: a short summary, ending with "Say 'review research' to go through N pending items" when N > 0.
 ````
+
+## Optional: run the gate without a model
+
+Every poll above starts a Claude session, even when it only skips. `scripts/research-gate.ts`
+makes the same checks with no model: it calls Claude's usage endpoint and looks at recent session
+transcripts. Run it from a timer (Windows Task Scheduler) and start the research only on a go.
+
+```bash
+npm run research:gate -- --probe       # first: confirm the usage response matches what the script expects
+npm run research:gate                  # exit 0 = go, 10 = skip (with the reason), 2 = error
+npm run research:gate -- -- <command>  # run <command> only on a go
+```
+
+The usage endpoint (`/api/oauth/usage`) is undocumented, and the script's field names come from
+third-party reports. Run `--probe` first. If it can't parse the response, the gate skips forever
+and says so, so a changed endpoint can't trigger runs by mistake. The script reads your Claude
+login token from `~/.claude/.credentials.json` (or `CLAUDE_CODE_OAUTH_TOKEN`) and sends it only to
+`api.anthropic.com`. It never prints it.
+
+"No other session" means no transcript under `~/.claude/projects` written in the last 10 minutes,
+ignoring scratch workspaces, where scheduled tasks run.
