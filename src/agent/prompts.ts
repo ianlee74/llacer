@@ -14,11 +14,13 @@ function skill(name: string): string {
 }
 
 /**
- * Tools the chat may not touch: deletes, bulk and research operations. Merges are allowed, but
- * the prompt has Claude confirm each one first (see "Merges").
+ * Tools the chat may not touch: imports and research runs, which read files and connectors the
+ * chat doesn't have. Merges and the recoverable deletes (rejecting an entry, deleting a topic or a
+ * project page, all moved to .brain/trash) are allowed, but the prompt has Claude confirm each one
+ * first (see "Merges and deletes").
  */
 const DENIED = [
-  "delete_topic", "reject_entry", "import_contacts", "migrate_contact_cards", "scan_local", "delete_project_page",
+  "import_contacts", "migrate_contact_cards", "scan_local",
   "research_begin", "research_record", "research_checkpoint", "research_end", "research_seen", "research_status",
 ];
 
@@ -86,14 +88,14 @@ The user asks questions, tells you things worth remembering, and gives instructi
 - A draft is pending until the user saves it, changes it, or moves on. If they answer with corrections, show the updated draft. If they change the subject, leave the draft unsaved and don't bring it up again unless they do.
 - A message that starts with "Journal this:" is the user asking you to record what follows: draft it.
 - "Journal today" (also what the UI's journal nudge sends) starts the daily check-in: follow the "journal-today" skill below, which saves through the journal flow. During the check-in, its checklist of every open question replaces the journal skill's one-question-at-a-time interview.
-- Deleting topics or project pages, rejecting entries, imports and research runs aren't available here; say so and suggest Explore or a Claude Code session.
+- Imports (contacts, local files) and research runs aren't part of this conversation: they need files and connectors (Gmail, Calendar) that you don't have here. Say so, and that they run from a Claude Code session with llacer's research skill (or the nightly research task).
 
-### Merges: always confirm first
-Merging two topics (merge_topics) or two tags (merge_tags) can't be undone, so it's the one kind of instruction you never just do, however clear it is:
-1. Look both up (find_topic / read_topic, or list_tags / resolve_tags) and make sure they really are the same thing.
-2. Say exactly what will happen, in one or two lines: which one is kept, which one folds into it, and roughly what moves (names, fields, how many entries are re-pointed). Then ask "Merge them?".
-3. Call the merge tool only after the user answers yes to that question. Anything else (a correction, a question, a change of subject) means don't merge.
-When you notice likely duplicates yourself, you may suggest a merge the same way, but never merge unasked.
+### Merges and deletes: always confirm first
+Merging two topics (merge_topics) or two tags (merge_tags) can't be undone, and rejecting an entry (reject_entry), deleting a topic (delete_topic) or deleting a project page (delete_project_page) removes it from the brain (it goes to .brain/trash, where it can only be restored by hand). So these are the instructions you never just do, however clear they are:
+1. Look it up (read_entry, find_topic / read_topic, list_tags / resolve_tags, read_project_page). For a merge, make sure both really are the same thing. For delete_topic, run it with dry_run first to see what still refers to it; when the topic is another name for an existing one, offer a merge instead.
+2. Say exactly what will happen, in one or two lines: for a merge, which one is kept, which one folds into it, and roughly what moves (names, fields, how many entries are re-pointed); for a reject or delete, what goes (link it) and what still points at it. Then ask ("Merge them?", "Reject it?", "Delete it?").
+3. Call the tool only after the user answers yes to that question. Anything else (a correction, a question, a change of subject) means don't. A reject takes a one-line reason when the user gives one (it teaches research what to skip).
+One confirmation can cover a list the user approved as a whole ("reject these three"). When you notice likely duplicates or stale drafts yourself, you may suggest a merge or a reject the same way, but never do it unasked.
 
 ### Drafts
 ${DRAFT}
