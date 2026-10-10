@@ -25,12 +25,14 @@ export interface BrainSetOptions {
 }
 
 export class BrainSet {
-  readonly registry: Registry;
+  private registry: Registry;
   /** True when the set comes from --vault or $LLACER_VAULT rather than the saved registry. */
   readonly ephemeral: boolean;
   private readonly vaults = new Map<string, Vault>();
   private readonly opened = new Set<string>();
   private readonly indexPath?: (def: BrainDef) => string;
+  /** Told about every brain once its vault is open (e.g. to watch its lock). */
+  onOpen: ((brain: Brain) => void) | null = null;
 
   constructor(registry: Registry, opts: { ephemeral?: boolean; indexPath?: (def: BrainDef) => string } = {}) {
     validateRegistry(registry);
@@ -50,6 +52,15 @@ export class BrainSet {
       return new BrainSet({ brains: [def], default_brain: def.id }, { ephemeral: true, indexPath: opts.indexPath });
     }
     return new BrainSet(readRegistry(), { indexPath: opts.indexPath });
+  }
+
+  /** One brain around a Vault that's already open (tests, and callers from before brains). */
+  static fromVault(vault: Vault, def: Partial<BrainDef> = {}): BrainSet {
+    const d: BrainDef = { id: "personal", name: "Personal", enabled: true, ...def, path: vault.root };
+    const set = new BrainSet({ brains: [d], default_brain: d.id }, { ephemeral: true });
+    set.vaults.set(d.id, vault);
+    set.opened.add(d.id);
+    return set;
   }
 
   get defs(): BrainDef[] {
@@ -95,6 +106,15 @@ export class BrainSet {
     return this.defs.filter((b) => b.enabled).map((b) => this.get(b.id));
   }
 
+  /** The brains whose vaults are open right now. */
+  openBrains(): Brain[] {
+    return this.defs.filter((b) => this.opened.has(b.id)).map((b) => this.get(b.id));
+  }
+
+  isOpen(id: string): boolean {
+    return this.opened.has(id);
+  }
+
   /** The brains a selection names (unknown ids are an error), else the enabled ones. */
   select(ids?: string[]): Brain[] {
     if (!ids?.length) return this.enabled();
@@ -112,13 +132,56 @@ export class BrainSet {
 
   /** Opens the vaults of the given brains (default: the enabled ones plus the default brain). */
   async open(brains: Brain[] = [...this.enabled(), this.default()]): Promise<void> {
-    const seen = new Set<string>();
     for (const b of brains) {
-      if (seen.has(b.def.id) || this.opened.has(b.def.id)) continue;
-      seen.add(b.def.id);
+      if (this.opened.has(b.def.id)) continue;
       await b.vault.open();
       this.opened.add(b.def.id);
+      this.onOpen?.(b);
     }
+  }
+
+  /**
+   * Which brain a write goes to:
+   *   1. the one named (`brain`);
+   *   2. the brain an entry or to-do already lives in (`entryId`);
+   *   3. for a topic (`slug`), the one selected brain that has it; when several do, the caller
+   *      must say which;
+   *   4. the default brain.
+   */
+  writeTarget(o: { brain?: string; entryId?: string; slug?: string; selection?: string[] } = {}): Brain {
+    if (o.brain) return this.get(o.brain);
+    if (o.entryId) {
+      const id = o.entryId.split("#")[0];
+      const owner = this.openBrains().find((b) => b.vault.getEntry(id));
+      if (owner) return owner;
+    }
+    if (o.slug) {
+      const owners = this.select(o.selection).filter((b) => this.opened.has(b.def.id) && b.vault.getTopic(o.slug!));
+      if (owners.length === 1) return owners[0];
+      if (owners.length > 1) {
+        throw new Error(`"${o.slug}" is in more than one brain (${owners.map((b) => b.def.id).join(", ")}). Say which brain to change.`);
+      }
+    }
+    return this.default();
+  }
+
+  /**
+   * Re-reads the saved registry after a change (`brain brains …`, /api/brains): brains that are
+   * gone, or whose folder changed, are closed. A set from --vault doesn't follow the registry.
+   */
+  reload(): void {
+    if (this.ephemeral) return;
+    const next = readRegistry();
+    validateRegistry(next);
+    for (const [id, v] of this.vaults) {
+      const def = next.brains.find((b) => b.id === id);
+      if (!def || !samePath(def.path, v.root)) {
+        v.close();
+        this.vaults.delete(id);
+        this.opened.delete(id);
+      }
+    }
+    this.registry = next;
   }
 
   close(): void {

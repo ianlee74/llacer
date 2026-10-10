@@ -53,6 +53,10 @@ export interface VaultReader {
   expandTags: Vault["expandTags"];
   search(query: string, q?: Parameters<Vault["search"]>[1]): (ReturnType<Vault["search"]>[number] & { brain?: string })[];
   readTopic(slug: string, timelineLimit?: number): ReturnType<Vault["readTopic"]> & { brains?: string[]; records?: TopicRecordPart[]; conflicts?: MergeConflict[] };
+  /** The brains read (a UnionView; a plain Vault has none). */
+  brainIds?(): string[];
+  /** Which brain an entry is in (a UnionView). */
+  brainOfEntry?(id: string): string | undefined;
 }
 
 export interface TopicRecordPart {

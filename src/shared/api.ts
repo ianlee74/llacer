@@ -70,8 +70,40 @@ export interface EngineStatus extends Availability {
   online: boolean;
 }
 
+/** A registered brain (personal, work, demo…) as the web app sees it. */
+export interface BrainStatus {
+  id: string;
+  name: string;
+  color?: string;
+  /** In the default set of brains reads span. */
+  enabled: boolean;
+  /** Where new entries, to-dos and topics go. */
+  default: boolean;
+  /** Part of what this request read (the selection, else the enabled brains). */
+  selected: boolean;
+  /** Its vault is open in this server (it was enabled or selected). */
+  open: boolean;
+  private_tier: "unlocked" | "locked" | "not set up";
+  unlock_seconds_left: number;
+  /** Open brains only. */
+  counts?: { entries: number; topics: number; tags: number };
+  /** The folder (this PC only). */
+  path?: string;
+  /** False when the folder holds no llacer vault (moved, or a drive that isn't there). */
+  exists?: boolean;
+}
+
+/** GET /api/brains. */
+export interface BrainsResponse {
+  brains: BrainStatus[];
+  default_brain: string;
+  /** Started with --vault (or LLACER_VAULT): one brain, and the registry can't be changed here. */
+  pinned: boolean;
+}
+
 export interface ContextResponse {
   now: string;
+  /** Across the brains read: "locked" while any of them is. */
   private_tier: "unlocked" | "locked" | "not set up";
   unlock_seconds_left: number;
   counts: { entries: number; topics: number; tags: number };
@@ -80,6 +112,11 @@ export interface ContextResponse {
   access: Access;
   /** Active nudges (src/server/nudges.ts): at most one of each kind. */
   nudges: Nudge[];
+  /** Every registered brain; counts and topics above are across the selected ones. */
+  brains?: BrainStatus[];
+  default_brain?: string;
+  /** The brains this request read. */
+  selection?: string[];
 }
 
 /** A reminder `brain serve` raised by itself, e.g. no journal entry for a few hours. */
@@ -214,6 +251,8 @@ export interface ExploreItem {
   what?: string;
   streams: ExploreStream[];
   private?: boolean;
+  /** Which brain it's from (when several are read). */
+  brain?: string;
 }
 
 export interface RiverYear {
@@ -260,6 +299,8 @@ export interface GraphNode {
   degree: number;
   /** Edges to topics the node limit left off the graph. */
   hidden?: number;
+  /** The brains it's in (when several are read). */
+  brains?: string[];
 }
 
 export interface GraphEdge {
@@ -300,6 +341,10 @@ export interface TopicRecord {
   slug: string;
   title: string;
   type: string;
+  /** The brains it's in (when several are read); the first one's record is the primary. */
+  brains?: string[];
+  /** In more than one brain: each brain's own text. */
+  records?: { brain: string; summary: string }[];
   aliases?: string[];
   roles?: { name: string; from?: string; to?: string }[];
   status?: string;
@@ -341,6 +386,8 @@ export interface EntryRecord {
   locked?: boolean;
   /** Private parts of a public entry left out (as placeholders) because the private tier is locked. */
   private_parts_hidden?: number;
+  /** Which brain it's in (when several are read). */
+  brain?: string;
 }
 
 /** An item on the zoomable timeline: an ExploreItem with the interval its date can mean. */
@@ -448,6 +495,8 @@ export interface SearchHit {
   date?: string;
   snippet?: string;
   private?: boolean;
+  /** The brains it's in (when several are read). */
+  brains?: string[];
 }
 
 /**

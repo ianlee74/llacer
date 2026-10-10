@@ -61,8 +61,8 @@ Usage:
   brain passkey list | remove <name>   The passkeys that can sign in remotely
   brain service install|remove|status  Run "brain serve" at Windows sign-in (a scheduled task, as you)
 
-Brain: --brain <id> picks a registered brain for doctor, tag, index-photos, passphrase and serve
-(default: the default brain). --vault <path>, else $LLACER_VAULT, uses that one folder instead.
+Brain: --brain <id> picks a registered brain for doctor, tag, index-photos and passphrase
+(default: the default brain); serve reads every enabled brain. --vault <path>, else $LLACER_VAULT, uses that one folder instead.
 (now: ${describeBrains()})
 
 API fallback: set ANTHROPIC_API_KEY to let chat use API credits when Claude Code isn't available
@@ -352,11 +352,14 @@ async function serve() {
   const tiles = mapTiles(); // and a bad LLACER_MAP_TILES
   const nudgeHours = journalNudgeHours(); // and a bad LLACER_JOURNAL_NUDGE_HOURS
   const log = logger("server", format);
-  const v = await new Vault(brainRoot()).open();
+  // Every enabled brain (and the default one) opens now; others open when a browser selects them.
+  const brains = BrainSet.resolve({ vaultArg: values.vault });
+  await brains.open();
+  const v = brains.default().vault; // the journal nudge watches the default brain
   // Toasts on the PC itself (Windows); a container has no desktop to show them on.
   const toasts = process.platform === "win32" && !remote?.proxy ? windowsToasts(() => `${server.origin}/?journal`, log) : null;
   const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier: toasts, log }) : null;
-  const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles, nudge });
+  const server = new LlacerServer(brains, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles, nudge });
   await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
   nudge?.start();
   if (remote?.proxy) {
@@ -383,7 +386,7 @@ async function serve() {
   worker?.stop();
   await nudge?.stop();
   await server.stop();
-  v.close();
+  brains.close();
 }
 
 async function worker() {
