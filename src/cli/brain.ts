@@ -21,6 +21,7 @@ import { ApiEngine, apiSettings } from "../agent/api.ts";
 import { EngineRouter } from "../agent/router.ts";
 import { Worker } from "../agent/worker.ts";
 import { mapTiles, remoteSettings } from "../server/settings.ts";
+import { JournalNudge, journalNudgeHours, windowsToasts } from "../server/nudges.ts";
 import { logFormat, logger, type LogFormat } from "../server/log.ts";
 import { ENROLL_MINUTES, createEnrollment, listPasskeys, removePasskeys } from "../server/auth.ts";
 import { installService, removeService, serviceStatus } from "./service.ts";
@@ -276,10 +277,15 @@ async function serve() {
   if (!values["no-worker"]) apiSettings(); // and so does a bad LLACER_API_EFFORT
   const remote = remoteSettings(); // and a half-done remote access setup
   const tiles = mapTiles(); // and a bad LLACER_MAP_TILES
+  const nudgeHours = journalNudgeHours(); // and a bad LLACER_JOURNAL_NUDGE_HOURS
   const log = logger("server", format);
   const v = await new Vault(root).open();
-  const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles });
+  // Toasts on the PC itself (Windows); a container has no desktop to show them on.
+  const toasts = process.platform === "win32" && !remote?.proxy ? windowsToasts(() => `${server.origin}/?journal`, log) : null;
+  const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier: toasts, log }) : null;
+  const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles, nudge });
   await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
+  nudge?.start();
   if (remote?.proxy) {
     // No browser on this machine (a container): the launch link only works from inside it.
     log(`llacer: ${remote.origin} through a TLS-ending proxy, which reaches llacer over HTTP on ${remote.proxy.host}:${server.proxyPort}. Signing in with a passkey. Remote unlocks last ${remote.unlockMinutes} minute${remote.unlockMinutes === 1 ? "" : "s"}.`,
@@ -302,6 +308,7 @@ async function serve() {
   }
   await stopRequested(); // Ctrl+C, the window closing, a service stop, or scripts/start.ts asking
   worker?.stop();
+  await nudge?.stop();
   await server.stop();
   v.close();
 }

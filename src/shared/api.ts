@@ -78,6 +78,18 @@ export interface ContextResponse {
   todos: Record<string, number>;
   engine: EngineStatus;
   access: Access;
+  /** Active nudges (src/server/nudges.ts): at most one of each kind. */
+  nudges: Nudge[];
+}
+
+/** A reminder `brain serve` raised by itself, e.g. no journal entry for a few hours. */
+export interface Nudge {
+  kind: "journal";
+  title: string;
+  message: string;
+  /** The last entry it's counting from (null: there's none yet). */
+  since: string | null;
+  raised_at: string;
 }
 
 /**

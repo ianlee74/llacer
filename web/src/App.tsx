@@ -174,6 +174,20 @@ export function App() {
     return key;
   }, [chat.send]);
 
+  /** The daily check-in (journal-today), from the journal nudge's indicator or its toast. */
+  const journalToday = useCallback(() => {
+    go({ view: "converse" });
+    void sendText("Journal today");
+  }, [go, sendText]);
+  // The toast's "Journal now" opens /?journal: start the check-in once, then tidy the address.
+  const fromToast = useRef(new URLSearchParams(location.search).has("journal"));
+  useEffect(() => {
+    if (!fromToast.current || !ctx) return;
+    fromToast.current = false;
+    history.replaceState(history.state, "", location.pathname);
+    journalToday();
+  }, [ctx, journalToday]);
+
   function submit(e?: FormEvent) {
     e?.preventDefault();
     if (!draft.trim() || busy) return;
@@ -257,6 +271,13 @@ export function App() {
       <button type="button" aria-pressed={route.view === "work"} onClick={() => go(route.view === "work" ? route : { view: "work" })}>Work</button>
     </nav>
   );
+  const journalNudge = ctx?.nudges?.find((n) => n.kind === "journal");
+  const nudgeUi = journalNudge && (
+    <button type="button" className="lockchip nudge" onClick={journalToday} disabled={busy}
+      title={`${journalNudge.message} Start today's check-in.`} aria-label={`${journalNudge.title}: ${journalNudge.message}`}>
+      ✎ <span className="wide-only">journal · </span>{journalNudge.since ? ago(journalNudge.since) : "now"}
+    </button>
+  );
   const lockUi = ctx && ctx.private_tier !== "not set up" && (isUnlocked
     ? <>
         <span className="lockchip open" title="Private data is unlocked; it locks again by itself">● <span className="wide-only">unlocked · </span>{Math.max(1, Math.ceil(ctx.unlock_seconds_left / 60))} min</span>
@@ -279,6 +300,7 @@ export function App() {
         <div className="brand"><img src="/favicon.svg" alt="" /><span className="brand-name">llacer</span></div>
         {views}
         <div className="top-right">
+          {nudgeUi}
           {lockUi}
           {isLocal && remoteOrigin && (
             <button type="button" className="iconbtn" onClick={() => setAddDevice(true)} title="Add a device (a passkey on a phone or laptop)" aria-label="Add a device">
@@ -482,6 +504,12 @@ function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, o
       )}
     </div>
   );
+}
+
+/** "5h", "2d": how long since a time, for the journal nudge's indicator. */
+function ago(iso: string): string {
+  const hours = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 3_600_000));
+  return hours < 48 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
 const tokens = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));

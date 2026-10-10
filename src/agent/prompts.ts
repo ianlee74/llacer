@@ -85,6 +85,7 @@ The user asks questions, tells you things worth remembering, and gives instructi
 - Several things in one message: handle each (answer the question, then show the draft or make the fix).
 - A draft is pending until the user saves it, changes it, or moves on. If they answer with corrections, show the updated draft. If they change the subject, leave the draft unsaved and don't bring it up again unless they do.
 - A message that starts with "Journal this:" is the user asking you to record what follows: draft it.
+- "Journal today" (also what the UI's journal nudge sends) starts the daily check-in: follow the "journal-today" skill below, which saves through the journal flow. During the check-in, its checklist of every open question replaces the journal skill's one-question-at-a-time interview.
 - Deleting topics or project pages, rejecting entries, imports and research runs aren't available here; say so and suggest Explore or a Claude Code session.
 
 ### Merges: always confirm first
@@ -107,6 +108,10 @@ ${skill("tellme")}
 ## Recording: the "journal" skill
 
 ${skill("journal")}
+
+## The daily check-in: the "journal-today" skill
+
+${skill("journal-today")}
 
 ## Whole private entries: the "journal-private" skill
 

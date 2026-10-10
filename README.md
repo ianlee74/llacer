@@ -11,7 +11,7 @@
 
 A personal second brain that keeps everything in time order. It's a folder of plain
 markdown files (the *vault*, wherever you choose; `brain setup` asks) that Obsidian can
-open as a vault. An MCP server lets Claude read and write it, and six skills drive it.
+open as a vault. An MCP server lets Claude read and write it, and seven skills drive it.
 
 ## Layout
 ```
@@ -64,6 +64,18 @@ open as a vault. An MCP server lets Claude read and write it, and six skills dri
   questions, due tasks and gaps, plus months with no entries, people whose relationship
   to you is unknown, and low-confidence entries. It writes each answer back as it goes.
   The journal nudges mention due tasks and offer a question or two.
+- **Daily check-in.** Say "journal today" (`journal-today`) and llacer reads today's
+  entries, then lists every daily question they haven't answered yet, all at once: to-dos
+  due today, your health, your pets' health and temperament, breakfast, lunch, dinner and
+  snacks, vitamins, anything memorable, and exercise. Answer in your own words; after each
+  reply it saves what you said and lists what's still open. The answers go in one "Daily
+  check-in" entry for the day, with health kept private. Once they're all answered, it
+  asks llacer's most important research question, then the next, one at a time, until you
+  say stop.
+- **Journal nudge.** After 4 hours without an entry, `brain serve` shows a ✎ indicator in
+  the web app and a Windows toast. Only the latest is kept (a new one replaces the last),
+  writing an entry clears it, and **Journal now** starts the daily check-in
+  (`LLACER_JOURNAL_NUDGE_HOURS`, see [docs/configuration.md](docs/configuration.md)).
 - **Contact records.** Every person, organization and pet has one record (its topic note):
   names, emails, phones, addresses, dates, organization, relations and public notes.
   Only ID numbers and private notes are encrypted, in a sidecar next to the note. Google
