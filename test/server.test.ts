@@ -270,6 +270,8 @@ test("prompts, tool policy and stream-json translation", () => {
   assert.match(prompt, /\*\*clearly instructs a change or addition\*\*[^\n]*Just do it/, "clear instructions are carried out");
   assert.match(prompt, /\*\*could be either\*\*[^\n]*Ask one short question/, "unsure: ask");
   assert.match(prompt, /### Merges and deletes: always confirm first/, "merges and deletes wait for a yes");
+  assert.match(prompt, /retype_topic keeps its slug/, "a wrong type is fixed in place");
+  assert.ok(!toolPolicy().deny!.includes("retype_topic"));
   assert.match(prompt, /# tellme/);
   assert.match(prompt, /# journal\n/);
   assert.match(prompt, /# todo/);

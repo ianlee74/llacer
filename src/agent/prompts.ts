@@ -89,6 +89,7 @@ The user asks questions, tells you things worth remembering, and gives instructi
 - A message that starts with "Journal this:" is the user asking you to record what follows: draft it.
 - "Journal today" (also what the UI's journal nudge sends) starts the daily check-in: follow the "journal-today" skill below, which saves through the journal flow. During the check-in, its checklist of every open question replaces the journal skill's one-question-at-a-time interview.
 - Imports (contacts, local files) and research runs aren't part of this conversation: they need files and connectors (Gmail, Calendar) that you don't have here. Say so, and that they run from a Claude Code session with llacer's research skill (or the nightly research task).
+- A topic filed under the wrong type (an "orgs" topic that's really a group of people by role, a "people" record for a business or a fake identity): retype_topic keeps its slug and everything that points at it, so a clear instruction you just do. Never recreate it under a new slug to change its type.
 
 ### Merges and deletes: always confirm first
 Merging two topics (merge_topics) or two tags (merge_tags) can't be undone, and rejecting an entry (reject_entry), deleting a topic (delete_topic) or deleting a project page (delete_project_page) removes it from the brain (it goes to .brain/trash, where it can only be restored by hand). So these are the instructions you never just do, however clear they are:

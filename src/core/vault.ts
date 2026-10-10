@@ -20,6 +20,7 @@ import { Todos } from "./todos.ts";
 import { ConflictError, Drafts, History, ProjectPages, Templates, revOf, type Version } from "./work.ts";
 import { readAppConfig } from "./app-config.ts";
 import { CONTACT_TYPES } from "./types.ts";
+import type { Relation } from "./connections.ts";
 import type {
   ContactId, ContactPrivate, ContactPrivatePatch, Entry, EntryEvent, EntryMeta, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
 } from "./types.ts";
@@ -960,6 +961,12 @@ export class Vault {
   async upsertTopic(input: {
     type: string; slug?: string; title: string; summary?: string; aliases?: string[]; tags?: string[];
     fields?: Record<string, any>; append_summary?: boolean;
+    /** Tags to take off (`tags` only ever adds). */
+    remove_tags?: string[];
+    /** Relations to add, or to update when one with the same kind, with, label and from exists. */
+    add_relations?: Relation[];
+    /** Relations to take off: each removes every relation matching all the keys it gives. */
+    remove_relations?: Partial<Relation>[];
     /** Contact records only: ID numbers and private notes, kept in the encrypted sidecar. */
     private?: Omit<ContactPrivatePatch, "topic" | "google_note" | "google_note_label">;
   }): Promise<{ slug: string; path: string; created: boolean; private?: "sidecar" | "pending"; warnings: string[] }> {
@@ -969,7 +976,7 @@ export class Vault {
     const existing = this.getTopic(slug);
     const warnings: string[] = [];
     if (existing && existing.meta.type !== type) {
-      throw new Error(`Topic slug "${slug}" already exists as a ${existing.meta.type} topic. Slugs are unique across all topic types.`);
+      throw new Error(`Topic slug "${slug}" already exists as a ${existing.meta.type} topic. Slugs are unique across all topic types; to change its type, use retype_topic.`);
     }
     if (!existing) {
       const similar = this.findTopic(input.title, type).matches.filter((m) => m.score >= 0.8);
@@ -997,7 +1004,19 @@ export class Vault {
       created: existing?.meta.created ?? now,
       updated: now,
     } as TopicMeta;
-    if ("gender" in fields) {
+    if (input.remove_tags?.length) {
+      const drop = new Set(input.remove_tags.map((t) => this.tags.lookup(t) ?? slugify(t)));
+      meta.tags = meta.tags!.filter((t) => !drop.has(t));
+    }
+    if (input.add_relations?.length || input.remove_relations?.length) {
+      meta.relations = patchRelations((meta.relations ?? []) as Relation[], input.add_relations ?? [], input.remove_relations ?? []);
+      if (!meta.relations.length) delete meta.relations;
+    }
+    if ("gender" in fields && !GENDERED_TYPES.includes(type)) {
+      // Organizations, places, ideas... have no gender; one here usually means a misfiled record.
+      delete (meta as any).gender;
+      if (normalizeGender(fields.gender)) warnings.push(`A ${type} topic has no gender, so it wasn't stored. If "${slug}" is really a person, retype_topic it to people.`);
+    } else if ("gender" in fields) {
       // Stored as "female" or "male"; null or "" clears it.
       const raw = fields.gender;
       const g = normalizeGender(raw);
@@ -1170,6 +1189,58 @@ export class Vault {
     return { deleted: true, slug, trashed, ...refs };
   }
 
+  /**
+   * Changes a topic's type in place (an "orgs" topic that is really a tag-worthy role, a
+   * "people" record for something that isn't a person): the file moves to the new type's
+   * folder, keeping its slug, id, fields, relations, tags and notes, so every reference
+   * stays valid. A contact's private sidecar moves with it, which needs a contact type.
+   */
+  async retypeTopic(slug: string, type: string, opts: { dry_run?: boolean } = {}) {
+    await this.refresh();
+    const t = this.getTopic(slug);
+    if (!t) throw new Error(`Topic "${slug}" not found.`);
+    const to = slugify(type);
+    if (!to) throw new Error("A type is needed.");
+    const from = t.meta.type;
+    if (from === to) throw new Error(`"${slug}" is already a ${to} topic.`);
+    const sidecar = sidecarPath(t.path);
+    const hasPrivate = existsSync(this.p(sidecar)) || this.pendingPrivateFiles(slug).length > 0;
+    if (hasPrivate && !CONTACT_TYPES.includes(to)) {
+      throw new Error(`"${slug}" has ID numbers or private notes, which only contact records (${CONTACT_TYPES.join(", ")}) can hold. Retype it to one of those, or move the private data first.`);
+    }
+    if (from === "projects" && existsSync(this.p("topics", "projects", slug))) {
+      throw new Error(`"${slug}" has project pages (topics/projects/${slug}/); a non-project can't keep them.`);
+    }
+    const rel = `topics/${to}/${slug}.md`;
+    if (existsSync(this.p(rel))) throw new Error(`${rel} already exists.`);
+    const meta = { ...structuredClone(t.meta), type: to } as TopicMeta;
+    const dropped: string[] = [];
+    if ((meta as any).gender !== undefined && !GENDERED_TYPES.includes(to)) {
+      delete (meta as any).gender;
+      dropped.push("gender");
+    }
+    const incoming = this.allTopics().filter((o) => o.meta.slug !== slug && ((o.meta.relations ?? []) as Relation[]).some((r) => r.with === slug)).map((o) => o.meta.slug);
+    const workEntries = from === "projects" ? this.allEntries().filter((e) => e.meta.project === slug).length : 0;
+    const warnings = [
+      ...(incoming.length ? [`${incoming.length} topic(s) have relations to "${slug}" (${incoming.slice(0, 10).join(", ")}${incoming.length > 10 ? "…" : ""}); they still point at it. Check that their kinds (member-of, works-at…) still make sense for a ${to} topic.`] : []),
+      ...(workEntries ? [`${workEntries} work entries name "${slug}" as their project; a project field only means something for a projects topic.`] : []),
+    ];
+    const result = { slug, from, to, path: rel, dropped, private: hasPrivate ? "moved" as const : undefined, incoming_relations: incoming.length, warnings };
+    if (opts.dry_run) return { dry_run: true, ...result };
+
+    meta.updated = localIso();
+    await this.writeTopic({ meta, body: t.body, path: rel });
+    await unlink(this.p(t.path));
+    this.store.removePath(t.path);
+    if (existsSync(this.p(sidecar))) await rename(this.p(sidecar), this.p(sidecarPath(rel)));
+    const linked = Object.entries(this.tags.tags).filter(([, d]) => d.topic === `${from}/${slug}`);
+    if (linked.length) {
+      for (const [, d] of linked) d.topic = `${to}/${slug}`;
+      await this.saveTags();
+    }
+    return { dry_run: false, ...result };
+  }
+
   /** A merged contact's sidecar folds into the target's (unlocked), or follows it until the next unlock. */
   private async mergeContactPrivate(src: Topic, dst: Topic): Promise<"merged" | "moved" | "pending" | "queued"> {
     const pendingDir = this.p(PENDING_PRIVATE_DIR);
@@ -1207,10 +1278,13 @@ export class Vault {
     return toPosix(path.relative(this.root, dest));
   }
 
-  listTopics(type?: string, limit = 200, offset = 0) {
+  /** Topics, optionally of one type and/or carrying any of `tags` (hierarchical: "work" includes "acme"). */
+  listTopics(type?: string, limit = 200, offset = 0, tags?: string[]) {
+    const wanted = this.expandTags(tags?.map((t) => this.tags.lookup(t) ?? slugify(t)));
     const all = this.allTopics()
       .filter((t) => !type || t.meta.type === type)
-      .map((t) => ({ slug: t.meta.slug, type: t.meta.type, title: t.meta.title, aliases: t.meta.aliases, roles: t.meta.roles, status: t.meta.status }))
+      .filter((t) => !wanted || (t.meta.tags ?? []).some((x) => wanted.has(x)))
+      .map((t) => ({ slug: t.meta.slug, type: t.meta.type, title: t.meta.title, aliases: t.meta.aliases, tags: t.meta.tags?.length ? t.meta.tags : undefined, roles: t.meta.roles, status: t.meta.status }))
       .sort((a, b) => a.type.localeCompare(b.type) || a.title.localeCompare(b.title));
     return page(all, offset, limit);
   }
@@ -1664,6 +1738,32 @@ export class Vault {
 }
 
 /** A tag's linked topic is stored as a slug or a path ending in it. */
+/** Topic types whose records can have a gender. */
+const GENDERED_TYPES = ["people", "pets"];
+
+/** The parts of a relation that tell two of them apart: one works-at stint from the next. */
+const relationKey = (r: Partial<Relation>) => [r.kind, r.with, r.label ?? r.title ?? "", r.from ?? ""].join("|");
+
+/**
+ * Adds and removes relations without resending the whole list. An added relation with the same
+ * kind, with, label and from as one already there updates it (e.g. closing a stint with `to`).
+ */
+export function patchRelations(list: Relation[], add: Relation[], remove: Partial<Relation>[]): Relation[] {
+  const matches = (r: Relation, q: Partial<Relation>) => Object.entries(q).every(([k, v]) => v === undefined || (r as any)[k] === v);
+  for (const q of remove) {
+    if (!Object.values(q).some((v) => v !== undefined)) throw new Error("A relation to remove needs at least one of kind, with, label, from or to.");
+  }
+  const out = list.filter((r) => !remove.some((q) => matches(r, q))).map((r) => ({ ...r }));
+  for (const r of add) {
+    if (!r.kind || !r.with) throw new Error("A relation to add needs kind and with.");
+    const same = out.find((x) => relationKey(x) === relationKey(r));
+    const clean = Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined && v !== "")) as unknown as Relation;
+    if (same) Object.assign(same, clean);
+    else out.push(clean);
+  }
+  return out;
+}
+
 function tagTopicIs(topic: string | undefined, slug: string): boolean {
   return !!topic && (topic === slug || topic.endsWith(`/${slug}`));
 }
