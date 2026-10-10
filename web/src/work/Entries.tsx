@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, Conflict, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MdEditor, SaveBadge, useAutosave, type EditMode } from "./Editor.tsx";
+import { BrainDot } from "../Brains.tsx";
 
 export const hm = (iso?: string) => (iso && iso.length > 10 ? iso.slice(11, 16) : "");
 export const TYPES = ["meeting", "1:1", "standup", "decision", "idea", "learning", "reflection"];
@@ -75,6 +76,7 @@ export function EntryCard({ entry, projects, onChanged, onFocus, focused, dim, s
       <time dateTime={entry.occurred}>{hm(entry.occurred)}{entry.end && hm(entry.end) !== hm(entry.occurred) && <small>{hm(entry.end)}</small>}</time>
       <div className="body">
         <div className="bhead">
+          <BrainDot id={entry.brain} />
           <ProjectPill value={entry.project} projects={projects} onChange={(p) => void meta({ project: p })} />
           <TypePick value={entry.type} onChange={(t) => void meta({ type: t })} />
           {entry.private && <span className="bmeta priv-tag">private</span>}
@@ -154,6 +156,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
       {!panel && <time dateTime={draft.started}>{hm(draft.started)}<small>draft</small></time>}
       <div className="body">
         <div className="bhead">
+          <BrainDot id={draft.brain} />
           <span className="draftbadge">Draft</span>
           <ProjectPill value={draft.project} projects={projects} onChange={(p) => void details({ project: p })} />
           <TypePick value={draft.type} onChange={(t) => void details({ type: t })} />

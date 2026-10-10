@@ -113,7 +113,8 @@ export const api = {
   work: {
     today: (date?: string) => call<TodayResponse>(`/api/work/today${date ? `?date=${date}` : ""}`),
     projects: () => call<{ items: WorkProject[] }>("/api/work/projects"),
-    newProject: (title: string) => send<WorkProject>("POST", "/api/work/projects", { title }),
+    /** `brain`: where it goes, when several are read (default: the default brain). */
+    newProject: (title: string, brain?: string) => send<WorkProject>("POST", "/api/work/projects", { title, brain }),
     hub: (slug: string) => call<ProjectHub>(`/api/work/projects/${enc(slug)}`),
     history: (slug: string, q: { q?: string; type?: string; offset?: number } = {}) =>
       call<{ items: WorkEntry[]; total: number; types: string[]; locked: boolean }>(`/api/work/projects/${enc(slug)}/entries?${new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`),

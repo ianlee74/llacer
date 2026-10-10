@@ -4,6 +4,7 @@
 // cycle P1, P2, P3 or none; drag ⋮⋮ or press Alt ↑/↓ to set your own order.
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api, PRIORITIES, type Priority, type Reminder, type WorkProject, type WorkTodo } from "../api.ts";
+import { BrainDot } from "../Brains.tsx";
 
 const NEXT: Record<string, Priority | "none"> = { none: "P1", P1: "P2", P2: "P3", P3: "none" };
 const dueLabel = (due?: string) => {
@@ -42,7 +43,7 @@ export function TodoRow({ t, projects, onChange, drag, onMove, showProject = tru
           ? <span className="qmark" title="A question llacer has for you" aria-hidden="true">?</span>
           : <input type="checkbox" aria-label={`Done: ${t.title}`} disabled={busy} onChange={() => void patch({ status: "done" })} />}
         <button type="button" className="todo-main" aria-expanded={open} title={open ? "Close" : "Open this to-do"} onClick={() => setOpen((o) => !o)}>
-          <span>{t.title}</span>
+          <span><BrainDot id={t.brain} />{t.title}</span>
           {(project || t.due) && <span className="src">{[project, dueLabel(t.due)].filter(Boolean).join(" · ")}</span>}
         </button>
         <button type="button" className={`prio ${t.priority ?? "none"}`} disabled={busy} title="Priority: click to change" aria-label={`Priority ${t.priority ?? "none"}; change`}
@@ -254,7 +255,7 @@ export function Reminders({ items, now }: { items: Reminder[]; now: string }) {
   if (!items.length) return <p className="muted small">No reminders today.</p>;
   const timed = items.filter((r) => r.time), allDay = items.filter((r) => !r.time);
   const past = timed.filter((r) => r.time! <= now), next = timed.filter((r) => r.time! > now);
-  const row = (r: Reminder, cls = "") => <div key={r.todo} className={`rem ${cls}`}><time>{r.time ?? "today"}</time><span>{r.title}</span></div>;
+  const row = (r: Reminder, cls = "") => <div key={r.todo} className={`rem ${cls}`}><time>{r.time ?? "today"}</time><span><BrainDot id={r.brain} />{r.title}</span></div>;
   return (
     <div>
       {allDay.map((r) => row(r))}

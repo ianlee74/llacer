@@ -729,6 +729,9 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .rail-add { font-size: 12px; }
 .newproj { display: flex; gap: 6px; padding: 0 4px 6px; }
 .newproj .btn-primary { flex: none; padding: 0 10px; min-height: 34px; }
+.newproj { flex-wrap: wrap; }
+.newproj input.fin { flex: 1 1 120px; min-width: 0; }
+.newproj select.fin { order: 3; flex: 1 0 100%; }
 .rail-empty { padding: 4px 8px; }
 .proj { display: grid; grid-template-columns: 28px 1fr auto; gap: 2px 9px; align-items: center; text-align: left; border: 1px solid transparent; background: none; border-radius: 10px; padding: 8px; cursor: pointer; width: 100%; }
 .proj:hover { background: var(--surface); }
