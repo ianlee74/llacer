@@ -376,8 +376,163 @@ export interface TopicRecord {
   timeline_total: number;
   last_mentioned?: { id: string; date: string; title: string };
   /** Contact records' ID numbers and private notes: shown unlocked, only "there are some" locked. */
-  private?: { locked: true } | { ids: { kind: string; value: string }[]; notes: string };
+  private?: { locked: true } | { ids: ContactIdNumber[]; notes: string };
+  /** The private tier is set up and unlocked, so ID numbers and private notes can be edited now. */
+  private_editable?: true;
+  /** Contact records (people, orgs, pets): the address-book data the card shows and edits. */
+  contact?: ContactCard;
   hidden_private: number;
+}
+
+/** An ID number in a contact's encrypted sidecar (SSN, passport, license, KTN…). */
+export interface ContactIdNumber {
+  kind: string;
+  value: string;
+  issued?: string;
+  expires?: string;
+  note?: string;
+}
+
+/** A dated event on a contact record (anniversary, death, graduation…); shown on the timeline. */
+export interface ContactDate {
+  label: string;
+  /** YYYY, YYYY-MM, YYYY-MM-DD, or --MM-DD without the year. */
+  date: string;
+}
+
+/** A relation the card edits: anything but family (the Family lens) and works-at (the employer). */
+export interface ContactRelation {
+  kind: string;
+  /** The other record's slug. */
+  with: string;
+  /** The other record's title (read-only; filled in by the server). */
+  title?: string;
+  type?: string;
+  label?: string;
+  from?: string;
+  to?: string;
+}
+
+/** A value with its address-book label ("home", "work", "mobile"…). */
+export interface ContactValue { value: string; label?: string }
+
+export interface ContactAddress {
+  label?: string;
+  street?: string;
+  extended?: string;
+  po_box?: string;
+  city?: string;
+  region?: string;
+  postal?: string;
+  country?: string;
+}
+
+/** An employer: one works-at stint on a person's record. */
+export interface Employment {
+  slug: string;
+  title: string;
+  /** The job title during this stint. */
+  job_title?: string;
+  from?: string;
+  to?: string;
+}
+
+/**
+ * A contact record's address-book data, public like the rest of the record (ID numbers and
+ * private notes stay in `TopicRecord.private`). Which scalars apply depends on the type: people
+ * have the job and personal fields, pets species and breed, organizations only the lists.
+ */
+export interface ContactCard {
+  emails: ContactValue[];
+  phones: ContactValue[];
+  websites: ContactValue[];
+  /** Social media and messaging handles; `label` names the network. */
+  handles: ContactValue[];
+  addresses: ContactAddress[];
+  /** Anything else the address book had, label: value. */
+  custom: ContactValue[];
+  /** YYYY-MM-DD, or --MM-DD without the year. */
+  birthday?: string;
+  pronouns?: string;
+  /** What they are to the vault owner ("sister", "colleague"). */
+  relationship?: string;
+  /** How or when they met. */
+  met?: string;
+  /** The current title. */
+  job_title?: string;
+  department?: string;
+  species?: string;
+  breed?: string;
+  /** Pets. */
+  vet?: string;
+  trainer?: string;
+  /** Organizations: the vault owner's role there, and when. */
+  role?: string;
+  start?: string;
+  end?: string;
+  /** Dated events on the record (anniversary, death…). */
+  dates: ContactDate[];
+  /** The relations the card edits: not family, not works-at. */
+  others: ContactRelation[];
+  /** People: the open works-at stint (its `job_title` is the title recorded on it). */
+  employer?: Employment;
+  /** Closed works-at stints, latest first. */
+  past_employers?: Employment[];
+}
+
+/**
+ * PUT /api/contacts/<slug>: changes a contact record's card. Every key given replaces that field:
+ * a list replaces the whole list, a scalar is set by a string and cleared by null or "". Keys left
+ * out are untouched. Values are trimmed; emails, websites and dates are checked.
+ */
+export interface ContactPatch {
+  emails?: ContactValue[];
+  phones?: ContactValue[];
+  websites?: ContactValue[];
+  handles?: ContactValue[];
+  addresses?: ContactAddress[];
+  custom?: ContactValue[];
+  birthday?: string | null;
+  pronouns?: string | null;
+  relationship?: string | null;
+  met?: string | null;
+  job_title?: string | null;
+  department?: string | null;
+  species?: string | null;
+  breed?: string | null;
+  vet?: string | null;
+  trainer?: string | null;
+  role?: string | null;
+  start?: string | null;
+  end?: string | null;
+  /** The record's name (its title; the slug doesn't change). */
+  title?: string;
+  /** Other names, replacing the list. */
+  aliases?: string[];
+  /** The public notes (the record's Markdown text), replacing them. */
+  summary?: string;
+  dates?: ContactDate[];
+  /** Replaces the relations the card edits; family and works-at relations are kept as they are. */
+  relations?: ContactRelation[];
+  /**
+   * People: the current employer. An existing organization by slug (`org`) or a new one by name
+   * (`new_org`); null ends the current stint. A changed employer closes the previous stint today
+   * and opens a new one from `since`; the same one keeps its stint (and takes `since` if given).
+   */
+  employer?: { org?: string; new_org?: string; since?: string } | null;
+  /**
+   * ID numbers and private notes (the encrypted sidecar), each replacing what's there. Needs the
+   * private tier unlocked: 423 while locked, 400 without a private tier.
+   */
+  private?: { ids?: ContactIdNumber[]; notes?: string };
+}
+
+/** The answer to PUT /api/contacts/<slug>. */
+export interface ContactUpdate {
+  slug: string;
+  contact: ContactCard;
+  /** A new organization's slug, when `new_org` created one. */
+  created_org?: string;
 }
 
 /** GET /api/explore/entry/<id>: a whole entry. A private one while locked is only `locked`. */

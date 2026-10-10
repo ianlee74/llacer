@@ -8,6 +8,7 @@
 // or find them; the responses carry only how many there are (`hidden_private`).
 import { FamilyGraph, isFamilyKind } from "../core/family.ts";
 import type { Vault } from "../core/vault.ts";
+import { contactCard } from "./contact.ts";
 import { ConnectionGraph, connections } from "../core/connections.ts";
 import { endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
 import { resolveRole, roleSpan } from "../core/roles.ts";
@@ -211,6 +212,8 @@ export async function topicRecord(vault: Vault, slug: string, limit = 60): Promi
     timeline_total: timeline.length,
     last_mentioned: r.last_mentioned,
     private: r.private ? ("locked" in r.private ? { locked: true } : { ids: r.private.ids, notes: r.private.notes }) : undefined,
+    private_editable: vault.session.unlocked && !!vault.config.recipient ? true : undefined,
+    contact: contactCard(vault, t),
     hidden_private: await hiddenPrivate(vault),
   };
 }
