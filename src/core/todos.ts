@@ -474,6 +474,12 @@ const SORTS: Record<TodoSort, (a: Todo, b: Todo) => number> = {
   due: (a, b) => byDue(a, b) || byPriority(a, b) || byAge(a, b),
 };
 
+/** A sort's comparator on bare fields (to merge lists from several brains in the same order). */
+export function compareTodos(sort: TodoSort = "urgency"): (a: Pick<TodoMeta, "due" | "priority" | "created" | "order">, b: Pick<TodoMeta, "due" | "priority" | "created" | "order">) => number {
+  const f = SORTS[sort] ?? byUrgency;
+  return (a, b) => f({ meta: a } as Todo, { meta: b } as Todo);
+}
+
 function brief(m: TodoMeta) {
   return {
     id: m.id, todo_type: m.todo_type, status: m.status, title: m.title, created: m.created, due: m.due,

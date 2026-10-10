@@ -572,6 +572,8 @@ export interface WorkEntry {
   updated: string;
   /** The content fingerprint to send back as `expected_rev` when saving. */
   rev?: string;
+  /** The brain it's in (when the Work view reads several). */
+  brain?: string;
 }
 
 export interface WorkDraft {
@@ -585,6 +587,9 @@ export interface WorkDraft {
   view?: "inline" | "panel" | "full";
   body: string;
   rev: string;
+  brain?: string;
+  /** Saved with a project in another brain: the draft moved there, with a new id (this was its old one). */
+  moved_from?: string;
 }
 
 export interface WorkTodo {
@@ -602,6 +607,7 @@ export interface WorkTodo {
   tags?: string[];
   /** Its details (Markdown): only when one to-do is fetched (GET /api/work/todos/<id>). */
   notes?: string;
+  brain?: string;
 }
 
 /** Something due at a time today: a to-do with a due time (or due today, all day). */
@@ -611,6 +617,7 @@ export interface Reminder {
   /** "HH:mm", or absent for all day. */
   time?: string;
   project?: string;
+  brain?: string;
 }
 
 /** GET /api/work/today?date= */
@@ -623,7 +630,7 @@ export interface TodayResponse {
   /** Work to-dos that matter today: P1s, due within two days, questions, and anything added today. */
   todos: WorkTodo[];
   /** Open work to-dos not shown above, per project ("+6 more"). */
-  more: { project?: string; title?: string; count: number }[];
+  more: { project?: string; title?: string; count: number; brain?: string }[];
   /** The private tier is locked: private entries aren't shown. */
   locked: boolean;
 }
@@ -635,6 +642,7 @@ export interface WorkProject {
   entries: number;
   last?: string;
   open_todos: number;
+  brain?: string;
 }
 
 export interface PageInfo { slug: string; title: string; order: number; created: string; updated: string }
@@ -660,6 +668,7 @@ export interface ProjectHub {
   related: { slug: string; title: string; type: string; count: number }[];
   pages: PageInfo[];
   locked: boolean;
+  brain?: string;
 }
 
 export interface TemplateInfo {
@@ -670,6 +679,8 @@ export interface TemplateInfo {
   panel?: boolean;
   body: string;
   builtin?: boolean;
+  /** The brain a template of the user's own is in (built-ins are in every brain). */
+  brain?: string;
 }
 
 export interface VersionInfo { at: string; file: string; encrypted?: boolean }

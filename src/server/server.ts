@@ -33,7 +33,7 @@ import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
 import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
-import { handleWork } from "./work.ts";
+import { handleWorkAcross } from "./work-brains.ts";
 import { FamilyError, addFamilyLink, familyTree, removeFamilyLink, selfSlug, setGender } from "./family.ts";
 import { AuthError, ENROLL_MINUTES, FRESH_MS, RemoteAuth, SESSION_COOKIE, createEnrollment, type Session } from "./auth.ts";
 import { AuditLog, type AuditEvent } from "./audit.ts";
@@ -658,10 +658,11 @@ export class LlacerServer {
       }
       throw new HttpError(404, "Not found.");
     }
-    // Work: today's log, drafts, templates, project hubs and pages, to-dos (see work.ts).
+    // Work: today's log, drafts, templates, project hubs and pages, to-dos (see work.ts), across
+    // the selected brains (work-brains.ts).
     if (p.startsWith("/api/work/")) {
-      await v.refresh();
-      const r = await handleWork(v, { method: req.method ?? "GET", path: p.slice("/api/work".length), query: url.searchParams, body: () => body(req) });
+      await view();
+      const r = await handleWorkAcross(this.brains, selection, { method: req.method ?? "GET", path: p.slice("/api/work".length), query: url.searchParams, body: () => body(req) });
       return send(res, r.status, r.data);
     }
     if (POST && p === "/api/lock") {
