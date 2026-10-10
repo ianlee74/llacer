@@ -2,13 +2,14 @@
 // (labeled by kind), dashed lines mean "together" (people in the same entries), heavier the
 // more entries they share. Selecting a star dims everything not next to it; a path lights up
 // the ways from one topic to another. Drag to pan, scroll or pinch to zoom.
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationLinkDatum, type SimulationNodeDatum } from "d3-force";
 import { api, type GraphEdge, type GraphNode, type GraphResponse, type PathResponse } from "./api.ts";
 import { TYPE_NAMES } from "./Dialogs.tsx";
 import { usePanZoom } from "./panzoom.ts";
 
-type Node = GraphNode & SimulationNodeDatum & { x: number; y: number };
+type Node = GraphNode & SimulationNodeDatum & { x: number; y: number; fresh?: boolean; home?: Spot };
+type Spot = { x: number; y: number };
 type Link = SimulationLinkDatum<Node> & GraphEdge;
 
 const TYPED = new Set(["people", "places", "orgs", "projects", "pets"]);
@@ -16,10 +17,44 @@ const typeColor = (t: string) => (TYPED.has(t) ? `var(--t-${t})` : "var(--t-othe
 const radius = (n: GraphNode) => Math.min(20, 6 + Math.sqrt(n.entries) * 2.2);
 const pair = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
-/** Lays the graph out once (a fixed number of force ticks), so it doesn't wobble. */
-function layout(g: GraphResponse): { nodes: Node[]; links: Link[] } {
-  const nodes: Node[] = g.nodes.map((n, i) => ({ ...n, x: Math.cos(i) * 60 * Math.sqrt(i + 1), y: Math.sin(i) * 60 * Math.sqrt(i + 1) }));
+/**
+ * Lays the graph out once (a fixed number of force ticks), so it doesn't wobble. Given where
+ * the stars were before (`was`), those stay put: only new stars move, starting beside the stars
+ * they link to, so a reload that brings in a selection's links doesn't rearrange the rest.
+ */
+function layout(g: GraphResponse, was?: Map<string, Spot>): { nodes: Node[]; links: Link[] } {
   const links: Link[] = g.edges.map((e) => ({ ...e, source: e.a, target: e.b }));
+  if (was && g.nodes.some((n) => was.has(n.slug))) {
+    const near = new Map<string, Spot[]>();
+    for (const e of g.edges) for (const [s, o] of [[e.a, e.b], [e.b, e.a]]) {
+      const spot = was.get(o);
+      if (spot && !was.has(s)) near.set(s, [...(near.get(s) ?? []), spot]);
+    }
+    const mid = [...was.values()].reduce((c, p) => ({ x: c.x + p.x / was.size, y: c.y + p.y / was.size }), { x: 0, y: 0 });
+    let i = 0;
+    const nodes: Node[] = g.nodes.map((n) => {
+      const spot = was.get(n.slug);
+      if (spot) return { ...n, ...spot, fx: spot.x, fy: spot.y };
+      // Around the stars it links to, spread on a spiral so new neighbors don't stack.
+      const by = near.get(n.slug);
+      const at = by ? { x: by.reduce((t, p) => t + p.x, 0) / by.length, y: by.reduce((t, p) => t + p.y, 0) / by.length } : mid;
+      const a = i * 2.4, d = 90 + 14 * Math.sqrt(i++);
+      return { ...n, x: at.x + Math.cos(a) * d, y: at.y + Math.sin(a) * d, fresh: true, home: at };
+    });
+    forceSimulation(nodes)
+      .force("link", forceLink<Node, Link>(links).id((d) => d.slug)
+        .distance((l) => (l.via === "relation" ? 110 : 140))
+        .strength((l) => (l.via === "relation" ? 0.6 : 0.2 + Math.min(l.count ?? 1, 6) * 0.05)))
+      .force("charge", forceManyBody<Node>().strength(-260).distanceMax(400))
+      .force("x", forceX<Node>((d) => d.home?.x ?? d.x).strength(0.04))
+      .force("y", forceY<Node>((d) => d.home?.y ?? d.y).strength(0.04))
+      .force("collide", forceCollide<Node>((d) => radius(d) + 10 + Math.min(d.title.length, 18) * 2.6))
+      .stop()
+      .tick(200);
+    for (const n of nodes) { delete n.fx; delete n.fy; delete n.home; }
+    return { nodes, links };
+  }
+  const nodes: Node[] = g.nodes.map((n, i) => ({ ...n, x: Math.cos(i) * 60 * Math.sqrt(i + 1), y: Math.sin(i) * 60 * Math.sqrt(i + 1) }));
   forceSimulation(nodes)
     .force("link", forceLink<Node, Link>(links).id((d) => d.slug)
       .distance((l) => (l.via === "relation" ? 110 : 140))
@@ -60,7 +95,14 @@ export function Graph({ reloadKey, selected, path, onSelect, onPathTo, onClearPa
     const missing = [selected, ...(path?.paths.flatMap((p) => p.path.map((s) => s.slug)) ?? [])].filter((s): s is string => !!s && !has.has(s)).concat(cut);
     if (missing.length) setFocus((f) => [...new Set([...(f?.split(",") ?? []), ...missing])].join(","));
   }, [data, selected, path]);
-  const laid = useMemo(() => (data ? layout(data) : null), [data]);
+  // Where the stars are, so a reload keeps them there.
+  const spots = useRef<Map<string, Spot>>(undefined);
+  const laid = useMemo(() => {
+    if (!data) return null;
+    const l = layout(data, spots.current);
+    spots.current = new Map(l.nodes.map((n) => [n.slug, { x: n.x, y: n.y }]));
+    return l;
+  }, [data]);
   const byId = useMemo(() => new Map(laid?.nodes.map((n) => [n.slug, n]) ?? []), [laid]);
 
   // What's lit: the selection and its neighbors, or the paths.
@@ -91,12 +133,24 @@ export function Graph({ reloadKey, selected, path, onSelect, onPathTo, onClearPa
     // Room for the labels, which are wider than the stars.
     pz.fitTo({ x0: Math.min(...xs) - 70, x1: Math.max(...xs) + 70, y0: Math.min(...ys) - 30, y1: Math.max(...ys) + 44 });
   }
-  // A new graph or a new size: fit everything. A selection or path: fly to it.
-  useEffect(() => { if (!selected && !path) fit(); }, [laid, size.w, size.h]);
+  // The first graph or a new size: fit everything (a reload keeps the stars where they were, so
+  // the view stays). A selection or path: fly to it, once, not again when a reload adds its links.
+  const fitted = useRef("");
+  useEffect(() => {
+    const at = `${size.w}x${size.h}`;
+    if (!laid || !size.w || fitted.current === at) return;
+    fitted.current = at;
+    if (!selected && !path) fit();
+  }, [laid, size.w, size.h]);
+  const flown = useRef<string>(undefined);
+  useEffect(() => { flown.current = undefined; }, [selected, path, size.w, size.h]);
   useEffect(() => {
     if (!laid || !size.w) return;
-    if (path?.paths.length) fit(lit.nodes);
+    const key = path?.paths.length ? `path:${path.from}>${path.to}` : selected;
+    if (!key || flown.current === key) return;
+    if (path?.paths.length) { flown.current = key; fit(lit.nodes); }
     else if (selected && byId.has(selected)) {
+      flown.current = key;
       const n = byId.get(selected)!;
       const k = Math.max(view.k, 0.9);
       setFlying(true);
@@ -123,10 +177,10 @@ export function Graph({ reloadKey, selected, path, onSelect, onPathTo, onClearPa
                 const key = pair(l.a, l.b);
                 const on = lit.edges.has(key);
                 const isPath = !!path?.paths.length && on;
-                const cls = `edge ${l.via}${on ? " near" : ""}${isPath ? " path" : ""}`;
+                const cls = `edge ${l.via}${on ? " near" : ""}${isPath ? " path" : ""}${s.fresh || t.fresh ? " fresh" : ""}`;
                 const showLabel = l.via === "relation" && (on || (fewEdges && !lit.on));
                 return (
-                  <g key={i}>
+                  <g key={`${l.via}:${key}`}>
                     <line className={cls} x1={s.x} y1={s.y} x2={t.x} y2={t.y} style={l.via === "together" ? { strokeWidth: 1 + Math.log2(l.count ?? 1) } : undefined} />
                     {showLabel && <text className={`elabel${on ? " near" : ""}`} x={(s.x + t.x) / 2} y={(s.y + t.y) / 2 - 4} textAnchor="middle">{l.label ?? l.kind}</text>}
                   </g>
@@ -137,7 +191,7 @@ export function Graph({ reloadKey, selected, path, onSelect, onPathTo, onClearPa
                 const on = lit.nodes.has(n.slug);
                 const label = !manyNodes || on || topSlugs.has(n.slug) || view.k > 1.4;
                 return (
-                  <g key={n.slug} data-slug={n.slug} className={`node${on ? " near" : ""}${n.slug === selected ? " sel" : ""}`}
+                  <g key={n.slug} data-slug={n.slug} className={`node${on ? " near" : ""}${n.slug === selected ? " sel" : ""}${n.fresh ? " fresh" : ""}`}
                     transform={`translate(${n.x},${n.y})`} style={{ "--c": typeColor(n.type) } as CSSProperties}
                     role="button" tabIndex={0} aria-label={`${n.title}, ${TYPE_NAMES[n.type] ?? n.type}`}
                     onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(n.slug); } }}>

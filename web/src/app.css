@@ -516,6 +516,9 @@ details.rv-data { padding: 0 2px; }
 .graph .edge.path { stroke: var(--accent); stroke-width: 2.6 !important; stroke-dasharray: none; }
 .graph .elabel { font: 500 9.5px var(--f-mono); fill: var(--fg-3); letter-spacing: .04em; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; transition: opacity .25s; }
 .graph .node { cursor: pointer; transition: opacity .25s; }
+/* Stars a reload brings in (a selection's links) fade in where they land. */
+.graph .node.fresh, .graph .edge.fresh { animation: fadein .5s ease-out; }
+@keyframes fadein { from { opacity: 0; } }
 .graph .node:focus-visible { outline: none; }
 .graph .node:focus-visible circle.body { stroke-width: 4; }
 .graph .node circle.body { fill: var(--bg); stroke: var(--c); stroke-width: 2.2; }
