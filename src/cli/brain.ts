@@ -44,12 +44,14 @@ Usage:
   brain brains enable|disable <id>     Include it in (or leave it out of) reads by default
   brain brains default <id>            Where new entries, to-dos and topics go
   brain brains rename <id> --name N
-  brain doctor                         Check the vault (counts, broken links, role conflicts)
+  brain doctor [--brain ID]            Check every brain, or one (counts, broken links, role
+                                       conflicts, entries copied into two brains)
   brain tag add <slug> [--name N] [--parent P]... [--alias A]...
   brain tag list
   brain index-photos                   Build the photo metadata index (EXIF / Takeout)
   brain passphrase                     Change the private-tier passphrase
-  brain mcp-config                     Print the MCP server config for Claude
+  brain mcp-config [--vault <path>]    Print the MCP server config for Claude (every brain, or
+                                       only the --vault folder)
   brain serve [--port N] [--no-worker] [--no-open] [--new-token] [--claude <path>] [--model M]
                                        The web app and its API on 127.0.0.1:4823, with a Claude Code
                                        worker unless --no-worker. --new-token signs every browser out
@@ -186,13 +188,19 @@ async function setup() {
   console.log(`Saved as this computer's default brain, "${id}" (${appConfigPath()}).\n`);
 
   console.log("2. Claude Code");
-  const add = ["mcp", "add", "-s", "user", "llacer", "--", "node", SERVER, "--vault", vaultPath];
+  // No --vault: the server reads the registered brains, so a brain added later needs no new registration.
+  const add = ["mcp", "add", "-s", "user", "llacer", "--", "node", SERVER];
   if (!run("claude", ["--version"]).ok) {
     console.log("   Claude Code isn't installed (or not on PATH). After installing it, run:");
     console.log(`   claude ${add.map(quote).join(" ")}\n`);
   } else if (await confirm("   Register the llacer MCP server with Claude Code (user scope)?")) {
-    if (run("claude", ["mcp", "get", "llacer"]).ok) {
-      if (await confirm("   An llacer server is already registered. Replace it?")) run("claude", ["mcp", "remove", "-s", "user", "llacer"]);
+    const existing = run("claude", ["mcp", "get", "llacer"]);
+    if (existing.ok) {
+      const pinned = /--vault/.test(existing.out);
+      const question = pinned
+        ? "   An llacer server is already registered, pinned to one vault (--vault). Replace it so it serves every brain?"
+        : "   An llacer server is already registered. Replace it?";
+      if (await confirm(question)) run("claude", ["mcp", "remove", "-s", "user", "llacer"]);
       else console.log("   Kept the existing registration.");
     }
     if (!run("claude", ["mcp", "get", "llacer"]).ok) {
@@ -208,7 +216,7 @@ async function setup() {
 
   console.log("4. Claude Desktop (optional): add this to claude_desktop_config.json");
   console.log("   (Settings → Developer → Edit Config):");
-  console.log(JSON.stringify({ mcpServers: { llacer: { command: "node", args: [SERVER, "--vault", vaultPath] } } }, null, 2).replace(/^/gm, "   "));
+  console.log(JSON.stringify({ mcpServers: { llacer: { command: "node", args: [SERVER] } } }, null, 2).replace(/^/gm, "   "));
   console.log("\nDone. See docs/setup.md for optional research sources and remote access.");
 }
 
@@ -278,13 +286,53 @@ async function brainsCmd() {
   throw new Error("Usage: brain brains list | add <path> [--name N] [--color C] | remove <id> | enable <id> | disable <id> | default <id> | rename <id> --name N");
 }
 
+/**
+ * Checks one brain (--brain, --vault), or every registered brain and how they fit together:
+ * entries copied into two brains (the same id), and a Claude registration pinned to one vault.
+ */
 async function doctor() {
-  const v = await new Vault(brainRoot()).open();
+  const brains = BrainSet.resolve({ vaultArg: values.vault });
+  if (values.vault || values.brain || brains.defs.length === 1) {
+    const v = await new Vault(brainRoot()).open();
+    console.log(JSON.stringify(await vaultReport(v), null, 2));
+    v.close();
+    return;
+  }
+  const reports: Record<string, unknown> = {};
+  const owners = new Map<string, string[]>(); // entry id → brains
+  const slugs = new Map<string, string[]>(); // topic slug → brains
+  for (const d of brains.defs) {
+    if (!existsSync(path.join(d.path, ".brain", "config.json"))) {
+      reports[d.id] = { vault: d.path, problem: "No llacer vault in this folder (moved, or a drive that isn't there). Fix the path or run: brain brains remove " + d.id };
+      continue;
+    }
+    const v = brains.vault(d.id);
+    await brains.open([brains.get(d.id)]);
+    reports[d.id] = { name: d.name, enabled: d.enabled, default: d.id === brains.defaultId || undefined, ...(await vaultReport(v)) };
+    for (const e of v.allEntries(false)) owners.set(e.meta.id, [...(owners.get(e.meta.id) ?? []), d.id]);
+    for (const t of v.allTopics()) slugs.set(t.meta.slug, [...(slugs.get(t.meta.slug) ?? []), d.id]);
+  }
+  const copied = [...owners].filter(([, b]) => b.length > 1).map(([id, b]) => ({ id, brains: b }));
+  const shared = [...slugs].filter(([, b]) => b.length > 1).map(([slug, b]) => ({ slug, brains: b }));
+  const claude = run("claude", ["mcp", "get", "llacer"]);
+  console.log(JSON.stringify({
+    brains: reports,
+    default_brain: brains.defaultId,
+    shared_topics: shared.length ? { count: shared.length, sample: shared.slice(0, 20), note: "Read together, each is one topic; that's how brains link up." } : undefined,
+    entries_in_two_brains: copied.length ? { count: copied.length, sample: copied.slice(0, 20), advice: "The same entry (same id) is in more than one brain, e.g. a copied vault. Changes by id need `brain`; remove one copy." } : undefined,
+    claude_registration: claude.ok && /--vault/.test(claude.out)
+      ? "Claude Code's llacer server is pinned to one vault (--vault), so it sees one brain. Run `brain setup` and replace the registration."
+      : undefined,
+  }, null, 2));
+  brains.close();
+}
+
+async function vaultReport(v: Vault) {
   const topics = new Set(v.allTopics().map((t) => t.meta.slug));
   const missing = new Map<string, number>();
   for (const e of v.allEntries(false)) for (const t of e.meta.topics) if (!topics.has(t)) missing.set(t, (missing.get(t) ?? 0) + 1);
   const research = await new Research(v).status();
-  console.log(JSON.stringify({
+  return {
     vault: v.root,
     entries: v.allEntries(false).length,
     topics: topics.size,
@@ -295,7 +343,7 @@ async function doctor() {
     role_conflicts: v.roleConflicts(),
     pending_review: research.pending_review,
     research_lock: research.lock,
-  }, null, 2));
+  };
 }
 
 async function tag() {
@@ -323,8 +371,10 @@ async function passphrase() {
   console.log("Passphrase changed.");
 }
 
+/** The MCP server config for Claude: every registered brain, or (with --vault) just that folder. */
 function mcpConfig() {
-  console.log(JSON.stringify({ mcpServers: { llacer: { command: "node", args: [SERVER, "--vault", path.resolve(brainRoot())] } } }, null, 2));
+  const pin = values.vault ? ["--vault", path.resolve(values.vault)] : [];
+  console.log(JSON.stringify({ mcpServers: { llacer: { command: "node", args: [SERVER, ...pin] } } }, null, 2));
 }
 
 /**
@@ -433,7 +483,8 @@ async function passkey() {
 
 async function service() {
   if (sub === "install") {
-    const args = ["--no-open", "--vault", path.resolve(brainRoot())];
+    // Every registered brain, unless --vault pins one folder.
+    const args = ["--no-open", ...(values.vault ? ["--vault", path.resolve(values.vault)] : [])];
     if (values.claude) args.push("--claude", values.claude);
     if (values.model) args.push("--model", values.model);
     if (values.port) args.push("--port", values.port);

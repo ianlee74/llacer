@@ -7,9 +7,9 @@ in the app folder. Nothing here lives in the vault.
 
 | Variable | Used by | Default | What it does |
 |---|---|---|---|
-| `LLACER_VAULT` | everything | the vault saved by `brain setup`, else `~/llacer` | The vault folder. `--vault <path>` wins over it. |
+| `LLACER_VAULT` | everything | not set: the registered brains (below) | One vault folder to use instead of the registered brains (a single brain, nothing saved). `--vault <path>` wins over it. |
 | `LLACER_DATA` | everything | `%USERPROFILE%\.llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, and remote access's files (below). |
-| `LLACER_INDEX` | everything | the app folder (Windows), `~/.cache/llacer` elsewhere | The search index file (a cache; safe to delete). |
+| `LLACER_INDEX` | everything | the app folder (Windows), `~/.cache/llacer` elsewhere | The search index file (a cache; safe to delete). With several brains open, each gets its own file next to it (`<name>-<hash>.sqlite`). |
 | `PORT` | `brain serve` | `4823` (`8080` in the container image) | The plain-HTTP port on 127.0.0.1 (this PC only), when `--port` isn't given. With `LLACER_BEHIND_PROXY`, the port the proxy forwards to instead (127.0.0.1 then gets a free port for the worker). |
 | `LLACER_PUBLIC_ORIGIN` | `brain serve`, `brain passkey add` | not set | Turns on remote access: the HTTPS address other devices use, like `https://llacer.example.com` (a port is optional; 443 by default). The server then also listens over HTTPS on that port on every interface, for that host name only. Its host name is the passkeys' relying-party ID. Needs the next two. See [remote-access.md](remote-access.md). |
 | `LLACER_TLS_CERT` | `brain serve` | not set | The certificate for that name, with its chain (PEM). Reloaded within a few seconds when it changes. |
@@ -33,6 +33,8 @@ in the app folder. Nothing here lives in the vault.
 
 `brain serve [--port N] [--no-worker] [--no-open] [--new-token] [--claude <path>] [--model M]`
 
+- Reads every enabled brain (see *Brains* below); each browser tab can pick others.
+
 - `--claude <path>`: the Claude Code command, if it isn't on `PATH` as `claude`.
 - `--model M`: the model for Claude Code turns (passed to `claude --model`). The API fallback
   uses `LLACER_API_MODEL` instead.
@@ -51,13 +53,48 @@ in the app folder. Nothing here lives in the vault.
 `brain service install | remove | status` (Windows)
 
 - `install` creates the `llacer` scheduled task: `brain serve --no-open` at your sign-in, as you,
-  with this vault (and `--claude`, `--model`, `--port` if given). It starts it right away too.
+  for every registered brain (only the `--vault` folder if given; and `--claude`, `--model`,
+  `--port` if given). It starts it right away too.
+
+`brain brains list | add <path> [--name N] [--color C] | remove <id> | enable <id> | disable <id> | default <id> | rename <id> --name N`
+
+- Manages the registered brains (below). `remove` only unregisters a brain; its files stay.
+  `brain init <path> --name N` creates a vault and registers it.
+
+`--brain <id>` picks the brain `doctor`, `tag`, `index-photos` and `passphrase` work on (default:
+the default brain). `doctor` without it checks every brain.
+
+## Brains
+
+A brain is a vault: keep personal, work and demo data apart, and read any of them together.
+Each brain is an ordinary vault folder with its own private key and passphrase, research sources,
+tags and index.
+
+- **Registered** in the app folder's `config.json` (`brains`, `default_brain`): with
+  `brain brains …`, `brain init`, or the web app's **Manage brains** (on the PC).
+- **Enabled** brains are read together by default: `brain serve`, the web app and the MCP server
+  (Claude Code, Claude Desktop). A web app tab can pick other brains with the masthead's brain
+  picker (for that tab only); MCP tools take `brains`.
+- **Writes** go to the **default brain**, unless they name another (`brain` on MCP tools). Changes
+  to an existing entry, to-do or topic stay in its own brain, and a research run's entries go to
+  the brain it started in.
+- **The same topic in two brains** (the same slug, say a coworker who's also a friend) reads as one
+  topic, its fields merged and each brain's own text kept; that's how brains link up. Changing it
+  needs `brain`. Entries keep their ids, which are unique across brains.
+- **Unlocking:** a passphrase is tried on every locked brain, so brains that share one unlock
+  together; the others are asked for by name.
+- **One folder only:** `--vault <path>` (or `LLACER_VAULT`) uses that folder as the only brain and
+  never changes the registry. `brain setup` no longer writes `--vault` into Claude's config; a
+  registration from before brains that has it sees one brain (`brain doctor` says so, and
+  `brain setup` offers to replace it).
 
 ## The app folder's `config.json`
 
-Written by `brain setup`, which saves `vault`, the default vault for this computer. You can add
-the remote access and map tile settings here instead of environment variables (handy for the background
-task); an environment variable wins over its key:
+Written by `brain setup` and `brain brains`, which save the registered brains (`brains`, each
+`{id, name, path, enabled, color?}`) and the `default_brain`. A file from before brains has a single
+`vault` instead: it reads as one brain, `personal`, and is rewritten in the new form on the first
+change. You can add the remote access and map tile settings here instead of environment variables
+(handy for the background task); an environment variable wins over its key:
 
 | Key | Variable |
 |---|---|
@@ -75,7 +112,12 @@ task); an environment variable wins over its key:
 
 ```json
 {
-  "vault": "C:\\Users\\maya\\llacer",
+  "brains": [
+    { "id": "personal", "name": "Personal", "path": "C:\\Users\\maya\\llacer", "enabled": true },
+    { "id": "work", "name": "Work", "path": "D:\\Work\\llacer", "enabled": true, "color": "#e8590c" },
+    { "id": "demo", "name": "Demo", "path": "C:\\Users\\maya\\llacer-demo", "enabled": false }
+  ],
+  "default_brain": "personal",
   "public_origin": "https://llacer.example.com",
   "tls_cert": "C:\\ProgramData\\llacer-tls\\llacer.example.com-chain.pem",
   "tls_key": "C:\\ProgramData\\llacer-tls\\llacer.example.com-key.pem"
