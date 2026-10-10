@@ -54,12 +54,12 @@ export class BrainSet {
     return new BrainSet(readRegistry(), { indexPath: opts.indexPath });
   }
 
-  /** One brain around a Vault that's already open (tests, and callers from before brains). */
-  static fromVault(vault: Vault, def: Partial<BrainDef> = {}): BrainSet {
+  /** One brain around a Vault (tests, and callers from before brains); `opened: false` opens it on first use. */
+  static fromVault(vault: Vault, def: Partial<BrainDef> = {}, opts: { opened?: boolean } = {}): BrainSet {
     const d: BrainDef = { id: "personal", name: "Personal", enabled: true, ...def, path: vault.root };
     const set = new BrainSet({ brains: [d], default_brain: d.id }, { ephemeral: true });
     set.vaults.set(d.id, vault);
-    set.opened.add(d.id);
+    if (opts.opened !== false) set.opened.add(d.id);
     return set;
   }
 

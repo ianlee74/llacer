@@ -19,4 +19,4 @@ onStop(() => {
   process.exit(0);
 }, { stdin: true });
 
-await createMcpServer(brains.default().vault).connect(new StdioServerTransport());
+await createMcpServer(brains).connect(new StdioServerTransport());

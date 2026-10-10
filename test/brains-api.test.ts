@@ -73,6 +73,19 @@ test("brains API: context and Explore read the selected brains, defaulting to th
   }
 });
 
+test("brains API: a chat turn's tools read what the tab reads", async () => {
+  const { api, server, close } = await setup();
+  try {
+    const job = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ text: "hi" }), brains: "work" })).data;
+    assert.deepEqual(server.jobs.get(job.id)!.brains, ["work"]);
+    const own = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ text: "hi", brains: ["personal"] }), brains: "work" })).data;
+    assert.deepEqual(server.jobs.get(own.id)!.brains, ["personal"]);
+    assert.equal((await api("/api/jobs", { method: "POST", body: JSON.stringify({ text: "hi", brains: ["nope"] }) })).status, 400);
+  } finally {
+    await close();
+  }
+});
+
 test("brains API: unlock tries the passphrase on every brain, lock can name one", async () => {
   const { api, close } = await setup();
   try {

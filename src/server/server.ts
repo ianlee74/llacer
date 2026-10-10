@@ -186,7 +186,7 @@ export class LlacerServer {
     this.brains = brains instanceof Vault ? BrainSet.fromVault(brains) : brains;
     this.opts = opts;
     // One passphrase tries every open brain; the chat's tools still work on the default brain.
-    this.context = opts.context ?? new McpContext(this.vault, { opened: true, unlock: new UnlockPrompt(() => this.unlockTargets()) });
+    this.context = opts.context ?? new McpContext(this.brains, { unlock: new UnlockPrompt(() => this.unlockTargets()) });
     this.browserToken = opts.browserToken ?? randomBytes(12).toString("hex");
     this.webRoot = opts.webRoot ?? WEB_DIST;
     this.remote = opts.remote ?? null;
@@ -645,7 +645,12 @@ export class LlacerServer {
     if (POST && p === "/api/jobs") {
       let job;
       try {
-        job = this.jobs.add(await body(req));
+        const b = await body(req);
+        // The turn's tools read what the page reads: its own `brains`, else the tab's selection.
+        if (b.brains !== undefined && (!Array.isArray(b.brains) || b.brains.some((x: unknown) => typeof x !== "string" || !this.brains.has(x)))) {
+          throw new HttpError(400, "brains: ids of registered brains.");
+        }
+        job = this.jobs.add({ ...b, brains: b.brains ?? selection });
       } catch (err: any) {
         throw err instanceof HttpError ? err : new HttpError(400, err.message);
       }
@@ -749,7 +754,7 @@ export class LlacerServer {
       const job = await this.jobs.next();
       if (gone && job) return this.jobs.requeue(job); // the worker hung up while we waited
       if (!job) { res.writeHead(204).end(); return; }
-      const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation) };
+      const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation, job.brains) };
       return send(res, 200, { id: job.id, conversation: job.conversation, text: job.text, voice: job.voice, api_approved: job.api_approved, mcp });
     }
     if (req.method === "POST" && p === "/worker/status") {

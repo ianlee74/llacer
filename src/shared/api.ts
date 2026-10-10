@@ -173,6 +173,8 @@ export interface JobRequest {
    * event). Kept in the server's memory for this conversation only.
    */
   approve_api?: boolean;
+  /** The brains the turn's tools read (the web app's selection); absent: the enabled ones. */
+  brains?: string[];
 }
 
 /** A suggested prompt for Converse, from the To Do list and the interview agenda. */

@@ -51,6 +51,8 @@ export interface VaultReader {
   derivedFacts: Vault["derivedFacts"];
   roleConflicts: Vault["roleConflicts"];
   expandTags: Vault["expandTags"];
+  findTopic: Vault["findTopic"];
+  findBySource(ref: string): (ReturnType<Vault["findBySource"]>[number] & { brain?: string })[];
   search(query: string, q?: Parameters<Vault["search"]>[1]): (ReturnType<Vault["search"]>[number] & { brain?: string })[];
   readTopic(slug: string, timelineLimit?: number): ReturnType<Vault["readTopic"]> & { brains?: string[]; records?: TopicRecordPart[]; conflicts?: MergeConflict[] };
   /** The brains read (a UnionView; a plain Vault has none). */
@@ -207,24 +209,37 @@ export class UnionView implements VaultReader {
   // Vault's own read methods run unchanged over the union (see the bottom of this file): they only
   // use allEntries, allTopics/topicMap, contactDates and the tag registry. These wrappers add
   // which brain each result is from.
+  /** More than one brain: results say which brain they're from. */
+  private get tagged(): boolean {
+    return this.members.length > 1;
+  }
+
   timeline(q: Parameters<Vault["timeline"]>[0] = {}): TimelineItem[] {
-    return (Vault.prototype.timeline as any).call(this, q).map((i: TimelineItem) => ({
-      ...i,
-      brain: i.entry_id ? this.brainOfEntry(i.entry_id) : i.topic ? this.getTopic(i.topic)?.brains[0] : undefined,
-    }));
+    const items: TimelineItem[] = (Vault.prototype.timeline as any).call(this, q);
+    if (!this.tagged) return items;
+    return items.map((i) => ({ ...i, brain: i.entry_id ? this.brainOfEntry(i.entry_id) : i.topic ? this.getTopic(i.topic)?.brains[0] : undefined }));
   }
 
   listEntries(q: Parameters<Vault["listEntries"]>[0] = {}): (ReturnType<Vault["listEntries"]>[number] & { brain?: string })[] {
     const list: ReturnType<Vault["listEntries"]> = (Vault.prototype.listEntries as any).call(this, q);
-    return list.map((e) => ({ ...e, brain: this.brainOfEntry(e.id) }));
+    return this.tagged ? list.map((e) => ({ ...e, brain: this.brainOfEntry(e.id) })) : list;
   }
+
+  /** Entries already linked to a source ref, in every brain. */
+  findBySource(ref: string) {
+    return this.members.flatMap((m) => m.vault.findBySource(ref).map((e) => (this.tagged ? { ...e, brain: m.id } : e)));
+  }
+
+  /** Fuzzy-finds topics by name in every brain (merged topics once). */
+  declare findTopic: Vault["findTopic"];
 
   /**
    * Each brain's hits in its own rank order, interleaved by reciprocal rank (bm25 scores from
    * different indexes can't be compared). Ties go to the brain listed first.
    */
-  search(query: string, q: Parameters<Vault["search"]>[1] = {}) {
+  search(query: string, q: Parameters<Vault["search"]>[1] = {}): (ReturnType<Vault["search"]>[number] & { brain?: string })[] {
     const limit = q.limit ?? 20;
+    if (!this.tagged) return this.members[0].vault.search(query, q);
     const scored = this.members.flatMap((m, b) =>
       m.vault.search(query, { ...q, limit }).map((hit, i) => ({ hit: { ...hit, brain: m.id }, score: 1 / (60 + i), b })));
     scored.sort((x, y) => y.score - x.score || x.b - y.b);
@@ -281,6 +296,6 @@ export class UnionView implements VaultReader {
 
 // Vault read methods that only touch allEntries, allTopics/topicMap/getTopic, contactDates, the
 // tag registry and each other: on a UnionView they read every brain (with merged topics and tags).
-for (const name of ["timelinePage", "listTopics", "listPlaces", "contactDates", "derivedFacts", "roleConflicts", "expandTags", "queryRange"]) {
+for (const name of ["timelinePage", "listTopics", "listPlaces", "contactDates", "derivedFacts", "roleConflicts", "expandTags", "queryRange", "findTopic"]) {
   (UnionView.prototype as any)[name] = (Vault.prototype as any)[name];
 }
