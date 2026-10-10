@@ -3,9 +3,11 @@ import {
   CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type BrainsResponse, type LinkCreated, type LinksResponse, type UnlockResponse, type ContextResponse, type ConversationDoc, type ConversationInfo, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
   type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
+  type ContactPatch, type ContactUpdate,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
+export type { ContactAddress, ContactCard, ContactDate, ContactIdNumber, ContactPatch, ContactRelation, ContactUpdate, ContactValue, Employment } from "../../src/shared/api.ts";
 export type {
   Access, AuthState, BrainStatus, BrainsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
   Opening, Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
@@ -184,6 +186,10 @@ export const api = {
       send<{ person: string; kind: string; other: string; created: boolean }>("POST", "/api/family/links", l),
     unlink: (l: { on: string; kind: string; with: string }) => send<{ removed: number }>("DELETE", "/api/family/links", l),
     setGender: (slug: string, gender: "female" | "male" | null) => send<{ gender: string | null }>("PUT", `/api/family/${enc(slug)}/gender`, { gender }),
+  },
+  contact: {
+    /** Changes a contact record's card: each key given replaces that field. */
+    update: (slug: string, patch: ContactPatch) => send<ContactUpdate>("PUT", `/api/contacts/${enc(slug)}`, patch),
   },
   signOut: () => call<{ ok: true }>("/api/auth/signout", { method: "POST" }),
 };

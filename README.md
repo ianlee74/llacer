@@ -86,7 +86,9 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
 - **Contact records.** Every person, organization and pet has one record (its topic note):
   names, emails, phones, addresses, dates, organization, relations and public notes.
   Only ID numbers and private notes are encrypted, in a sidecar next to the note. Google
-  Contacts imports merge field by field; edits made by hand or by research win.
+  Contacts imports merge field by field; edits made by hand or by research win. The record
+  panel in Explore shows the contact card (phones, emails, websites, social handles,
+  addresses, employer and job title, birthday…) and edits it in place.
 - **Private tier.** Writing works without unlocking. Reading needs the passphrase,
   typed into a page on 127.0.0.1, never into chat. It auto-locks after 15 minutes.
 

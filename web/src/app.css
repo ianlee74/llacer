@@ -1062,6 +1062,40 @@ textarea.fin { height: auto; padding: 8px 10px; }
 
 .gender-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
+/* The contact card in the record panel, and its in-place editor. */
+.contact-kv dd { display: grid; gap: 3px; min-width: 0; }
+.contact-kv .line { display: flex; gap: 6px 8px; align-items: baseline; flex-wrap: wrap; min-width: 0; }
+.contact-kv .line > a { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; }
+.contact-kv .line > a:hover { text-decoration: underline; }
+.contact-kv .addr { white-space: pre-line; }
+.contact-edit { display: grid; gap: 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 10px; background: var(--surface); }
+.contact-edit fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 6px; }
+.contact-edit legend { padding: 0; margin-bottom: 2px; }
+.contact-edit .fin { height: 30px; font-size: 13px; }
+.contact-edit .c-add { justify-self: start; font-size: 12.5px; text-decoration: none; }
+.contact-edit .c-add:hover { text-decoration: underline; }
+.c-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+.c-field { display: grid; gap: 4px; min-width: 0; }
+.c-field > span { font: 500 10.5px/1 var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3); }
+.c-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) 28px; gap: 6px; align-items: center; }
+.c-row.two { grid-template-columns: minmax(0, 1fr) 28px; }
+.c-addr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.c-addr > :first-child { grid-column: 1; }
+.c-addr > .iconbtn { justify-self: end; }
+.c-addr .wide { grid-column: 1 / -1; }
+.c-org { display: grid; gap: 6px; min-width: 0; }
+.contact-edit textarea.fin { height: auto; padding: 8px 10px; resize: vertical; line-height: 1.45; }
+.contact-edit .fin.mono { font-family: var(--f-mono); }
+.c-rel { display: grid; grid-template-columns: 110px minmax(0, 1fr) 28px; gap: 6px; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.c-rel.add { border-bottom: 0; padding-bottom: 0; grid-template-columns: 110px minmax(0, 1fr) auto; align-items: start; }
+.c-rel.add .pill-btn { height: 30px; padding: 0 12px; }
+.c-rel-who { font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+.c-rel .wide { grid-column: 1 / -1; }
+.c-id { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px; gap: 6px; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.c-id .wide { grid-column: 1 / -1; }
+.contact-edit fieldset.c-private { border: 1px solid color-mix(in srgb, var(--live) 50%, transparent); border-radius: var(--r-sm); padding: 10px; }
+.contact-edit fieldset.c-private legend { color: var(--live); padding: 0 4px; }
+.iconbtn.sm { width: 28px; height: 28px; font-size: 13px; }
 /* brains: the masthead picker, badges, and the manager */
 .brain-picker { position: relative; }
 .brain-btn { color: var(--fg-2); border-style: solid; }

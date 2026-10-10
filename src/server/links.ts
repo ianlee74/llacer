@@ -27,6 +27,7 @@ import { atomicWrite } from "../core/util.ts";
 import type { Vault } from "../core/vault.ts";
 import { McpContext, createMcpServer } from "../mcp/tools.ts";
 import { addFamilyLink, removeFamilyLink, setGender, FamilyError } from "./family.ts";
+import { ContactError, updateContact } from "./contact.ts";
 import { handleWork } from "./work.ts";
 import type { AuditLog } from "./audit.ts";
 
@@ -210,7 +211,7 @@ export class LinkServer {
     try {
       answer = { ok: true, result: await this.run(link, r, ip) };
     } catch (err: any) {
-      answer = { ok: false, error: err.message, ...(err instanceof LinkHttpError || err instanceof FamilyError ? { status: err.status } : {}) };
+      answer = { ok: false, error: err.message, ...(err instanceof LinkHttpError || err instanceof FamilyError || err instanceof ContactError ? { status: err.status } : {}) };
     }
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(seal(key, answer, answerAad(r.nonce))));
     void this.touch(link);
@@ -346,6 +347,10 @@ export class LinkServer {
           : args.action === "gender" ? await setGender(b.vault, String(a.slug), a.gender)
           : (() => { throw new LinkHttpError(400, "Unknown family change."); })();
         return this.versioned(b, result as object);
+      }
+      case "contact": {
+        const b = await this.vaultOf(link);
+        return this.versioned(b, await updateContact(b.vault, String(args.slug ?? ""), args.patch ?? {}));
       }
       case "work": {
         const b = await this.vaultOf(link);

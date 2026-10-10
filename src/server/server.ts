@@ -38,6 +38,7 @@ import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
 import { handleWorkAcross } from "./work-brains.ts";
 import { FamilyError, addFamilyLink, familyTree, removeFamilyLink, selfSlug, setGender } from "./family.ts";
+import { ContactError, updateContact } from "./contact.ts";
 import { AuthError, ENROLL_MINUTES, FRESH_MS, RemoteAuth, SESSION_COOKIE, createEnrollment, type Session } from "./auth.ts";
 import { AuditLog, type AuditEvent } from "./audit.ts";
 import type { RemoteSettings } from "./settings.ts";
@@ -660,6 +661,26 @@ export class LlacerServer {
       if (p === "/api/explore/places") return send(res, 200, await explore.places(v, this.opts.mapTiles ?? null));
       if (p === "/api/explore/tags") return send(res, 200, await explore.tags(v));
       throw new HttpError(404, "Not found.");
+    }
+    // Contacts: the record panel's contact card edits a contact record (see contact.ts). The change
+    // goes to the brain that has the record; for a brain on another computer, to its server.
+    if ((m = /^\/api\/contacts\/([^/]+)$/.exec(p)) && req.method === "PUT") {
+      let slug: string;
+      try { slug = decodeURIComponent(m[1]); } catch { throw new HttpError(400, "Bad address."); }
+      await view();
+      const patch = await body(req);
+      let b: ReturnType<typeof this.brains.writeTarget>;
+      try {
+        b = this.brains.writeTarget({ slug, selection });
+      } catch (err: any) {
+        throw new HttpError(409, err.message);
+      }
+      try {
+        return send(res, 200, this.brains.isRemote(b.def.id) ? await this.brains.remote(b.def.id).forward("contact", { slug, patch }) : await updateContact(b.vault, slug, patch));
+      } catch (err: any) {
+        if (err instanceof ContactError || typeof err?.status === "number") throw new HttpError(err.status, err.message);
+        throw err;
+      }
     }
     // Family: a person's family tree, and the Family lens's editor (see family.ts).
     if (p === "/api/family" || p.startsWith("/api/family/")) {
