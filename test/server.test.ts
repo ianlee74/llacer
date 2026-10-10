@@ -131,10 +131,11 @@ test("Converse round trip: worker → Claude Code engine (fake claude) → /mcp 
     const tools = await chat("tools", conv);
     const names = tools.text.split(",");
     assert.ok(names.includes("search") && names.includes("read_entry") && names.includes("create_entry"));
-    assert.ok(!names.includes("reject_entry") && !names.includes("import_contacts"));
-    assert.ok(names.includes("merge_topics") && names.includes("merge_tags") && names.includes("delete_topic"), "merges and topic deletes are allowed (the prompt confirms first)");
-    const destroy = await chat(`call reject_entry {"id":"x"}`, conv);
-    assert.match(destroy.text, /error: .*reject_entry/i);
+    assert.ok(!names.includes("research_begin") && !names.includes("import_contacts"));
+    assert.ok(names.includes("merge_topics") && names.includes("merge_tags"), "merges are allowed (the prompt confirms first)");
+    assert.ok(["reject_entry", "delete_topic", "delete_project_page"].every((t) => names.includes(t)), "recoverable deletes are allowed (the prompt confirms first)");
+    const research = await chat(`call research_begin {}`, conv);
+    assert.match(research.text, /error: .*research_begin/i);
     const found = await chat(`call search {"query":"Pine Lake"}`, conv);
     assert.match(found.text, /Lake day with Maya Ortiz/);
 
@@ -207,7 +208,7 @@ test("/mcp: per-conversation tokens", async () => {
     const client = await mcpClient(server, token);
     const tools = (await client.listTools()).tools.map((t) => t.name);
     assert.ok(tools.includes("create_entry") && tools.includes("upsert_topic") && tools.includes("search"));
-    assert.ok(toolPolicy().deny!.every((t) => !tools.includes(t)), "destructive tools aren't registered");
+    assert.ok(toolPolicy().deny!.every((t) => !tools.includes(t)), "denied tools aren't registered");
     await client.close();
 
     server.mcpTokens.revoke("conv-a");
@@ -257,11 +258,12 @@ test("browser sign-in code persists until rotated", async () => {
 
 test("prompts, tool policy and stream-json translation", () => {
   assert.equal(toolPolicy().allow, undefined);
-  assert.ok(toolPolicy().deny!.includes("reject_entry"));
-  assert.ok(!toolPolicy().deny!.includes("delete_topic") && !toolPolicy().deny!.includes("retype_topic"));
+  assert.ok(toolPolicy().deny!.includes("research_begin") && toolPolicy().deny!.includes("import_contacts"));
+  assert.ok(!toolPolicy().deny!.includes("reject_entry") && !toolPolicy().deny!.includes("delete_topic"));
   assert.deepEqual(cliToolFlags().allowed, ["mcp__llacer"]);
-  assert.ok(cliToolFlags().denied.includes("mcp__llacer__reject_entry"));
-  assert.ok(!cliToolFlags().denied.includes("mcp__llacer__merge_topics") && !cliToolFlags().denied.includes("mcp__llacer__delete_topic"));
+  assert.ok(cliToolFlags().denied.includes("mcp__llacer__research_begin"));
+  assert.ok(!cliToolFlags().denied.includes("mcp__llacer__merge_topics"));
+  assert.ok(!cliToolFlags().denied.includes("mcp__llacer__reject_entry"));
   const prompt = systemPrompt();
   assert.match(prompt, /\*\*asks something\*\*/, "questions get answers");
   assert.match(prompt, /Never call create_entry before the user says "save"/, "journal entries wait for approval");
@@ -269,6 +271,7 @@ test("prompts, tool policy and stream-json translation", () => {
   assert.match(prompt, /\*\*could be either\*\*[^\n]*Ask one short question/, "unsure: ask");
   assert.match(prompt, /### Merges and deletes: always confirm first/, "merges and deletes wait for a yes");
   assert.match(prompt, /retype_topic keeps its slug/, "a wrong type is fixed in place");
+  assert.ok(!toolPolicy().deny!.includes("retype_topic"));
   assert.match(prompt, /# tellme/);
   assert.match(prompt, /# journal\n/);
   assert.match(prompt, /# todo/);

@@ -1,6 +1,7 @@
 // Tags: the tag hierarchy as an indented tree, with how many entries each tag (and everything
 // under it) has, and when. Event tags (a trip, an offsite) show their own dates. Picking a tag
-// opens the timeline filtered to it.
+// opens the timeline filtered to it. Merge folds one tag into another: its entries take the
+// other tag and its name becomes an alias.
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { api, type TagNode, type TagsResponse } from "./api.ts";
 
@@ -9,11 +10,17 @@ export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(
   const [error, setError] = useState("");
   const [open, setOpen] = useState<Set<string> | null>(null);
   const [q, setQ] = useState("");
+  const [bump, setBump] = useState(0);
+  const [merging, setMerging] = useState<TagNode | null>(null);
+  const [into, setInto] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [mergeError, setMergeError] = useState("");
+  const [done, setDone] = useState("");
   useEffect(() => {
     let live = true;
     api.explore.tags().then((d) => live && (setData(d), setError("")), (e) => live && setError(e.message));
     return () => { live = false; };
-  }, [reloadKey]);
+  }, [reloadKey, bump]);
 
   const max = useMemo(() => Math.max(1, ...(data?.roots ?? []).map((r) => r.total)), [data]);
   const flat = useMemo(() => {
@@ -31,11 +38,64 @@ export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(
     return next;
   });
 
+  const startMerge = (n: TagNode) => {
+    setMerging(merging === n ? null : n);
+    setInto("");
+    setMergeError("");
+    setDone("");
+  };
+  const merge = async () => {
+    if (!merging || !into) return;
+    setBusy(true);
+    setMergeError("");
+    try {
+      const r = await api.explore.mergeTags(merging.slug, into);
+      const name = (slug: string) => flat.find((f) => f.n.slug === slug)?.n.name ?? slug;
+      setDone(`Merged #${merging.name} into #${name(r.into)}: ${r.entries_updated} entr${r.entries_updated === 1 ? "y" : "ies"} updated, and "${merging.name}" is now another name for it.${r.warnings ? " Private entries pick it up when you next unlock." : ""}`);
+      setMerging(null);
+      setBump((b) => b + 1);
+    } catch (err) {
+      setMergeError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (error) return <p className="error ex-pad">{error}</p>;
   if (!data) return <div className="ex-pad"><div className="skel" /></div>;
   const needle = q.trim().toLowerCase();
   const matches = (n: TagNode): boolean => !needle || [n.name, n.slug, ...(n.aliases ?? [])].some((s) => s.toLowerCase().includes(needle)) || n.children.some(matches);
   const unique = new Set(flat.map((f) => f.n.slug)).size;
+
+  // Any tag but the one being merged and those under it (merging into a child would make a loop).
+  const targets = (from: TagNode) => {
+    const skip = new Set<string>();
+    const under = (n: TagNode) => { skip.add(n.slug); n.children.forEach(under); };
+    under(from);
+    const seen = new Map<string, string>();
+    for (const { n, path } of flat) if (!skip.has(n.slug) && !seen.has(n.slug)) seen.set(n.slug, [...path, n.name].join(" › "));
+    return [...seen].sort((a, b) => a[1].localeCompare(b[1]));
+  };
+  const mergeForm = (n: TagNode) => (
+    <form className="tag-merge-form" onSubmit={(e) => { e.preventDefault(); void merge(); }}>
+      <label>
+        <span>Merge <b className="mono">#{n.name}</b> into</span>
+        <select value={into} onChange={(e) => setInto(e.target.value)} autoFocus>
+          <option value="">Pick a tag…</option>
+          {targets(n).map(([slug, label]) => <option key={slug} value={slug}>{label}</option>)}
+        </select>
+      </label>
+      <button type="submit" className="btn-primary" disabled={!into || busy}>{busy ? "Merging…" : "Merge"}</button>
+      <button type="button" className="btn-ghost" onClick={() => setMerging(null)}>Cancel</button>
+      <p className="fine">
+        {n.count
+          ? `The ${n.count} entr${n.count === 1 ? "y" : "ies"} tagged #${n.name} get the other tag instead`
+          : `No entries are tagged #${n.name} itself`}
+        {n.children.length ? ", the tags under it move under the other one" : ""}, and "{n.name}" becomes another name for it.
+      </p>
+      {mergeError && <p className="banner err">{mergeError}</p>}
+    </form>
+  );
 
   const row = (n: TagNode, depth: number, key: string): ReactNode => {
     if (!matches(n)) return null;
@@ -57,7 +117,10 @@ export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(
             {n.total}{n.count !== n.total ? <small> ({n.count})</small> : null}
           </span>
           <span className={`tag-dates mono${n.kind === "event" ? " ev" : ""}`}>{dates}</span>
+          <button type="button" className="tag-merge" aria-expanded={merging === n}
+            aria-label={`Merge ${n.name} into another tag`} title={`Merge #${n.name} into another tag`} onClick={() => startMerge(n)}>Merge</button>
         </div>
+        {merging === n && mergeForm(n)}
         {n.children.length > 0 && isOpen && <ul className="tag-tree">{n.children.map((c) => row(c, depth + 1, `${key}/${c.slug}`))}</ul>}
       </li>
     );
@@ -69,6 +132,7 @@ export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(
         <input className="tag-find" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a tag" aria-label="Find a tag" />
         <span className="fine mono">{unique} tag{unique === 1 ? "" : "s"} · {data.untagged} untagged entr{data.untagged === 1 ? "y" : "ies"}</span>
       </div>
+      {done && <p className="banner ok" role="status">{done} <button type="button" className="linkbtn" onClick={() => setDone("")}>Dismiss</button></p>}
       {data.hidden_private > 0 && (
         <div className="banner lock">◌ Private entries aren't counted (locked), and tags only they use aren't shown. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>
       )}
@@ -77,7 +141,7 @@ export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(
         : <>
             <div className="tag-head fine" aria-hidden="true"><span>Tag</span><span>Entries</span><span>When</span></div>
             <ul className="tag-tree root" aria-label="Tags">{data.roots.map((r) => row(r, 0, r.slug))}</ul>
-            <p className="fine">The count includes the tags under each one (each entry once); the number in brackets is the tag on its own. Pick a tag to see it on the timeline.</p>
+            <p className="fine">The count includes the tags under each one (each entry once); the number in brackets is the tag on its own. Pick a tag to see it on the timeline, or Merge to fold it into another.</p>
             <details className="rv-data">
               <summary>Show the tags as a table</summary>
               <div className="scroll-x">

@@ -32,8 +32,10 @@ Only the Claude plumbing, not its page:
   claude.ai login. `translate()`, which turns stream-json into a few UI events. `explain()` for known errors.
 - **Tool policy and system prompt** built from the skills (`prompts.ts`). Originally three modes
   (Ask read-only, Journal, Private); now one conversation that answers questions, drafts journal
-  entries for approval and carries out clear instructions. Merges (topics, tags) are allowed
-  but confirmed first; deletes, rejects, imports and research aren't available there.
+  entries for approval and carries out clear instructions. Merges (topics, tags) and the
+  recoverable deletes (`reject_entry`, `delete_topic`, `delete_project_page`, all to `.brain/trash`)
+  are allowed but confirmed first; imports and research runs aren't available there (they need
+  files and connectors the chat doesn't have).
   Private data is handled inline (private parts, or a whole private entry when asked).
 - The fake `claude` fixture for tests.
 
@@ -494,7 +496,7 @@ Built. Notes from building it:
   `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423
   and is left out of every list.
 - **MCP:** `edit_entry`, `entry_history`, `list_project_pages`, `read_project_page`,
-  `write_project_page`, `delete_project_page` (not in Converse), `list_templates`,
+  `write_project_page`, `delete_project_page` (confirmed first in Converse), `list_templates`,
   `reorder_todos`, `project` on entries, P1–P3 on to-dos. The journal, todo, interview-me and tellme
   skills say when to edit rather than append.
 - **Mermaid** (`mermaid` 11.17.2, strict security) loads only when a page has a diagram, in its own
