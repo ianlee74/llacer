@@ -71,7 +71,7 @@ Nothing in `sources.yaml` is uploaded. Claude reads what it needs through llacer
 llacer ships no schedules, but the skills are designed for them. Common ones, created as
 scheduled tasks in Claude:
 - **Journal nudges**, for example early evening and the next morning: "journal nudge".
-- **Research** (`llacer: research`): "run llacer research unattended". The scheduled task polls every 10 minutes and runs only when the 5-hour limit resets within 30 minutes, at least 20% of the limit is free, and no other session is active.
+- **Research** (`llacer: research`): "run llacer research unattended". It polls every 10 minutes and runs only when the 5-hour limit resets within 30 minutes, at least 20% of the limit is free, and no other session is active. The prompt is in [research-task.md](research-task.md).
 - **A daily brief** that includes llacer's to-dos (see the README).
 
 ## Updating
