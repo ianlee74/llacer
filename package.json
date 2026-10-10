@@ -12,6 +12,7 @@
     "web:build": "npm --prefix web run build",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc -p .",
+    "research:gate": "node scripts/research-gate.ts",
     "check:private": "node scripts/check-private.ts --all",
     "hooks": "git config core.hooksPath .githooks"
   },
