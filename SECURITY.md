@@ -61,7 +61,8 @@ Not encrypted, by design:
   them after 15 minutes idle (an hour for a finished job's events).
 - Converse's history (each conversation's messages and replies, for reopening it later) is kept in
   the app folder. A conversation that touched private data (a tool ran while unlocked, or it wrote
-  something private) is age-encrypted to the vault's key from then on, earlier turns and its title
+  something private), or that you made private (**Make private**, also before its first message),
+  is age-encrypted to the vault's key from then on, earlier turns and its title
   included: it's listed by date only, and reading it needs an unlock. Others are plain JSON.
   Deleting a conversation removes its files.
 - The app folder (`LLACER_DATA`), never the vault, holds:

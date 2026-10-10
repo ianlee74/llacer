@@ -85,6 +85,8 @@ export function App() {
   /** The history (null until loaded), and whether its sheet is open. */
   const [conversations, setConversations] = useState<ConversationInfo[] | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  /** Made private here, before the history says so (a new conversation isn't listed until its first message). */
+  const [madePrivate, setMadePrivate] = useState<Set<string>>(() => new Set());
   const wide = useMedia(WIDE);
   const beside = useMedia(BESIDE);
   const phone = useMedia(PHONE);
@@ -350,9 +352,19 @@ export function App() {
     onDelete: (id) => {
       api.deleteConversation(id).then(() => chat.forget(id), (err) => setNotice(err.message)).finally(loadConversations);
     },
+    onMakePrivate: !ctx || ctx.private_tier === "not set up" ? undefined : (id) => makePrivate(id),
   };
+  /** Encrypts the conversation's history from now on, what's already there included. There's no way back. */
+  function makePrivate(id: string) {
+    setMadePrivate((s) => new Set(s).add(id));
+    api.makeConversationPrivate(id).then(loadConversations, (err) => {
+      setMadePrivate((s) => { const n = new Set(s); n.delete(id); return n; });
+      setNotice(err.message);
+    });
+  }
   const current = chat.current;
   const title = conversations?.find((c) => c.id === chat.currentId);
+  const currentPrivate = !!title?.private || madePrivate.has(chat.currentId);
   const recordActions: RecordActions = {
     open: (s) => setAside(s),
     pathFrom: (slug) => setSearch({ pathFrom: slug }),
@@ -396,6 +408,14 @@ export function App() {
           <span className="conv-bar-title">
             {title && (title.title ?? (title.private ? "Private conversation" : ""))}
           </span>
+          {currentPrivate
+            ? <span className="lockchip conv-private" title="This conversation's history is encrypted; reading it later needs an unlock">◌ <span className="wide-only">Private</span></span>
+            : convList.onMakePrivate && (
+              <button type="button" className="pill-btn" onClick={() => makePrivate(chat.currentId)}
+                title="Keep this conversation encrypted: what's been said and everything after. Reading it later needs an unlock. It can't be made public again.">
+                ◌ <span className="wide-only">Make private</span>
+              </button>
+            )}
           {(items.length > 0 || current.state !== "new") && (
             <button type="button" className="pill-btn" onClick={newConversation} title="New conversation">+ <span className="wide-only">New conversation</span></button>
           )}

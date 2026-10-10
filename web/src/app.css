@@ -358,6 +358,7 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
 @keyframes breathe-dot { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .conv-dot.live { animation: none; } }
 .linkbtn.danger { color: var(--danger); }
+.lockchip.conv-private { color: var(--t-private); flex: none; }
 
 /* the history: in the rail, and in a sheet */
 .cr-h { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }

@@ -14,6 +14,8 @@ export interface ConversationListProps {
   onOpen(id: string): void;
   onArchive(id: string, archived: boolean): void;
   onDelete(id: string): void;
+  /** Absent without a private tier. */
+  onMakePrivate?: (id: string) => void;
 }
 
 /** "14:05", "Tue", "3 Oct", "3 Oct 2025": when a conversation was last added to. */
@@ -25,7 +27,7 @@ function when(iso: string): string {
   return d.toLocaleDateString([], d.getFullYear() === now.getFullYear() ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" });
 }
 
-export function ConversationList({ items, currentId, busyIds, unseenIds, onOpen, onArchive, onDelete }: ConversationListProps) {
+export function ConversationList({ items, currentId, busyIds, unseenIds, onOpen, onArchive, onDelete, onMakePrivate }: ConversationListProps) {
   const [archived, setArchived] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
   if (!items) return <p className="fine conv-list-empty">Loading…</p>;
@@ -60,6 +62,10 @@ export function ConversationList({ items, currentId, busyIds, unseenIds, onOpen,
                     </span>
                   </button>
                   <span className="conv-actions">
+                    {onMakePrivate && !c.private && (
+                      <button type="button" className="conv-act" onClick={() => onMakePrivate(c.id)}
+                        title="Make private: encrypted from now on, what's been said included. Reading it needs an unlock." aria-label={`Make private: ${title}`}>◌</button>
+                    )}
                     <button type="button" className="conv-act" onClick={() => onArchive(c.id, !c.archived)}
                       title={c.archived ? "Move back to conversations" : "Archive"} aria-label={c.archived ? `Unarchive ${title}` : `Archive ${title}`}>
                       {c.archived ? "↥" : "↧"}

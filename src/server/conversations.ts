@@ -148,26 +148,42 @@ export class ConversationStore {
       const metas = await this.load();
       const now = new Date().toISOString();
       const m = metas.get(id);
+      const flat = text.replace(/\s+/g, " ").trim();
+      const title = flat.length > TITLE_MAX ? `${flat.slice(0, TITLE_MAX).replace(/\s+\S*$/, "")}…` : flat;
       if (m) {
         m.updated = now;
         m.archived = undefined; // talking in it brings it back
+        // Made private before its first message: its title is encrypted from the start.
+        if (m.private && !m.secret_title) {
+          m.secret_title = Buffer.from(await this.encrypt(title)).toString("base64");
+          if (this.key) this.titles.set(id, title);
+        }
       } else {
-        const title = text.replace(/\s+/g, " ").trim();
-        const short = title.length > TITLE_MAX ? `${title.slice(0, TITLE_MAX).replace(/\s+\S*$/, "")}…` : title;
-        metas.set(id, { id, title: short, created: now, updated: now, turns: 0 });
+        metas.set(id, { id, title, created: now, updated: now, turns: 0 });
       }
       await this.saveIndex();
     });
   }
 
   /**
-   * The conversation touched private data: encrypt its title and the turns written so far, and
-   * every turn after. Nothing to do without a private tier (there's no private data then).
+   * The conversation touched private data, or the user asked: encrypt its title and the turns
+   * written so far, and every turn after. Nothing to do without a private tier (there's no private
+   * data then). `create`: the user asked before the first message, so the conversation is
+   * private from the start. Resolves to whether it's private now.
    */
-  markPrivate(id: string): Promise<void> {
+  markPrivate(id: string, opts: { create?: boolean } = {}): Promise<boolean> {
     return this.serial(async () => {
-      const m = (await this.load()).get(id);
-      if (!m || m.private || !this.vault.config.recipient) return;
+      const metas = await this.load();
+      if (!this.vault.config.recipient) return false;
+      if (!metas.has(id) && opts.create) {
+        const now = new Date().toISOString();
+        metas.set(id, { id, created: now, updated: now, turns: 0, private: true });
+        await this.saveIndex();
+        return true;
+      }
+      const m = metas.get(id);
+      if (!m) return false;
+      if (m.private) return true;
       if (m.title) {
         m.secret_title = Buffer.from(await this.encrypt(m.title)).toString("base64");
         if (this.key) this.titles.set(id, m.title);
@@ -183,6 +199,7 @@ export class ConversationStore {
       }
       if (!this.key) this.cache.delete(id);
       await this.saveIndex();
+      return true;
     });
   }
 
@@ -229,6 +246,7 @@ export class ConversationStore {
 
   /** The turns so far for resuming with Claude, or "locked" when they're private and locked. */
   async history(id: string): Promise<ConversationTurn[] | "locked"> {
+    if (!(await this.load()).get(id)?.turns) return []; // nothing said yet (made private before the first message)
     try {
       return await this.turns(id);
     } catch (err) {
