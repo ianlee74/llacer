@@ -1,10 +1,11 @@
 // llacer's MCP tools, registered on a fresh McpServer. Used by the stdio server (server.ts) for
 // Claude Desktop and Claude Code, and by `brain serve`'s /mcp endpoint for the web UI's engines.
 // A thin adapter over src/core.
+import { FamilyGraph, genders } from "../core/family.ts";
 import { existsSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { Vault } from "../core/vault.ts";
+import { publicMeta, type Vault } from "../core/vault.ts";
 import { Research, LOCAL_SOURCES } from "../core/research.ts";
 import { PRIORITIES, TODO_SORTS, TODO_STATUSES, TODO_TYPES } from "../core/todos.ts";
 import { interviewAgenda } from "../core/interview.ts";
@@ -55,9 +56,9 @@ function instructions(root: string): string {
 - People, places, projects, orgs, pets, hobbies, media, ideas are topic notes (slugs are unique). Link them via people/topics/[[wikilinks]].
 - Places: a place topic is a physical location. Names like "home"/"mom's" are time-bound roles resolved at the entry's date (resolve_place / set_role).
 - Tags are ad hoc and hierarchical (filtering by "work" includes "acme"). Unknown tags are auto-registered; heed near-duplicate warnings.
-- Private data is age-encrypted: private entries, and each contact's ID numbers and private notes. Writing needs no unlock. Reads use the same tools as public data and include private data only while unlocked; locked results say when something is hidden. Unlocking takes request_unlock (the user types the passphrase on the PC, never in chat).
+- Private data is age-encrypted: private entries, private parts of public entries (<private>…</private> in the text), and each contact's ID numbers and private notes. Writing needs no unlock. Reads use the same tools as public data and include private data only while unlocked; locked results say when something is hidden. Unlocking takes request_unlock (the user types the passphrase on the PC, never in chat).
 - Contacts: every person, organization and pet has one contact record (its topic), the starting point for everything about them: names, emails, phones, addresses, dates, organization, relations and public notes (the body). Only ID numbers and private notes are encrypted (upsert_topic \`private\`). read_topic returns the whole record plus its timeline. Never put ID numbers or private-note content in public fields, entries or titles.
-- Connections: topics carry \`relations\` [{kind, with}] (spouse, parent, member-of, works-at...). \`connections\` answers how people relate and when they were together.
+- Connections: topics carry \`relations\` [{kind, with}] (spouse, parent, member-of, works-at...). \`connections\` answers how people relate and when they were together; \`family\` names a person's relatives a few generations out.
 - Never copy source files into the vault; link them in \`sources\`.
 - To Do list (add_todo / list_todos / resolve_todo): questions llacer needs the user to answer, tasks for the user, and gaps in the journal story. When unsure during research, file a question linked to what it's about and keep going instead of waiting or guessing. interview_agenda gathers everything worth asking the user.
 - Current local time: call get_context.`;
@@ -144,7 +145,7 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
   const source = z.object({ type: z.string().describe("file | email | calendar | drive | url | photo | git"), ref: z.string(), title: z.string().optional() });
   const entryFields = {
     title: z.string(),
-    body: z.string().optional().describe("Markdown in the user's voice. Use [[slug]] wikilinks for topics."),
+    body: z.string().optional().describe("Markdown in the user's voice. Use [[slug]] wikilinks for topics. Wrap parts to keep private in <private>…</private> (words in a sentence or whole paragraphs): they're encrypted, and the rest stays public."),
     occurred: z.string().optional().describe("When it happened (defaults to now). ISO timestamp or date."),
     occurred_precision: precision.optional(),
     end: z.string().optional(),
@@ -185,20 +186,24 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
   // --- Journal --------------------------------------------------------------------
   tool("create_entry", "Create a journal entry. Put dated facts mentioned in the text into `events`; places visited into `itinerary`. `private: true` encrypts it (works while locked).", { ...entryFields, private: z.boolean().optional().describe("Encrypt: the user's own health or finances, or sensitive matters about others they chose to keep private") }, async ({ private: isPrivate, ...args }) => {
     const v = await ready();
-    if (isPrivate || policy.alwaysPrivate) return v.createEntry(args as any, { private: true });
+    if (isPrivate) return v.createEntry(args as any, { private: true });
     return v.createEntry(args as any);
   });
 
-  tool("read_entry", "Read one entry (private entries need unlock).", { id: z.string() }, async ({ id }) => {
+  tool("read_entry", "Read one entry (private entries and private parts need unlock).", { id: z.string() }, async ({ id }) => {
     const v = await ready();
     const e = await v.loadEntry(id);
-    return { meta: e.meta, body: e.body, path: e.path, open_todos: await todos.about(id) };
+    const { body, hidden } = await v.revealBody(e);
+    return {
+      meta: publicMeta(e.meta), body, path: e.path, open_todos: await todos.about(id),
+      ...(hidden ? { private_parts_hidden: hidden, advice: "Each <private id=\"…\"/> is a private part, hidden while locked (request_unlock to read it). Keep the placeholders as they are when you edit the text." } : {}),
+    };
   });
 
   tool(
     "edit_entry",
     "Rewrite an entry's text (and/or title) when the user asks to change or correct it. The previous text is kept (entry_history), encrypted for a private entry. Prefer append_to_entry for new information.",
-    { id: z.string(), body: z.string().optional().describe("The whole new Markdown text"), title: z.string().optional() },
+    { id: z.string(), body: z.string().optional().describe("The whole new Markdown text. Keep <private> parts and <private id=\"…\"/> placeholders as read_entry returned them unless asked to change them; wrap new private parts in <private>…</private>; unwrap one to make it public."), title: z.string().optional() },
     async ({ id, ...patch }) => (await ready()).editEntry(id, patch),
   );
 
@@ -289,7 +294,7 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
 
   tool(
     "upsert_topic",
-    "Create or update a topic note. `summary` (the public notes) replaces the body, or appends with append_summary. `fields` holds type-specific data: contact records (people, orgs, pets) {relationship, met, birthday (YYYY-MM-DD or --MM-DD), gender, pronouns, name: {prefix, given, middle, family, suffix, phonetic_given, phonetic_family, file_as}, emails/phones/websites/handles/custom: [{value, label?}], addresses: [{label?, street, po_box?, extended?, city, region, postal, country}], dates: [{label, date}] (anniversary, death, graduation...; shown on the timeline), job_title, department, photo, starred, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|pet-of (a pet's owner)|lives-at (a place, with from/to)|..., with: <slug>, label?, from?, to?}]} (a list replaces the whole list; store each relation on one side only, the other side is derived); pets also {species, breed, vet, trainer}; orgs also {role, start, end}; projects {status: idea|active|paused|done|dropped, start, end}; media {status, rating}. `private` (contact records only, encrypted): {notes: text to append, replace_notes (unlocked only), ids: [{kind: ssn|passport|license|ktn|..., value, issued?, expires?, note?}], remove_ids: [value]}; works while locked (queued until the next unlock).",
+    "Create or update a topic note. `summary` (the public notes) replaces the body, or appends with append_summary. `fields` holds type-specific data: contact records (people, orgs, pets) {relationship, met, birthday (YYYY-MM-DD or --MM-DD), gender (female|male; null clears), pronouns, name: {prefix, given, middle, family, suffix, phonetic_given, phonetic_family, file_as}, emails/phones/websites/handles/custom: [{value, label?}], addresses: [{label?, street, po_box?, extended?, city, region, postal, country}], dates: [{label, date}] (anniversary, death, graduation...; shown on the timeline), job_title, department, photo, starred, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|pet-of (a pet's owner)|lives-at (a place, with from/to)|..., with: <slug>, label?, from?, to?}] (kind is what `with` is to this record: {kind: parent, with: x} means x is their parent)} (a list replaces the whole list; store each relation on one side only, the other side is derived); pets also {species, breed, vet, trainer}; orgs also {role, start, end}; projects {status: idea|active|paused|done|dropped, start, end}; media {status, rating}. `private` (contact records only, encrypted): {notes: text to append, replace_notes (unlocked only), ids: [{kind: ssn|passport|license|ktn|..., value, issued?, expires?, note?}], remove_ids: [value]}; works while locked (queued until the next unlock).",
     {
       type: z.string(), slug: z.string().optional(), title: z.string(), summary: z.string().optional(), append_summary: z.boolean().optional(),
       aliases: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), fields: z.record(z.string(), z.any()).optional(),
@@ -542,6 +547,29 @@ export function createMcpServer(vault: Vault, opts: McpServerOptions = {}): McpS
     "How a person (or org) connects to others: stored relationships, shared groups/organizations, and who they appear with in entries (count, first, last). With `other`, how two topics connect: direct relations, shared connections, entries where both appear, and the shortest paths between them.",
     { slug: z.string(), other: z.string().optional(), limit: z.number().int().optional(), max_depth: z.number().int().optional() },
     async (q) => connections(await ready(), q),
+  );
+
+  tool(
+    "genders",
+    "Whether people are female or male. `set` records genders ([{slug, gender: female|male|null}], null clears); then lists the people records with none (paged, default 200) with clues: given name, name prefix (Mr/Mrs), relationship, and `guess` from family relations (\"Mother\", \"brother\"). Set a gender only when it's clear (a guess, a prefix, an unambiguous given name, or what the user said); leave unsure ones or ask the user. Gender names relatives (\"mother\", not \"parent\").",
+    {
+      set: z.array(z.object({ slug: z.string(), gender: z.enum(["female", "male"]).nullable() })).optional(),
+      limit: z.number().int().optional(),
+      offset: z.number().int().optional(),
+    },
+    async (args) => genders(await ready(), args),
+  );
+
+  tool(
+    "family",
+    "A person's relatives, every generation up and down (or only within `depth` generations): parents, grandparents, aunts and uncles, cousins, in-laws, step-family…, each named (\"grandmother\", \"first cousin once removed\", \"sister-in-law\") with the people the relation goes through. Worked out from family relations (parent, child, spouse, sibling…) on people records and their `relationship` to the vault owner; record a missing link with upsert_topic relations to fill the tree in.",
+    { slug: z.string(), depth: z.number().int().min(1).optional() },
+    async ({ slug, depth }) => {
+      const v = await ready();
+      const t = v.getTopic(slug);
+      if (!t || t.meta.type !== "people") throw new Error(`"${slug}" isn't a person.`);
+      return { person: { slug, title: t.meta.title }, relatives: new FamilyGraph(v.allTopics()).kin(slug, depth).map(({ steps, direct, ...k }) => ({ ...k, direct: direct || undefined })) };
+    },
   );
 
   tool("research_seen", "Filter refs (e.g. gmail message ids, calendar event ids) to those not yet reviewed.", { source: z.string(), refs: z.array(z.string()) }, async ({ source, refs }) => research.seen(source, refs));

@@ -76,7 +76,7 @@ export class Worker {
   }
 
   private async handle(job: EngineJob): Promise<void> {
-    this.opts.log(`Job ${job.id.slice(0, 8)} (${job.mode})`);
+    this.opts.log(`Job ${job.id.slice(0, 8)}`);
     let buffer: JobEvent[] = [];
     let sending = Promise.resolve();
     const flush = () => {

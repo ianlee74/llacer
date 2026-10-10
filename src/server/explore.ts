@@ -6,6 +6,7 @@
 // Private entries come only from the vault, which leaves them out while the private tier is
 // locked (allEntries, timeline, search). So while locked, nothing here can count, link, name
 // or find them; the responses carry only how many there are (`hidden_private`).
+import { FamilyGraph, isFamilyKind } from "../core/family.ts";
 import type { Vault } from "../core/vault.ts";
 import { ConnectionGraph, connections } from "../core/connections.ts";
 import { endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
@@ -178,6 +179,7 @@ export async function topicRecord(vault: Vault, slug: string, limit = 60): Promi
   const c = connections(vault, { slug, limit: 12 }) as any;
   const timeline = items(vault, { topic: slug }).reverse();
   const m = t.meta;
+  const graph = m.type === "people" ? new FamilyGraph(vault.allTopics()) : undefined;
   return {
     slug, title: m.title, type: m.type,
     aliases: m.aliases?.length ? m.aliases : undefined,
@@ -190,8 +192,14 @@ export async function topicRecord(vault: Vault, slug: string, limit = 60): Promi
     // A works-at relation's own `title` is the job title: it becomes the label.
     relations: c.relations.map((x: any) => {
       const title = vault.getTopic(x.with)?.meta.title ?? x.with;
-      return { kind: x.kind, with: x.with, title, type: x.type, label: x.label ?? (x.title !== title ? x.title : undefined) };
+      const family = m.type === "people" && x.type === "people" && isFamilyKind(x.kind) ? true : undefined;
+      return { kind: x.kind, with: x.with, title, type: x.type, label: x.label ?? (x.title !== title ? x.title : undefined), family };
     }),
+    gender: graph?.gender.get(slug),
+    gender_guessed: graph?.guessed.has(slug) || undefined,
+    family: graph
+      ? graph.kin(slug).map((k) => ({ slug: k.slug, title: k.title, relation: k.relation, generation: k.generation, via: k.via.length ? k.via.map((v) => v.title) : undefined }))
+      : undefined,
     together: c.together.people.slice(0, 12).map((x: any) => ({ with: x.with, title: x.title, type: vault.getTopic(x.with)?.meta.type, count: x.count, last: x.last })),
     timeline: timeline.slice(0, limit).map(strip),
     timeline_total: timeline.length,
@@ -208,6 +216,7 @@ export async function entryRecord(vault: Vault, id: string): Promise<EntryRecord
     return locked ? { id, title: "Private entry", private: true, locked: true } : null;
   }
   const e = await vault.loadEntry(id);
+  const { body, hidden } = await vault.revealBody(e);
   const m = e.meta;
   const topics = [...new Set(entrySlugs(m))].flatMap((s) => {
     const t = vault.getTopic(s);
@@ -217,7 +226,7 @@ export async function entryRecord(vault: Vault, id: string): Promise<EntryRecord
     id, title: m.title, occurred: m.occurred, fuzzy: DAY_PRECISE.has(m.occurred_precision) ? undefined : true,
     type: m.type, tags: m.tags?.length ? m.tags : undefined, topics,
     events: m.events?.length ? m.events.map((ev) => ({ id: ev.id, date: ev.date, summary: (ev as any).summary, kind: ev.kind })) : undefined,
-    body: e.body, private: m.private || undefined,
+    body, private: m.private || undefined, private_parts_hidden: hidden || undefined,
   };
 }
 

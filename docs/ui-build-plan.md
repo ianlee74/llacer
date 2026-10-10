@@ -30,8 +30,11 @@ Only the Claude plumbing, not its page:
   --allowedTools … --append-system-prompt …`, an empty working folder, and an idle timeout.
 - `childEnv()`, which strips a parent Claude Code session's variables so the child uses its own
   claude.ai login. `translate()`, which turns stream-json into a few UI events. `explain()` for known errors.
-- **Per-mode tool policy and system prompts** built from the skills (`prompts.ts`): Ask is read-only,
-  Journal can write but not run destructive or bulk tools, and Private always saves encrypted.
+- **Tool policy and system prompt** built from the skills (`prompts.ts`). Originally three modes
+  (Ask read-only, Journal, Private); now one conversation that answers questions, drafts journal
+  entries for approval and carries out clear instructions. Merges (topics, tags) are allowed
+  but confirmed first; deletes, rejects, imports and research aren't available there.
+  Private data is handled inline (private parts, or a whole private entry when asked).
 - The fake `claude` fixture for tests.
 
 What changes:
@@ -233,8 +236,7 @@ Built. Notes from building it:
 - `/mcp` is stateless (a fresh MCP server per request on one shared `McpContext`), so there are
   no MCP sessions to lose. Tokens live in memory, are revoked when the engine closes the
   conversation, and expire after 2 hours unused.
-- The server enforces the policy by registering only the mode's tools. Private mode also forces
-  `create_entry` to encrypt, whatever the model passes.
+- The server enforces the policy by registering only the allowed tools.
 - Availability also uses `claude auth status` (no model call): a signed-out CLI shows up before
   the first turn, not only after a failed one.
 - The browser API needs an `x-llacer: 1` header on state-changing calls (CSRF), on top of the cookie.
@@ -276,8 +278,8 @@ Built. Notes from building it:
   headphones (tap to interrupt), and the orb's long-press into voice mode (a Voice mode button
   instead; the orb's hold is push-to-talk). Voice on a phone needs Phase 3's HTTPS.
 
-- Chat with streaming text, tool-activity lines, Ask / Journal / Private modes, the "Journal this"
-  draft flow, and suggested prompts from `interview_agenda`/to-dos.
+- Chat with streaming text, tool-activity lines, one conversation for asking, journaling and
+  fixing (originally Ask / Journal / Private modes), the "Journal this" draft flow, and suggested prompts from `interview_agenda`/to-dos.
 - **Citation chips:** the system prompt asks Claude to link vault items as `llacer:` links
   (`[Maya Ortiz](llacer:topic/maya-ortiz)`, `[…](llacer:entry/<id>)`). The UI renders them as
   type-colored chips, so no extra model call is needed.
@@ -492,7 +494,7 @@ Built. Notes from building it:
   `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423
   and is left out of every list.
 - **MCP:** `edit_entry`, `entry_history`, `list_project_pages`, `read_project_page`,
-  `write_project_page`, `delete_project_page` (not in Journal mode), `list_templates`,
+  `write_project_page`, `delete_project_page` (not in Converse), `list_templates`,
   `reorder_todos`, `project` on entries, P1–P3 on to-dos. The journal, todo, interview-me and tellme
   skills say when to edit rather than append.
 - **Mermaid** (`mermaid` 11.17.2, strict security) loads only when a page has a diagram, in its own

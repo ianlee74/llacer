@@ -4,6 +4,7 @@
 //   "tools"              lists the MCP tools it can see
 //   "call <tool> <json>" calls a tool and replies with the result (or the error)
 //   "blocks"             two text blocks around a tool call, like a real "I'll look that up." turn
+//   "private demo"       a journal draft with private parts (one asked for, two suggested)
 //   "demo"               a Markdown reply with llacer: links to the vault's topics and entries,
 //                        unsafe HTML and links that must not render, and a journal draft block
 //                        (for trying the web app without spending model calls)
@@ -89,12 +90,20 @@ async function turn(message) {
         say(chunk);
         await new Promise((r) => setTimeout(r, 20)); // so the browser shows it streaming
       }
+    } else if (text === "private demo") {
+      say([
+        "```draft\n# Lunch with Priya, then a quiet afternoon\n**When:** today · **Tags:** #friends\n\n",
+        "Met Priya at the noodle place. <private>She told me she's thinking of leaving Theo</private>, but mostly we talked about her move.\n\n",
+        "<private suggested=\"your health\">\nThe knee is worse again; the physio thinks it might need a scan.\n</private>\n\n",
+        "Walked home the long way <private suggested=\"money\">after moving the bonus into savings</private>.\n```\n\n",
+        "One part is private as you asked, and I suggest two more. Toggle any of them, then save.",
+      ].join(""));
     } else if (text.startsWith("call ")) {
       const [, name, json] = /^call (\S+)\s*(.*)$/s.exec(text);
       say(await call(name, json ? JSON.parse(json) : {}));
     } else {
       const ctx = JSON.parse(await call("get_context", {}));
-      for (const chunk of [`turn ${turns}: `, message, ` | entries=${ctx.counts.entries}`, ` | allowed=${flag("--allowedTools")}`, ` | persist=${!args.includes("--no-session-persistence")}`]) say(chunk);
+      for (const chunk of [`turn ${turns}: `, message, ` | entries=${ctx.counts.entries}`, ` | allowed=${flag("--allowedTools")}`, ` | persist=${!args.includes("--no-session-persistence")}`, ` | prompt=${/# tellme/.test(readFileSync(flag("--append-system-prompt-file"), "utf8")) ? "file" : "missing"}`]) say(chunk);
     }
     out({ type: "result", subtype: "success", is_error: false, num_turns: 2, duration_ms: 5, result: "ok" });
   } catch (err) {

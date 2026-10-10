@@ -22,7 +22,7 @@ export interface Relation {
 const INVERSE: Record<string, string> = {
   parent: "child", child: "parent", mother: "child", father: "child", son: "parent", daughter: "parent",
   spouse: "spouse", husband: "spouse", wife: "spouse", partner: "partner", "ex-spouse": "ex-spouse",
-  sibling: "sibling", brother: "sibling", sister: "sibling", friend: "friend", relative: "relative",
+  sibling: "sibling", brother: "sibling", sister: "sibling", "half-sibling": "half-sibling", "step-sibling": "step-sibling", friend: "friend", relative: "relative",
   grandparent: "grandchild", grandchild: "grandparent", "step-parent": "step-child", "step-child": "step-parent",
   manager: "reports-to", "reports-to": "manager", assistant: "assists", assists: "assistant",
   "member-of": "has-member", "has-member": "member-of", "works-at": "employs", employs: "works-at",
@@ -64,6 +64,12 @@ interface Edge { to: string; kind: string; via: "relation" | "together"; detail?
 
 /** A relation once, as the side that states it says it: recorded on a record, or `derived` from other facts. */
 export interface StatedRelation { a: string; b: string; kind: string; label?: string; derived?: boolean }
+
+/**
+ * Entry types that are rosters, not scenes: everyone named was touched by one batch job (an
+ * import lists the records it found), not present at one event. They never put people together.
+ */
+const ROSTER_TYPES = new Set(["import"]);
 
 type Span = { start: string; end: string };
 const ALWAYS: Span = { start: "0000-01-01T00:00:00", end: "9999-12-31T23:59:59" };
@@ -114,6 +120,7 @@ export class ConnectionGraph {
     const beings = new Set(topics.filter((t) => t.meta.type === "people" || t.meta.type === "pets").map((t) => t.meta.slug));
     const entries = vault.allEntries();
     for (const e of entries) {
+      if (ROSTER_TYPES.has(e.meta.type ?? "")) continue;
       const who = participants(vault, e.meta, beings);
       if (who.length < 2 || who.length > 40) continue; // huge lists (crowds) say little about who knows whom
       const item = { id: e.meta.id, title: e.meta.title, date: e.meta.occurred, private: e.meta.private || undefined };

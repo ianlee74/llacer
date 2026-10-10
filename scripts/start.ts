@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Start llacer and keep it current: `brain serve` and the web app, redeployed as they change.
-//   - the server restarts when anything under src/ changes (node --watch)
+//   - the server restarts when anything under src/ changes, stopping cleanly first (it closes the
+//     vault's index database; a hard kill mid-write is how indexes get damaged)
 //   - the web app rebuilds into web/dist when anything under web/ changes (vite build --watch);
 //     brain serve reads web/dist on each request, so a reload in the browser picks it up
 //   - every minute it fetches the checkout's upstream branch and fast-forwards when it's behind
@@ -10,18 +11,21 @@
 //   node scripts/start.ts [--no-pull] [--no-open] [brain serve options: --port N, --vault P, ...]
 //   npm start, or double-click "Start llacer.cmd"
 //
-// Ctrl+C stops everything.
+// Ctrl+C or closing the window stops everything, the server cleanly.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, statSync, watch } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultVaultPath } from "../src/core/vault.ts";
+import { STOP_MESSAGE } from "../src/core/shutdown.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WEB = path.join(REPO, "web");
 const WIN = process.platform === "win32";
 const PULL_SECONDS = 60;
+/** How long the server gets to stop on its own before it's killed. */
+const GRACE_MS = 10_000;
 
 const argv = process.argv.slice(2);
 const noPull = argv.includes("--no-pull");
@@ -54,6 +58,9 @@ interface Child {
   /** Output lines not worth showing. */
   quiet?: RegExp;
   proc?: ChildProcess;
+  /** Set when the child can be asked to stop over IPC (see src/core/shutdown.ts). */
+  graceful?: boolean;
+  startedAt?: number;
 }
 
 let stopping = false;
@@ -82,26 +89,42 @@ function pipe(child: Child, stream: NodeJS.ReadableStream | null): void {
 function run(child: Child): void {
   const p = child.start();
   child.proc = p;
+  child.startedAt = Date.now();
   pipe(child, p.stdout);
   pipe(child, p.stderr);
   p.on("exit", (code, signal) => {
     if (child.proc !== p || stopping) return;
-    // node --watch and vite --watch survive their own errors, so an exit here is unexpected.
-    say(`${child.name} exited (${signal ?? code}); restarting in 5 seconds.`);
     child.proc = undefined;
+    if (child === server && Date.now() - child.startedAt! < 10_000) {
+      // Most likely a half-saved edit that doesn't compile: wait for the next one.
+      say(`${child.name} exited (${signal ?? code}); restarting when something under src/ changes.`);
+      return;
+    }
+    say(`${child.name} exited (${signal ?? code}); restarting in 5 seconds.`);
     setTimeout(() => !stopping && !child.proc && run(child), 5000);
   });
 }
 
-/** Stops a child and everything it started (Claude Code turns, esbuild). */
+/**
+ * Stops a child and everything it started (Claude Code turns, esbuild). One that listens over IPC
+ * is asked first and given GRACE_MS to close the vault; killing is the fallback.
+ */
 function kill(child: Child): Promise<void> {
   const p = child.proc;
   child.proc = undefined;
-  if (!p || p.exitCode !== null) return Promise.resolve();
+  if (!p || p.exitCode !== null || p.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => {
-    p.once("exit", () => resolve());
-    if (WIN) spawnSync("taskkill", ["/pid", String(p.pid), "/T", "/F"], { stdio: "ignore" });
-    else p.kill("SIGTERM");
+    const force = () => {
+      if (p.exitCode !== null || p.signalCode !== null) return;
+      if (child.graceful) say(`${child.name} didn't stop within ${GRACE_MS / 1000} seconds; killing it.`);
+      if (WIN) spawnSync("taskkill", ["/pid", String(p.pid), "/T", "/F"], { stdio: "ignore" });
+      else p.kill("SIGTERM");
+    };
+    const timer = setTimeout(force, child.graceful && p.connected ? GRACE_MS : 0);
+    p.once("exit", () => { clearTimeout(timer); resolve(); });
+    if (child.graceful && p.connected) {
+      try { p.send(STOP_MESSAGE); } catch { force(); }
+    }
   });
 }
 
@@ -110,10 +133,26 @@ const env = { ...process.env, FORCE_COLOR: process.stdout.isTTY ? "1" : "0" };
 const server: Child = {
   name: "server",
   tag: color(36, "[server]"),
-  start: () => spawn(process.execPath,
-    ["--watch-path=src", "--watch-preserve-output", "src/cli/brain.ts", "serve", "--no-open", ...serveArgs],
-    { cwd: REPO, env, stdio: ["ignore", "pipe", "pipe"] }),
+  graceful: true,
+  start: () => spawn(process.execPath, ["src/cli/brain.ts", "serve", "--no-open", ...serveArgs],
+    { cwd: REPO, env, stdio: ["ignore", "pipe", "pipe", "ipc"] }),
 };
+
+let restarting: Promise<void> | undefined;
+let restartAgain = false;
+/** Restarts the server after a change under src/: a clean stop, then a fresh start. */
+async function restartServer(): Promise<void> {
+  if (restarting) { restartAgain = true; return restarting; } // one more after this one, for edits made meanwhile
+  restarting = (async () => {
+    do {
+      restartAgain = false;
+      say("src/ changed; restarting the server.");
+      await kill(server);
+      if (!stopping) run(server);
+    } while (restartAgain && !stopping);
+  })();
+  try { await restarting; } finally { restarting = undefined; }
+}
 
 const web: Child = {
   name: "web build",
@@ -211,6 +250,12 @@ ensureDeps(WEB);
 run(web);
 run(server);
 
+let srcTimer: NodeJS.Timeout | undefined;
+watch(path.join(REPO, "src"), { recursive: true }, () => {
+  clearTimeout(srcTimer);
+  srcTimer = setTimeout(() => !stopping && void restartServer(), 300);
+});
+
 let configTimer: NodeJS.Timeout | undefined;
 watch(path.join(WEB, "vite.config.ts"), () => {
   clearTimeout(configTimer);
@@ -236,11 +281,10 @@ const shutdown = async () => {
   }
   stopping = true;
   say("Stopping…");
-  // Ctrl+C reaches the children too, so the server gets to close the vault; this is the backstop.
-  const backstop = setTimeout(() => void Promise.all([kill(server), kill(web)]).then(() => process.exit(0)), 5000);
-  await Promise.all([server, web].map((c) => new Promise<void>((r) => (!c.proc || c.proc.exitCode !== null ? r() : c.proc.once("exit", () => r())))));
-  clearTimeout(backstop);
+  // Ctrl+C and closing the window reach the server too; asking it here covers a stop sent only to
+  // this process. Either way it closes the vault, and is killed only if it doesn't within GRACE_MS.
+  await Promise.all([kill(server), kill(web)]);
   process.exit(0);
 };
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+// SIGHUP: the console window closing (Windows allows about five seconds). SIGBREAK: Ctrl+Break.
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP", ...(WIN ? ["SIGBREAK"] : [])]) process.on(s, shutdown);

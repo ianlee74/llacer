@@ -30,11 +30,13 @@ import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
 import { handleWork } from "./work.ts";
+import { FamilyError, addFamilyLink, familyTree, removeFamilyLink, selfSlug, setGender } from "./family.ts";
 import { AuthError, ENROLL_MINUTES, FRESH_MS, RemoteAuth, SESSION_COOKIE, createEnrollment, type Session } from "./auth.ts";
 import { AuditLog, type AuditEvent } from "./audit.ts";
 import type { RemoteSettings } from "./settings.ts";
 import { certProblems, readTls, watchTls } from "./tls.ts";
 import { logger, type Log } from "./log.ts";
+import type { JournalNudge } from "./nudges.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WEB_DIST = path.join(REPO, "web", "dist");
@@ -139,6 +141,8 @@ export interface LlacerServerOptions {
   log?: Log;
   /** Explore's map tiles from an external server (default: none, a plain grid). */
   mapTiles?: MapTiles | null;
+  /** The journal nudge (`brain serve` starts it): shown in /api/context. */
+  nudge?: JournalNudge | null;
 }
 
 export class LlacerServer {
@@ -459,6 +463,7 @@ export class LlacerServer {
             unlock_minutes: this.remote!.unlockMinutes,
             passkey_fresh_seconds: Math.max(0, Math.round((who.session!.verified + FRESH_MS - (this.opts.clock ?? Date.now)()) / 1000)),
           },
+        nudges: [this.opts.nudge?.active].filter((n) => !!n),
       };
       return send(res, 200, ctx);
     }
@@ -545,6 +550,32 @@ export class LlacerServer {
       if (p === "/api/explore/tags") return send(res, 200, await explore.tags(v));
       throw new HttpError(404, "Not found.");
     }
+    // Family: a person's family tree, and the Family lens's editor (see family.ts).
+    if (p === "/api/family" || p.startsWith("/api/family/")) {
+      await v.refresh();
+      const run = async <T>(f: () => Promise<T>) => {
+        try {
+          return send(res, 200, await f());
+        } catch (err: any) {
+          throw err instanceof FamilyError ? new HttpError(err.status, err.message) : err;
+        }
+      };
+      if (POST && p === "/api/family/links") return run(async () => addFamilyLink(v, await body(req)));
+      if (req.method === "DELETE" && p === "/api/family/links") return run(async () => removeFamilyLink(v, await body(req)));
+      if ((m = /^\/api\/family\/([^/]+)\/gender$/.exec(p)) && req.method === "PUT") {
+        const slug = decodeURIComponent(m[1]);
+        return run(async () => setGender(v, slug, (await body(req)).gender));
+      }
+      // /api/family alone: the vault owner's (the record with relationship: self).
+      if (GET && (m = /^\/api\/family(?:\/([^/]+))?$/.exec(p))) {
+        let slug: string;
+        try { slug = m[1] ? decodeURIComponent(m[1]) : (selfSlug(v) ?? ""); } catch { throw new HttpError(400, "Bad address."); }
+        const tree = familyTree(v, slug);
+        if (!tree) throw new HttpError(404, "Not found.");
+        return send(res, 200, tree);
+      }
+      throw new HttpError(404, "Not found.");
+    }
     // Work: today's log, drafts, templates, project hubs and pages, to-dos (see work.ts).
     if (p.startsWith("/api/work/")) {
       await v.refresh();
@@ -566,7 +597,7 @@ export class LlacerServer {
       } catch (err: any) {
         throw err instanceof HttpError ? err : new HttpError(400, err.message);
       }
-      const created: JobCreated = { id: job.id, conversation: job.conversation, mode: job.mode, engine: this.jobs.engine };
+      const created: JobCreated = { id: job.id, conversation: job.conversation, engine: this.jobs.engine };
       return send(res, 200, created);
     }
     if (GET && (m = /^\/api\/jobs\/([^/]+)\/stream$/.exec(p))) {
@@ -587,8 +618,8 @@ export class LlacerServer {
       const job = await this.jobs.next();
       if (gone && job) return this.jobs.requeue(job); // the worker hung up while we waited
       if (!job) { res.writeHead(204).end(); return; }
-      const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation, job.mode) };
-      return send(res, 200, { id: job.id, conversation: job.conversation, mode: job.mode, text: job.text, voice: job.voice, api_approved: job.api_approved, mcp });
+      const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation) };
+      return send(res, 200, { id: job.id, conversation: job.conversation, text: job.text, voice: job.voice, api_approved: job.api_approved, mcp });
     }
     if (req.method === "POST" && p === "/worker/status") {
       const b = await body(req);
