@@ -212,6 +212,10 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     ? { brain: z.string().optional().describe(`Brain to write to: ${brainSet.defs.map((d) => d.id).join(", ")}. Default: ${brainSet.defaultId}, or the brain the entry, topic or research run is already in.`) }
     : {}) as { brain: z.ZodOptional<z.ZodString> }; // absent with one brain
   const view = (sel?: string[]) => ctx.view(sel?.length ? sel : opts.selection);
+  /** For tools that work within one brain without writing (resolving a place or tags): which brain. */
+  const oneBrain = (multi
+    ? { brain: z.string().optional().describe(`Brain to use: ${brainSet.defs.map((d) => d.id).join(", ")}. Default: ${brainSet.defaultId}.`) }
+    : {}) as { brain: z.ZodOptional<z.ZodString> };
   const targetOf = (o: { brain?: string; entryId?: string; slug?: string; runId?: string }) => ctx.target({ ...o, selection: opts.selection });
   /** For reading by id: the brain it's in (one on another computer reads through its link; nothing is forwarded). */
   const readerOf = async (o: { entryId?: string }) => {
@@ -494,8 +498,11 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   tool(
     "retype_topic",
     "Change a topic's type in place, e.g. an orgs topic that is really a contact label for a kind of person, or a people record for something that isn't a person (a business, an alert sender, a fake identity). Keeps its slug, id, fields, relations, tags, notes and every reference to it; its private notes and ID numbers move with it. A gender is dropped unless the new type is people or pets. dry_run shows what would change.",
-    { slug: z.string(), type: z.string().describe("The new type: people, places, projects, orgs, ideas, pets, hobbies, media, events…"), dry_run: z.boolean().optional() },
-    async ({ slug, type, dry_run }) => (await ready()).retypeTopic(slug, type, { dry_run }),
+    { slug: z.string(), type: z.string().describe("The new type: people, places, projects, orgs, ideas, pets, hobbies, media, events…"), dry_run: z.boolean().optional(), ...writeBrain },
+    async ({ slug, type, dry_run, brain }) => {
+      const b = await targetOf({ brain, slug });
+      return tagged(b, await b.vault.retypeTopic(slug, type, { dry_run }));
+    },
   );
 
   tool(
@@ -511,7 +518,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   // --- Places ----------------------------------------------------------------------
   tool("current_location", "Where the user is now: Windows Location only when they are at the PC (recent input); otherwise says to ask them (they are likely on their phone).", {}, async () => currentLocation(await ready()));
 
-  tool("resolve_place", "Resolve place text at a date: time-bound roles (\"home\" in 2023 vs 2026), then names/aliases, then fuzzy candidates.", { text: z.string(), at_date: z.string().optional(), near: coords.optional() }, async ({ text, at_date, near }) => (await ready()).resolvePlace(text, at_date ?? localIso(), near));
+  tool("resolve_place", "Resolve place text at a date: time-bound roles (\"home\" in 2023 vs 2026), then names/aliases, then fuzzy candidates.", { text: z.string(), at_date: z.string().optional(), near: coords.optional(), ...oneBrain }, async ({ text, at_date, near, brain }) => (await targetOf({ brain })).vault.resolvePlace(text, at_date ?? localIso(), near));
 
   tool(
     "upsert_place",
@@ -565,7 +572,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     },
   );
 
-  tool("resolve_tags", "Map names/aliases to tag slugs, show implied parent categories, event tags covering a date, and known tags mentioned in text.", { names: z.array(z.string()).optional(), occurred: z.string().optional(), text: z.string().optional() }, async ({ names, occurred, text }) => (await ready()).resolveTags(names ?? [], occurred, text));
+  tool("resolve_tags", "Map names/aliases to tag slugs, show implied parent categories, event tags covering a date, and known tags mentioned in text.", { names: z.array(z.string()).optional(), occurred: z.string().optional(), text: z.string().optional(), ...oneBrain }, async ({ names, occurred, text, brain }) => (await targetOf({ brain })).vault.resolveTags(names ?? [], occurred, text));
 
   tool("tag_entries", "Bulk add/remove tags on entries (new tags auto-register).", { ids: z.array(z.string()), add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() }, async ({ ids, add, remove }) => {
     if (!multi) return (await targetOf({})).vault.tagEntries(ids, add, remove);
@@ -594,7 +601,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   // --- Private tier ------------------------------------------------------------------
   tool("request_unlock", "Ask the user to unlock and wait briefly: a passphrase page opens on the PC (127.0.0.1), or, in llacer's web app, its unlock dialog. The passphrase never goes through chat.", {}, async () => {
     const v = await ready();
-    if (!brainSet.openBrains().some((b) => existsSync(b.vault.identityPath))) throw new Error("Private tier not set up. Run `brain init`.");
+    if (!brainSet.openBrains().some((b) => (b.remote ? !!b.reader.config.recipient : existsSync(b.vault.identityPath)))) throw new Error("Private tier not set up. Run `brain init`.");
     const res = await unlock.request();
     return res.status === "unlocked"
       ? { ...res, ttl_seconds: v.session.remaining }
@@ -604,21 +611,22 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   tool("unlock_status", "Whether private data is readable, and seconds until auto-lock.", {}, async () => {
     const v = await ready();
     for (const b of brainSet.openBrains()) {
+      if (b.remote) continue; // its private data is read on its own computer
       const x = b.vault;
       if (x.session.unlocked && x.allEntries(true).length === x.allEntries(false).length) await x.loadPrivate();
     }
     if (!multi) return { unlocked: v.session.unlocked, seconds_left: v.session.remaining, prompt_open: unlock.pending };
-    const tiers = brainSet.openBrains().filter((b) => b.vault.config.recipient);
+    const tiers = brainSet.openBrains().filter((b) => b.reader.config.recipient);
     return {
-      unlocked: tiers.every((b) => b.vault.session.unlocked),
+      unlocked: tiers.every((b) => b.reader.session.unlocked),
       prompt_open: unlock.pending,
-      brains: tiers.map((b) => ({ id: b.def.id, unlocked: b.vault.session.unlocked, seconds_left: b.vault.session.remaining })),
+      brains: tiers.map((b) => ({ id: b.def.id, unlocked: b.reader.session.unlocked, seconds_left: b.reader.session.remaining })),
     };
   });
 
   tool("lock", "Lock private data now (drops decrypted data from memory).", { ...writeBrain }, async ({ brain }) => {
     await ready();
-    for (const b of brainSet.openBrains()) if (!brain || b.def.id === brain) b.vault.session.lock();
+    for (const b of brainSet.openBrains()) if (!brain || b.def.id === brain) b.reader.session.lock();
     return { unlocked: false };
   });
 
