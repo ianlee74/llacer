@@ -7,7 +7,7 @@ import { ManageBrains } from "./Brains.tsx";
 import { encodeQr, qrToSvgPath } from "../../src/shared/qr.ts";
 import type { LinkTarget } from "./Markdown.tsx";
 
-function Modal({ label, onClose, children, className = "" }: { label: string; onClose(): void; children: ReactNode; className?: string }) {
+export function Modal({ label, onClose, children, className = "" }: { label: string; onClose(): void; children: ReactNode; className?: string }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     document.addEventListener("keydown", onKey);

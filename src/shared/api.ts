@@ -216,9 +216,23 @@ export interface PasskeyLink {
   minutes: number;
 }
 
+/**
+ * llacer spoke first: an idea from the rail opens a new conversation with a question of
+ * llacer's own, shown as its bubble before anything is sent. The user's answer is the first
+ * message, and goes to Claude with the question and what it's about.
+ */
+export interface Opening {
+  /** The question, as shown and as Claude sees it. */
+  ask: string;
+  /** What the question is about, for Claude only (a to-do id, a gap, a person). */
+  context: string;
+}
+
 export interface JobRequest {
   conversation?: string;
   text: string;
+  /** The first message of a conversation llacer opened (see Opening). */
+  opening?: Opening;
   /** Spoken, and the reply will be read aloud, so Claude answers briefly, for the ear. */
   voice?: boolean;
   /**
@@ -236,7 +250,12 @@ export interface Suggestion {
   label: string;
   /** What the card shows. */
   title: string;
-  /** What's sent when it's tapped. */
+  /**
+   * llacer's question: tapping the card opens a new conversation with it as llacer's bubble, and
+   * nothing goes to Claude until the user answers. Without it, `text` is sent as the user's message.
+   */
+  ask?: string;
+  /** With `ask`: what the question is about, for Claude (Opening.context). Without: what's sent when tapped. */
   text: string;
 }
 
@@ -269,6 +288,41 @@ export interface JobCreated {
   id: string;
   conversation: string;
   engine: EngineStatus;
+}
+
+/** A conversation in the history list. */
+export interface ConversationInfo {
+  id: string;
+  /** From the first message. Null for a private conversation while locked. */
+  title: string | null;
+  created: string;
+  updated: string;
+  turns: number;
+  archived?: boolean;
+  /**
+   * Touched private data (ran while unlocked, or wrote something private): its transcript is
+   * encrypted, and reading it needs an unlock.
+   */
+  private?: boolean;
+  /** A turn is queued or running. */
+  running?: boolean;
+}
+
+/** One stored turn: what the user said and the events of llacer's reply (text merged). */
+export interface ConversationTurn {
+  at: string;
+  text: string;
+  voice?: boolean;
+  /** llacer's question that opened the conversation (the first turn only). */
+  opening?: Opening;
+  events: JobEvent[];
+}
+
+export interface ConversationDoc {
+  info: ConversationInfo;
+  turns: ConversationTurn[];
+  /** The turn in progress, to follow (GET /api/jobs/:id/stream). */
+  pending?: { job: string; text: string; voice?: boolean; opening?: Opening };
 }
 
 /** What to do when Claude Code isn't available (the router's error, and the chat after a "no" to API credits). */
@@ -538,6 +592,15 @@ export interface TagsResponse {
   /** Entries without any tag. */
   untagged: number;
   hidden_private: number;
+}
+
+/** POST /api/explore/tags/merge {from, into}: `from`'s entries now carry `into`; `from` became its alias. */
+export interface TagMerge {
+  merged: string;
+  into: string;
+  entries_updated: number;
+  /** Set while locked: private entries pick up the merge at the next unlock. */
+  warnings?: string[];
 }
 
 export interface SearchHit {

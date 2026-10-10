@@ -11,6 +11,7 @@
 // step-relative ("stepsister").
 import type { Relation } from "./connections.ts";
 import { normalizeGender, type Gender } from "./contact-record.ts";
+import { nonPersonReason } from "./contacts-classify.ts";
 import type { Topic } from "./types.ts";
 import { localIso } from "./time.ts";
 import type { Vault } from "./vault.ts";
@@ -301,8 +302,14 @@ export async function genders(vault: Vault, o: { set?: { slug: string; gender: s
   }
   const graph = new FamilyGraph(vault.allTopics());
   const people = [...graph.people.values()];
+  // Records filed as people that aren't: no gender to guess, and a record to retype.
+  const notPeople = people.map((t) => ({ slug: t.meta.slug, title: t.meta.title, reason: nonPersonReason(t.meta.title) })).filter((x) => x.reason);
+  const skip = new Set(notPeople.map((x) => x.slug));
+  const misfiled = vault.allTopics()
+    .filter((t) => t.meta.type !== "people" && t.meta.type !== "pets" && (t.meta as any).gender !== undefined)
+    .map((t) => ({ slug: t.meta.slug, type: t.meta.type, gender: (t.meta as any).gender }));
   const missing: GenderClue[] = people
-    .filter((t) => !normalizeGender((t.meta as any).gender))
+    .filter((t) => !normalizeGender((t.meta as any).gender) && !skip.has(t.meta.slug))
     .sort((a, b) => a.meta.title.localeCompare(b.meta.title))
     .map((t) => {
       const m: any = t.meta;
@@ -319,5 +326,8 @@ export async function genders(vault: Vault, o: { set?: { slug: string; gender: s
     recorded: people.length - missing.length,
     missing_total: missing.length,
     missing: missing.slice(offset, offset + (o.limit ?? 200)),
+    not_people: notPeople.length ? notPeople : undefined,
+    misfiled: misfiled.length ? misfiled : undefined,
+    advice: notPeople.length || misfiled.length ? "not_people and misfiled look like records that aren't people: don't set a gender on them; retype_topic them (e.g. to orgs) and clear a gender on a non-person with upsert_topic fields.gender: null." : undefined,
   };
 }

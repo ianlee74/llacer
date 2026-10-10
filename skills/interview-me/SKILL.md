@@ -41,7 +41,9 @@ Uses the `llacer` MCP tools. Follow the **todo** skill for resolving to-dos and
    `upsert_topic({type: "people", slug, title, fields: {relationship, met?}})`.
 6. **People without a gender** (`genders`): set the clear ones yourself (a `guess` from
    family relations, a Mr/Mrs prefix, an unambiguous given name); ask about the rest in
-   one batch ("Are Jordan Reyes and Casey Lin men or women?").
+   one batch ("Are Jordan Reyes and Casey Lin men or women?"). Never guess one for a
+   record that isn't a person (`not_people`, `misfiled`): ask what it is instead, and
+   `retype_topic` it.
 7. **Low-confidence entries**: confirm or correct, then set `confidence` or `review`.
 8. **Role conflicts** (two homes at once): ask which is right, then `set_role`.
 

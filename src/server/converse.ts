@@ -15,6 +15,7 @@ const monthName = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1] ?? ""} $
  * Suggested prompts from the To Do list and the interview agenda: questions llacer has for the
  * user, gaps in the story, due tasks, and people with no known relationship. One of each kind
  * in turn, so a long list of one kind doesn't crowd out the rest. Ends with "Journal this".
+ * Each is a question llacer asks (`ask`): the conversation opens with it, and the user answers.
  * `others`: more brains read along with this one; their due tasks, questions and gaps join in
  * (the story's timeline gaps and people come from the first brain, the default one).
  */
@@ -33,29 +34,38 @@ export async function suggestions(vault: Vault, limit = 6, others: MemberVault[]
   const groups: Suggestion[][] = [
     once(a.due_tasks.items).map((t) => ({
       label: "Due · to-do", title: t.title,
-      text: `Let's go over my to-do "${t.title}" (${t.id}).`,
+      ask: `Your to-do "${t.title}" is due. Is it done, or should it wait?`,
+      text: `the to-do "${t.title}" (${t.id}) is due: resolve it, move it, or note what's left, as the answer says`,
     })),
     once(a.questions.items).map((t) => ({
       label: "Question · to-do", title: t.title,
-      text: `You have a question for me (to-do ${t.id}): "${t.title}" Ask me, then record my answer.`,
+      ask: t.title,
+      text: `your question in to-do ${t.id}: record the answer where it belongs, then resolve the to-do`,
     })),
     once(a.gaps.items).map((t) => ({
       label: "Gap · to-do", title: t.title,
-      text: `Help me fill in a gap in my story (to-do ${t.id}): "${t.title}" Interview me about it.`,
+      ask: `There's a gap in your story I'd like to fill: ${t.title} What can you tell me about it?`,
+      text: `a gap in the journal, to-do ${t.id}: interview the user about it, journal what they say, and resolve the to-do once it's filled`,
     })),
     a.timeline_gaps.items.map((g) => {
       const span = g.from === g.to ? `in ${monthName(g.from)}` : `between ${monthName(g.from)} and ${monthName(g.to)}`;
-      return { label: "Gap · timeline", title: `What happened ${span}?`, text: `My journal has nothing ${span}. Interview me about that time.` };
+      return {
+        label: "Gap · timeline", title: `What happened ${span}?`,
+        ask: `Your journal has nothing ${span}. What was going on then?`,
+        text: `an empty stretch of the timeline (${span}): interview the user about that time and journal what they say, dated when it happened`,
+      };
     }),
     a.people_missing_relationship.items.map((p) => ({
-      label: "Explore", title: `Who is ${p.title}?`, text: `Who is ${p.title}?`,
+      label: "Person", title: `Who is ${p.title}?`,
+      ask: `Who is ${p.title} to you? They come up in your journal, but I don't have your relationship noted.`,
+      text: `${p.title} (topic ${p.slug}) has no relationship recorded: note it on their record from the answer`,
     })),
   ];
   const out: Suggestion[] = [];
   for (let i = 0; out.length < limit - 1 && groups.some((g) => g.length > i); i++) {
     for (const g of groups) if (g[i] && out.length < limit - 1) out.push(g[i]);
   }
-  out.push({ label: "Journal this", title: "How was today?", text: "Journal about my day. Interview me." });
+  out.push({ label: "Journal this", title: "How was today?", ask: "How was today?", text: "a journal check-in: interview the user about their day and draft an entry" });
   return out;
 }
 

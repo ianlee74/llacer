@@ -127,12 +127,9 @@ test("merging while locked re-points private entries and combines private data a
   await v.upsertTopic({ type: "people", slug: "rob", title: "Rob", private: { ids: [{ kind: "ktn", value: "K333" }] } });
   assert.equal((await v.mergeTopics("rob", "bob-smith")).private, "merged");
   assert.ok(v.getContactPrivate("bob-smith")!.ids.some((x) => x.value === "K333"));
-  await assert.rejects(
-    (async () => {
-      await v.upsertTopic({ type: "people", slug: "carol", title: "Carol", private: { notes: "secret" } });
-      await v.upsertTopic({ type: "ideas", slug: "carol-idea", title: "Carol idea" });
-      await v.mergeTopics("carol", "carol-idea");
-    })(),
-    /not a contact record/,
-  );
+  // Any topic can hold private data, so a merge into a non-contact keeps it.
+  await v.upsertTopic({ type: "people", slug: "carol", title: "Carol", private: { notes: "secret" } });
+  await v.upsertTopic({ type: "ideas", slug: "carol-idea", title: "Carol idea" });
+  assert.equal((await v.mergeTopics("carol", "carol-idea")).private, "merged");
+  assert.match((v.readTopic("carol-idea") as any).private.notes, /secret/);
 });

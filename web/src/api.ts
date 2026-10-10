@@ -1,15 +1,15 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
-  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type BrainsResponse, type LinkCreated, type LinksResponse, type UnlockResponse, type ContextResponse, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
-  type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
+  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type BrainsResponse, type LinkCreated, type LinksResponse, type UnlockResponse, type ContextResponse, type ConversationDoc, type ConversationInfo, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
+  type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
 export type {
-  Access, AuthState, BrainStatus, BrainsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
-  Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
-  MapTiles, PlaceInfo, PlacesResponse, RoleHistory, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
+  Access, AuthState, BrainStatus, BrainsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
+  Opening, Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
+  MapTiles, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
 export { EXPLORE_STREAMS, PRIORITIES } from "../../src/shared/api.ts";
 export type {
@@ -108,6 +108,16 @@ export const api = {
   },
   send: (req: JobRequest) => call<JobCreated>("/api/jobs", { method: "POST", body: JSON.stringify(req) }),
   suggestions: () => call<{ items: Suggestion[] }>("/api/suggestions"),
+  /** Converse's history (archived ones included; the list filters). */
+  conversations: () => call<{ items: ConversationInfo[] }>("/api/conversations"),
+  /** One conversation's turns. Throws Locked for a private one while locked. */
+  conversation: (id: string) => call<ConversationDoc>(`/api/conversations/${encodeURIComponent(id)}`),
+  archiveConversation: (id: string, archived: boolean) =>
+    call<{ id: string; archived: boolean }>(`/api/conversations/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ archived }) }),
+  /** Encrypts the conversation's history from now on (before its first message too). One way. */
+  makeConversationPrivate: (id: string) =>
+    call<{ id: string; private: true }>(`/api/conversations/${encodeURIComponent(id)}/private`, { method: "POST" }),
+  deleteConversation: (id: string) => call<{ deleted: string }>(`/api/conversations/${encodeURIComponent(id)}`, { method: "DELETE" }),
   refs: (topics: string[], entries: string[]) =>
     call<RefsResponse>(`/api/refs?topics=${topics.map(encodeURIComponent).join(",")}&entries=${entries.map(encodeURIComponent).join(",")}`),
   peek: (ref: string) => call<Peek>(`/api/peek?ref=${encodeURIComponent(ref)}`),
@@ -163,6 +173,8 @@ export const api = {
         v === undefined || (Array.isArray(v) && !v.length) || v === "" ? [] : [[k, Array.isArray(v) ? v.join(",") : String(v)]]))}`),
     places: () => call<PlacesResponse>("/api/explore/places"),
     tags: () => call<TagsResponse>("/api/explore/tags"),
+    /** Merges tag `from` into `into`. */
+    mergeTags: (from: string, into: string) => post<TagMerge>("/api/explore/tags/merge", { from, into }),
   },
   family: {
     /** A person's whole family tree; with no slug, the vault owner's. */

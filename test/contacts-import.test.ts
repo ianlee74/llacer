@@ -99,7 +99,8 @@ test("import: one public record per contact, notes encrypted, dates on the timel
   assert.deepEqual(v.getTopic("acme-widgets")!.meta.phones, [{ value: "+1 555 555 0199" }]);
   assert.equal(v.getTopic("book-club")?.meta.type, "orgs", "contact labels become groups");
   assert.equal(v.getTopic("john-doe")?.meta.type, "people", "related names become people");
-  assert.equal(v.getTopic("contact-anon-" + v.allTopics().find((t) => t.meta.slug.startsWith("contact-anon-"))!.meta.slug.slice(13))?.meta.title, "+1 555 555 0123", "a nameless contact still gets a record");
+  assert.ok(!v.allTopics().some((t) => t.meta.slug.startsWith("contact-")), "a nameless contact gets no record");
+  assert.deepEqual(res.skipped.map((s: any) => [s.contact, s.reason]), [["+1 555 555 0123", "no name, only a phone number or email"]]);
   assert.equal(existsSync(v.p("private", "contacts")) && (await readdir(v.p("private", "contacts"))).length, false, "no separate cards");
   assert.ok(v.search("jane@example.com").some((x: any) => x.slug === "jane-doe"), "contact details are searchable while locked");
 
@@ -197,12 +198,15 @@ test("private notes and IDs: one API, queued while locked", async () => {
   assert.deepEqual((v.readTopic("sam-lee") as any).private, { locked: true, advice: (v.readTopic("sam-lee") as any).private.advice });
   await assert.rejects(v.upsertTopic({ type: "people", slug: "sam-lee", title: "Sam Lee", private: { replace_notes: "x" } }), /needs unlock/);
   await assert.rejects(v.upsertTopic({ type: "people", slug: "sam-lee", title: "Sam Lee", fields: { ids: [{ kind: "ssn", value: "1" }] } }), /would be public/);
-  await assert.rejects(v.upsertTopic({ type: "places", title: "Park", private: { notes: "x" } }), /Only contact records/);
+  assert.equal((await v.upsertTopic({ type: "places", title: "Park", private: { notes: "Gate code is on the fob." } })).private, "pending", "any topic can hold private notes");
 
   await unlock();
   const p = (v.readTopic("sam-lee") as any).private;
   assert.equal(p.notes.trim(), "Owes me $20.");
   assert.deepEqual(p.ids, [{ kind: "passport", value: "X1234567", expires: "2030-01-02" }]);
+  assert.match((v.readTopic("park") as any).private.notes, /Gate code/, "a place's private notes load at unlock too");
+  assert.ok(existsSync(v.p("topics", "places", "park.private.md.age")));
+  assert.doesNotMatch(await readFile(v.p("topics", "places", "park.md"), "utf8"), /Gate code/);
   assert.ok(v.search("X1234567").some((x: any) => x.slug === "sam-lee"));
   await v.upsertTopic({ type: "people", slug: "sam-lee", title: "Sam Lee", private: { remove_ids: ["X1234567"] } });
   assert.deepEqual((v.readTopic("sam-lee") as any).private.ids, []);
@@ -227,11 +231,15 @@ test("import: duplicate cards for one person merge into one record", async () =>
   assert.deepEqual(res.conflicts, [], "the cards are merged before the record");
 });
 
-test("import: an email or phone number as the name is a title, never a name to match", async () => {
+test("import: an email or phone number as the name is no person: skipped unless classified, then a title, never a name to match", async () => {
   const { v, r, dir } = await setup("BEGIN:VCARD\nVERSION:3.0\nFN:someone@example.com\nEMAIL:someone@example.com\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:555-555-0100\nTEL:555-555-0100\nEND:VCARD\nBEGIN:VCARD\nVERSION:3.0\nFN:O'Brien\nEND:VCARD\n");
-  await importContacts(v, r, { paths: [dir] });
+  const res: any = await importContacts(v, r, { paths: [dir] });
+  assert.deepEqual(v.allTopics().map((t) => t.meta.title), ["O'Brien"]);
+  assert.equal(res.skipped.length, 2);
+  // The user says one of them is a person: it's imported, titled by its email.
+  await importContacts(v, r, { paths: [dir], classify: { contacts: { [res.skipped.find((s: any) => s.contact.includes("@")).contact_ref]: "people" } } });
   const people = v.allTopics().filter((t) => t.meta.type === "people");
-  assert.deepEqual(people.map((t) => t.meta.title).sort(), ["555-555-0100", "O'Brien", "someone@example.com"]);
+  assert.deepEqual(people.map((t) => t.meta.title).sort(), ["O'Brien", "someone@example.com"]);
   assert.ok(people.filter((t) => t.meta.title !== "O'Brien").every((t) => t.meta.slug.startsWith("contact-") && !(t.meta.aliases ?? []).length));
 });
 

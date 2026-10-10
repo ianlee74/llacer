@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ToolPolicy } from "../mcp/policy.ts";
+import type { Opening } from "../shared/api.ts";
+import type { EngineJob } from "./engine.ts";
 
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");
 
@@ -52,9 +54,35 @@ A message that starts with ${VOICE_TAG} was spoken, and your reply will be read 
 - Before saving a journal entry, say in one sentence what you'll save and ask; a yes is enough to save. Clear instructions (fixes, to-dos) you just do, then say what changed.
 - Never repeat the ${VOICE_TAG} tag.`;
 
-/** The user's message as Claude receives it. */
-export function userMessage(text: string, voice?: boolean): string {
-  return voice ? `${VOICE_TAG} ${text}` : text;
+/** How much of an earlier conversation to send when resuming it (the most recent part). */
+const RESUME_MAX_CHARS = 40_000;
+
+/**
+ * The user's message as Claude receives it. `opening`: llacer asked first (an idea from the
+ * rail), so the message answers that question. `history`: Claude no longer holds this
+ * conversation (it was idle, or the server restarted), so what was said comes first.
+ */
+export function userMessage(text: string, voice?: boolean, history?: EngineJob["history"], opening?: Opening): string {
+  let message = voice ? `${VOICE_TAG} ${text}` : text;
+  if (opening) {
+    message = `[You opened this conversation by asking the user: "${opening.ask}" (${opening.context}). Their answer follows; act on it, don't ask again.]\n\n${message}`;
+  }
+  if (!history) return message;
+  if (history === "locked") {
+    return `[This continues an earlier conversation. Its transcript is private and the vault is locked, so you don't have it. If you need it, say so; the user can unlock and send again.]\n\n${message}`;
+  }
+  let lines: string[] = [];
+  let size = 0;
+  for (const t of [...history].reverse()) {
+    const asked = t.opening ? `llacer: ${t.opening}\n\n` : "";
+    const turn = `${asked}User: ${t.text}\n\nllacer: ${t.reply || "(no reply)"}`;
+    if (size + turn.length > RESUME_MAX_CHARS && lines.length) break;
+    lines = [turn, ...lines];
+    size += turn.length;
+  }
+  const cut = lines.length < history.length ? " (the most recent part)" : "";
+  return `[This continues an earlier conversation${cut}. What was said so far, for context; don't repeat it or redo what it already did:]\n\n`
+    + `${lines.join("\n\n---\n\n")}\n\n[The user's new message:]\n\n${message}`;
 }
 
 /** The UI shows a ```draft block as a draft card with Save and Change buttons. */
@@ -88,7 +116,8 @@ The user asks questions, tells you things worth remembering, and gives instructi
 - A draft is pending until the user saves it, changes it, or moves on. If they answer with corrections, show the updated draft. If they change the subject, leave the draft unsaved and don't bring it up again unless they do.
 - A message that starts with "Journal this:" is the user asking you to record what follows: draft it.
 - "Journal today" (also what the UI's journal nudge sends) starts the daily check-in: follow the "journal-today" skill below, which saves through the journal flow. During the check-in, its checklist of every open question replaces the journal skill's one-question-at-a-time interview.
-- Imports (contacts, local files) and research runs aren't part of this conversation: they need files and connectors (Gmail, Calendar) that you don't have here. Say so, and that they run from a Claude Code session with llacer's research skill (or the nightly research task).
+- Imports (contacts, local files) and research runs aren't part of this conversation: they need files and connectors (Gmail, Calendar) that you don't have here. Say so, and that they run from a Claude Code session with llacer's research skill (or the "llacer: research" scheduled task).
+- A topic filed under the wrong type (an "orgs" topic that's really a group of people by role, a "people" record for a business or a fake identity): retype_topic keeps its slug and everything that points at it, so a clear instruction you just do. Never recreate it under a new slug to change its type.
 
 ### Merges and deletes: always confirm first
 Merging two topics (merge_topics) or two tags (merge_tags) can't be undone, and rejecting an entry (reject_entry), deleting a topic (delete_topic) or deleting a project page (delete_project_page) removes it from the brain (it goes to .brain/trash, where it can only be restored by hand). So these are the instructions you never just do, however clear they are:

@@ -1,8 +1,12 @@
-// The Converse thread: what was said, what Claude answered, and what its tools did. Kept in
-// memory only. One conversation for asking, journaling and fixing things: Claude works out
-// which each message is.
-import { useCallback, useRef, useState } from "react";
-import { api, follow, NotSignedIn, type JobEvent, type TurnUsage, type VaultRef } from "./api.ts";
+// The Converse threads: what was said, what Claude answered, and what its tools did. Several
+// conversations can be open at once, each with its own turn in flight (the worker runs one turn
+// at a time, so another conversation's turn waits in the queue). The server keeps every turn
+// (src/server/conversations.ts), so an earlier conversation can be reopened from the history and
+// carried on. One conversation is for asking, journaling and fixing things alike: Claude works
+// out which each message is. An idea from the rail opens a conversation the other way round:
+// llacer's question shows first, and nothing is sent until the user answers it.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, follow, Locked, NotSignedIn, type ConversationTurn, type JobEvent, type Opening, type TurnUsage, type VaultRef } from "./api.ts";
 
 export interface ToolLine {
   name: string;
@@ -27,8 +31,10 @@ export interface Mine {
 export interface Reply {
   role: "llacer";
   key: string;
-  /** The message this answers (sent again once API credits are approved). */
+  /** The message this answers (sent again once API credits are approved). Empty for an opening. */
   ask: string;
+  /** llacer's own question that opened the conversation (nothing ran; the user answers it). */
+  opening?: boolean;
   /** The message this answers was spoken (its reply is read aloud). */
   voice?: boolean;
   text: string;
@@ -53,56 +59,132 @@ export interface Reply {
 
 export type Item = Mine | Reply;
 
+export interface Thread {
+  id: string;
+  items: Item[];
+  busy: boolean;
+  /** "new": nothing sent yet. "locked": private, and the vault is locked. */
+  state: "new" | "loading" | "ready" | "locked" | "error";
+  error?: string;
+  /** A reply finished while another conversation was showing. */
+  unseen?: boolean;
+  /** llacer asked first and the answer hasn't been sent yet: it goes with the first message. */
+  opening?: Opening;
+}
+
 let seq = 0;
 const nextKey = () => `k${++seq}`;
+const newId = () => globalThis.crypto?.randomUUID?.() ?? `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+const blank = (id: string): Thread => ({ id, items: [], busy: false, state: "new" });
+/** Without the new conversations nothing was sent in (an unanswered opening too): there's nothing to go back to. */
+const untouched = (all: Record<string, Thread>): Record<string, Thread> =>
+  Object.fromEntries(Object.entries(all).filter(([, t]) => t.state !== "new" || t.items.some((i) => i.role === "me")));
+const ID = /^[\w-]{1,100}$/;
 
-export function useChat(opts: { onSignedOut: () => void; onTurnDone?: () => void }) {
-  const [items, setItems] = useState<Item[]>([]);
-  const [busy, setBusy] = useState(false);
-  const conversation = useRef<{ id?: string } | null>(null);
-  const busyRef = useRef(false);
+/** The conversation this tab shows, kept across a reload. */
+const CURRENT = "llacer.conversation";
+function storedCurrent(): string | null {
+  try { return sessionStorage.getItem(CURRENT); } catch { return null; }
+}
+function storeCurrent(id: string): void {
+  try { sessionStorage.setItem(CURRENT, id); } catch { /* blocked storage: not kept */ }
+}
+
+/** llacer's opening question as a chat item: a finished reply that answers nothing. */
+const openingItem = (o: Opening): Reply => ({ role: "llacer", key: nextKey(), ask: "", opening: true, text: o.ask, tools: [], changes: [], done: true });
+
+/** A stored conversation's turns as chat items. */
+export function itemsFromTurns(turns: ConversationTurn[]): Item[] {
+  const out: Item[] = [];
+  for (const t of turns) {
+    if (t.opening) out.push(openingItem(t.opening));
+    out.push({ role: "me", key: nextKey(), text: t.text, voice: t.voice });
+    const start: Reply = { role: "llacer", key: nextKey(), ask: t.text, voice: t.voice, text: "", tools: [], changes: [], done: false };
+    out.push({ ...t.events.reduce(apply, start), done: true, status: undefined, waiting: false, early: undefined });
+  }
+  return out;
+}
+
+export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversation: string) => void }) {
+  const [threads, setThreads] = useState<Record<string, Thread>>(() => {
+    const id = newId();
+    return { [id]: blank(id) };
+  });
+  const threadsRef = useRef(threads);
+  threadsRef.current = threads;
+  const [currentId, setCurrentId] = useState(() => Object.keys(threads)[0]);
+  const currentRef = useRef(currentId);
+  /** Conversations with a turn in flight (state updates lag; this doesn't). */
+  const busyRef = useRef(new Set<string>());
   const callbacks = useRef(opts);
   callbacks.current = opts;
 
-  const updateReply = (key: string, fn: (r: Reply) => Reply) =>
-    setItems((all) => all.map((m) => (m.key === key && m.role === "llacer" ? fn(m) : m)));
+  const patch = (id: string, fn: (t: Thread) => Thread) =>
+    setThreads((all) => ({ ...all, [id]: fn(all[id] ?? blank(id)) }));
+  const updateReply = (id: string, key: string, fn: (r: Reply) => Reply) =>
+    patch(id, (t) => ({ ...t, items: t.items.map((m) => (m.key === key && m.role === "llacer" ? fn(m) : m)) }));
+  const setBusy = (id: string, busy: boolean) => {
+    if (busy) busyRef.current.add(id);
+    else busyRef.current.delete(id);
+    patch(id, (t) => ({ ...t, busy }));
+  };
+  const show = (id: string) => {
+    currentRef.current = id;
+    setCurrentId(id);
+    storeCurrent(id);
+  };
 
-  /** Queues the turn and streams its events into the reply `key`. */
-  const run = useCallback(async (key: string, text: string, how: { voice?: boolean; approveApi?: boolean }) => {
-    const finish = () => {
-      busyRef.current = false;
-      setBusy(false);
-      callbacks.current.onTurnDone?.();
-    };
-    try {
-      const job = await api.send({ text, conversation: conversation.current!.id, voice: how.voice, approve_api: how.approveApi || undefined });
-      conversation.current = { id: job.conversation };
-      if (!job.engine.ok && !job.engine.api) updateReply(key, (r) => ({ ...r, status: `Waiting for Claude: ${job.engine.reason ?? "unavailable"}` }));
-      follow(job.id, (e) => updateReply(key, (r) => apply(r, e)), () => {
-        updateReply(key, (r) => ({ ...r, done: true, status: undefined, waiting: false }));
-        finish();
-      });
-    } catch (err) {
-      if (err instanceof NotSignedIn) callbacks.current.onSignedOut();
-      updateReply(key, (r) => ({ ...r, done: true, status: undefined, error: (err as Error).message }));
-      finish();
-    }
+  /** Streams a turn's events into the reply `key` of conversation `id`. */
+  const followTurn = useCallback((id: string, key: string, job: string) => {
+    follow(job, (e) => updateReply(id, key, (r) => apply(r, e)), () => {
+      updateReply(id, key, (r) => ({ ...r, done: true, status: undefined, waiting: false }));
+      setBusy(id, false);
+      if (currentRef.current !== id) patch(id, (t) => ({ ...t, unseen: true }));
+      callbacks.current.onTurnDone?.(id);
+    });
   }, []);
 
-  /** Sends a message. Returns the reply's key. */
-  const send = useCallback(async (text: string, how: { voice?: boolean } = {}): Promise<string | null> => {
+  /** Queues the turn and streams its events into the reply `key`. */
+  const run = useCallback(async (id: string, key: string, text: string, how: { voice?: boolean; approveApi?: boolean }) => {
+    try {
+      // The first answer to llacer's opening question carries the question along.
+      const opening = threadsRef.current[id]?.opening;
+      const job = await api.send({ text, conversation: id, voice: how.voice, opening, approve_api: how.approveApi || undefined });
+      patch(id, (t) => ({ ...t, state: "ready", opening: undefined }));
+      callbacks.current.onTurnDone?.(id); // it's in the history now
+      if (!job.engine.ok && !job.engine.api) updateReply(id, key, (r) => ({ ...r, status: `Waiting for Claude: ${job.engine.reason ?? "unavailable"}` }));
+      followTurn(id, key, job.id);
+    } catch (err) {
+      if (err instanceof NotSignedIn) callbacks.current.onSignedOut();
+      updateReply(id, key, (r) => ({ ...r, done: true, status: undefined, error: (err as Error).message }));
+      setBusy(id, false);
+    }
+  }, [followTurn]);
+
+  /**
+   * Sends a message: into the conversation showing, or (`fresh`) into a new one, which then
+   * shows. Returns the reply's key.
+   */
+  const send = useCallback(async (text: string, how: { voice?: boolean; fresh?: boolean } = {}): Promise<string | null> => {
     text = text.trim();
-    if (!text || busyRef.current) return null;
-    busyRef.current = true;
-    setBusy(true);
-    conversation.current ??= {};
+    if (!text) return null;
+    let id = currentRef.current;
+    if (how.fresh && threadsRef.current[id]?.items.length) {
+      id = newId();
+      show(id);
+    }
+    if (busyRef.current.has(id)) return null;
+    setBusy(id, true);
     const key = nextKey();
-    setItems((all) => [
-      ...all,
-      { role: "me", key: nextKey(), text, voice: how.voice },
-      { role: "llacer", key, ask: text, voice: how.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
-    ]);
-    await run(key, text, how);
+    patch(id, (t) => ({
+      ...t,
+      items: [
+        ...t.items,
+        { role: "me", key: nextKey(), text, voice: how.voice },
+        { role: "llacer", key, ask: text, voice: how.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
+      ],
+    }));
+    await run(id, key, text, how);
     return key;
   }, [run]);
 
@@ -111,22 +193,90 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: () => void
    * reply, with this conversation's OK to use API credits; no leaves the turn unsent.
    */
   const answerApproval = useCallback(async (reply: Reply, yes: boolean) => {
-    if (!yes) { updateReply(reply.key, (r) => ({ ...r, declined: true })); return; }
-    if (busyRef.current || !conversation.current) return;
-    busyRef.current = true;
-    setBusy(true);
-    updateReply(reply.key, (r) => ({ ...r, approval: undefined, error: undefined, done: false, status: "Queued…" }));
-    await run(reply.key, reply.ask, { voice: reply.voice, approveApi: true });
+    const id = currentRef.current;
+    if (!yes) { updateReply(id, reply.key, (r) => ({ ...r, declined: true })); return; }
+    if (busyRef.current.has(id)) return;
+    setBusy(id, true);
+    updateReply(id, reply.key, (r) => ({ ...r, approval: undefined, error: undefined, done: false, status: "Queued…" }));
+    await run(id, reply.key, reply.ask, { voice: reply.voice, approveApi: true });
   }, [run]);
 
-  /** Clears the thread; the next message starts a new conversation. */
-  const reset = useCallback(() => {
-    if (busyRef.current) return;
-    conversation.current = null;
-    setItems([]);
+  /**
+   * llacer asks first: a new conversation opens with its question as llacer's bubble. Nothing is
+   * sent until the user answers; the answer then goes to Claude with the question.
+   */
+  const openWith = useCallback((opening: Opening) => {
+    const id = newId();
+    show(id);
+    setThreads((all) => ({ ...untouched(all), [id]: { ...blank(id), items: [openingItem(opening)], opening } }));
   }, []);
 
-  return { items, busy, send, reset, answerApproval };
+  /** Loads a conversation from the server, and follows its turn in progress (sent from another device). */
+  const load = useCallback(async (id: string) => {
+    patch(id, (t) => ({ ...t, state: "loading", error: undefined }));
+    try {
+      const doc = await api.conversation(id);
+      if (busyRef.current.has(id)) { patch(id, (t) => ({ ...t, state: "ready" })); return; } // streaming in already
+      const items = itemsFromTurns(doc.turns);
+      const pendingKey = doc.pending ? nextKey() : null;
+      if (doc.pending && pendingKey) {
+        if (doc.pending.opening) items.push(openingItem(doc.pending.opening));
+        items.push(
+          { role: "me", key: nextKey(), text: doc.pending.text, voice: doc.pending.voice },
+          { role: "llacer", key: pendingKey, ask: doc.pending.text, voice: doc.pending.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
+        );
+      }
+      patch(id, (t) => ({ ...t, items, state: "ready" }));
+      if (doc.pending && pendingKey) {
+        setBusy(id, true);
+        followTurn(id, pendingKey, doc.pending.job);
+      }
+    } catch (err) {
+      if (err instanceof NotSignedIn) callbacks.current.onSignedOut();
+      patch(id, (t) => ({ ...t, state: err instanceof Locked ? "locked" : "error", error: (err as Error).message }));
+    }
+  }, [followTurn]);
+
+  /** Shows a conversation from the history: loaded the first time, and again after an unlock or an error. */
+  const open = useCallback((id: string) => {
+    if (!ID.test(id)) return;
+    const t = threadsRef.current[id];
+    show(id);
+    patch(id, (x) => ({ ...x, unseen: false }));
+    if (!t || t.state === "locked" || t.state === "error") void load(id);
+  }, [load]);
+
+  /** Shows a new, empty conversation. The one that was showing carries on in the background. */
+  const newConversation = useCallback(() => {
+    const id = newId();
+    show(id);
+    setThreads((all) => ({ ...untouched(all), [id]: blank(id) }));
+  }, []);
+
+  /** A conversation was deleted: forget it, and show a new one if it was showing. */
+  const forget = useCallback((id: string) => {
+    setThreads((all) => {
+      const { [id]: _gone, ...rest } = all;
+      return rest;
+    });
+    if (currentRef.current === id) newConversation();
+  }, [newConversation]);
+
+  // After a reload, show the conversation this tab had open.
+  useEffect(() => {
+    const id = storedCurrent();
+    if (id) open(id);
+  }, [open]);
+
+  const current = threads[currentId] ?? blank(currentId);
+  const all = Object.values(threads);
+  return {
+    current, currentId, items: current.items, busy: current.busy,
+    /** Conversations with a turn in flight, and ones with a reply not yet seen. */
+    busyIds: all.filter((t) => t.busy).map((t) => t.id),
+    unseenIds: all.filter((t) => t.unseen).map((t) => t.id),
+    send, answerApproval, open, openWith, newConversation, forget,
+  };
 }
 
 /** One event into a reply. Tool results can arrive before their tool line (the server reports them directly). */

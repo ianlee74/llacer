@@ -163,8 +163,8 @@ function instructions(root: string, brains?: { list: string; default: string; re
 - People, places, projects, orgs, pets, hobbies, media, ideas are topic notes (slugs are unique). Link them via people/topics/[[wikilinks]].
 - Places: a place topic is a physical location. Names like "home"/"mom's" are time-bound roles resolved at the entry's date (resolve_place / set_role).
 - Tags are ad hoc and hierarchical (filtering by "work" includes "acme"). Unknown tags are auto-registered; heed near-duplicate warnings.
-- Private data is age-encrypted: private entries, private parts of public entries (<private>…</private> in the text), and each contact's ID numbers and private notes. Writing needs no unlock. Reads use the same tools as public data and include private data only while unlocked; locked results say when something is hidden. Unlocking takes request_unlock (the user types the passphrase on the PC, never in chat).
-- Contacts: every person, organization and pet has one contact record (its topic), the starting point for everything about them: names, emails, phones, addresses, dates, organization, relations and public notes (the body). Only ID numbers and private notes are encrypted (upsert_topic \`private\`). read_topic returns the whole record plus its timeline. Never put ID numbers or private-note content in public fields, entries or titles.
+- Private data is age-encrypted: private entries, private parts of public entries (<private>…</private> in the text), and any topic's ID numbers and private notes (a contact's, or a place's, a project's…). Writing needs no unlock. Reads use the same tools as public data and include private data only while unlocked; locked results say when something is hidden. Unlocking takes request_unlock (the user types the passphrase on the PC, never in chat).
+- Contacts: every person, organization and pet has one contact record (its topic), the starting point for everything about them: names, emails, phones, addresses, dates, organization, relations and public notes (the body). Only ID numbers and private notes are encrypted (upsert_topic \`private\`, which any topic can have, not just contacts). read_topic returns the whole record plus its timeline. Never put ID numbers or private-note content in public fields, entries or titles.
 - Connections: topics carry \`relations\` [{kind, with}] (spouse, parent, member-of, works-at...). \`connections\` answers how people relate and when they were together; \`family\` names a person's relatives a few generations out.
 - Never copy source files into the vault; link them in \`sources\`.
 - To Do list (add_todo / list_todos / resolve_todo): questions llacer needs the user to answer, tasks for the user, and gaps in the journal story. When unsure during research, file a question linked to what it's about and keep going instead of waiting or guessing. interview_agenda gathers everything worth asking the user.
@@ -291,6 +291,12 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     confidence: z.enum(["high", "medium", "low"]).optional(),
   });
   const source = z.object({ type: z.string().describe("file | email | calendar | drive | url | photo | git"), ref: z.string(), title: z.string().optional() });
+  const relation = z.object({
+    kind: z.string().describe("spouse | parent | child | sibling | friend | manager | member-of | works-at | pet-of | lives-at | ..."),
+    with: z.string().describe("Slug of the other topic"),
+    label: z.string().optional().describe("The source's wording, or for works-at the job title during that stint"),
+    from: z.string().optional(), to: z.string().optional(),
+  });
   const entryFields = {
     title: z.string(),
     body: z.string().optional().describe("Markdown in the user's voice. Use [[slug]] wikilinks for topics. Wrap parts to keep private in <private>…</private> (words in a sentence or whole paragraphs): they're encrypted, and the rest stays public."),
@@ -423,7 +429,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     async ({ brains: sel, ...q }) => (await view(sel)).timelinePage(q),
   );
 
-  tool("search", "Full-text search over entries and topics, including contact details. While unlocked, also private entries and contacts' private notes and ID numbers (kind \"contact\", with the record's slug).", { query: z.string(), from: z.string().optional(), to: z.string().optional(), kind: z.enum(["journal", "topic", "private", "contact"]).optional(), limit: z.number().int().optional(), ...readBrains }, async ({ query, brains: sel, ...q }) => (await view(sel)).search(query, q));
+  tool("search", "Full-text search over entries and topics, including contact details. While unlocked, also private entries and topics' private notes and ID numbers (kind \"contact\", with the topic's slug).", { query: z.string(), from: z.string().optional(), to: z.string().optional(), kind: z.enum(["journal", "topic", "private", "contact"]).optional(), limit: z.number().int().optional(), ...readBrains }, async ({ query, brains: sel, ...q }) => (await view(sel)).search(query, q));
 
   tool("find_by_source", "Find entries already linked to a source ref (dedupe before writing research entries).", { ref: z.string(), ...readBrains }, async ({ ref, brains: sel }) => (await view(sel)).findBySource(ref));
 
@@ -437,7 +443,12 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   });
 
   // --- Topics ---------------------------------------------------------------------
-  tool("list_topics", "List topic notes, optionally by type (people, places, projects, orgs, ideas, pets, hobbies, media). Paged (default 200).", { type: z.string().optional(), limit: z.number().int().optional(), offset: z.number().int().optional(), ...readBrains }, async ({ type, limit, offset, brains: sel }) => (await view(sel)).listTopics(type, limit, offset));
+  tool(
+    "list_topics",
+    "List topic notes, optionally by type (people, places, projects, orgs, ideas, pets, hobbies, media) and/or tag: `tags` (or `tag`) keeps topics carrying any of them, descendants included (e.g. people tagged developers). Paged (default 200).",
+    { type: z.string().optional(), tag: z.string().optional(), tags: z.array(z.string()).optional(), limit: z.number().int().optional(), offset: z.number().int().optional(), ...readBrains },
+    async ({ type, tag, tags, limit, offset, brains: sel }) => (await view(sel)).listTopics(type, limit, offset, [...(tags ?? []), ...(tag ? [tag] : [])]),
+  );
 
   tool("read_topic", "The whole record for a topic: every field (for contacts: names, emails, phones, addresses, dates, relations...), its public notes (summary), derived facts (born/died... with conflicts), open to-dos and a chronological timeline of entries and events about it (latest 100 by default). For contacts, `private` holds ID numbers and private notes while unlocked; locked, it says whether there are any.", { slug: z.string(), timeline_limit: z.number().int().optional(), ...readBrains }, async ({ slug, timeline_limit, brains: sel }) => {
     const v = await view(sel);
@@ -449,10 +460,14 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
 
   tool(
     "upsert_topic",
-    "Create or update a topic note. `summary` (the public notes) replaces the body, or appends with append_summary. `fields` holds type-specific data: contact records (people, orgs, pets) {relationship, met, birthday (YYYY-MM-DD or --MM-DD), gender (female|male; null clears), pronouns, name: {prefix, given, middle, family, suffix, phonetic_given, phonetic_family, file_as}, emails/phones/websites/handles/custom: [{value, label?}], addresses: [{label?, street, po_box?, extended?, city, region, postal, country}], dates: [{label, date}] (anniversary, death, graduation...; shown on the timeline), job_title, department, photo, starred, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|pet-of (a pet's owner)|lives-at (a place, with from/to)|..., with: <slug>, label?, from?, to?}] (kind is what `with` is to this record: {kind: parent, with: x} means x is their parent)} (a list replaces the whole list; store each relation on one side only, the other side is derived); pets also {species, breed, vet, trainer}; orgs also {role, start, end}; projects {status: idea|active|paused|done|dropped, start, end}; media {status, rating}. `private` (contact records only, encrypted): {notes: text to append, replace_notes (unlocked only), ids: [{kind: ssn|passport|license|ktn|..., value, issued?, expires?, note?}], remove_ids: [value]}; works while locked (queued until the next unlock).",
+    "Create or update a topic note. `summary` (the public notes) replaces the body, or appends with append_summary. `fields` holds type-specific data: contact records (people, orgs, pets) {relationship, met, birthday (YYYY-MM-DD or --MM-DD), gender (female|male; null clears), pronouns, name: {prefix, given, middle, family, suffix, phonetic_given, phonetic_family, file_as}, emails/phones/websites/handles/custom: [{value, label?}], addresses: [{label?, street, po_box?, extended?, city, region, postal, country}], dates: [{label, date}] (anniversary, death, graduation...; shown on the timeline), job_title, department, photo, starred, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|pet-of (a pet's owner)|lives-at (a place, with from/to)|..., with: <slug>, label?, from?, to?}] (kind is what `with` is to this record: {kind: parent, with: x} means x is their parent)} (a list replaces the whole list, so to change one relation use add_relations / remove_relations instead; store each relation on one side only, the other side is derived). Employment: one works-at relation per stint, {kind: works-at, with: <org>, label: <title then>, from, to}; job_title is the current title only; pets also {species, breed, vet, trainer}; orgs also {role, start, end}; projects {status: idea|active|paused|done|dropped, start, end}; media {status, rating}. `private` (any topic type, encrypted): {notes: text to append, replace_notes (unlocked only), ids: [{kind: ssn|passport|license|ktn|..., value, issued?, expires?, note?}], remove_ids: [value]}; works while locked (queued until the next unlock).",
     {
       type: z.string(), slug: z.string().optional(), title: z.string(), summary: z.string().optional(), append_summary: z.boolean().optional(),
-      aliases: z.array(z.string()).optional(), tags: z.array(z.string()).optional(), fields: z.record(z.string(), z.any()).optional(),
+      aliases: z.array(z.string()).optional(), tags: z.array(z.string()).optional().describe("Tags to add (any topic type, people too)"),
+      remove_tags: z.array(z.string()).optional().describe("Tags to take off"),
+      fields: z.record(z.string(), z.any()).optional(),
+      add_relations: z.array(relation).optional().describe("Relations to add without resending the list. One with the same kind, with, label and from as an existing relation updates it (e.g. to close a stint with `to`)."),
+      remove_relations: z.array(relation.partial()).optional().describe("Relations to take off: each removes every relation matching all the keys it gives, e.g. {kind: member-of, with: developers}"),
       private: z.object({
         notes: z.string().optional(), replace_notes: z.string().optional(),
         ids: z.array(z.object({ kind: z.string(), value: z.string(), issued: z.string().optional(), expires: z.string().optional(), note: z.string().optional() })).optional(),
@@ -468,12 +483,19 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
 
   tool(
     "merge_topics",
-    "Merge topic `from` into `into` when they are the same thing under different names (e.g. \"acme-corp\" and \"acme\", or a nickname topic for a person). `from`'s fields, notes and names (as aliases) fold into `into`; where both have a different value `into`'s is kept and reported in `conflicts`. Every entry (metadata and [[wikilinks]] in the body), topic relation, to-do and tag that pointed at `from` is re-pointed to `into`, contacts' private notes and ID numbers are combined, and `from` moves to .brain/trash. While locked, private entries and private data are re-pointed at the next unlock. Run with dry_run first to see what would change.",
+    "Merge topic `from` into `into` when they are the same thing under different names (e.g. \"acme-corp\" and \"acme\", or a nickname topic for a person). `from`'s fields, notes and names (as aliases) fold into `into`; where both have a different value `into`'s is kept and reported in `conflicts`. Every entry (metadata and [[wikilinks]] in the body), topic relation, to-do and tag that pointed at `from` is re-pointed to `into`, their private notes and ID numbers are combined, and `from` moves to .brain/trash. While locked, private entries and private data are re-pointed at the next unlock. Run with dry_run first to see what would change.",
     { from: z.string().describe("Slug of the duplicate topic, removed after the merge"), into: z.string().describe("Slug of the topic to keep"), dry_run: z.boolean().optional(), ...writeBrain },
     async ({ from, into, dry_run, brain }) => {
       const b = await targetOf({ brain, slug: into }); // both topics must be in this brain
       return tagged(b, await b.vault.mergeTopics(from, into, { dry_run }));
     },
+  );
+
+  tool(
+    "retype_topic",
+    "Change a topic's type in place, e.g. an orgs topic that is really a contact label for a kind of person, or a people record for something that isn't a person (a business, an alert sender, a fake identity). Keeps its slug, id, fields, relations, tags, notes and every reference to it; its private notes and ID numbers move with it. A gender is dropped unless the new type is people or pets. dry_run shows what would change.",
+    { slug: z.string(), type: z.string().describe("The new type: people, places, projects, orgs, ideas, pets, hobbies, media, events…"), dry_run: z.boolean().optional() },
+    async ({ slug, type, dry_run }) => (await ready()).retypeTopic(slug, type, { dry_run }),
   );
 
   tool(
@@ -564,7 +586,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     return results.length === 1 ? results[0] : { by_brain: results };
   });
 
-  tool("merge_tags", "Merge tag `from` into `into`: rewrites entries; `from` becomes an alias.", { from: z.string(), into: z.string(), ...writeBrain }, async ({ from, into, brain }) => {
+  tool("merge_tags", "Merge tag `from` into `into`: rewrites entries; `from` becomes an alias. While locked, private entries are retagged at the next unlock.", { from: z.string(), into: z.string(), ...writeBrain }, async ({ from, into, brain }) => {
     const b = await targetOf({ brain });
     return tagged(b, await b.vault.mergeTags(from, into));
   });
@@ -733,8 +755,16 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
 
   tool(
     "import_contacts",
-    "Import vCard exports (contacts.paths in sources.yaml, or `paths`) into contact records: one record per person or organization with every field (names, emails, phones, addresses, dates, organization, labels, relationships). Merges field by field: values changed in the record since the last import (by hand or research) are kept, and real disagreements become To Do questions (`conflicts`). The address book's notes are appended to the encrypted private notes (queued while locked). Use dry_run first to check how contacts match existing records; pass `links` {contact_ref: slug | \"new\"} to fix matches. Returns notes_with_dates (IDs masked) for dates written only in notes.",
-    { paths: z.array(z.string()).optional(), links: z.record(z.string(), z.string()).optional(), run_id: z.string().optional(), dry_run: z.boolean().optional(), ...writeBrain },
+    "Import vCard exports (contacts.paths in sources.yaml, or `paths`) into contact records: one record per person or organization with every field (names, emails, phones, addresses, dates, organization, labels, relationships). Merges field by field: values changed in the record since the last import (by hand or research) are kept, and real disagreements become To Do questions (`conflicts`). The address book's notes are appended to the encrypted private notes (queued while locked). Use dry_run first to check how contacts match existing records; pass `links` {contact_ref: slug | \"new\"} to fix matches. Not everything becomes a person or an org: a label for a kind of person (Developers) and an organization value that is a trade (Plumber) become tags on the contact, alert senders become orgs, nameless contacts are skipped, unclear labels become To Do questions (`labels.unclear`); `classify` records the answers (kept in .brain/research/contacts-map.yaml). What the user removed since the last import (relations, tags, deleted records and orgs) stays removed (`suppressed`). Also reports `reclassify` (records of the wrong type: retype_topic) and `orphaned_orgs` (import-made orgs nothing points at). Returns notes_with_dates (IDs masked) for dates written only in notes.",
+    {
+      paths: z.array(z.string()).optional(), links: z.record(z.string(), z.string()).optional(), run_id: z.string().optional(), dry_run: z.boolean().optional(),
+      classify: z.object({
+        labels: z.record(z.string(), z.string()).optional().describe("Google Contacts label → org | tag | tag:<slug> | ignore"),
+        organizations: z.record(z.string(), z.string()).optional().describe("A contact's organization value → org | tag | tag:<slug> | ignore"),
+        contacts: z.record(z.string(), z.string()).optional().describe("contact_ref or name → people | orgs | skip"),
+      }).optional().describe("Answers about what labels, organization values and contacts are; saved before importing (a dry run only tries them)"),
+      ...writeBrain,
+    },
     async ({ paths, brain, ...o }) => {
       const b = await targetOf({ brain, runId: o.run_id });
       const research = ctx.researchFor(b.def.id);
@@ -761,7 +791,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
 
   tool(
     "genders",
-    "Whether people are female or male. `set` records genders ([{slug, gender: female|male|null}], null clears); then lists the people records with none (paged, default 200) with clues: given name, name prefix (Mr/Mrs), relationship, and `guess` from family relations (\"Mother\", \"brother\"). Set a gender only when it's clear (a guess, a prefix, an unambiguous given name, or what the user said); leave unsure ones or ask the user. Gender names relatives (\"mother\", not \"parent\").",
+    "Whether people are female or male. `set` records genders ([{slug, gender: female|male|null}], null clears); then lists the people records with none (paged, default 200) with clues: given name, name prefix (Mr/Mrs), relationship, and `guess` from family relations (\"Mother\", \"brother\"). Set a gender only when it's clear (a guess, a prefix, an unambiguous given name, or what the user said); leave unsure ones or ask the user. Gender names relatives (\"mother\", not \"parent\"). People records that don't look like people (a phone number, an alert sender) are left out of `missing` and listed in `not_people`, and non-person records that carry a gender in `misfiled`: never give those a gender; retype_topic them instead.",
     {
       set: z.array(z.object({ slug: z.string(), gender: z.enum(["female", "male"]).nullable() })).optional(),
       limit: z.number().int().optional(),
