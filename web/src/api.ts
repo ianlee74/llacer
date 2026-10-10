@@ -1,13 +1,13 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
-  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type BrainsResponse, type ContextResponse, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
+  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type BrainsResponse, type LinkCreated, type LinksResponse, type ContextResponse, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
   type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
 export type {
-  Access, AuthState, BrainStatus, BrainsResponse, ContextResponse, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
+  Access, AuthState, BrainStatus, BrainsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
   Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, VaultRef,
   MapTiles, PlaceInfo, PlacesResponse, RoleHistory, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
@@ -89,12 +89,18 @@ export const api = {
   lock: (brain?: string) => call<{ unlocked: false }>("/api/lock", { method: "POST", body: JSON.stringify({ brain }) }),
   brains: {
     list: () => call<BrainsResponse>("/api/brains"),
-    /** Registers a vault folder (create: a new, empty vault there). This PC only. */
-    add: (b: { path: string; name?: string; color?: string; create?: boolean }) => send<BrainsResponse>("POST", "/api/brains", b),
+    /** Registers a vault folder (create: a new, empty vault there), or another computer's brain by its connection code. This PC only. */
+    add: (b: { path: string; name?: string; color?: string; create?: boolean } | { code: string; name?: string; color?: string }) => send<BrainsResponse>("POST", "/api/brains", b),
     update: (id: string, patch: { name?: string; color?: string; enabled?: boolean }) => send<BrainsResponse>("PATCH", `/api/brains/${enc(id)}`, patch),
     setDefault: (id: string) => send<BrainsResponse>("POST", `/api/brains/${enc(id)}/default`, {}),
     /** Unregisters it; its files stay where they are. */
     remove: (id: string) => send<BrainsResponse>("DELETE", `/api/brains/${enc(id)}`),
+  },
+  /** Connection codes for other computers' llacer to use this computer's brains. This PC only. */
+  links: {
+    list: () => call<LinksResponse>("/api/links"),
+    create: (b: { name: string; brain: string }) => send<LinkCreated>("POST", "/api/links", b),
+    remove: (id: string) => send<LinksResponse>("DELETE", `/api/links/${enc(id)}`),
   },
   send: (req: JobRequest) => call<JobCreated>("/api/jobs", { method: "POST", body: JSON.stringify(req) }),
   suggestions: () => call<{ items: Suggestion[] }>("/api/suggestions"),

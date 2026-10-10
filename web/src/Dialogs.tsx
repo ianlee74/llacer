@@ -37,6 +37,8 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
   onProgress?(): void;
 }) {
   const remote = access?.where === "remote" ? access : null;
+  /** Brains on other computers still locked: the passphrase goes to their servers too. */
+  const elsewhere = brains.filter((b) => b.remote && b.private_tier === "locked" && b.open).map((b) => b.name);
   const [passphrase, setPassphrase] = useState("");
   const [error, setError] = useState("");
   /** The brain still to unlock after the first passphrase opened others, and what happened so far. */
@@ -136,6 +138,7 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
               {remote
                 ? `It goes to llacer on your PC over HTTPS and is never sent to Claude. Private data locks again after ${remote.unlock_minutes} minute${remote.unlock_minutes === 1 ? "" : "s"}, or when you lock it.`
                 : "It stays on this PC and is never sent to Claude. Private data locks again after a while, or when you lock it."}
+              {elsewhere.length > 0 && ` ${elsewhere.join(" and ")} ${elsewhere.length === 1 ? "is" : "are"} on another computer: it unlocks there too, over the encrypted link.`}
             </p>
             <div className="row">
               <button type="button" className="btn-ghost" onClick={next ? onUnlocked : onClose}>{next ? "Skip" : "Cancel"}</button>

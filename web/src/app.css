@@ -1041,3 +1041,13 @@ textarea.fin { height: auto; padding: 8px 10px; }
 .manage-brains .linkbtn.danger { color: var(--danger); }
 .add-brain { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
 .sheet.wide { width: min(560px, 100%); }
+.add-brain .seg { justify-self: start; flex-wrap: wrap; }
+.seg button[aria-checked="true"] { background: var(--surface-solid); color: var(--fg); box-shadow: 0 0 0 1px var(--line-strong); }
+.fine.warn { color: var(--danger); }
+.share-brains .links { display: grid; gap: 6px; }
+.share-brains .links .brain-row { flex-wrap: wrap; gap: 4px 12px; }
+.share-brains .link-form { display: grid; gap: 8px; }
+.share-brains .codes { display: grid; gap: 8px; }
+.share-brains .code-row { display: grid; gap: 2px; }
+.share-brains .code-line { display: flex; gap: 8px; align-items: center; }
+.share-brains .code-line code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); user-select: all; }

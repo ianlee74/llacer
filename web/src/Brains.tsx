@@ -1,8 +1,9 @@
 // Brains: separate vaults (personal, work, demo…) read together. The masthead's picker chooses
 // which this tab reads (kept for the tab only; "enabled" brains are the default) and which one new
-// entries go to; badges say which brain something is from when more than one is read.
+// entries go to; badges say which brain something is from when more than one is read. A brain is a
+// folder on this computer or one another computer's llacer serves (connected by a code).
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { api, getBrainSelection, setBrainSelection, type BrainStatus, type ContextResponse } from "./api.ts";
+import { api, getBrainSelection, setBrainSelection, type BrainStatus, type ContextResponse, type LinkCreated, type LinksResponse } from "./api.ts";
 
 /** Colors for brains that don't choose one: distinct in light and dark themes. */
 const PALETTE = ["#4c6ef5", "#e8590c", "#2f9e44", "#ae3ec9", "#1098ad", "#d6336c"];
@@ -31,6 +32,24 @@ export function BrainDot({ id, always }: { id?: string; always?: boolean }) {
   const i = list.findIndex((b) => b.id === id);
   const b = list[i];
   return <span className="brain-dot" style={{ "--c": brainColor(b, Math.max(0, i)) } as CSSProperties} title={b?.name ?? id} aria-label={`${b?.name ?? id} brain`} role="img" />;
+}
+
+/** "2 min ago", "3 h ago", "5 d ago". */
+function since(iso?: string): string {
+  if (!iso) return "never";
+  const min = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+  return min < 1 ? "just now" : min < 90 ? `${min} min ago` : min < 48 * 60 ? `${Math.round(min / 60)} h ago` : `${Math.round(min / 1440)} d ago`;
+}
+
+/** How a brain on another computer is doing: "connected", "offline (copy from 2 h ago)", "syncing 40%". Empty for a folder. */
+export function remoteState(b: BrainStatus): string {
+  const r = b.remote;
+  if (!r) return "";
+  if (r.state === "syncing") return r.progress?.total ? `syncing ${Math.round((100 * r.progress.done) / r.progress.total)}%` : "syncing";
+  if (r.state === "connected") return "connected";
+  if (r.state === "connecting") return "connecting…";
+  const copy = b.exists ? ` (showing its copy from ${since(r.synced_at)})` : " (no copy yet)";
+  return r.state === "offline" ? `can't reach it${copy}` : `refused: ${r.error ?? "the server said no"}${copy}`;
 }
 
 /** "Personal · Work": the brains something is in, each with its dot. */
@@ -106,7 +125,8 @@ export function BrainPicker({ ctx, onChange, onManage }: { ctx: ContextResponse 
                 <span className="brain-dot" style={{ "--c": brainColor(b, i) } as CSSProperties} aria-hidden="true" />
                 <span>{b.name}</span>
                 {b.private_tier === "locked" && b.open && <span className="fine" title="Its private data is locked"> ◌</span>}
-                {!b.exists && <span className="fine"> (folder missing)</span>}
+                {b.remote && b.remote.state !== "connected" && <span className={`fine${b.remote.state === "offline" || b.remote.state === "refused" ? " warn" : ""}`} title={remoteState(b)}> {b.remote.state === "syncing" ? "syncing" : b.remote.state === "connecting" ? "…" : "offline"}</span>}
+                {!b.exists && !b.remote && <span className="fine"> (folder missing)</span>}
               </label>
               <button type="button" className={`star${b.default ? " on" : ""}`} disabled={b.default || !local}
                 onClick={() => makeDefault(b.id)}
@@ -127,13 +147,15 @@ export function BrainPicker({ ctx, onChange, onManage }: { ctx: ContextResponse 
   );
 }
 
-/** Register, rename, enable, disable and unregister brains (this PC only). */
+/** Register, connect, rename, enable, disable and unregister brains (this PC only). */
 export function ManageBrains({ onChanged }: { onChanged(): void }) {
   const [list, setList] = useState<BrainStatus[] | null>(null);
   const [pinned, setPinned] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<"folder" | "code">("code");
   const [folder, setFolder] = useState("");
+  const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [create, setCreate] = useState(false);
 
@@ -156,12 +178,20 @@ export function ManageBrains({ onChanged }: { onChanged(): void }) {
   }
   async function add(e: FormEvent) {
     e.preventDefault();
-    if (await run(() => api.brains.add({ path: folder.trim(), name: name.trim() || undefined, create }))) {
+    const named = name.trim() || undefined;
+    if (await run(() => api.brains.add(mode === "code" ? { code: code.trim(), name: named } : { path: folder.trim(), name: named, create }))) {
       setFolder("");
+      setCode("");
       setName("");
       setCreate(false);
     }
   }
+  // A brain on another computer syncing its first copy: look again shortly.
+  useEffect(() => {
+    if (!list?.some((b) => b.remote && (b.remote.state === "syncing" || b.remote.state === "connecting"))) return;
+    const t = setTimeout(() => void load(), 2000);
+    return () => clearTimeout(t);
+  }, [list]);
 
   if (!list) return error ? <p className="error">{error}</p> : <p className="fine">Loading…</p>;
   if (pinned) return <p>llacer was started with <code>--vault</code>, so it uses that one folder. Start it without to manage brains.</p>;
@@ -180,23 +210,119 @@ export function ManageBrains({ onChanged }: { onChanged(): void }) {
               <button type="button" className="linkbtn" disabled={busy} onClick={() => run(() => api.brains.setDefault(b.id))}>Make default</button>
             )}
             {!b.default && (
-              <button type="button" className="linkbtn danger" disabled={busy} title="Unregister it; its files stay where they are"
-                onClick={() => confirm(`Stop using "${b.name}"? Its files stay in ${b.path}.`) && run(() => api.brains.remove(b.id))}>Remove</button>
+              <button type="button" className="linkbtn danger" disabled={busy} title={b.remote ? "Stop using it here; its server keeps it" : "Unregister it; its files stay where they are"}
+                onClick={() => confirm(b.remote ? `Disconnect "${b.name}"? It stays on ${b.remote.url}.` : `Stop using "${b.name}"? Its files stay in ${b.path}.`) && run(() => api.brains.remove(b.id))}>{b.remote ? "Disconnect" : "Remove"}</button>
             )}
-            <small className="fine mono brain-path">{b.path}{b.exists ? "" : " — no vault here"}</small>
+            {b.remote
+              ? <small className="fine brain-path">On another computer, <span className="mono">{b.remote.url}</span>: {remoteState(b)}</small>
+              : <small className="fine mono brain-path">{b.path}{b.exists ? "" : " — no vault here"}</small>}
+            {b.problem && b.exists && <small className="error brain-path">{b.problem}</small>}
           </li>
         ))}
       </ul>
       <form className="add-brain" onSubmit={add}>
         <h4 className="section-label">Add a brain</h4>
-        <label className="field"><span>Folder (full path)</span>
-          <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="D:\Work\llacer" required /></label>
+        <div className="seg" role="radiogroup" aria-label="Where the brain is">
+          <button type="button" role="radio" aria-checked={mode === "code"} className={mode === "code" ? "on" : ""} onClick={() => setMode("code")}>On another computer</button>
+          <button type="button" role="radio" aria-checked={mode === "folder"} className={mode === "folder" ? "on" : ""} onClick={() => setMode("folder")}>A folder on this one</button>
+        </div>
+        {mode === "code" ? (
+          <label className="field"><span>Connection code (from <b>Let another computer connect</b> there, or <code>brain link add</code>)</span>
+            <input className="mono" value={code} onChange={(e) => setCode(e.target.value)} placeholder="http://192.168.1.30:4824#llk1.…" required autoComplete="off" spellCheck={false} /></label>
+        ) : (
+          <label className="field"><span>Folder (full path)</span>
+            <input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="D:\Work\llacer" required /></label>
+        )}
         <label className="field"><span>Name</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Work" /></label>
-        <label className="fine"><input type="checkbox" checked={create} onChange={(e) => setCreate(e.target.checked)} /> Create a new, empty vault there (add a private tier later with <code>brain init</code>)</label>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={mode === "code" ? "Its name there" : "Work"} /></label>
+        {mode === "folder" && <label className="fine"><input type="checkbox" checked={create} onChange={(e) => setCreate(e.target.checked)} /> Create a new, empty vault there (add a private tier later with <code>brain init</code>)</label>}
+        {mode === "code" && <p className="fine">This computer keeps a read-only copy of it for reading, current within seconds while the other computer is on; changes go to that computer.</p>}
         {error && <p className="error" role="alert">{error}</p>}
-        <div className="row"><button className="btn-primary" disabled={busy || !folder.trim()}>Add</button></div>
+        <div className="row"><button className="btn-primary" disabled={busy || !(mode === "code" ? code.trim() : folder.trim())}>{mode === "code" ? "Connect" : "Add"}</button></div>
       </form>
+      <ShareBrains brains={list.filter((b) => !b.remote)} />
     </div>
+  );
+}
+
+/** Connection codes: let another computer's llacer use one of this computer's brains. */
+function ShareBrains({ brains }: { brains: BrainStatus[] }) {
+  const [data, setData] = useState<LinksResponse | null>(null);
+  const [error, setError] = useState("");
+  const [name, setName] = useState("");
+  const [brain, setBrain] = useState(brains.find((b) => b.default)?.id ?? brains[0]?.id ?? "");
+  const [made, setMade] = useState<LinkCreated | null>(null);
+  const [copied, setCopied] = useState("");
+  useEffect(() => { api.links.list().then(setData, (err) => setError(err.message)); }, []);
+  if (!brains.length) return null;
+
+  async function make(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    try {
+      const r = await api.links.create({ name: name.trim(), brain });
+      setMade(r);
+      setName("");
+      setData(await api.links.list());
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+  async function copy(code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(code);
+    } catch {
+      setError("Couldn't copy here; select the code and copy it.");
+    }
+  }
+  const lanReady = data?.addresses.some((a) => !a.url.startsWith("http://127.0.0.1"));
+
+  return (
+    <section className="add-brain share-brains">
+      <h4 className="section-label">Let another computer connect</h4>
+      <p className="fine">A connection code lets another computer's llacer read and change one brain here. Treat it like a password.</p>
+      {data && !lanReady && <p className="fine warn">Only another llacer on this computer can use a code now. For other computers, set <code>LLACER_LINK_LISTEN</code> (a port, like 4824) or remote access, then restart llacer.</p>}
+      {!!data?.links.length && (
+        <ul className="plain links">
+          {data.links.map((l) => (
+            <li key={l.id} className="brain-row">
+              <span>{l.name}</span>
+              <span className="fine">{brains.find((b) => b.id === l.brain)?.name ?? l.brain} · {l.last_used ? `used ${since(l.last_used)}` : "never used"}</span>
+              <button type="button" className="linkbtn danger" onClick={async () => {
+                if (!confirm(`Cut off "${l.name}"? It won't be able to connect any more.`)) return;
+                try { setData(await api.links.remove(l.id)); } catch (err) { setError((err as Error).message); }
+              }}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="link-form" onSubmit={make}>
+        <label className="field"><span>For</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Home PC" /></label>
+        {brains.length > 1 && (
+          <label className="field"><span>Brain</span>
+            <select value={brain} onChange={(e) => setBrain(e.target.value)}>
+              {brains.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select></label>
+        )}
+        <div className="row"><button className="btn-ghost">New connection code</button></div>
+      </form>
+      {made && (
+        <div className="codes" role="status">
+          <p className="fine">Paste one of these into Manage brains → <b>On another computer</b> there. It's shown only now.</p>
+          {made.codes.map((c) => (
+            <div key={c.code} className="code-row">
+              <small className="fine">{c.label}</small>
+              <div className="code-line">
+                <code className="mono">{c.code}</code>
+                <button type="button" className="btn-ghost" onClick={() => copy(c.code)}>{copied === c.code ? "Copied" : "Copy"}</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+    </section>
   );
 }
