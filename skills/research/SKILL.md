@@ -1,6 +1,6 @@
 ---
 name: research
-description: Mine the user's data sources (Gmail, Google Calendar, git repos, photo metadata, documents, Google Contacts exports) for events worth remembering and write summarized, linked journal entries into their llacer second brain. Resumable; remembers what it has reviewed. Use when the user asks to research, backfill, catch up, scan their email/calendar/photos/repos/contacts, or when the nightly research task fires.
+description: Mine the user's data sources (Gmail, Google Calendar, git repos, photo metadata, documents, Google Contacts exports) for events worth remembering and write summarized, linked journal entries into their llacer second brain. Resumable; remembers what it has reviewed. Use when the user asks to research, backfill, catch up, scan their email/calendar/photos/repos/contacts, or when the "llacer: research" task fires.
 ---
 
 # research
