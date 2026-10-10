@@ -17,8 +17,8 @@ const local = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() *
 const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 const shift = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return local(d).slice(0, 10); };
 
-export function Work({ project, tab, go, reloadKey, onSearch, onUnlock }: {
-  project?: string; tab?: WorkTab; go(r: Route): void; reloadKey: string; onSearch(): void; onUnlock(): void;
+export function Work({ project, tab, go, reloadKey, onUnlock }: {
+  project?: string; tab?: WorkTab; go(r: Route): void; reloadKey: string; onUnlock(): void;
 }) {
   const [date, setDate] = useState(() => local().slice(0, 10));
   const [day, setDay] = useState<TodayResponse | null>(null);
@@ -172,7 +172,6 @@ export function Work({ project, tab, go, reloadKey, onSearch, onUnlock }: {
           <button type="button" className="iconbtn" aria-label="Next day" onClick={() => setDate(shift(date, 1))} disabled={isToday}>›</button>
           {!isToday && <button type="button" className="pill-btn" onClick={() => setDate(local().slice(0, 10))}>Today</button>}
         </div>
-        <button type="button" className="cmdk" onClick={onSearch}><span aria-hidden="true">⌕</span><span className="cmdk-text">Search…</span><span className="kbd">Ctrl K</span></button>
       </header>
       {notice && <div className="banner err w-notice" role="status">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
       <div className="wtabs" role="tablist" aria-label="Work">

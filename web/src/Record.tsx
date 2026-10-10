@@ -45,7 +45,7 @@ export interface RecordActions {
 
 export function RecordPanel({ sel, path, reloadKey, actions }: { sel?: Selection; path?: PathResponse | null; reloadKey: string; actions: RecordActions }) {
   if (path) return <PathView path={path} actions={actions} />;
-  if (!sel) return <p className="muted ex-hint">Select something on the canvas, or press <span className="kbd">Ctrl K</span> to jump to a person, place, entry or date.</p>;
+  if (!sel) return <p className="muted ex-hint">Select something on the canvas, or type a name in the box below (<span className="kbd">Ctrl K</span>) to jump to a person, place, entry or date.</p>;
   if (sel.kind === "topic") return <TopicView key={sel.id} slug={sel.id} reloadKey={reloadKey} actions={actions} />;
   if (sel.kind === "entry") return <EntryView key={sel.id} id={sel.id} reloadKey={reloadKey} actions={actions} />;
   return <DateView key={sel.id} date={sel.id} reloadKey={reloadKey} actions={actions} />;

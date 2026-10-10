@@ -185,8 +185,29 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
 .suggest.big { flex-wrap: wrap; justify-content: center; overflow: visible; padding-bottom: 14px; }
 .suggest.big button { flex: 1 1 200px; max-width: 260px; font-size: 13.5px; padding: 10px 12px; }
 
-/* dock: transcript line and composer */
+/* dock: the transcript line and the ask box. On Converse it's the foot of the conversation's
+   column; under the other views it's centered at the same width; on a phone it's at the top. */
 .dock { flex: none; display: grid; gap: 8px; padding: 6px 0 calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--line); }
+.shell > .dock { width: 100%; max-width: 860px; margin: 0 auto; padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 0; }
+@media (max-width: 760px) {
+  .shell > .dock { max-width: none; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+}
+/* the ask box's jump-to list opens over the view, see-through: above the box, or below it at the
+   top of a phone, the best match nearest the box either way */
+.omni { position: relative; }
+.omni-jumps .palette-list { display: flex; flex-direction: column-reverse; }
+.omni.below .omni-jumps { bottom: auto; top: calc(100% + 8px); box-shadow: 0 18px 50px rgba(0, 0, 0, .3); }
+.omni.below .omni-jumps .palette-list { flex-direction: column; }
+.omni-jumps {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); z-index: 40; max-height: min(52dvh, 440px); display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  background: color-mix(in srgb, var(--surface-solid) 72%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.2); backdrop-filter: blur(14px) saturate(1.2);
+  border: 1px solid var(--line-strong); border-radius: var(--r-md); box-shadow: 0 -18px 50px rgba(0, 0, 0, .3); overflow: hidden; animation: rise .15s ease-out;
+}
+.omni-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 9px 14px 0; font: 500 10.5px/1.2 var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3); }
+.omni-h .fine { text-transform: none; letter-spacing: 0; font: 400 11px var(--f-body); }
+@media (hover: none), (max-width: 600px) { .omni-h .fine { display: none; } }
+.omni-jumps .palette-list li[aria-selected="true"] button { background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
+.omni-note { margin: 0; padding: 4px 14px 10px; }
 .transcript-row { display: flex; align-items: center; gap: 10px; min-height: 30px; }
 .transcript { flex: 1; min-width: 0; font: 400 13px/1.4 var(--f-body); color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .transcript.live { color: var(--fg); }
@@ -374,22 +395,17 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
 button.cr-key { cursor: pointer; }
 button.cr-key:hover:not(:disabled) { color: var(--fg); }
 
-/* Explore (and Work) instead of Converse; on a wide screen Explore keeps it in a column beside it. */
+/* Explore (and Work) instead of Converse; on a wide screen Explore keeps a conversation in a column
+   beside it (once there is one: the ask box under every view starts it). */
 .shell.explore > .views-body > .app, .shell.work > .views-body > .app { display: none; }
 .explore-view { flex: 1; min-width: 0; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 @media (min-width: 1180px) {
-  .shell.explore > .views-body > .app { display: grid; flex: 0 0 380px; border-right: 1px solid var(--line); }
+  .shell.explore.talking > .views-body > .app { display: grid; flex: 0 0 380px; border-right: 1px solid var(--line); }
   .shell.explore .conv-main { padding: 0 14px; }
 }
 
 /* --- Explore ------------------------------------------------------------------------------ */
 .ex-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.cmdk {
-  flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border-radius: 10px;
-  border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg-3); font-size: 13.5px; cursor: pointer; text-align: left;
-}
-.cmdk:hover { color: var(--fg-2); border-color: var(--fg-3); }
-.cmdk-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kbd { font: 500 10.5px/1 var(--f-mono); border: 1px solid var(--line-strong); border-radius: 5px; padding: 3px 5px; color: var(--fg-2); background: none; }
 button.kbd { cursor: pointer; }
 .lenses { display: flex; gap: 2px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
@@ -423,7 +439,6 @@ button.kbd { cursor: pointer; }
   .grab-btn .grab { display: block; }
   .ex-bar { padding: 8px 12px; gap: 8px; }
   .lenses { flex: 0 0 auto; }
-  .cmdk .kbd { display: none; }
   .stage.has-panel .legend { display: none; } /* the sheet leaves little room; the list view has it all */
 }
 @media (max-width: 480px) {
@@ -704,7 +719,6 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .whead { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .whead .date { display: flex; align-items: center; gap: 8px; font: 600 15px var(--f-display); }
 .whead .date small { display: block; font: 400 10.5px var(--f-mono); color: var(--fg-3); letter-spacing: .08em; text-transform: uppercase; margin-top: 3px; }
-.whead .cmdk { flex: 0 1 280px; margin-left: auto; }
 .w-notice { margin: 8px 16px 0; }
 .wtabs { display: none; }
 .wgrid { display: grid; grid-template-columns: 220px minmax(0, 1fr) 290px; min-height: 0; }
@@ -941,8 +955,6 @@ textarea.fin { height: auto; padding: 8px 10px; }
   .hrow .btype, .hrow .hex { display: none; }
   .tm-grid { grid-template-columns: minmax(0, 1fr); }
   .whead { padding: 8px 12px; gap: 8px; }
-  .whead .cmdk { flex: 1 1 140px; }
-  .whead .cmdk .kbd { display: none; }
   .log { padding: 12px; }
 }
 /* Grid children size to the column, never to their content (long titles, wide tables). */
@@ -994,17 +1006,4 @@ textarea.fin { height: auto; padding: 8px 10px; }
   .fam-editor { width: auto; max-height: 45%; border-right: 0; border-bottom: 1px solid var(--line); }
 }
 
-/* Folded: beside Explore, an idle Converse is only a strip across the top (the composer and the
-   talk button), so the canvas gets the whole width. Typing or talking unfolds the column. */
-@media (min-width: 1180px) {
-  .shell.explore.folded > .views-body { flex-direction: column; }
-  .shell.explore.folded > .views-body > .app { flex: none; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
-  .shell.explore.folded .conv-main { max-width: none; margin: 0; padding: 0 16px; }
-  .shell.explore.folded .conv-main > :not(.dock) { display: none; }
-  .shell.explore.folded .dock { border-top: 0; padding: 8px 0; }
-  .shell.explore.folded .transcript-row { display: none; }
-  .shell.explore.folded .compose { align-items: center; }
-  .shell.explore.folded .compose textarea { min-height: 40px; padding: 9px 16px; font-size: 14.5px; }
-  .shell.explore.folded .orb { width: 40px; height: 40px; }
-}
 .gender-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

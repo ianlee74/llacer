@@ -531,6 +531,7 @@ export class LlacerServer {
       if ((m = /^\/api\/explore\/topic\/([^/]+)$/.exec(p))) return send(res, 200, found(await explore.topicRecord(v, id(m[1]))));
       if ((m = /^\/api\/explore\/entry\/([^/]+)$/.exec(p))) return send(res, 200, found(await explore.entryRecord(v, id(m[1]))));
       if (p === "/api/explore/search") return send(res, 200, explore.search(v, q("q")));
+      if (p === "/api/explore/mentions") return send(res, 200, explore.mentions(v, q("q")));
       const list = (k: string) => q(k).split(",").map((s) => s.trim()).filter(Boolean).slice(0, 50);
       if (p === "/api/explore/timeline") {
         try {

@@ -443,7 +443,10 @@ export interface SearchHit {
   private?: boolean;
 }
 
-/** GET /api/explore/search?q=: topics and entries (the vault's search), and a date if it reads as one. */
+/**
+ * GET /api/explore/search?q=: topics and entries (the vault's search), and a date if it reads as one.
+ * GET /api/explore/mentions?q=: the topics and dates a sentence names (the ask box's jump-to list).
+ */
 export interface SearchResponse {
   q: string;
   hits: SearchHit[];

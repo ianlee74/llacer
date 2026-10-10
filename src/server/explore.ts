@@ -438,3 +438,53 @@ export function search(vault: Vault, q: string, limit = 20): SearchResponse {
   }
   return { q: query, hits: hits.slice(0, limit), private_skipped: !vault.session.unlocked && !!vault.config.recipient };
 }
+
+/** Words too common to stand for a topic on their own ("the lake" isn't a jump to "Pine Lake lodge"). */
+const STOP = new Set(("the and for with what when where who whom why how did does was were are is has have had you your our ours "
+  + "his her hers its they them their this that these those from about into onto over under after before then than not but "
+  + "all any can could would should will just some last next day days week weeks month months year years time today "
+  + "tomorrow yesterday home work new old one two get got see saw tell told me my mine").split(" "));
+const DATE_IN_TEXT = /\b((?:18|19|20|21)\d{2}(?:-\d{2}(?:-\d{2})?)?)\b/g;
+const words = (s: string) => s.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/**
+ * What a sentence being typed mentions, for the jump-to list under the ask box: the topics it
+ * names (by title or alias, or a person's or pet's first name), the dates in it, and the word being
+ * typed now as the start of a name. A short text is also searched as a whole, which finds entries.
+ */
+export function mentions(vault: Vault, q: string, limit = 8): SearchResponse {
+  const text = q.slice(0, 500);
+  const said = words(text);
+  const padded = ` ${said.join(" ")} `;
+  // The word under the caret (the text doesn't end in a space or punctuation): match it as a prefix.
+  const typing = /[\p{L}\p{N}]$/u.test(text) ? said.at(-1) ?? "" : "";
+  const scored: { hit: SearchHit; score: number }[] = [];
+  const add = (hit: SearchHit, score: number) => {
+    const had = scored.find((s) => s.hit.kind === hit.kind && s.hit.id === hit.id);
+    if (had) had.score = Math.max(had.score, score);
+    else scored.push({ hit, score });
+  };
+  for (const m of text.matchAll(DATE_IN_TEXT)) {
+    try {
+      const d = normalizeDate(m[1]);
+      add({ kind: "date", id: d, title: d, date: d }, 2);
+    } catch { /* not a real date */ }
+  }
+  for (const t of vault.allTopics()) {
+    const hit: SearchHit = { kind: "topic", id: t.meta.slug, title: t.meta.title, type: t.meta.type };
+    const names = [t.meta.title, ...(t.meta.aliases ?? [])].map((n) => words(String(n))).filter((n) => n.length);
+    const whole = names.find((n) => padded.includes(` ${n.join(" ")} `));
+    if (whole) { add(hit, 3); continue; }
+    // The first word of a name: a first name ("maya" for Maya Ortiz), or "northwind" for Northwind Labs.
+    const first = names.map((n) => n[0]).find((w) => w.length >= 3 && !STOP.has(w) && padded.includes(` ${w} `));
+    if (first) { add(hit, t.meta.type === "people" || t.meta.type === "pets" ? 2 : 1); continue; }
+    if (typing.length >= 2 && names.some((n) => n.some((w) => w.startsWith(typing)))) add(hit, 4);
+  }
+  // A few words: what Ctrl K used to find, entries included.
+  if (said.length && said.length <= 3) {
+    const whole = search(vault, text, limit);
+    whole.hits.forEach((h, i) => add(h, 1 - i / 100));
+  }
+  const hits = scored.sort((a, b) => b.score - a.score || a.hit.title.localeCompare(b.hit.title)).slice(0, limit).map((s) => s.hit);
+  return { q: text, hits, private_skipped: !vault.session.unlocked && !!vault.config.recipient };
+}
