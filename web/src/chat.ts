@@ -1,8 +1,8 @@
 // The Converse thread: what was said, what Claude answered, and what its tools did. Kept in
-// memory only. A conversation keeps the mode it started in, so switching modes starts a new
-// conversation in the same thread (with a divider), and Claude carries on from there.
+// memory only. One conversation for asking, journaling and fixing things: Claude works out
+// which each message is.
 import { useCallback, useRef, useState } from "react";
-import { api, follow, NotSignedIn, type JobEvent, type JobMode, type TurnUsage, type VaultRef } from "./api.ts";
+import { api, follow, NotSignedIn, type JobEvent, type TurnUsage, type VaultRef } from "./api.ts";
 
 export interface ToolLine {
   name: string;
@@ -20,7 +20,6 @@ export interface Change {
 export interface Mine {
   role: "me";
   key: string;
-  mode: JobMode;
   text: string;
   voice?: boolean;
 }
@@ -28,7 +27,6 @@ export interface Mine {
 export interface Reply {
   role: "llacer";
   key: string;
-  mode: JobMode;
   /** The message this answers (sent again once API credits are approved). */
   ask: string;
   /** The message this answers was spoken (its reply is read aloud). */
@@ -53,13 +51,7 @@ export interface Reply {
   usage?: TurnUsage;
 }
 
-export interface Divider {
-  role: "divider";
-  key: string;
-  mode: JobMode;
-}
-
-export type Item = Mine | Reply | Divider;
+export type Item = Mine | Reply;
 
 let seq = 0;
 const nextKey = () => `k${++seq}`;
@@ -67,7 +59,7 @@ const nextKey = () => `k${++seq}`;
 export function useChat(opts: { onSignedOut: () => void; onTurnDone?: () => void }) {
   const [items, setItems] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
-  const conversation = useRef<{ id?: string; mode: JobMode } | null>(null);
+  const conversation = useRef<{ id?: string } | null>(null);
   const busyRef = useRef(false);
   const callbacks = useRef(opts);
   callbacks.current = opts;
@@ -76,15 +68,15 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: () => void
     setItems((all) => all.map((m) => (m.key === key && m.role === "llacer" ? fn(m) : m)));
 
   /** Queues the turn and streams its events into the reply `key`. */
-  const run = useCallback(async (key: string, text: string, how: { mode: JobMode; voice?: boolean; approveApi?: boolean }) => {
+  const run = useCallback(async (key: string, text: string, how: { voice?: boolean; approveApi?: boolean }) => {
     const finish = () => {
       busyRef.current = false;
       setBusy(false);
       callbacks.current.onTurnDone?.();
     };
     try {
-      const job = await api.send({ mode: how.mode, text, conversation: conversation.current!.id, voice: how.voice, approve_api: how.approveApi || undefined });
-      conversation.current = { id: job.conversation, mode: job.mode };
+      const job = await api.send({ text, conversation: conversation.current!.id, voice: how.voice, approve_api: how.approveApi || undefined });
+      conversation.current = { id: job.conversation };
       if (!job.engine.ok && !job.engine.api) updateReply(key, (r) => ({ ...r, status: `Waiting for Claude: ${job.engine.reason ?? "unavailable"}` }));
       follow(job.id, (e) => updateReply(key, (r) => apply(r, e)), () => {
         updateReply(key, (r) => ({ ...r, done: true, status: undefined, waiting: false }));
@@ -97,21 +89,18 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: () => void
     }
   }, []);
 
-  /** Sends a message. A new mode starts a new conversation. Returns the reply's key. */
-  const send = useCallback(async (text: string, how: { mode: JobMode; voice?: boolean }): Promise<string | null> => {
+  /** Sends a message. Returns the reply's key. */
+  const send = useCallback(async (text: string, how: { voice?: boolean } = {}): Promise<string | null> => {
     text = text.trim();
     if (!text || busyRef.current) return null;
     busyRef.current = true;
     setBusy(true);
-    const fresh = !conversation.current || conversation.current.mode !== how.mode;
-    const divider = fresh && conversation.current !== null;
-    if (fresh) conversation.current = { mode: how.mode };
+    conversation.current ??= {};
     const key = nextKey();
     setItems((all) => [
       ...all,
-      ...(divider ? [{ role: "divider", key: nextKey(), mode: how.mode } as Divider] : []),
-      { role: "me", key: nextKey(), mode: how.mode, text, voice: how.voice },
-      { role: "llacer", key, mode: how.mode, ask: text, voice: how.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
+      { role: "me", key: nextKey(), text, voice: how.voice },
+      { role: "llacer", key, ask: text, voice: how.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
     ]);
     await run(key, text, how);
     return key;
@@ -127,7 +116,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: () => void
     busyRef.current = true;
     setBusy(true);
     updateReply(reply.key, (r) => ({ ...r, approval: undefined, error: undefined, done: false, status: "Queued…" }));
-    await run(reply.key, reply.ask, { mode: reply.mode, voice: reply.voice, approveApi: true });
+    await run(reply.key, reply.ask, { voice: reply.voice, approveApi: true });
   }, [run]);
 
   /** Clears the thread; the next message starts a new conversation. */
@@ -137,7 +126,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: () => void
     setItems([]);
   }, []);
 
-  return { items, busy, send, reset, answerApproval, mode: () => conversation.current?.mode };
+  return { items, busy, send, reset, answerApproval };
 }
 
 /** One event into a reply. Tool results can arrive before their tool line (the server reports them directly). */

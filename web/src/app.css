@@ -74,8 +74,6 @@ span.lockchip { cursor: default; }
 .empty { margin: auto 0; display: grid; gap: 10px; text-align: center; color: var(--fg-2); }
 .empty h1 { font: 600 clamp(22px, 5vw, 30px)/1.15 var(--f-display); color: var(--fg); margin: 0; letter-spacing: -.01em; text-wrap: balance; }
 .empty p { margin: 0; }
-.divider { display: flex; align-items: center; gap: 10px; font: 500 10.5px/1 var(--f-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--fg-3); }
-.divider::before, .divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .msg-me {
   align-self: flex-end; max-width: 85%; background: var(--surface-solid); border: 1px solid var(--line);
   padding: 9px 13px; border-radius: 18px 18px 4px 18px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px;
@@ -329,12 +327,10 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
    the right; wider still, a rail of ideas and shortcuts on the left. */
 .app { flex: 1; min-width: 0; height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); container-type: inline-size; }
 .conv-main { min-height: 0; min-width: 0; width: 100%; max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; padding: 0 16px; }
-.conv-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.conv-bar { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .conv-bar .pill-btn { color: var(--fg-2); }
 .conv-rail, .conv-context { display: none; }
 @container (max-width: 520px) {
-  .conv-bar .seg { flex: 1; }
-  .conv-bar .seg button { flex: 1; padding-block: 8px; }
   .conv-bar .wide-only { display: none; }
 }
 @media (min-width: 1100px) {

@@ -4,7 +4,6 @@
 // after 20 seconds without a touch. Everything said lands in the Converse thread, and ending
 // shows what llacer did, from the job's tool results.
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import type { JobMode } from "./api.ts";
 import type { Change, Item, Reply } from "./chat.ts";
 import { Chip, llacerLinks, type LinkTarget } from "./Markdown.tsx";
 import { LoopOrb, type OrbState } from "./Orb.tsx";
@@ -20,10 +19,9 @@ const clock = (ms: number) => {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
 
-export function VoiceMode({ items, mode, send, onClose, onOpen }: {
+export function VoiceMode({ items, send, onClose, onOpen }: {
   items: Item[];
-  mode: JobMode;
-  send(text: string, how: { mode: JobMode; voice?: boolean }): Promise<string | null>;
+  send(text: string, how: { voice?: boolean }): Promise<string | null>;
   onClose(): void;
   onOpen(target: LinkTarget, label: string): void;
 }) {
@@ -78,7 +76,7 @@ export function VoiceMode({ items, mode, send, onClose, onOpen }: {
         setCut(false);
         setReplyKey(null); // until the new reply exists, the last one (already done) mustn't end this turn
         setTurn("llacer");
-        void send(t, { mode, voice: true }).then((key) => {
+        void send(t, { voice: true }).then((key) => {
           if (!key) { setTurn("user"); return; } // still busy with the last turn
           sessionKeys.current.push(key);
           setReplyKey(key);
@@ -94,7 +92,7 @@ export function VoiceMode({ items, mode, send, onClose, onOpen }: {
         setMuted(true);
       },
     });
-  }, [send, mode, end]);
+  }, [send, end]);
 
   // Nothing was said: listen again, ask once after two minutes, then end.
   const silence = () => {
@@ -188,7 +186,7 @@ export function VoiceMode({ items, mode, send, onClose, onOpen }: {
   return (
     <div className={`voice${pocket ? " pocket" : ""}`} data-state={state} role="dialog" aria-modal="true" aria-label="Voice mode" onPointerDown={touch}>
       <div className="vtop">
-        <span className="eyebrow">Voice · {mode === "ask" ? "Ask" : mode === "journal" ? "Journal" : "Private"}</span>
+        <span className="eyebrow">Voice</span>
         <span className="mono">{clock(now - started.current)}</span>
         <button type="button" className="pill-btn" onClick={() => setPocket(true)}>Pocket</button>
       </div>

@@ -1,11 +1,13 @@
 // Converse: the chat with llacer, by voice or by typing. Replies stream in as Markdown with
-// citation chips; tool activity shows as it happens; Journal drafts get Save/Change buttons.
+// citation chips; tool activity shows as it happens; journal drafts get Save/Change buttons.
+// One conversation for everything: ask, tell llacer what happened (it drafts an entry to
+// approve), or tell it what to fix (it just does it, or asks when unsure).
 // Voice mode takes over the screen for hands-free talk. One masthead (brand, views, lock) sits
 // over every view. On a wide screen Converse gets a panel for what the conversation touched (and
 // the records opened from it) and, wider still, a rail of ideas; Explore keeps Converse beside it
 // on a wide screen and replaces it on a phone. Ctrl K searches from anywhere.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type JobMode, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
+import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
 import { toolWords, useChat, type Change, type Item, type Reply } from "./chat.ts";
 import { AddDeviceDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { SignIn } from "./SignIn.tsx";
@@ -35,13 +37,7 @@ function useMedia(query: string): boolean {
 /** Converse's context panel shows from this width (keep in step with app.css). */
 const WIDE = "(min-width: 1100px)";
 
-const MODES: { id: JobMode; label: string; placeholder: string; empty: string }[] = [
-  { id: "ask", label: "Ask", placeholder: "Ask, or start with “journal…”", empty: "What do you want to remember?" },
-  { id: "journal", label: "Journal", placeholder: "What happened?", empty: "What happened?" },
-  { id: "private", label: "Private", placeholder: "Something just for you…", empty: "Just for you." },
-];
-
-const modeLabel = (m: JobMode) => MODES.find((x) => x.id === m)!.label;
+const PLACEHOLDER = "Ask, tell me what happened, or what to fix…";
 
 interface UnlockAsk {
   reason?: string;
@@ -54,7 +50,6 @@ export function App() {
   const [signedIn, setSignedIn] = useState(true);
   const [offline, setOffline] = useState(false);
   const [notice, setNotice] = useState("");
-  const [mode, setMode] = useState<JobMode>("ask");
   const [draft, setDraft] = useState("");
   const [placeholder, setPlaceholder] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
@@ -171,21 +166,18 @@ export function App() {
   const aloudReply = aloud ? items.find((i): i is Reply => i.role === "llacer" && i.key === aloud.key) : undefined;
   const reading = useReadAloud(voiceOpen || !aloud ? null : `${aloud.key}#${aloud.n}`, aloudReply?.text ?? "", aloudReply?.done ?? false);
 
-  /** Sends a message. In Ask, starting with "journal" switches to Journal. */
-  const sendText = useCallback(async (text: string, opts: { mode?: JobMode; voice?: boolean } = {}) => {
-    let m = opts.mode ?? mode;
-    if (!opts.mode && m === "ask" && /^journal\b/i.test(text.trim())) m = "journal";
-    if (m !== mode) setMode(m);
+  /** Sends a message. */
+  const sendText = useCallback(async (text: string, opts: { voice?: boolean } = {}) => {
     setPlaceholder(null);
-    const key = await chat.send(text, { mode: m, voice: opts.voice });
+    const key = await chat.send(text, { voice: opts.voice });
     if (key && opts.voice && canSpeak) setAloud({ key, n: 0 });
     return key;
-  }, [mode, chat.send]);
+  }, [chat.send]);
 
   /** The daily check-in (journal-today), from the journal nudge's indicator or its toast. */
   const journalToday = useCallback(() => {
     go({ view: "converse" });
-    void sendText("Journal today", { mode: "journal" });
+    void sendText("Journal today");
   }, [go, sendText]);
   // The toast's "Journal now" opens /?journal: start the check-in once, then tidy the address.
   const fromToast = useRef(new URLSearchParams(location.search).has("journal"));
@@ -254,7 +246,7 @@ export function App() {
   }
   /** After unlocking from a reply that left private data out, ask Claude to look again. */
   const recheck = (r: Reply) => () => {
-    if (lastReply?.key === r.key && !busy) void sendText("I've unlocked. Please check again.", { mode: r.mode, voice: r.voice });
+    if (lastReply?.key === r.key && !busy) void sendText("I've unlocked. Please check again.", { voice: r.voice });
   };
 
   async function signOut() {
@@ -263,10 +255,9 @@ export function App() {
   }
 
   if (!signedIn) return <SignIn />;
-  const current = MODES.find((m) => m.id === mode)!;
   const engine = ctx?.engine;
   const isUnlocked = ctx?.private_tier === "unlocked";
-  const showSuggestions = !busy && mode !== "private" && suggestions.length > 0;
+  const showSuggestions = !busy && suggestions.length > 0;
   const transcript = listening ? heard || "Listening…" : voiceError || (busy && lastReply?.status) || "";
   /**
    * Beside Explore, an idle Converse (no conversation, nothing typed or heard) folds into a strip
@@ -323,20 +314,15 @@ export function App() {
       </header>
       <div className="views-body">
       <div className="app">
-        <ConverseRail ctx={ctx} suggestions={suggestions} showIdeas={items.length > 0 && mode !== "private"} busy={busy}
-          onSuggestion={(s) => void sendText(s.text, { mode: s.mode })} onSearch={() => setSearch({})}
+        <ConverseRail ctx={ctx} suggestions={suggestions} showIdeas={items.length > 0} busy={busy}
+          onSuggestion={(s) => void sendText(s.text)} onSearch={() => setSearch({})}
           onVoice={canListen ? () => { reading.stop(); setVoiceOpen(true); } : undefined} />
         <div className="conv-main">
-        <div className="conv-bar">
-          <div className="seg" role="group" aria-label="Mode">
-            {MODES.map((m) => (
-              <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => setMode(m.id)}>{m.label}</button>
-            ))}
-          </div>
-          {items.length > 0 && (
+        {items.length > 0 && (
+          <div className="conv-bar">
             <button type="button" className="pill-btn" onClick={newConversation} disabled={busy} title="New conversation">↺ <span className="wide-only">New conversation</span></button>
-          )}
-        </div>
+          </div>
+        )}
 
         {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is the PC on and <code>brain serve</code> running? Away from home, check the VPN is connected.</div>}
         {notice && <div className="banner err" role="alert">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
@@ -348,14 +334,15 @@ export function App() {
         <main className="thread" ref={thread}>
           {items.length === 0 && (
             <div className="empty">
-              <h1>{current.empty}</h1>
-              <p>{mode === "private" ? "Everything saved here is encrypted." : ctx ? `${ctx.counts.entries} entries · ${ctx.counts.topics} topics` : " "}</p>
+              <h1>What's on your mind?</h1>
+              <p>Ask a question, tell me what happened, or tell me what to fix.</p>
+              <p className="fine">{ctx ? `${ctx.counts.entries} entries · ${ctx.counts.topics} topics` : " "}</p>
             </div>
           )}
           {items.map((m) => (
             <Message key={m.key} item={m} last={m === lastReply} busy={busy} unlockedNow={isUnlocked}
-              onJournal={(text) => void sendText(`Journal this: ${text}`, { mode: "journal" })}
-              onSave={(r, message) => void sendText(message ?? "save", { mode: r.mode })}
+              onJournal={(text) => void sendText(`Journal this: ${text}`)}
+              onSave={(_r, message) => void sendText(message ?? "save")}
               onChange={() => { setPlaceholder("What should change?"); input.current?.focus(); }}
               onUnlock={(r) => setUnlockAsk(r.waiting
                 ? { reason: "llacer asked to read your private data to answer this." } // the waiting tool carries on by itself
@@ -369,7 +356,7 @@ export function App() {
         {showSuggestions && (
           <div className={`suggest${items.length === 0 ? " big" : ""}`} aria-label="Suggestions">
             {suggestions.map((s, i) => (
-              <button key={i} type="button" onClick={() => void sendText(s.text, { mode: s.mode })}>
+              <button key={i} type="button" onClick={() => void sendText(s.text)}>
                 <small>{s.label}</small>{s.title}
               </button>
             ))}
@@ -387,7 +374,7 @@ export function App() {
           </div>
           <form className="compose" onSubmit={submit}>
             <textarea ref={input} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey} rows={1}
-              placeholder={placeholder ?? current.placeholder} aria-label="Message" />
+              placeholder={placeholder ?? PLACEHOLDER} aria-label="Message" />
             {draft.trim()
               ? <button className="send" disabled={busy} aria-label="Send">Send</button>
               : <Orb state={orbState} title={canListen ? undefined : listenProblem() ?? undefined}
@@ -396,7 +383,7 @@ export function App() {
         </div>
 
         {voiceOpen && (
-          <VoiceMode items={items} mode={mode} send={chat.send}
+          <VoiceMode items={items} send={chat.send}
             onClose={() => setVoiceOpen(false)} onOpen={peekChip} />
         )}
         </div>
@@ -443,20 +430,19 @@ function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, o
   onJournal(text: string): void; onSave(r: Reply, message?: string): void; onChange(): void;
   onUnlock(r: Reply): void; onRecheck(r: Reply): void; onApproval(r: Reply, yes: boolean): void; onReadAloud?: (r: Reply) => void;
 }) {
-  if (item.role === "divider") return <div className="divider"><span>{modeLabel(item.mode)} · new conversation</span></div>;
   if (item.role === "me") {
     return (
       <div className="msg-me">
         {item.text}
         <span className="via">
-          {item.voice ? "🎙 spoken" : modeLabel(item.mode)}
-          {item.mode === "ask" && <> · <button type="button" className="linkbtn" onClick={() => onJournal(item.text)}>Journal this</button></>}
+          {item.voice && <>🎙 spoken · </>}
+          <button type="button" className="linkbtn" onClick={() => onJournal(item.text)}>Journal this</button>
         </span>
       </div>
     );
   }
   const r = item;
-  const draftActive = last && r.done && !busy && r.mode !== "ask";
+  const draftActive = last && r.done && !busy;
   return (
     <div className="answer">
       <div className="who"><i />llacer</div>
