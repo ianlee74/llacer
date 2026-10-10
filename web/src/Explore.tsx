@@ -25,12 +25,11 @@ const LENS_TABS: { lens: Lens; label: string; short?: string }[] = [
 /** Lenses that stay put when something is selected (the river and graph pick their own). */
 const KEEPS = new Set<Lens>(["timeline", "places", "tags", "family"]);
 
-export function Explore({ route, go, reloadKey, onSearch, onPathFrom, onUnlock }: {
+export function Explore({ route, go, reloadKey, onPathFrom, onUnlock }: {
   route: ExploreRoute;
   go(r: Route, opts?: { replace?: boolean }): void;
   /** Changes when the private tier locks or unlocks, so everything reloads. */
   reloadKey: string;
-  onSearch(): void;
   onPathFrom(slug: string): void;
   onUnlock(): void;
 }) {
@@ -106,9 +105,6 @@ export function Explore({ route, go, reloadKey, onSearch, onPathFrom, onUnlock }
     <RefsProvider onOpen={(t) => open({ kind: t.kind, id: t.id })}>
       <div className="explore-view">
         <div className="ex-bar">
-          <button type="button" className="cmdk" onClick={onSearch}>
-            <span aria-hidden="true">⌕</span><span className="cmdk-text">Jump to a person, place, entry or date…</span><span className="kbd">Ctrl K</span>
-          </button>
           <div className="lenses" role="tablist" aria-label="Lens">
             {LENS_TABS.map((t) => (
               <button key={t.lens} type="button" role="tab" aria-selected={lens === t.lens} onClick={() => setLens(t.lens)} aria-label={t.short ? t.label : undefined}>

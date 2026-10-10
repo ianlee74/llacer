@@ -102,6 +102,7 @@ export const api = {
     topic: (slug: string) => call<TopicRecord>(`/api/explore/topic/${encodeURIComponent(slug)}`),
     entry: (id: string) => call<EntryRecord>(`/api/explore/entry/${encodeURIComponent(id)}`),
     search: (q: string) => call<SearchResponse>(`/api/explore/search?q=${encodeURIComponent(q)}`),
+    mentions: (q: string) => call<SearchResponse>(`/api/explore/mentions?q=${encodeURIComponent(q)}`),
     timeline: (q: { from?: string; to?: string; people?: string[]; tags?: string[]; places?: string[]; limit?: number }) =>
       call<TimelineResponse>(`/api/explore/timeline?${new URLSearchParams(Object.entries(q).flatMap(([k, v]) =>
         v === undefined || (Array.isArray(v) && !v.length) || v === "" ? [] : [[k, Array.isArray(v) ? v.join(",") : String(v)]]))}`),

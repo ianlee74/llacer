@@ -5,8 +5,10 @@
 // Voice mode takes over the screen for hands-free talk. One masthead (brand, views, lock) sits
 // over every view. On a wide screen Converse gets a panel for what the conversation touched (and
 // the records opened from it) and, wider still, a rail of ideas; Explore keeps Converse beside it
-// on a wide screen and replaces it on a phone. Ctrl K searches from anywhere.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+// on a wide screen (once there's a conversation) and replaces it on a phone. The ask box is on every
+// view (at the foot of Converse's column, or the top on a phone): Enter asks, and its jump-to list
+// opens things in Explore. Ctrl K focuses it.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
 import { toolWords, useChat, type Change, type Item, type Reply } from "./chat.ts";
 import { AddDeviceDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
@@ -18,6 +20,7 @@ import { VoiceMode } from "./VoiceMode.tsx";
 import { Explore } from "./Explore.tsx";
 import { Work } from "./work/Work.tsx";
 import { SearchPalette } from "./Search.tsx";
+import { Omnibox } from "./Omnibox.tsx";
 import { useRoute, type Route } from "./router.ts";
 import { ConverseContext, ConverseRail } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
@@ -36,6 +39,10 @@ function useMedia(query: string): boolean {
 }
 /** Converse's context panel shows from this width (keep in step with app.css). */
 const WIDE = "(min-width: 1100px)";
+/** Explore keeps a conversation in a column beside it from this width (keep in step with app.css). */
+const BESIDE = "(min-width: 1180px)";
+/** A phone: the ask box sits at the top of every view (keep in step with app.css). */
+const PHONE = "(max-width: 760px)";
 
 const PLACEHOLDER = "Ask, tell me what happened, or what to fix…";
 
@@ -65,14 +72,16 @@ export function App() {
   const input = useRef<HTMLTextAreaElement>(null);
   const autoOpened = useRef(new Set<string>());
   const [route, go] = useRoute();
-  /** Ctrl K is open; `pathFrom`: picking the other end of a path. */
-  const [search, setSearch] = useState<{ pathFrom?: string } | null>(null);
+  /** Picking the other end of a path from this topic. */
+  const [search, setSearch] = useState<{ pathFrom: string } | null>(null);
   /** On the PC with remote access set up: the public origin, for "Add a device". */
   const [remoteOrigin, setRemoteOrigin] = useState<string | null>(null);
   const [addDevice, setAddDevice] = useState(false);
   /** Wide Converse: what's opened in the context panel. */
   const [aside, setAside] = useState<LinkTarget | null>(null);
   const wide = useMedia(WIDE);
+  const beside = useMedia(BESIDE);
+  const phone = useMedia(PHONE);
 
   const refresh = useCallback(async () => {
     try {
@@ -103,12 +112,12 @@ export function App() {
     if (isLocal) api.auth().then((a) => setRemoteOrigin(a.remote_origin ?? null), () => {});
   }, [isLocal]);
 
-  // Ctrl K (⌘K on a Mac) searches, from Converse too.
+  // Ctrl K (⌘K on a Mac) goes to the ask box, from any view.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setSearch({});
+        input.current?.focus();
       }
     };
     document.addEventListener("keydown", onKey);
@@ -126,6 +135,11 @@ export function App() {
     setSearch(null);
     if (from && hit.kind === "topic") explore({ view: "explore", sel: { kind: "topic", id: from }, path: [from, hit.id] });
     else explore({ view: "explore", sel: { kind: hit.kind, id: hit.id } });
+  }
+  /** Picked from the ask box's jump-to list. */
+  function jumped(hit: SearchHit) {
+    setDraft("");
+    explore({ view: "explore", sel: { kind: hit.kind, id: hit.id } });
   }
   /** A chip in voice mode, or in Converse without room for the context panel: a peek (dates go to Explore). */
   const peekChip = useCallback((target: LinkTarget, label: string) => {
@@ -188,19 +202,14 @@ export function App() {
     journalToday();
   }, [ctx, journalToday]);
 
-  function submit(e?: FormEvent) {
-    e?.preventDefault();
+  /** Enter in the ask box. Outside Converse the conversation opens: beside Explore when there's room, else Converse. */
+  function submit() {
     if (!draft.trim() || busy) return;
     const text = draft;
     setDraft("");
+    const away = route.view !== "converse";
+    if (away && !(route.view === "explore" && beside)) go({ view: "converse" });
     void sendText(text);
-  }
-
-  function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      submit();
-    }
   }
 
   // --- Talking in Converse: tap the orb to talk, or hold it ---------------------------------
@@ -259,11 +268,8 @@ export function App() {
   const isUnlocked = ctx?.private_tier === "unlocked";
   const showSuggestions = !busy && suggestions.length > 0;
   const transcript = listening ? heard || "Listening…" : voiceError || (busy && lastReply?.status) || "";
-  /**
-   * Beside Explore, an idle Converse (no conversation, nothing typed or heard) folds into a strip
-   * over the canvas: just the composer and the talk button. Typing or talking opens it again.
-   */
-  const folded = route.view === "explore" && items.length === 0 && !draft.trim() && !busy && !listening && !transcript && !voiceOpen;
+  /** Beside Explore, Converse shows only once there's a conversation; the ask box starts one. */
+  const talking = items.length > 0 || busy;
   const views = (
     <nav className="views seg" aria-label="View">
       <button type="button" aria-pressed={route.view === "converse"} onClick={() => go({ view: "converse" })}>Converse</button>
@@ -285,6 +291,33 @@ export function App() {
       </>
     : <button type="button" className="lockchip" onClick={toggleLock} title="Unlock private data">● locked</button>);
 
+  /**
+   * The transcript line and the ask box: in Converse's column on Converse, centered under the other
+   * views at the same width, and at the top of every view on a phone.
+   */
+  const dock = voiceOpen ? null : (
+    <div className="dock">
+      {(route.view === "converse" || transcript) && (
+        <div className="transcript-row">
+          <div className={`transcript${listening ? " live" : ""}`} aria-live="polite">{transcript}</div>
+          {canListen && route.view === "converse" && (
+            <button type="button" className="pill-btn" onClick={() => { reading.stop(); setVoiceOpen(true); }} disabled={busy}>
+              ◉ Voice mode
+            </button>
+          )}
+        </div>
+      )}
+      <Omnibox value={draft} onChange={setDraft} onAsk={submit} onJump={jumped} inputRef={input}
+        below={phone} placeholder={placeholder ?? (route.view === "converse" ? PLACEHOLDER : "Ask, or jump to a person, place, entry or date…")}
+        onUnlock={() => setUnlockAsk({})}>
+        {draft.trim()
+          ? <button className="send" disabled={busy} aria-label="Send">Send</button>
+          : <Orb state={orbState} title={canListen ? undefined : listenProblem() ?? undefined}
+              onTap={tapOrb} onHoldStart={() => { if (!busy) listen(true); }} onHoldEnd={() => listener.current.stop()} />}
+      </Omnibox>
+    </div>
+  );
+
   const newConversation = () => { chat.reset(); setAside(null); };
   const recordActions: RecordActions = {
     open: (s) => setAside(s),
@@ -295,7 +328,7 @@ export function App() {
 
   return (
     <RefsProvider onOpen={openChip}>
-      <div className={`shell ${route.view}${folded ? " folded" : ""}`}>
+      <div className={`shell ${route.view}${talking ? " talking" : ""}`}>
       <header className="masthead">
         <div className="brand"><img src="/favicon.svg" alt="" /><span className="brand-name">llacer</span></div>
         {views}
@@ -312,10 +345,11 @@ export function App() {
           )}
         </div>
       </header>
+      {phone && dock}
       <div className="views-body">
       <div className="app">
         <ConverseRail ctx={ctx} suggestions={suggestions} showIdeas={items.length > 0} busy={busy}
-          onSuggestion={(s) => void sendText(s.text)} onSearch={() => setSearch({})}
+          onSuggestion={(s) => void sendText(s.text)} onSearch={() => input.current?.focus()}
           onVoice={canListen ? () => { reading.stop(); setVoiceOpen(true); } : undefined} />
         <div className="conv-main">
         {items.length > 0 && (
@@ -363,24 +397,7 @@ export function App() {
           </div>
         )}
 
-        <div className="dock">
-          <div className="transcript-row">
-            <div className={`transcript${listening ? " live" : ""}`} aria-live="polite">{transcript}</div>
-            {canListen && (
-              <button type="button" className="pill-btn" onClick={() => { reading.stop(); setVoiceOpen(true); }} disabled={busy}>
-                ◉ Voice mode
-              </button>
-            )}
-          </div>
-          <form className="compose" onSubmit={submit}>
-            <textarea ref={input} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey} rows={1}
-              placeholder={placeholder ?? PLACEHOLDER} aria-label="Message" />
-            {draft.trim()
-              ? <button className="send" disabled={busy} aria-label="Send">Send</button>
-              : <Orb state={orbState} title={canListen ? undefined : listenProblem() ?? undefined}
-                  onTap={tapOrb} onHoldStart={() => { if (!busy) listen(true); }} onHoldEnd={() => listener.current.stop()} />}
-          </form>
-        </div>
+        {!phone && route.view === "converse" && dock}
 
         {voiceOpen && (
           <VoiceMode items={items} send={chat.send}
@@ -394,15 +411,15 @@ export function App() {
       </div>
       {route.view === "work" && (
         <Work project={route.project} tab={route.tab} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""}
-          onSearch={() => setSearch({})}
           onUnlock={() => setUnlockAsk({ reason: "Work leaves private entries out while they're locked." })} />
       )}
       {route.view === "explore" && (
         <Explore route={route} go={go} reloadKey={reloadKey}
-          onSearch={() => setSearch({})} onPathFrom={(slug) => setSearch({ pathFrom: slug })}
+          onPathFrom={(slug) => setSearch({ pathFrom: slug })}
           onUnlock={() => setUnlockAsk({ reason: "Explore leaves private entries out while they're locked." })} />
       )}
       </div>
+      {!phone && route.view !== "converse" && dock}
       </div>
       {peek && (
         <PeekSheet key={peek.n ?? 0} target={peek.target} label={peek.label} onClose={() => setPeek(null)}
@@ -410,7 +427,7 @@ export function App() {
           onExplore={() => explore({ view: "explore", sel: { kind: peek.target.kind, id: peek.target.id } })} />
       )}
       {search && (
-        <SearchPalette title={search.pathFrom ? "Path to… (a person, place or other topic)" : undefined} topicsOnly={!!search.pathFrom}
+        <SearchPalette title="Path to… (a person, place or other topic)" topicsOnly
           onPick={picked} onClose={() => setSearch(null)} onUnlock={() => { setSearch(null); setUnlockAsk({}); }} />
       )}
       {addDevice && remoteOrigin && <AddDeviceDialog origin={remoteOrigin} onClose={() => setAddDevice(false)} />}
