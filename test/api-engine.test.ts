@@ -40,8 +40,8 @@ async function setup(opts: { fake?: FakeAnthropic; claude?: boolean } = {}) {
   worker = new Worker({ url: server.origin, token: server.workerToken, engine: new EngineRouter({ claudeCode, api: apiEngine }) });
   void worker.run();
 
-  const chat = async (mode: string, text: string, conversation?: string, extra: Record<string, unknown> = {}) => {
-    const job = await api("/api/jobs", { method: "POST", body: JSON.stringify({ mode, text, conversation, ...extra }) });
+  const chat = async (text: string, conversation?: string, extra: Record<string, unknown> = {}) => {
+    const job = await api("/api/jobs", { method: "POST", body: JSON.stringify({ text, conversation, ...extra }) });
     const res = await fetch(`${server.origin}/api/jobs/${job.id}/stream`, { headers: { cookie } });
     const events = (await res.text()).split("\n\n").filter((b) => b.startsWith("data: ")).map((b) => JSON.parse(b.slice(6)));
     return { job, events, text: events.filter((e) => e.t === "text").map((e) => e.text).join(""), result: events.findLast((e) => e.t === "result") };
@@ -69,7 +69,7 @@ test("router: without Claude Code it asks before using API credits, once per con
     assert.deepEqual(engine.api, { model: "claude-sonnet-5-5", effort: "medium" }, "the UI learns a fallback is ready");
 
     // The first message doesn't run: it asks.
-    const asked = await chat("ask", `call search {"query":"Pine Lake"}`);
+    const asked = await chat(`call search {"query":"Pine Lake"}`);
     const approval = asked.events.find((e) => e.t === "approval_needed");
     assert.equal(approval.engine, "api");
     assert.equal(approval.model, "claude-sonnet-5-5");
@@ -79,7 +79,7 @@ test("router: without Claude Code it asks before using API credits, once per con
 
     // Yes: the same message again, with this conversation's OK. It reaches the vault through /mcp.
     const conv = asked.job.conversation;
-    const yes = await chat("ask", `call search {"query":"Pine Lake"}`, conv, { approve_api: true });
+    const yes = await chat(`call search {"query":"Pine Lake"}`, conv, { approve_api: true });
     assert.equal(yes.result.ok, true, yes.result.error);
     assert.equal(yes.result.turns, 2);
     assert.deepEqual(yes.events.find((e) => e.t === "tool"), { t: "tool", name: "search", summary: `{"query":"Pine Lake"}` });
@@ -92,12 +92,12 @@ test("router: without Claude Code it asks before using API credits, once per con
     assert.equal(usage.cost_usd, 0.0012, "2 × (100 × $2 + 1000 × $0.20 + 20 × $10) per million");
 
     // The next message carries on, with the history, and doesn't ask again.
-    const more = await chat("ask", "thanks", conv);
+    const more = await chat("thanks", conv);
     assert.equal(more.events.some((e) => e.t === "approval_needed"), false);
     assert.equal(more.text, "echo: thanks | messages=5", "user, assistant, tool results, assistant, user");
 
     // A new conversation asks again: the yes isn't remembered.
-    const next = await chat("ask", "hello");
+    const next = await chat("hello");
     assert.notEqual(next.job.conversation, conv);
     assert.ok(next.events.some((e) => e.t === "approval_needed"));
     assert.equal(fake.calls.length, 3);
@@ -106,12 +106,12 @@ test("router: without Claude Code it asks before using API credits, once per con
   }
 });
 
-test("API engine: the request (model, effort, thinking, caching, fallbacks) and the mode's tools", async () => {
+test("API engine: the request (model, effort, thinking, caching, fallbacks) and the chat's tools", async () => {
   const fake = new FakeAnthropic();
   const { v, chat, close } = await setup({ fake });
   try {
-    const conv = (await chat("ask", "hi")).job.conversation;
-    await chat("ask", "hi", conv, { approve_api: true });
+    const conv = (await chat("hi")).job.conversation;
+    await chat("hi", conv, { approve_api: true });
     const req = fake.calls[0] as any;
     assert.equal(req.model, "claude-sonnet-5-5");
     assert.deepEqual(req.thinking, { type: "adaptive" });
@@ -120,27 +120,25 @@ test("API engine: the request (model, effort, thinking, caching, fallbacks) and 
     assert.deepEqual(req.betas, ["server-side-fallback-2026-07-01"]);
     assert.equal(req.max_tokens, 64_000);
     assert.deepEqual(req.cache_control, { type: "ephemeral" }, "the conversation is cached too");
-    assert.deepEqual(req.system, [{ type: "text", text: systemPrompt("ask"), cache_control: { type: "ephemeral" } }]);
+    assert.deepEqual(req.system, [{ type: "text", text: systemPrompt(), cache_control: { type: "ephemeral" } }]);
     const names = req.tools.map((t: any) => t.name);
     assert.ok(names.includes("search") && names.includes("read_entry"));
-    assert.ok(!names.includes("create_entry"), "Ask's tools only: the server's policy for the token's mode");
+    assert.ok(names.includes("create_entry") && !names.includes("research_begin"), "the server's policy: no research or imports");
     assert.deepEqual(req.tools.at(-1).cache_control, { type: "ephemeral" }, "the tool list is cached");
     assert.equal(req.tools.filter((t: any) => t.cache_control).length, 1);
     assert.equal(req.tools.find((t: any) => t.name === "search").input_schema.type, "object");
 
     // Same prefix on the next turn, so the cache holds.
-    await chat("ask", "again", conv);
+    await chat("again", conv);
     assert.deepEqual(fake.calls[1].tools, req.tools);
     assert.deepEqual(fake.calls[1].system, req.system);
 
-    // Ask can't write, whatever the model asks for: the server only registered read tools.
-    const write = await chat("ask", `call create_entry {"title":"Sneaky"}`, conv);
-    assert.match(write.text, /result: error: .*create_entry/i);
-    assert.equal(v.allEntries(false).length, 0);
+    // No research runs, whatever the model asks for: the server never registered them.
+    const research = await chat(`call research_begin {}`, conv);
+    assert.match(research.text, /result: error: .*research_begin/i);
 
-    // Journal can.
-    const j = (await chat("journal", "x")).job.conversation;
-    const saved = await chat("journal", `call create_entry {"title":"Coffee with Priya Raman","body":"At Northwind Labs."}`, j, { approve_api: true });
+    // Writing works.
+    const saved = await chat(`call create_entry {"title":"Coffee with Priya Raman","body":"At Northwind Labs."}`, conv);
     assert.equal(saved.result.ok, true);
     assert.equal(v.allEntries(false).length, 1);
     assert.equal(saved.events.find((e) => e.t === "tool_result").change, "created");
@@ -153,12 +151,12 @@ test("API engine: a refusal ends the turn and leaves no trace in the history", a
   const fake = new FakeAnthropic();
   const { chat, close } = await setup({ fake });
   try {
-    const conv = (await chat("ask", "refuse")).job.conversation;
-    const refused = await chat("ask", "refuse", conv, { approve_api: true });
+    const conv = (await chat("refuse")).job.conversation;
+    const refused = await chat("refuse", conv, { approve_api: true });
     assert.equal(refused.result.ok, false);
     assert.match(refused.result.error, /declined to answer this \(cyber\)/);
     assert.equal(refused.events.find((e) => e.t === "usage").usage.requests, 1, "the attempt still shows its usage");
-    assert.equal((await chat("ask", "hello", conv)).text, "echo: hello | messages=1", "the refused turn was dropped");
+    assert.equal((await chat("hello", conv)).text, "echo: hello | messages=1", "the refused turn was dropped");
   } finally {
     await close();
   }
@@ -169,7 +167,7 @@ test("router: Claude Code is used whenever it's available, key or not", async ()
   const { chat, engineStatus, close } = await setup({ fake, claude: true });
   try {
     assert.equal((await engineStatus()).ok, true);
-    const r = await chat("ask", "When was the lake day?");
+    const r = await chat("When was the lake day?");
     assert.match(r.text, /^turn 1: When was the lake day\?/);
     assert.equal(r.events.some((e) => e.t === "approval_needed" || e.t === "usage"), false);
     assert.equal(fake.calls.length, 0);
@@ -182,7 +180,7 @@ test("router: without Claude Code or a key, it says how to fix Claude Code", asy
   const { chat, engineStatus, close } = await setup();
   try {
     assert.equal((await engineStatus()).api, undefined);
-    const r = await chat("ask", "hello");
+    const r = await chat("hello");
     assert.equal(r.result.ok, false);
     assert.match(r.result.error, /^Claude Code isn't available: Claude Code .* not found/);
     assert.match(r.result.error, /\/login/);

@@ -8,6 +8,7 @@ import { ConflictError } from "../core/work.ts";
 import { addDays, localIso, normalizeDate } from "../core/time.ts";
 import { TODO_SORTS, TODO_STATUSES, type TodoMeta } from "../core/todos.ts";
 import { slugify } from "../core/util.ts";
+import { plainParts } from "../shared/private-parts.ts";
 import type {
   ProjectHub, ProjectPageDoc, Reminder, TemplateInfo, TodayResponse, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../shared/api.ts";
@@ -43,8 +44,13 @@ function workEntry(vault: Vault, e: EntryRef | Entry, body?: string): WorkEntry 
     id: m.id, title: m.title, occurred: m.occurred, end: m.end, type: m.type, project: m.project, tags: m.tags ?? [],
     body, excerpt: body === undefined && "body" in e ? excerpt((e as Entry).body) : undefined,
     private: m.private || undefined, edited: m.edited, updated: m.updated,
-    rev: body !== undefined ? vault.entryRev({ ...(e as Entry), body }) : undefined,
+    rev: body !== undefined ? vault.entryRev(e as Entry) : undefined, // of the stored text, whatever the lock state
   };
+}
+
+/** An entry with its text as the reader sees it (private parts in place while unlocked). */
+async function shownEntry(vault: Vault, e: Entry): Promise<WorkEntry> {
+  return workEntry(vault, e, (await vault.revealBody(e)).body);
 }
 
 function draftView(d: Awaited<ReturnType<Vault["drafts"]["get"]>>): WorkDraft {
@@ -92,7 +98,7 @@ async function today(vault: Vault, date: string): Promise<TodayResponse> {
   const entries: WorkEntry[] = [];
   for (const r of refs) {
     const e = await vault.loadEntry(r.meta.id);
-    entries.push(workEntry(vault, e, e.body));
+    entries.push(await shownEntry(vault, e));
   }
   const isWork = workFilter(vault);
   const open = (await vault.todos.all()).filter((t) => t.meta.status === "open");
@@ -206,7 +212,7 @@ async function history(vault: Vault, slug: string, q: URLSearchParams) {
   const items: WorkEntry[] = [];
   for (const e of list.slice(offset, offset + limit)) {
     const full = "body" in e ? (e as Entry) : await vault.loadEntry(e.meta.id);
-    items.push({ ...workEntry(vault, full), excerpt: excerpt(full.body) });
+    items.push({ ...workEntry(vault, full), excerpt: excerpt(plainParts(full.body)) });
   }
   return { items, total: list.length, types, locked: lockedNow(vault) };
 }
@@ -219,7 +225,7 @@ async function editEntry(vault: Vault, id: string, b: any): Promise<WorkEntry> {
     await vault.updateEntryMeta(id, { ...(b.project !== undefined ? { project: String(b.project ?? "") } : {}), ...(b.type !== undefined ? { type: String(b.type ?? "") || undefined } : {}) });
   }
   const e = await vault.loadEntry(id);
-  return workEntry(vault, e, e.body);
+  return await shownEntry(vault, e);
 }
 
 const str = (v: unknown) => (v === undefined || v === null ? undefined : String(v));
@@ -321,7 +327,7 @@ async function route(vault: Vault, req: WorkRequest): Promise<unknown> {
     }
     if (GET && !c) {
       const e = await vault.loadEntry(b);
-      return workEntry(vault, e, e.body);
+      return await shownEntry(vault, e);
     }
     if (PATCH && !c) return editEntry(vault, b, await req.body());
     if (GET && c === "history") {
@@ -342,7 +348,7 @@ async function route(vault: Vault, req: WorkRequest): Promise<unknown> {
     if (POST && b && c === "append") {
       const r = await vault.drafts.append(b, { end: str((await req.body()).end) });
       const e = await vault.loadEntry(r.id);
-      return { entry: workEntry(vault, e, e.body), todos_created: r.todos_created ?? [], warnings: r.warnings };
+      return { entry: await shownEntry(vault, e), todos_created: r.todos_created ?? [], warnings: r.warnings };
     }
   }
 

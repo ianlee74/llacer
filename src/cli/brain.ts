@@ -14,6 +14,7 @@ import { BrainSet, addBrain, removeBrain, setDefaultBrain, updateBrain } from ".
 import { Research, indexPhotos } from "../core/research.ts";
 import { generateKeypair, openIdentity, protectIdentity } from "../core/crypto.ts";
 import { atomicWrite } from "../core/util.ts";
+import { stopRequested } from "../core/shutdown.ts";
 import { appConfigPath, readAppConfig, readRegistry, samePath } from "../core/app-config.ts";
 import { LlacerServer, browserToken, serverInfoPath, type ServerInfo } from "../server/server.ts";
 import { ClaudeCodeEngine } from "../agent/claude-code.ts";
@@ -21,6 +22,7 @@ import { ApiEngine, apiSettings } from "../agent/api.ts";
 import { EngineRouter } from "../agent/router.ts";
 import { Worker } from "../agent/worker.ts";
 import { mapTiles, remoteSettings } from "../server/settings.ts";
+import { JournalNudge, journalNudgeHours, windowsToasts } from "../server/nudges.ts";
 import { logFormat, logger, type LogFormat } from "../server/log.ts";
 import { ENROLL_MINUTES, createEnrollment, listPasskeys, removePasskeys } from "../server/auth.ts";
 import { installService, removeService, serviceStatus } from "./service.ts";
@@ -343,23 +345,20 @@ function startWorker(info: ServerInfo, format: LogFormat): Worker {
   return worker;
 }
 
-/** Resolves on Ctrl+C, or when Docker or a service manager asks the process to stop. */
-function stopSignal(): Promise<void> {
-  return new Promise<void>((resolve) => {
-    process.once("SIGINT", resolve);
-    process.once("SIGTERM", resolve);
-  });
-}
-
 async function serve() {
   const format = logFormat(); // a bad LLACER_LOG_FORMAT stops here, before anything starts
   if (!values["no-worker"]) apiSettings(); // and so does a bad LLACER_API_EFFORT
   const remote = remoteSettings(); // and a half-done remote access setup
   const tiles = mapTiles(); // and a bad LLACER_MAP_TILES
+  const nudgeHours = journalNudgeHours(); // and a bad LLACER_JOURNAL_NUDGE_HOURS
   const log = logger("server", format);
   const v = await new Vault(brainRoot()).open();
-  const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles });
+  // Toasts on the PC itself (Windows); a container has no desktop to show them on.
+  const toasts = process.platform === "win32" && !remote?.proxy ? windowsToasts(() => `${server.origin}/?journal`, log) : null;
+  const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier: toasts, log }) : null;
+  const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles, nudge });
   await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
+  nudge?.start();
   if (remote?.proxy) {
     // No browser on this machine (a container): the launch link only works from inside it.
     log(`llacer: ${remote.origin} through a TLS-ending proxy, which reaches llacer over HTTP on ${remote.proxy.host}:${server.proxyPort}. Signing in with a passkey. Remote unlocks last ${remote.unlockMinutes} minute${remote.unlockMinutes === 1 ? "" : "s"}.`,
@@ -380,8 +379,9 @@ async function serve() {
       .on("error", () => log("Couldn't open a browser here; open the link above yourself."))
       .unref();
   }
-  await stopSignal();
+  await stopRequested(); // Ctrl+C, the window closing, a service stop, or scripts/start.ts asking
   worker?.stop();
+  await nudge?.stop();
   await server.stop();
   v.close();
 }
@@ -395,7 +395,7 @@ async function worker() {
     throw new Error(`No running server found (${serverInfoPath()}). Start it with "brain serve --no-worker" first.`);
   }
   const w = startWorker(info, logFormat());
-  await stopSignal();
+  await stopRequested();
   w.stop();
 }
 

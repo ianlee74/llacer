@@ -16,7 +16,7 @@ import type {
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Availability, JobEvent, JobMode } from "../shared/api.ts";
+import type { Availability, JobEvent } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
 import { systemPrompt, userMessage } from "./prompts.ts";
 import { UsageTally } from "./usage.ts";
@@ -59,10 +59,9 @@ export interface ApiEngineOptions {
 }
 
 interface Conversation {
-  mode: JobMode;
   token: string;
   mcp: Client;
-  /** The mode's tools, as the API takes them (fixed for the conversation, so the cache holds). */
+  /** The chat's tools, as the API takes them (fixed for the conversation, so the cache holds). */
   tools: BetaTool[];
   history: BetaMessageParam[];
   idle?: NodeJS.Timeout;
@@ -164,7 +163,7 @@ export class ApiEngine implements Engine {
   private async request(conv: Conversation, emit: (e: JobEvent) => void, signal: AbortSignal, turn: { text?: boolean; newBlock?: boolean }): Promise<BetaMessage> {
     // Haiku has no server-side fallback (the parameter is pointless there).
     const fallbacks = /^claude-haiku-/.test(this.model) ? {} : { fallbacks: "default" as const, betas: [FALLBACK_BETA] };
-    const system: BetaTextBlockParam[] = [{ type: "text", text: systemPrompt(conv.mode), cache_control: { type: "ephemeral" } }];
+    const system: BetaTextBlockParam[] = [{ type: "text", text: systemPrompt(), cache_control: { type: "ephemeral" } }];
     const stream = this.sdk().beta.messages.stream({
       model: this.model,
       max_tokens: MAX_TOKENS,
@@ -221,7 +220,7 @@ export class ApiEngine implements Engine {
     }
     const { tools } = await mcp.listTools(undefined, { signal });
     const conv: Conversation = {
-      mode: job.mode, token: job.mcp.token, mcp, history: [],
+      token: job.mcp.token, mcp, history: [],
       tools: tools.map((t, i): BetaTool => ({
         name: t.name,
         description: t.description ?? "",

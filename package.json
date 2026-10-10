@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "description": "llacer: a chronological markdown second brain with an MCP server",
   "scripts": {
+    "start": "node scripts/start.ts",
     "mcp": "node src/mcp/server.ts",
     "brain": "node src/cli/brain.ts",
     "serve": "node src/cli/brain.ts serve",

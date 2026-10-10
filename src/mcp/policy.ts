@@ -6,8 +6,6 @@ export interface ToolPolicy {
   allow?: readonly string[];
   /** Never these tools, even if allowed. */
   deny?: readonly string[];
-  /** create_entry always encrypts, whatever the model passes. */
-  alwaysPrivate?: boolean;
 }
 
 export function permits(policy: ToolPolicy, tool: string): boolean {

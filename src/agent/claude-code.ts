@@ -8,7 +8,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { appDataDir } from "../core/app-config.ts";
-import type { Availability, JobEvent, JobMode } from "../shared/api.ts";
+import type { Availability, JobEvent } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
 import { systemPrompt, toolPolicy, userMessage } from "./prompts.ts";
 
@@ -27,9 +27,9 @@ export interface ClaudeCodeOptions {
 
 interface Conversation {
   proc: ChildProcess;
-  mode: JobMode;
   token: string;
   configFile: string;
+  promptFile: string;
   idle?: NodeJS.Timeout;
   /** Handles stdout lines for the turn in progress. */
   onLine?: (msg: any) => void;
@@ -150,8 +150,11 @@ export class ClaudeCodeEngine implements Engine {
     writeFileSync(configFile, JSON.stringify({
       mcpServers: { llacer: { type: "http", url: job.mcp.url, headers: { Authorization: `Bearer ${job.mcp.token}` } } },
     }, null, 2), { mode: 0o600 });
+    // The system prompt goes in a file too: it's too long for a Windows command line (32,767 characters).
+    const promptFile = path.join(this.opts.workDir, `prompt-${job.conversation}.md`);
+    writeFileSync(promptFile, systemPrompt(), { mode: 0o600 });
 
-    const flags = cliToolFlags(job.mode);
+    const flags = cliToolFlags();
     const args = [
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
       "--no-session-persistence", "--permission-mode", "dontAsk",
@@ -160,12 +163,12 @@ export class ClaudeCodeEngine implements Engine {
       "--allowedTools", flags.allowed.join(","),
       ...(flags.denied.length ? ["--disallowedTools", flags.denied.join(",")] : []),
       ...(this.opts.model ? ["--model", this.opts.model] : []),
-      "--append-system-prompt", systemPrompt(job.mode),
+      "--append-system-prompt-file", promptFile,
     ];
     const [cmd, pre] = this.command;
     emit({ t: "status", text: "Starting Claude…" });
     const proc = spawn(cmd, [...pre, ...args], { cwd: this.opts.workDir, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-    const conv: Conversation = { proc, mode: job.mode, token: job.mcp.token, configFile, stderr: "" };
+    const conv: Conversation = { proc, token: job.mcp.token, configFile, promptFile, stderr: "" };
     this.conversations.set(job.conversation, conv);
     proc.stdin!.on("error", () => {}); // a write after the process died surfaces through "exit"
     proc.stderr!.on("data", (d) => { conv.stderr = (conv.stderr + d).slice(-2000); });
@@ -194,6 +197,7 @@ export class ClaudeCodeEngine implements Engine {
   private forget(conversation: string, conv: Conversation): void {
     clearTimeout(conv.idle);
     rmSync(conv.configFile, { force: true });
+    rmSync(conv.promptFile, { force: true });
     if (this.conversations.get(conversation) !== conv) return;
     this.conversations.delete(conversation);
     this.opts.onClose?.(conversation);
@@ -216,9 +220,9 @@ function notFound(cmd: string): string {
   return `Claude Code (${cmd}) not found. Install it, or pass --claude <path>.`;
 }
 
-/** The mode's tool policy as Claude Code flags (the /mcp endpoint enforces it as well). */
-export function cliToolFlags(mode: JobMode): { allowed: string[]; denied: string[] } {
-  const policy = toolPolicy(mode);
+/** The chat's tool policy as Claude Code flags (the /mcp endpoint enforces it as well). */
+export function cliToolFlags(): { allowed: string[]; denied: string[] } {
+  const policy = toolPolicy();
   const prefix = (t: string) => `mcp__llacer__${t}`;
   return { allowed: policy.allow ? policy.allow.map(prefix) : ["mcp__llacer"], denied: (policy.deny ?? []).map(prefix) };
 }

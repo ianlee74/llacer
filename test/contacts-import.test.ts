@@ -134,6 +134,10 @@ test("import: one public record per contact, notes encrypted, dates on the timel
   const jb: any = connections(v, { slug: "jane-doe", other: "bob-smith" });
   assert.equal(jb.together.count, 1);
   assert.ok(jb.shared_connections.some((s: any) => s.slug === "acme-widgets"));
+  // A legacy "Dates from Google Contacts" roster names everyone it touched: provenance, not a scene.
+  await v.createEntry({ title: "Dates from Google Contacts", occurred: "2026-09-02", type: "import", topics: ["jane-doe", "bob-smith", "john-doe"], sources: [{ type: "file", ref: "contacts:import" }] } as any);
+  assert.equal((connections(v, { slug: "jane-doe", other: "bob-smith" }) as any).together.count, 1, "an import entry doesn't put people together");
+  assert.ok(!(connections(v, { slug: "bob-smith" }) as any).together.people.some((x: any) => x.with === "john-doe"));
 
   // Re-import: nothing duplicated, the note is not appended again.
   const again: any = await importContacts(v, r, { paths: [dir], run_id: run.run_id });

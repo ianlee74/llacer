@@ -2,14 +2,13 @@
 // here is written to disk: a private journal conversation lives only in this process and in Claude's.
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import { JOB_MODES, type EngineStatus, type JobEvent, type JobMode } from "../shared/api.ts";
+import type { EngineStatus, JobEvent } from "../shared/api.ts";
 
 export type { JobEvent };
 
 export interface Job {
   id: string;
   conversation: string;
-  mode: JobMode;
   text: string;
   /** Spoken; the reply will be read aloud. */
   voice?: boolean;
@@ -29,7 +28,6 @@ export class JobQueue {
   private queue: string[] = [];
   private pollers: ((job: Job | null) => void)[] = [];
   private streams = new Map<string, Set<ServerResponse>>();
-  private conversations = new Map<string, JobMode>();
   /** Conversations the user agreed may use API credits. Memory only, one conversation at a time. */
   private apiApproved = new Set<string>();
   workerSeen = 0;
@@ -47,19 +45,16 @@ export class JobQueue {
   }
 
   /**
-   * Queues a message. A conversation keeps the mode it started with. `approve_api` records the
+   * Queues a message. `approve_api` records the
    * user's yes to API credits for this conversation (and only this one).
    */
-  add(input: { conversation?: string; mode: string; text: string; voice?: boolean; approve_api?: boolean }): Job {
-    if (!JOB_MODES.includes(input.mode as JobMode)) throw new Error(`mode must be one of ${JOB_MODES.join(", ")}`);
+  add(input: { conversation?: string; text: string; voice?: boolean; approve_api?: boolean }): Job {
     if (!input.text?.trim()) throw new Error("text is required");
     if (input.conversation && !/^[\w-]{1,100}$/.test(input.conversation)) throw new Error("Bad conversation id.");
     const conversation = input.conversation || randomUUID();
-    const mode = this.conversations.get(conversation) ?? (input.mode as JobMode);
-    this.conversations.set(conversation, mode);
     if (input.approve_api === true) this.apiApproved.add(conversation);
     const job: Job = {
-      id: randomUUID(), conversation, mode, text: input.text.trim(), voice: input.voice === true || undefined,
+      id: randomUUID(), conversation, text: input.text.trim(), voice: input.voice === true || undefined,
       api_approved: this.apiApproved.has(conversation) || undefined, status: "queued", created: Date.now(), events: [],
     };
     this.jobs.set(job.id, job);

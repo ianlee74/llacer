@@ -1,11 +1,15 @@
 // Converse: the chat with llacer, by voice or by typing. Replies stream in as Markdown with
-// citation chips; tool activity shows as it happens; Journal drafts get Save/Change buttons.
+// citation chips; tool activity shows as it happens; journal drafts get Save/Change buttons.
+// One conversation for everything: ask, tell llacer what happened (it drafts an entry to
+// approve), or tell it what to fix (it just does it, or asks when unsure).
 // Voice mode takes over the screen for hands-free talk. One masthead (brand, views, lock) sits
 // over every view. On a wide screen Converse gets a panel for what the conversation touched (and
 // the records opened from it) and, wider still, a rail of ideas; Explore keeps Converse beside it
-// on a wide screen and replaces it on a phone. Ctrl K searches from anywhere.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type JobMode, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
+// on a wide screen (once there's a conversation) and replaces it on a phone. The ask box is on every
+// view (at the foot of Converse's column, or the top on a phone): Enter asks, and its jump-to list
+// opens things in Explore. Ctrl K focuses it.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
 import { toolWords, useChat, type Change, type Item, type Reply } from "./chat.ts";
 import { AddDeviceDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { SignIn } from "./SignIn.tsx";
@@ -16,6 +20,7 @@ import { VoiceMode } from "./VoiceMode.tsx";
 import { Explore } from "./Explore.tsx";
 import { Work } from "./work/Work.tsx";
 import { SearchPalette } from "./Search.tsx";
+import { Omnibox } from "./Omnibox.tsx";
 import { useRoute, type Route } from "./router.ts";
 import { ConverseContext, ConverseRail } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
@@ -34,14 +39,12 @@ function useMedia(query: string): boolean {
 }
 /** Converse's context panel shows from this width (keep in step with app.css). */
 const WIDE = "(min-width: 1100px)";
+/** Explore keeps a conversation in a column beside it from this width (keep in step with app.css). */
+const BESIDE = "(min-width: 1180px)";
+/** A phone: the ask box sits at the top of every view (keep in step with app.css). */
+const PHONE = "(max-width: 760px)";
 
-const MODES: { id: JobMode; label: string; placeholder: string; empty: string }[] = [
-  { id: "ask", label: "Ask", placeholder: "Ask, or start with “journal…”", empty: "What do you want to remember?" },
-  { id: "journal", label: "Journal", placeholder: "What happened?", empty: "What happened?" },
-  { id: "private", label: "Private", placeholder: "Something just for you…", empty: "Just for you." },
-];
-
-const modeLabel = (m: JobMode) => MODES.find((x) => x.id === m)!.label;
+const PLACEHOLDER = "Ask, tell me what happened, or what to fix…";
 
 interface UnlockAsk {
   reason?: string;
@@ -54,7 +57,6 @@ export function App() {
   const [signedIn, setSignedIn] = useState(true);
   const [offline, setOffline] = useState(false);
   const [notice, setNotice] = useState("");
-  const [mode, setMode] = useState<JobMode>("ask");
   const [draft, setDraft] = useState("");
   const [placeholder, setPlaceholder] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
@@ -70,14 +72,16 @@ export function App() {
   const input = useRef<HTMLTextAreaElement>(null);
   const autoOpened = useRef(new Set<string>());
   const [route, go] = useRoute();
-  /** Ctrl K is open; `pathFrom`: picking the other end of a path. */
-  const [search, setSearch] = useState<{ pathFrom?: string } | null>(null);
+  /** Picking the other end of a path from this topic. */
+  const [search, setSearch] = useState<{ pathFrom: string } | null>(null);
   /** On the PC with remote access set up: the public origin, for "Add a device". */
   const [remoteOrigin, setRemoteOrigin] = useState<string | null>(null);
   const [addDevice, setAddDevice] = useState(false);
   /** Wide Converse: what's opened in the context panel. */
   const [aside, setAside] = useState<LinkTarget | null>(null);
   const wide = useMedia(WIDE);
+  const beside = useMedia(BESIDE);
+  const phone = useMedia(PHONE);
 
   const refresh = useCallback(async () => {
     try {
@@ -108,12 +112,12 @@ export function App() {
     if (isLocal) api.auth().then((a) => setRemoteOrigin(a.remote_origin ?? null), () => {});
   }, [isLocal]);
 
-  // Ctrl K (⌘K on a Mac) searches, from Converse too.
+  // Ctrl K (⌘K on a Mac) goes to the ask box, from any view.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setSearch({});
+        input.current?.focus();
       }
     };
     document.addEventListener("keydown", onKey);
@@ -131,6 +135,11 @@ export function App() {
     setSearch(null);
     if (from && hit.kind === "topic") explore({ view: "explore", sel: { kind: "topic", id: from }, path: [from, hit.id] });
     else explore({ view: "explore", sel: { kind: hit.kind, id: hit.id } });
+  }
+  /** Picked from the ask box's jump-to list. */
+  function jumped(hit: SearchHit) {
+    setDraft("");
+    explore({ view: "explore", sel: { kind: hit.kind, id: hit.id } });
   }
   /** A chip in voice mode, or in Converse without room for the context panel: a peek (dates go to Explore). */
   const peekChip = useCallback((target: LinkTarget, label: string) => {
@@ -171,30 +180,36 @@ export function App() {
   const aloudReply = aloud ? items.find((i): i is Reply => i.role === "llacer" && i.key === aloud.key) : undefined;
   const reading = useReadAloud(voiceOpen || !aloud ? null : `${aloud.key}#${aloud.n}`, aloudReply?.text ?? "", aloudReply?.done ?? false);
 
-  /** Sends a message. In Ask, starting with "journal" switches to Journal. */
-  const sendText = useCallback(async (text: string, opts: { mode?: JobMode; voice?: boolean } = {}) => {
-    let m = opts.mode ?? mode;
-    if (!opts.mode && m === "ask" && /^journal\b/i.test(text.trim())) m = "journal";
-    if (m !== mode) setMode(m);
+  /** Sends a message. */
+  const sendText = useCallback(async (text: string, opts: { voice?: boolean } = {}) => {
     setPlaceholder(null);
-    const key = await chat.send(text, { mode: m, voice: opts.voice });
+    const key = await chat.send(text, { voice: opts.voice });
     if (key && opts.voice && canSpeak) setAloud({ key, n: 0 });
     return key;
-  }, [mode, chat.send]);
+  }, [chat.send]);
 
-  function submit(e?: FormEvent) {
-    e?.preventDefault();
+  /** The daily check-in (journal-today), from the journal nudge's indicator or its toast. */
+  const journalToday = useCallback(() => {
+    go({ view: "converse" });
+    void sendText("Journal today");
+  }, [go, sendText]);
+  // The toast's "Journal now" opens /?journal: start the check-in once, then tidy the address.
+  const fromToast = useRef(new URLSearchParams(location.search).has("journal"));
+  useEffect(() => {
+    if (!fromToast.current || !ctx) return;
+    fromToast.current = false;
+    history.replaceState(history.state, "", location.pathname);
+    journalToday();
+  }, [ctx, journalToday]);
+
+  /** Enter in the ask box. Outside Converse the conversation opens: beside Explore when there's room, else Converse. */
+  function submit() {
     if (!draft.trim() || busy) return;
     const text = draft;
     setDraft("");
+    const away = route.view !== "converse";
+    if (away && !(route.view === "explore" && beside)) go({ view: "converse" });
     void sendText(text);
-  }
-
-  function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      submit();
-    }
   }
 
   // --- Talking in Converse: tap the orb to talk, or hold it ---------------------------------
@@ -240,7 +255,7 @@ export function App() {
   }
   /** After unlocking from a reply that left private data out, ask Claude to look again. */
   const recheck = (r: Reply) => () => {
-    if (lastReply?.key === r.key && !busy) void sendText("I've unlocked. Please check again.", { mode: r.mode, voice: r.voice });
+    if (lastReply?.key === r.key && !busy) void sendText("I've unlocked. Please check again.", { voice: r.voice });
   };
 
   async function signOut() {
@@ -249,11 +264,12 @@ export function App() {
   }
 
   if (!signedIn) return <SignIn />;
-  const current = MODES.find((m) => m.id === mode)!;
   const engine = ctx?.engine;
   const isUnlocked = ctx?.private_tier === "unlocked";
-  const showSuggestions = !busy && mode !== "private" && suggestions.length > 0;
+  const showSuggestions = !busy && suggestions.length > 0;
   const transcript = listening ? heard || "Listening…" : voiceError || (busy && lastReply?.status) || "";
+  /** Beside Explore, Converse shows only once there's a conversation; the ask box starts one. */
+  const talking = items.length > 0 || busy;
   const views = (
     <nav className="views seg" aria-label="View">
       <button type="button" aria-pressed={route.view === "converse"} onClick={() => go({ view: "converse" })}>Converse</button>
@@ -261,12 +277,46 @@ export function App() {
       <button type="button" aria-pressed={route.view === "work"} onClick={() => go(route.view === "work" ? route : { view: "work" })}>Work</button>
     </nav>
   );
+  const journalNudge = ctx?.nudges?.find((n) => n.kind === "journal");
+  const nudgeUi = journalNudge && (
+    <button type="button" className="lockchip nudge" onClick={journalToday} disabled={busy}
+      title={`${journalNudge.message} Start today's check-in.`} aria-label={`${journalNudge.title}: ${journalNudge.message}`}>
+      ✎ <span className="wide-only">journal · </span>{journalNudge.since ? ago(journalNudge.since) : "now"}
+    </button>
+  );
   const lockUi = ctx && ctx.private_tier !== "not set up" && (isUnlocked
     ? <>
         <span className="lockchip open" title="Private data is unlocked; it locks again by itself">● <span className="wide-only">unlocked · </span>{Math.max(1, Math.ceil(ctx.unlock_seconds_left / 60))} min</span>
         <button type="button" className="lockchip lock-now" onClick={toggleLock}>Lock now</button>
       </>
     : <button type="button" className="lockchip" onClick={toggleLock} title="Unlock private data">● locked</button>);
+
+  /**
+   * The transcript line and the ask box: in Converse's column on Converse, centered under the other
+   * views at the same width, and at the top of every view on a phone.
+   */
+  const dock = voiceOpen ? null : (
+    <div className="dock">
+      {(route.view === "converse" || transcript) && (
+        <div className="transcript-row">
+          <div className={`transcript${listening ? " live" : ""}`} aria-live="polite">{transcript}</div>
+          {canListen && route.view === "converse" && (
+            <button type="button" className="pill-btn" onClick={() => { reading.stop(); setVoiceOpen(true); }} disabled={busy}>
+              ◉ Voice mode
+            </button>
+          )}
+        </div>
+      )}
+      <Omnibox value={draft} onChange={setDraft} onAsk={submit} onJump={jumped} inputRef={input}
+        below={phone} placeholder={placeholder ?? (route.view === "converse" ? PLACEHOLDER : "Ask, or jump to a person, place, entry or date…")}
+        onUnlock={() => setUnlockAsk({})}>
+        {draft.trim()
+          ? <button className="send" disabled={busy} aria-label="Send">Send</button>
+          : <Orb state={orbState} title={canListen ? undefined : listenProblem() ?? undefined}
+              onTap={tapOrb} onHoldStart={() => { if (!busy) listen(true); }} onHoldEnd={() => listener.current.stop()} />}
+      </Omnibox>
+    </div>
+  );
 
   const newConversation = () => { chat.reset(); setAside(null); };
   const recordActions: RecordActions = {
@@ -278,11 +328,12 @@ export function App() {
 
   return (
     <RefsProvider onOpen={openChip}>
-      <div className={`shell ${route.view}`}>
+      <div className={`shell ${route.view}${talking ? " talking" : ""}`}>
       <header className="masthead">
         <div className="brand"><img src="/favicon.svg" alt="" /><span className="brand-name">llacer</span></div>
         {views}
         <div className="top-right">
+          {nudgeUi}
           {lockUi}
           {isLocal && remoteOrigin && (
             <button type="button" className="iconbtn" onClick={() => setAddDevice(true)} title="Add a device (a passkey on a phone or laptop)" aria-label="Add a device">
@@ -294,22 +345,18 @@ export function App() {
           )}
         </div>
       </header>
+      {phone && dock}
       <div className="views-body">
       <div className="app">
-        <ConverseRail ctx={ctx} suggestions={suggestions} showIdeas={items.length > 0 && mode !== "private"} busy={busy}
-          onSuggestion={(s) => void sendText(s.text, { mode: s.mode })} onSearch={() => setSearch({})}
+        <ConverseRail ctx={ctx} suggestions={suggestions} showIdeas={items.length > 0} busy={busy}
+          onSuggestion={(s) => void sendText(s.text)} onSearch={() => input.current?.focus()}
           onVoice={canListen ? () => { reading.stop(); setVoiceOpen(true); } : undefined} />
         <div className="conv-main">
-        <div className="conv-bar">
-          <div className="seg" role="group" aria-label="Mode">
-            {MODES.map((m) => (
-              <button key={m.id} type="button" aria-pressed={mode === m.id} onClick={() => setMode(m.id)}>{m.label}</button>
-            ))}
-          </div>
-          {items.length > 0 && (
+        {items.length > 0 && (
+          <div className="conv-bar">
             <button type="button" className="pill-btn" onClick={newConversation} disabled={busy} title="New conversation">↺ <span className="wide-only">New conversation</span></button>
-          )}
-        </div>
+          </div>
+        )}
 
         {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is the PC on and <code>brain serve</code> running? Away from home, check the VPN is connected.</div>}
         {notice && <div className="banner err" role="alert">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
@@ -321,14 +368,15 @@ export function App() {
         <main className="thread" ref={thread}>
           {items.length === 0 && (
             <div className="empty">
-              <h1>{current.empty}</h1>
-              <p>{mode === "private" ? "Everything saved here is encrypted." : ctx ? `${ctx.counts.entries} entries · ${ctx.counts.topics} topics` : " "}</p>
+              <h1>What's on your mind?</h1>
+              <p>Ask a question, tell me what happened, or tell me what to fix.</p>
+              <p className="fine">{ctx ? `${ctx.counts.entries} entries · ${ctx.counts.topics} topics` : " "}</p>
             </div>
           )}
           {items.map((m) => (
             <Message key={m.key} item={m} last={m === lastReply} busy={busy} unlockedNow={isUnlocked}
-              onJournal={(text) => void sendText(`Journal this: ${text}`, { mode: "journal" })}
-              onSave={(r) => void sendText("save", { mode: r.mode })}
+              onJournal={(text) => void sendText(`Journal this: ${text}`)}
+              onSave={(_r, message) => void sendText(message ?? "save")}
               onChange={() => { setPlaceholder("What should change?"); input.current?.focus(); }}
               onUnlock={(r) => setUnlockAsk(r.waiting
                 ? { reason: "llacer asked to read your private data to answer this." } // the waiting tool carries on by itself
@@ -342,34 +390,17 @@ export function App() {
         {showSuggestions && (
           <div className={`suggest${items.length === 0 ? " big" : ""}`} aria-label="Suggestions">
             {suggestions.map((s, i) => (
-              <button key={i} type="button" onClick={() => void sendText(s.text, { mode: s.mode })}>
+              <button key={i} type="button" onClick={() => void sendText(s.text)}>
                 <small>{s.label}</small>{s.title}
               </button>
             ))}
           </div>
         )}
 
-        <div className="dock">
-          <div className="transcript-row">
-            <div className={`transcript${listening ? " live" : ""}`} aria-live="polite">{transcript}</div>
-            {canListen && (
-              <button type="button" className="pill-btn" onClick={() => { reading.stop(); setVoiceOpen(true); }} disabled={busy}>
-                ◉ Voice mode
-              </button>
-            )}
-          </div>
-          <form className="compose" onSubmit={submit}>
-            <textarea ref={input} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={onKey} rows={1}
-              placeholder={placeholder ?? current.placeholder} aria-label="Message" />
-            {draft.trim()
-              ? <button className="send" disabled={busy} aria-label="Send">Send</button>
-              : <Orb state={orbState} title={canListen ? undefined : listenProblem() ?? undefined}
-                  onTap={tapOrb} onHoldStart={() => { if (!busy) listen(true); }} onHoldEnd={() => listener.current.stop()} />}
-          </form>
-        </div>
+        {!phone && route.view === "converse" && dock}
 
         {voiceOpen && (
-          <VoiceMode items={items} mode={mode} send={chat.send}
+          <VoiceMode items={items} send={chat.send}
             onClose={() => setVoiceOpen(false)} onOpen={peekChip} />
         )}
         </div>
@@ -380,15 +411,15 @@ export function App() {
       </div>
       {route.view === "work" && (
         <Work project={route.project} tab={route.tab} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""}
-          onSearch={() => setSearch({})}
           onUnlock={() => setUnlockAsk({ reason: "Work leaves private entries out while they're locked." })} />
       )}
       {route.view === "explore" && (
         <Explore route={route} go={go} reloadKey={reloadKey}
-          onSearch={() => setSearch({})} onPathFrom={(slug) => setSearch({ pathFrom: slug })}
+          onPathFrom={(slug) => setSearch({ pathFrom: slug })}
           onUnlock={() => setUnlockAsk({ reason: "Explore leaves private entries out while they're locked." })} />
       )}
       </div>
+      {!phone && route.view !== "converse" && dock}
       </div>
       {peek && (
         <PeekSheet key={peek.n ?? 0} target={peek.target} label={peek.label} onClose={() => setPeek(null)}
@@ -396,7 +427,7 @@ export function App() {
           onExplore={() => explore({ view: "explore", sel: { kind: peek.target.kind, id: peek.target.id } })} />
       )}
       {search && (
-        <SearchPalette title={search.pathFrom ? "Path to… (a person, place or other topic)" : undefined} topicsOnly={!!search.pathFrom}
+        <SearchPalette title="Path to… (a person, place or other topic)" topicsOnly
           onPick={picked} onClose={() => setSearch(null)} onUnlock={() => { setSearch(null); setUnlockAsk({}); }} />
       )}
       {addDevice && remoteOrigin && <AddDeviceDialog origin={remoteOrigin} onClose={() => setAddDevice(false)} />}
@@ -413,23 +444,22 @@ const CHANGE_WORDS: Record<string, Record<Change["change"], string>> = {
 
 function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, onUnlock, onRecheck, onApproval, onReadAloud }: {
   item: Item; last: boolean; busy: boolean; unlockedNow: boolean;
-  onJournal(text: string): void; onSave(r: Reply): void; onChange(): void;
+  onJournal(text: string): void; onSave(r: Reply, message?: string): void; onChange(): void;
   onUnlock(r: Reply): void; onRecheck(r: Reply): void; onApproval(r: Reply, yes: boolean): void; onReadAloud?: (r: Reply) => void;
 }) {
-  if (item.role === "divider") return <div className="divider"><span>{modeLabel(item.mode)} · new conversation</span></div>;
   if (item.role === "me") {
     return (
       <div className="msg-me">
         {item.text}
         <span className="via">
-          {item.voice ? "🎙 spoken" : modeLabel(item.mode)}
-          {item.mode === "ask" && <> · <button type="button" className="linkbtn" onClick={() => onJournal(item.text)}>Journal this</button></>}
+          {item.voice && <>🎙 spoken · </>}
+          <button type="button" className="linkbtn" onClick={() => onJournal(item.text)}>Journal this</button>
         </span>
       </div>
     );
   }
   const r = item;
-  const draftActive = last && r.done && !busy && r.mode !== "ask";
+  const draftActive = last && r.done && !busy;
   return (
     <div className="answer">
       <div className="who"><i />llacer</div>
@@ -444,7 +474,7 @@ function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, o
       )}
       {(r.text || !r.done) && (
         <div className={r.done ? "" : "streaming"}>
-          <Markdown text={r.text} draft={{ active: draftActive, save: () => onSave(r), change: onChange }} />
+          <Markdown text={r.text} draft={{ active: draftActive, save: (message) => onSave(r, message), change: onChange }} />
           {!r.done && !r.text && <span className="cursor" aria-hidden="true" />}
         </div>
       )}
@@ -491,6 +521,12 @@ function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, o
       )}
     </div>
   );
+}
+
+/** "5h", "2d": how long since a time, for the journal nudge's indicator. */
+function ago(iso: string): string {
+  const hours = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 3_600_000));
+  return hours < 48 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
 const tokens = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
