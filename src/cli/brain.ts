@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// brain — llacer command line: setup, init, doctor, tag, index-photos, passphrase, serve, worker,
-// passkey, service.
+// brain — llacer command line: setup, init, brains, doctor, tag, index-photos, passphrase, serve,
+// worker, passkey, service.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -9,11 +9,12 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { Vault, defaultVaultPath } from "../core/vault.ts";
+import { Vault } from "../core/vault.ts";
+import { BrainSet, addBrain, removeBrain, setDefaultBrain, updateBrain } from "../core/brains.ts";
 import { Research, indexPhotos } from "../core/research.ts";
 import { generateKeypair, openIdentity, protectIdentity } from "../core/crypto.ts";
 import { atomicWrite } from "../core/util.ts";
-import { appConfigPath, writeAppConfig } from "../core/app-config.ts";
+import { appConfigPath, readAppConfig, readRegistry, samePath } from "../core/app-config.ts";
 import { LlacerServer, browserToken, serverInfoPath, type ServerInfo } from "../server/server.ts";
 import { ClaudeCodeEngine } from "../agent/claude-code.ts";
 import { ApiEngine, apiSettings } from "../agent/api.ts";
@@ -32,7 +33,15 @@ const HELP = `brain — llacer second brain
 
 Usage:
   brain setup [--vault <path>] [--yes] Guided first run: vault, passphrase, Claude registration
-  brain init [--vault <path>]          Create the vault, private-tier keypair and passphrase
+  brain init [<path>] [--name N]       Create a vault (private-tier keypair and passphrase) and
+                                       register it as a brain
+  brain brains list                    The registered brains (personal, work, demo...)
+  brain brains add <path> [--name N] [--color C]
+                                       Register an existing vault as a brain
+  brain brains remove <id>             Unregister a brain (its files stay where they are)
+  brain brains enable|disable <id>     Include it in (or leave it out of) reads by default
+  brain brains default <id>            Where new entries, to-dos and topics go
+  brain brains rename <id> --name N
   brain doctor                         Check the vault (counts, broken links, role conflicts)
   brain tag add <slug> [--name N] [--parent P]... [--alias A]...
   brain tag list
@@ -50,8 +59,9 @@ Usage:
   brain passkey list | remove <name>   The passkeys that can sign in remotely
   brain service install|remove|status  Run "brain serve" at Windows sign-in (a scheduled task, as you)
 
-Vault: --vault, else $LLACER_VAULT, else the one saved by brain setup, else ~/llacer
-(now: ${defaultVaultPath()})
+Brain: --brain <id> picks a registered brain for doctor, tag, index-photos, passphrase and serve
+(default: the default brain). --vault <path>, else $LLACER_VAULT, uses that one folder instead.
+(now: ${describeBrains()})
 
 API fallback: set ANTHROPIC_API_KEY to let chat use API credits when Claude Code isn't available
 (it asks first, once per conversation). Model and effort: LLACER_API_MODEL (claude-sonnet-5-5),
@@ -65,6 +75,8 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     vault: { type: "string" },
+    brain: { type: "string" },
+    color: { type: "string" },
     yes: { type: "boolean", short: "y" },
     name: { type: "string" },
     parent: { type: "string", multiple: true },
@@ -79,8 +91,22 @@ const { values, positionals } = parseArgs({
     model: { type: "string" },
   },
 });
-const root = values.vault ?? defaultVaultPath();
 const [cmd, sub, arg] = positionals;
+
+function describeBrains(): string {
+  try {
+    const b = BrainSet.resolve({ vaultArg: values.vault });
+    return b.defs.map((d) => `${d.id}${d.id === b.defaultId ? " (default)" : ""}${d.enabled ? "" : " (disabled)"}: ${d.path}`).join("; ");
+  } catch (err: any) {
+    return err.message;
+  }
+}
+
+/** The folder of the brain a command works on: --vault, else --brain, else the default brain. */
+function brainRoot(): string {
+  const brains = BrainSet.resolve({ vaultArg: values.vault });
+  return values.brain && !values.vault ? brains.def(values.brain).path : brains.default().def.path;
+}
 
 /** Reads a line without echoing it (for passphrases). */
 async function secret(prompt: string): Promise<string> {
@@ -150,11 +176,12 @@ async function setup() {
   console.log("llacer setup\n");
   console.log("1. Vault: the folder of markdown files that holds your second brain.");
   console.log("   Pick a folder you back up. A synced folder (OneDrive, Dropbox, iCloud Drive) works well.\n");
-  const answer = await ask("Vault folder", values.vault ?? defaultVaultPath());
+  const answer = await ask("Vault folder", values.vault ?? brainRoot());
   const vaultPath = path.resolve(answer.replace(/^~(?=$|[\\/])/, os.homedir()));
   await init(vaultPath);
-  await writeAppConfig({ vault: vaultPath });
-  console.log(`Saved as this computer's default vault (${appConfigPath()}).\n`);
+  const id = readRegistry().brains.find((b) => samePath(b.path, vaultPath))!.id;
+  await setDefaultBrain(id);
+  console.log(`Saved as this computer's default brain, "${id}" (${appConfigPath()}).\n`);
 
   console.log("2. Claude Code");
   const add = ["mcp", "add", "-s", "user", "llacer", "--", "node", SERVER, "--vault", vaultPath];
@@ -183,7 +210,7 @@ async function setup() {
   console.log("\nDone. See docs/setup.md for optional research sources and remote access.");
 }
 
-async function init(target = root) {
+async function init(target = sub ?? values.vault ?? brainRoot()) {
   const vault = new Vault(target);
   console.log(`Vault: ${vault.root}`);
   let recipient: string | undefined;
@@ -199,12 +226,58 @@ async function init(target = root) {
   }
   const v = await Vault.init(target, { recipient });
   await new Research(v).ensureFiles();
+  await register(v.root);
   console.log(`\nReady. ${v.allEntries(false).length} entries, ${v.allTopics().length} topics, ${Object.keys(v.tags.tags).length} tags.`);
   if (cmd === "init") console.log("Next: brain setup (registers llacer with Claude), or brain mcp-config. Open the vault folder in Obsidian if you like.");
 }
 
+/** Registers a freshly initialized vault as a brain (unless it already is one). */
+async function register(root: string) {
+  const reg = readRegistry();
+  const known = reg.brains.find((b) => samePath(b.path, root));
+  if (known) return console.log(`Brain: "${known.id}".`);
+  const def = await addBrain({ path: root, name: values.name, color: values.color });
+  if (readRegistry().default_brain === def.id) return console.log(`Registered as the brain "${def.id}" (the default).`);
+  console.log(`Registered as the brain "${def.id}". Make it the default with: brain brains default ${def.id}`);
+}
+
+async function brainsCmd() {
+  if (!sub || sub === "list") {
+    const reg = readRegistry();
+    for (const b of reg.brains) {
+      const ok = existsSync(path.join(b.path, ".brain", "config.json"));
+      console.log(`${b.id === reg.default_brain ? "*" : " "} ${b.id.padEnd(16)} ${b.name.padEnd(16)} ${b.enabled ? "enabled " : "disabled"} ${b.path}${ok ? "" : "  (no vault here)"}`);
+    }
+    if (!readAppConfig().brains?.length) console.log("\n(Not saved yet: this is the vault from before brains. Any change saves it.)");
+    return;
+  }
+  if (sub === "add" && arg) {
+    const full = path.resolve(arg);
+    if (!existsSync(path.join(full, ".brain", "config.json"))) throw new Error(`No llacer vault at ${full}. Create one with: brain init ${quote(full)} --name <name>`);
+    const def = await addBrain({ path: full, name: values.name, color: values.color });
+    return console.log(`Registered "${def.id}" (${def.name}).`);
+  }
+  if (sub === "remove" && arg) {
+    await removeBrain(arg);
+    return console.log(`Unregistered "${arg}". Its files are untouched.`);
+  }
+  if ((sub === "enable" || sub === "disable") && arg) {
+    await updateBrain(arg, { enabled: sub === "enable" });
+    return console.log(`"${arg}" ${sub}d.`);
+  }
+  if (sub === "default" && arg) {
+    await setDefaultBrain(arg);
+    return console.log(`"${arg}" is now the default brain.`);
+  }
+  if (sub === "rename" && arg && values.name) {
+    await updateBrain(arg, { name: values.name, color: values.color });
+    return console.log(`"${arg}" renamed to ${values.name}.`);
+  }
+  throw new Error("Usage: brain brains list | add <path> [--name N] [--color C] | remove <id> | enable <id> | disable <id> | default <id> | rename <id> --name N");
+}
+
 async function doctor() {
-  const v = await new Vault(root).open();
+  const v = await new Vault(brainRoot()).open();
   const topics = new Set(v.allTopics().map((t) => t.meta.slug));
   const missing = new Map<string, number>();
   for (const e of v.allEntries(false)) for (const t of e.meta.topics) if (!topics.has(t)) missing.set(t, (missing.get(t) ?? 0) + 1);
@@ -224,7 +297,7 @@ async function doctor() {
 }
 
 async function tag() {
-  const v = await new Vault(root).open();
+  const v = await new Vault(brainRoot()).open();
   if (sub === "list") return console.log(JSON.stringify(v.tags.tree(), null, 2));
   if (sub !== "add" || !arg) throw new Error("Usage: brain tag add <slug> [--name N] [--parent P] [--alias A]");
   const res = await v.upsertTag(arg, { name: values.name, parents: values.parent, aliases: values.alias });
@@ -233,7 +306,7 @@ async function tag() {
 }
 
 async function photos() {
-  const v = await new Vault(root).open();
+  const v = await new Vault(brainRoot()).open();
   const cfg = (await new Research(v).sources()).photos;
   console.log(`Indexing photo metadata in: ${[...cfg.roots, ...(cfg.takeout_roots ?? [])].join(", ")}`);
   const res = await indexPhotos(cfg, Infinity, (done, total) => process.stdout.write(`\r${done}/${total} new or changed files`));
@@ -241,7 +314,7 @@ async function photos() {
 }
 
 async function passphrase() {
-  const v = await new Vault(root).open();
+  const v = await new Vault(brainRoot()).open();
   const file = new Uint8Array(await readFile(v.identityPath));
   const identity = await openIdentity(file, await secret("Current passphrase: "));
   await atomicWrite(v.identityPath, await protectIdentity(identity, await newPassphrase()));
@@ -249,7 +322,7 @@ async function passphrase() {
 }
 
 function mcpConfig() {
-  console.log(JSON.stringify({ mcpServers: { llacer: { command: "node", args: [SERVER, "--vault", path.resolve(root)] } } }, null, 2));
+  console.log(JSON.stringify({ mcpServers: { llacer: { command: "node", args: [SERVER, "--vault", path.resolve(brainRoot())] } } }, null, 2));
 }
 
 /**
@@ -284,7 +357,7 @@ async function serve() {
   const remote = remoteSettings(); // and a half-done remote access setup
   const tiles = mapTiles(); // and a bad LLACER_MAP_TILES
   const log = logger("server", format);
-  const v = await new Vault(root).open();
+  const v = await new Vault(brainRoot()).open();
   const server = new LlacerServer(v, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles });
   await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
   if (remote?.proxy) {
@@ -357,7 +430,7 @@ async function passkey() {
 
 async function service() {
   if (sub === "install") {
-    const args = ["--no-open", "--vault", path.resolve(root)];
+    const args = ["--no-open", "--vault", path.resolve(brainRoot())];
     if (values.claude) args.push("--claude", values.claude);
     if (values.model) args.push("--model", values.model);
     if (values.port) args.push("--port", values.port);
@@ -372,6 +445,7 @@ try {
   if (values.help || !cmd) console.log(HELP);
   else if (cmd === "setup") await setup();
   else if (cmd === "init") await init();
+  else if (cmd === "brains") await brainsCmd();
   else if (cmd === "doctor") await doctor();
   else if (cmd === "tag") await tag();
   else if (cmd === "index-photos") await photos();

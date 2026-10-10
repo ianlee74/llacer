@@ -1,6 +1,5 @@
 import { readFile, rename, stat, mkdir, unlink } from "node:fs/promises";
 import { existsSync, readdirSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
 import { parseDoc, stringifyDoc, wikilinks } from "./frontmatter.ts";
@@ -18,7 +17,7 @@ import { UnlockSession, decryptText, encryptText } from "./crypto.ts";
 import { Store, defaultIndexPath, type EntryRef } from "./store.ts";
 import { Todos } from "./todos.ts";
 import { ConflictError, Drafts, History, ProjectPages, Templates, revOf, type Version } from "./work.ts";
-import { readAppConfig } from "./app-config.ts";
+import { readRegistry } from "./app-config.ts";
 import { CONTACT_TYPES } from "./types.ts";
 import type {
   ContactId, ContactPrivate, ContactPrivatePatch, Entry, EntryEvent, EntryMeta, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
@@ -26,11 +25,13 @@ import type {
 import { applyPrivatePatch, dateKind, emptyPrivate, privateSearchText } from "./contact-record.ts";
 import { entryRefs, mergeBodies, type MergeConflict, mergeTopicMeta, redirectEntry, redirectTopic, resolveRedirect } from "./topic-merge.ts";
 
-export const DEFAULT_VAULT = path.join(os.homedir(), "llacer");
+export { DEFAULT_VAULT } from "./app-config.ts";
 
-/** $LLACER_VAULT, else the vault saved by `brain setup`, else ~/llacer. */
+/** $LLACER_VAULT, else the default brain's folder (the vault saved by `brain setup`), else ~/llacer. */
 export function defaultVaultPath(): string {
-  return process.env.LLACER_VAULT || readAppConfig().vault || DEFAULT_VAULT;
+  if (process.env.LLACER_VAULT) return process.env.LLACER_VAULT;
+  const reg = readRegistry();
+  return reg.brains.find((b) => b.id === reg.default_brain)!.path;
 }
 
 const DEFAULT_CONFIG: VaultConfig = {
