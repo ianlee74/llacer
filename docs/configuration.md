@@ -8,7 +8,7 @@ in the app folder. Nothing here lives in the vault.
 | Variable | Used by | Default | What it does |
 |---|---|---|---|
 | `LLACER_VAULT` | everything | the vault saved by `brain setup`, else `~/llacer` | The vault folder. `--vault <path>` wins over it. |
-| `LLACER_DATA` | everything | `%LOCALAPPDATA%\llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, and remote access's files (below). |
+| `LLACER_DATA` | everything | `%USERPROFILE%\.llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, and remote access's files (below). |
 | `LLACER_INDEX` | everything | the app folder (Windows), `~/.cache/llacer` elsewhere | The search index file (a cache; safe to delete). |
 | `PORT` | `brain serve` | `4823` (`8080` in the container image) | The plain-HTTP port on 127.0.0.1 (this PC only), when `--port` isn't given. With `LLACER_BEHIND_PROXY`, the port the proxy forwards to instead (127.0.0.1 then gets a free port for the worker). |
 | `LLACER_PUBLIC_ORIGIN` | `brain serve`, `brain passkey add` | not set | Turns on remote access: the HTTPS address other devices use, like `https://llacer.example.com` (a port is optional; 443 by default). The server then also listens over HTTPS on that port on every interface, for that host name only. Its host name is the passkeys' relying-party ID. Needs the next two. See [remote-access.md](remote-access.md). |

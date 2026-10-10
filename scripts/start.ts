@@ -13,13 +13,12 @@
 //
 // Ctrl+C or closing the window stops everything, the server cleanly.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, readdirSync, statSync, watch } from "node:fs";
+import { existsSync, statSync, watch } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultVaultPath } from "../src/core/vault.ts";
 import { STOP_MESSAGE } from "../src/core/shutdown.ts";
-import { appConfigPath } from "../src/core/app-config.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WEB = path.join(REPO, "web");
@@ -239,36 +238,10 @@ if (await portInUse(port)) {
   process.exit(1);
 }
 
-/**
- * Files a process inside a packaged app (the Claude desktop app) writes under AppData land in
- * that app's own copy (AppData\Local\Packages\<app>\LocalCache), which other programs don't
- * see. A `brain setup` run from there saves the vault choice where this terminal can't find it.
- */
-function packagedConfigs(): string[] {
-  const local = process.env.LOCALAPPDATA;
-  if (!WIN || !local) return [];
-  const packages = path.join(local, "Packages");
-  const rel = path.relative(local, appConfigPath());
-  if (rel.startsWith("..")) return [];
-  try {
-    return readdirSync(packages).map((p) => path.join(packages, p, "LocalCache", "Local", rel)).filter((f) => existsSync(f));
-  } catch {
-    return [];
-  }
-}
-
 const vaultAt = serveArgs.indexOf("--vault");
 const vault = vaultAt >= 0 ? serveArgs[vaultAt + 1] : defaultVaultPath();
 if (!existsSync(path.join(vault, ".brain", "config.json"))) {
-  say(`No llacer vault at ${vault}.`);
-  const copies = packagedConfigs();
-  if (vaultAt < 0 && copies.length) {
-    say(`Your vault setting was saved inside a packaged app's private storage, where this terminal can't see it:`);
-    for (const c of copies) say(`  ${c}`);
-    say(`Copy it to ${appConfigPath()}, or pass --vault <path>, or set LLACER_VAULT.`);
-  } else {
-    say(`Pass --vault <path>, set LLACER_VAULT, or run \`node src/cli/brain.ts setup\`.`);
-  }
+  say(`No llacer vault at ${vault}. Pass --vault <path>, set LLACER_VAULT, or run \`node src/cli/brain.ts setup\`.`);
   process.exit(1);
 }
 
