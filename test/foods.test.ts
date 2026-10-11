@@ -339,3 +339,24 @@ test("Health API: a day, trends, the food library and corrections", async () => 
   await call("POST", "/foods/merge", {}, { from: "bigmac-burger", into: "mcdonalds-big-mac" });
   assert.equal(((await call("GET", "/day", { d: "2026-10-11" })).data as any).calories_in, 1126);
 });
+
+test("health backfill: past check-ins, a batch at a time, resumable", async () => {
+  const { healthBackfill } = await import("../src/core/health.ts");
+  const v = await tempVault();
+  await v.foods.upsert({ ...BIG_MAC });
+  const old = await v.createEntry({ title: "Daily check-in: Sep 3", occurred: "2026-09-03T21:00:00-05:00", type: "reflection", tags: ["daily-check-in"], body: "## Health\nFine.\n\n## Meals\n- Lunch: Big Mac\n\n## Exercise\nWalked 30 min." });
+  const untagged = await v.createEntry({ title: "Busy day", occurred: "2026-09-04T21:00:00-05:00", body: "Long day.\n\n## Meals\nOatmeal, then pizza." });
+  await v.createEntry({ title: "Unrelated", occurred: "2026-09-05T10:00:00-05:00", body: "Fixed the fence." });
+  await v.createEntry({ title: "Already logged", occurred: "2026-09-06T12:00:00-05:00", tags: ["daily-check-in"], intake: [{ food: "mcdonalds-big-mac" }] });
+
+  assert.deepEqual(await healthBackfill(v, { action: "status" }), { remaining: 2, done: 0, updated: undefined });
+  const batch: any = await healthBackfill(v, { action: "next", limit: 5 });
+  assert.deepEqual(batch.entries.map((e: any) => e.id), [untagged.id, old.id], "newest first");
+  assert.equal(batch.entries[1].sections, "## Meals\n- Lunch: Big Mac\n\n## Exercise\nWalked 30 min.", "only the food and exercise sections");
+
+  await v.updateEntryMeta(old.id, { intake: [{ food: "mcdonalds-big-mac", meal: "lunch" }], activity: [{ name: "Walk", minutes: 30 }] });
+  const res: any = await healthBackfill(v, { action: "done", ids: [old.id, untagged.id, "nope"] });
+  assert.deepEqual(res, { recorded: 2, remaining: 0 });
+  assert.equal(((await healthBackfill(v, { action: "status" })) as any).done, 2);
+  assert.match(await readFile(v.p(v.getEntry(old.id)!.path), "utf8"), /## Meals\n- Lunch: Big Mac\n\n## Exercise\nWalked 30 min\./, "the text is unchanged");
+});

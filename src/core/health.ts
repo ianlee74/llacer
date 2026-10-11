@@ -1,7 +1,9 @@
 // Nutrition, exercise and weight, read from journal entries' `intake`, `activity` and `weight`
 // fields: checking what an entry logs, and adding it up by day for the Health view and the
 // "day so far" line. The files stay the source of truth; nothing here is stored.
+import { readFile } from "node:fs/promises";
 import { startKey, normalizeDate } from "./time.ts";
+import { atomicWrite } from "./util.ts";
 import { FoodError, parseFoodRef, type Foods } from "./foods.ts";
 import { MEALS, type ActivityItem, type EntryMeta, type IntakeItem, type Meal, type WeightRecord } from "./types.ts";
 import { addNutrients, roundAll, roundNutrient, type Nutrients } from "../shared/nutrients.ts";
@@ -334,4 +336,75 @@ function nextDay(d: string): string {
 
 function prune<T extends object>(o: T): T {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null)) as T;
+}
+
+// --- Backfill ------------------------------------------------------------------------------
+
+/** Where the backfill remembers which entries it has been through. */
+export const BACKFILL_STATE = ".brain/research/health-backfill.json";
+const BACKFILL_HEADINGS = /^##\s+(Meals|Breakfast|Lunch|Dinner|Snacks?|Exercise|Workout|Weight|Vitamins)\b/im;
+
+interface BackfillState { done: string[]; updated?: string }
+
+async function readBackfill(vault: Vault): Promise<BackfillState> {
+  try {
+    const s = JSON.parse(await readFile(vault.p(BACKFILL_STATE), "utf8"));
+    return { done: Array.isArray(s.done) ? s.done.map(String) : [], updated: s.updated };
+  } catch {
+    return { done: [] };
+  }
+}
+
+/**
+ * Public entries that say what was eaten, done or weighed (a daily check-in, a health or fitness
+ * entry, or text with a Meals / Exercise / Weight… section), log nothing yet, and haven't been
+ * through the backfill; newest first.
+ */
+async function backfillList(vault: Vault, state: BackfillState, q: { from?: string; to?: string }) {
+  const done = new Set(state.done);
+  const out = [];
+  for (const e of vault.allEntries(false)) {
+    const m = e.meta;
+    if (done.has(m.id) || m.intake?.length || m.activity?.length || m.weight) continue;
+    const day = m.occurred.slice(0, 10);
+    if ((q.from && day < q.from) || (q.to && day > q.to)) continue;
+    const likely = (m.tags ?? []).includes("daily-check-in") || m.type === "health" || m.type === "fitness";
+    if (likely || BACKFILL_HEADINGS.test((await vault.loadEntry(m.id)).body)) out.push(e);
+  }
+  return out.sort((a, b) => b.meta.occurred.localeCompare(a.meta.occurred));
+}
+
+/**
+ * The backfill, a batch at a time: `next` hands over entries to read (their food, exercise and
+ * weight sections), `done` records the ones finished (logged or not worth logging), `status`
+ * counts. The agent does the reading and logs with update_entry_meta; the text is never changed.
+ */
+export async function healthBackfill(vault: Vault, q: { action: "next" | "done" | "status"; limit?: number; ids?: string[]; from?: string; to?: string }) {
+  const state = await readBackfill(vault);
+  if (q.action === "done") {
+    const ids = (q.ids ?? []).filter((id) => vault.getEntry(id));
+    state.done = [...new Set([...state.done, ...ids])];
+    state.updated = new Date().toISOString();
+    await atomicWrite(vault.p(BACKFILL_STATE), JSON.stringify(state, null, 2) + "\n");
+    return { recorded: ids.length, remaining: (await backfillList(vault, state, q)).length };
+  }
+  const list = await backfillList(vault, state, q);
+  if (q.action === "status") return { remaining: list.length, done: state.done.length, updated: state.updated };
+  const batch = list.slice(0, Math.min(Math.max(q.limit ?? 10, 1), 50));
+  return {
+    remaining: list.length,
+    entries: await Promise.all(batch.map(async (e) => {
+      const body = (await vault.loadEntry(e.meta.id)).body;
+      return { id: e.meta.id, occurred: e.meta.occurred, title: e.meta.title, sections: healthSections(body) || body.slice(0, 1500) };
+    })),
+    advice: "For each entry: log what its text says (intake with meal and amounts, activity, weight) with update_entry_meta, resolving each food through food_find, then food_lookup + food_upsert once. Vague food (\"leftovers\") gets a low-confidence estimate, not a question. Then health_backfill({action: \"done\", ids}) for the batch, including entries with nothing to log.",
+  };
+}
+
+/** The food, exercise and weight sections of an entry's text (private parts stay placeholders). */
+function healthSections(body: string): string {
+  const out: string[] = [];
+  const parts = body.split(/^(?=##\s)/m);
+  for (const p of parts) if (BACKFILL_HEADINGS.test(p)) out.push(p.trim());
+  return out.join("\n\n");
 }

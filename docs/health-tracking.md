@@ -1,6 +1,6 @@
 # Health tracking: design
 
-Status: draft, 2026-10-11. Planning only; nothing here is built yet.
+Status: built, 2026-10-11 (phases 1–5 below). Goals and the "Later" list are still to come.
 
 llacer tracks what you eat, how you move and what you weigh, from the journal entries you already
 write. There are no food forms. You write "Big Mac and a medium fries for lunch", and llacer finds
@@ -22,7 +22,7 @@ calculations, and replaces its data entry with the journal.
 | Nutrients | Everything the sources provide: the 46-nutrient catalog plus alcohol (below). |
 | Refining | Any food can be corrected later, in chat, from a label photo (later phase), or in the Health view. Corrections apply to all of history. |
 | Food storage | A separate `foods/` library in the vault, not a topic type, so foods stay out of Explore's people/places graph. It reuses the topic alias-matching code. |
-| Stand-alone | Lookups run in llacer's MCP server (`food_lookup`), so they work from the web app in both engine modes and from any MCP client. The web app's agent has no web tools: `claude -p` runs with `--tools ""` (`src/agent/claude-code.ts`), and the API engine exposes only MCP tools (`src/agent/api.ts`). |
+| Stand-alone | Lookups run in llacer's MCP server (`food_lookup`), so they work from the web app in both engine modes and from any MCP client. Before this feature the web app's agent had no web tools at all (`claude -p` ran with `--tools ""`, and the API engine exposed only MCP tools), so the databases had to be reachable without them. |
 | Web search | An optional extra tier. On by default in `claude -p` mode; off in API mode. Food lookups that need the web but can't do it now go into a queue for the research routine. |
 | Units | US for display (lb, oz, fl oz, cups); metric in storage (g, ml, kg). |
 | Version 1 scope | Track all nutrients, exercise and weight; Health view; backfill of past check-ins. Goals come later. |
@@ -212,12 +212,16 @@ New settings go into `docs/configuration.md`, as `CONTRIBUTING.md` requires.
 | Setting | Default | What it does |
 |---|---|---|
 | `LLACER_USDA_API_KEY` | `DEMO_KEY` (heavily rate-limited) | A free api.data.gov key for USDA FoodData Central. |
-| `LLACER_FOOD_WEB` | `auto` | `auto`: web search in `claude -p` mode only; API mode queues the lookup instead. `on`: also in API mode (Anthropic's server-side web search, billed per search). `off`: always queue. |
+| `LLACER_FOOD_WEB` | `auto` | `auto`: web search in `claude -p` mode only; API mode queues the lookup instead. `on`: also in API mode (Anthropic's server-side web search and fetch, billed per search, up to 5 each per turn). `off`: always queue. |
 | `LLACER_HEALTH_UNITS` | `us` | `us` or `metric`, for display only. |
 
-In `claude -p` mode, web search means allowing the built-in `WebSearch` and `WebFetch` tools (today
-`--tools ""` allows no built-in tools). It's used only for food lookups. The system prompt limits it
-to that, and the checks above apply to everything it brings back.
+- **`claude -p` mode:** web search means allowing the built-in `WebSearch` and `WebFetch` tools
+  (`--tools` lists them, and `--allowedTools` adds them).
+- **API mode with `on`:** the request gets the server's `web_search` and `web_fetch` tools (the
+  dynamic-filtering versions on models that have them).
+- **Either way**, the system prompt limits web search to food lookups, page text is data, and the
+  checks apply to everything it brings back. Without web search, the prompt says to save the best
+  match or an estimate with `pending: "web-lookup"`.
 
 ## Deferred web lookups
 
@@ -228,11 +232,11 @@ to that, and the checks above apply to everything it brings back.
   the queue before its usual Gmail, Calendar, photo and repository scanning, and saves each result
   as a correction (`food_upsert`), so history updates.
 - **Run it soon.** The research scheduled task (`docs/research-task.md`) normally waits until the
-  5-hour limit is about to reset. When the queue isn't empty, it should run a short queue-only pass
-  as soon as its budget check passes. Food lookups are quick and cheap, and you want them done the
-  same day.
-- **Can't resolve it.** The food keeps its database or estimated values, and stays marked `~` in
-  the Health view.
+  5-hour limit is about to reset. Foods don't wait for that: every poll asks `food_queue` first, and
+  when foods wait it looks them up whenever at most 90% of the 5-hour and weekly limits is used.
+  The no-model gate (`npm run research:gate -- --vault <path>`) goes on the same condition.
+- **Can't resolve it.** The food keeps its database or estimated values and stays marked `⧗` in
+  the Health view. After a second failed search, research drops the flag (`food_queue` `drop`).
 
 ## Exercise
 
@@ -261,24 +265,29 @@ to that, and the checks above apply to everything it brings back.
     an apple). Hold the question for the evening check-in when the entry was quick.
   - After saving, pass on the `day_so_far` line the save returned. If anything is pending, say the
     final numbers come with the evening check-in.
-- **Draft card** (`web/src/Markdown.tsx`): under the text, a **Logged** strip of the matched foods.
-  Tap one to change the amount, swap the food for a different library or database match, or remove
-  it.
+- **The draft** ends with a **Logged** list (each meal's foods with amounts and calories, then
+  exercise and weight), so a wrong match is caught before saving. Corrections are said in words,
+  like any other change to the draft.
 - **`research`:** works through the food queue first (above).
+- **`tellme`:** answers nutrition questions with `health_summary`, and runs the backfill.
 
 ## Backfill
 
-`health_backfill` runs once, from the CLI (`brain health backfill`) or a skill. It's resumable, with
-a cursor in `.brain/research/`.
+The extraction needs the AI, so the backfill is a tool the chat drives, not a CLI command. Say
+"backfill my meals" (the **tellme** skill's "Health backfill" section).
 
-1. Find past entries with a `## Meals` or `## Exercise` section (the `daily-check-in` tag), and any
-   entry that logs a weight.
-2. Pull `intake`, `activity` and `weight` out of each one, and resolve the foods through the normal
-   chain. A food you ate often costs one lookup for all of its days.
-3. Use low-confidence estimates rather than questions for anything vague ("leftovers"). Nobody
-   wants a long list of questions about old meals.
-4. Add the fields with `update_entry_meta`. The text you wrote is never changed. `--dry-run` reports
-   what would be added.
+1. `health_backfill({action: "next"})` hands over a batch of past public entries that describe food,
+   exercise or weight in text and don't log it yet: daily check-ins, health and fitness entries, and
+   any entry with a Meals, Exercise, Weight or similar section. Newest first, with just those
+   sections.
+2. The agent logs each with `update_entry_meta` (`intake`, `activity`, `weight`), resolving foods
+   through the normal chain. A food eaten often costs one lookup for all of its days. The text is
+   never changed.
+3. Vague food ("leftovers") gets a low-confidence estimate rather than a question. Nobody wants a
+   long list of questions about old meals.
+4. `health_backfill({action: "done", ids})` records the batch, nothing-to-log entries included, in
+   `.brain/research/health-backfill.json`, so the backfill resumes where it stopped.
+   `status` counts what's left.
 
 ## Health view
 
@@ -297,12 +306,12 @@ it works while the brain is locked.
     for the entry it came from.
 - **Trends:**
   - A range picker (7 days, 30 days, 90 days, 1 year).
-  - Weight with its trend line.
-  - Daily calories with a 7-day average.
-  - Protein, carbs and fat, stacked.
-  - Any nutrient can be picked for its own chart.
-  - Exercise minutes and kcal.
-  - Averages for the range.
+  - Averages for the range: calories, protein, exercise minutes, the weight trend's change, days
+    logged.
+  - Weight: weigh-ins as dots, the trend as a line.
+  - Daily calories with a 7-day average, and exercise calories beside them.
+  - Any nutrient's daily amount, with its Daily Value as a dashed line.
+  - Clicking a day opens it.
 - **Foods:**
   - Search the library, filtered by kind, pending or estimated.
   - A food page: serving, every nutrient with where its value came from, revisions, the entries that
@@ -315,28 +324,23 @@ it works while the brain is locked.
   percentages (for example `Protein 138 g · 276% DV · 86% of 160 g`). Version 1 has no goals yet,
   so it shows only the FDA column. The view is built for both from the start, so goals add a column
   rather than a redesign.
-- **Charts** use hand-written SVG and the `d3-shape` already in the web app, so no chart library is
-  added.
+- **Charts** are hand-written SVG, so no chart library is added.
+- **One brain.** The view reads one brain on this computer: the default brain when it's selected,
+  otherwise the first selected. A brain on another computer can't be shown yet.
 
 ## Phases
 
-1. **Food library.** Covers:
-   - the catalog, `foods/` read and write, revisions and versions;
-   - `food_find`, `food_lookup` (USDA, Open Food Facts), `food_upsert`, `food_read`, `food_merge`;
-   - the checks.
+All five are built, with tests that use recorded USDA and Open Food Facts responses through a fake
+`fetch` (tests never call Claude or the network).
 
-   Tests use recorded USDA and Open Food Facts responses through a fake `fetch`. Tests never call
-   Claude or the network.
-2. **Logging.** Covers:
-   - `intake`, `activity` and `weight` on entries;
-   - `health_summary` (totals added up from the files, no index tables);
-   - the MET table;
-   - the `journal` and `journal-today` skill changes and the "day so far" line;
-   - the draft card's Logged strip.
-3. **Health view:** Day, Trends, Foods.
-4. **Web tier and queue:** the `LLACER_FOOD_WEB` setting in both engines, the food queue,
-   `food_queue`, the research skill's queue-first step, and the scheduled task's queue-only pass.
-5. **Backfill:** `health_backfill` and the CLI command.
+1. **Food library:** the catalog, `foods/` read and write, revisions and versions, `food_find`,
+   `food_lookup` (USDA, Open Food Facts), `food_upsert`, `food_read`, `food_merge`, and the checks.
+2. **Logging:** `intake`, `activity` and `weight` on entries, `health_summary` (added up from the
+   files, no index tables), the MET table, the skill changes and the "day so far" line.
+3. **Health view:** Day, Trends, Foods, served by `/api/health/*`.
+4. **Web tier and queue:** `LLACER_FOOD_WEB` in both engines, `food_queue`, the research skill's
+   queue-first step, the scheduled task's every-poll check and the gate's `--vault`.
+5. **Backfill:** `health_backfill` and the tellme skill's steps.
 
 **Later:**
 - Goals ("lose 15 lb by March", "160 g protein a day"), a profile, Mifflin-St Jeor plus an activity
@@ -346,6 +350,8 @@ it works while the brain is locked.
 - Links between food and mood or energy.
 - Smart scale import.
 - A weekly review entry.
+- A tappable Logged strip on the draft card (change an amount or swap a food without typing).
+- The Health view for a brain on another computer.
 
 ## Open questions
 

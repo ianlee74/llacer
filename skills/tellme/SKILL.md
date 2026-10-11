@@ -19,6 +19,7 @@ field shows what's open.
 | "journal today", daily check-in, "what haven't I answered today" | **journal-today** skill |
 | record something private (including any entry that starts with "private"), or their own health issues/finances | **journal-private** skill |
 | log what they ate, drank, exercise or a weigh-in | **journal** skill (section 3a): it goes on an entry |
+| backfill old meals, exercise and weight from past entries | "Health backfill" below |
 | scan, research, backfill, catch up from email/calendar/photos/repos | **research** skill |
 | "research <person>", "look up <person>", "find <person>'s LinkedIn/email" | **research-contact** skill |
 | "research <company>", "look up <company>", "what does <company> do" | **research-company** skill |
@@ -76,6 +77,23 @@ If the intent is unclear, ask one short question.
 4. A draft that still has an open question (`read_entry` shows `open_todos`): ask it
    while reviewing that draft, apply the answer, then `resolve_todo`.
 5. Audit agent-written entries any time with `list_entries({author: "agent", research_run})`.
+
+## Health backfill
+"Backfill my meals", "log my old check-ins", "fill in the Health view from my journal": past
+entries describe food, exercise and weight in their text but don't log them yet.
+1. `health_backfill({action: "status"})` says how many entries remain. Say so, and that it runs in
+   batches the user can stop anytime.
+2. `health_backfill({action: "next"})` gives a batch (newest first) with each entry's food,
+   exercise and weight sections. For each entry, log what the text says with `update_entry_meta`
+   (`intake`, `activity`, `weight`), as the **journal** skill's section 3a does: `food_find` first,
+   then `food_lookup` and `food_upsert` once per new food (a food eaten on many days costs one
+   lookup). Never change the text.
+3. Don't ask about old meals: something vague ("leftovers", "a sandwich") gets your best estimate,
+   marked `estimated: true`. A restaurant dish you can't look up is saved with
+   `pending: "web-lookup"`.
+4. `health_backfill({action: "done", ids})` for every entry in the batch, including ones with
+   nothing to log. Say in one line what the batch logged, then do the next batch, until none
+   remain or the user stops.
 
 ## Maintenance
 - **Moves, job changes, new roles**: `set_role`, e.g. a new home from a date. It closes

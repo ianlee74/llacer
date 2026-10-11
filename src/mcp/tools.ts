@@ -23,7 +23,7 @@ import { PRECISIONS } from "../core/time.ts";
 import { permits, type ToolPolicy } from "./policy.ts";
 import { FoodLookup } from "../core/food-lookup.ts";
 import { FOOD_KINDS, SOURCE_TYPES } from "../core/foods.ts";
-import { healthSummary, healthUnits } from "../core/health.ts";
+import { healthBackfill, healthSummary, healthUnits } from "../core/health.ts";
 import { MEALS } from "../core/types.ts";
 import { NUTRIENT_IDS } from "../shared/nutrients.ts";
 
@@ -874,6 +874,16 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     "What was eaten, burned and weighed, by day, from entries' intake, activity and weight: every nutrient's total, calories in and out, the share that's estimated, the weight and its smoothed trend, and averages over the range. `items`: also each day's foods and activities.",
     { from: z.string().describe("YYYY-MM-DD"), to: z.string().describe("YYYY-MM-DD"), items: z.boolean().optional(), ...oneBrain },
     async ({ from, to, items, brain }) => healthSummary((await targetOf({ brain })).vault, { from, to, items }),
+  );
+
+  tool(
+    "health_backfill",
+    "Log food, exercise and weight on past entries that describe them in text (daily check-ins' Meals and Exercise sections, health and fitness entries), a batch at a time; resumable. next: entries to read, newest first, with their food/exercise/weight sections. done: record the ones you finished (logged or nothing to log). status: how many remain.",
+    { action: z.enum(["next", "done", "status"]), limit: z.number().int().optional(), ids: z.array(z.string()).optional(), from: z.string().optional(), to: z.string().optional(), ...writeBrain },
+    async ({ brain, ...q }) => {
+      const b = await targetOf({ brain });
+      return tagged(b, await healthBackfill(b.vault, q));
+    },
   );
 
   // --- Research -------------------------------------------------------------------------
