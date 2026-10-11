@@ -19,7 +19,8 @@ function serviceWorker(): Plugin {
     apply: "build",
     generateBundle(_options, bundle) {
       // The entry and what it imports up front; lazy chunks (the Mermaid diagram library) are
-      // cached the first time they're used, like fonts.
+      // cached the first time they're used, like fonts. So are the map's border
+      // shapes (.json), fetched as the map zooms in.
       const eager = new Set<string>();
       const visit = (f: string) => {
         const c = bundle[f];
@@ -31,7 +32,7 @@ function serviceWorker(): Plugin {
         }
       };
       for (const [f, c] of Object.entries(bundle)) if (c.type === "chunk" && c.isEntry) visit(f);
-      const built = Object.keys(bundle).filter((f) => !/\.(woff2?|map|js)$/.test(f) || eager.has(f));
+      const built = Object.keys(bundle).filter((f) => !/\.(woff2?|map|js|json)$/.test(f) || eager.has(f));
       const icons = readdirSync(new URL("./public", import.meta.url)).filter((f) => /\.(svg|png|webmanifest)$/.test(f));
       const shell = ["/", ...built.filter((f) => f !== "index.html"), ...icons].map((f) => (f === "/" ? f : `/${f}`));
       const version = createHash("sha256").update(Object.keys(bundle).sort().join("\n")).digest("hex").slice(0, 12);
