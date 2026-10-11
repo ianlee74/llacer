@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type PlaceInfo, type PlacesResponse, type RoleHistory } from "./api.ts";
 import { useWidth } from "./River.tsx";
+import { layersFor, pathIn, SHOW, type Level } from "./borders.ts";
 
 const TILE = 256;
 const TYPED = new Set(["people", "places", "orgs", "projects", "pets"]);
@@ -23,6 +24,11 @@ const unproject = (x: number, y: number) => ({
 });
 
 interface View { s: number; x: number; y: number }
+type Box = [number, number, number, number];
+/** Rough size of a border name's text, for fitting it inside its area (matches app.css). */
+const LABEL_FONT: Record<Level, { w: number; h: number }> = {
+  country: { w: 8.4, h: 12 }, state: { w: 7.2, h: 11 }, county: { w: 6, h: 10 },
+};
 
 export function Places({ reloadKey, selected, onSelect, onTimeline, onUnlock }: {
   reloadKey: string; selected?: string;
@@ -75,7 +81,12 @@ function PlaceMap({ places, tiles, selected, homeNow, onSelect }: {
   const [showTiles, setShowTiles] = useState(() => {
     try { return localStorage.getItem(TILES_KEY) !== "off"; } catch { return true; }
   });
-  const pts = useMemo(() => places.map((p) => ({ p, ...project(p.coords!) })), [places]);
+  // Keyed on what's mapped, not the array: the app re-renders on every context poll, and a new
+  // array each time would refit the map and throw away the user's pan and zoom.
+  const placesKey = places.map((p) => `${p.slug}@${p.coords!.lat},${p.coords!.lon}:${p.entries}:${p.title}`).join("|");
+  const pts = useMemo(() => places.map((p) => ({ p, ...project(p.coords!) })), [placesKey]);
+  // Bumped when a border layer finishes loading, so the map redraws with it.
+  const [bordersIn, setBordersIn] = useState(0);
 
   function fit(): View {
     const xs = pts.map((q) => q.x), ys = pts.map((q) => q.y);
@@ -191,21 +202,62 @@ function PlaceMap({ places, tiles, selected, homeNow, onSelect }: {
   // Bigger pins underneath, home and the selection on top; each label only where it has room
   // (below its pin, else above), the selection's and home's first.
   const drawn = useMemo(() => {
-    if (!view) return [];
+    if (!view) return { pins: [], boxes: [] };
     const rank = (p: PlaceInfo) => (p.slug === selected ? 2 : p.slug === homeNow ? 1 : 0);
     const list = pts.map(({ p, ...q }) => ({ p, ...at(q), r: Math.min(14, 5 + Math.sqrt(p.entries) * 1.6), label: 0 as 0 | 1 | -1 }))
       .filter((d) => d.x > -40 && d.x < W + 40 && d.y > -40 && d.y < H + 40);
-    const boxes: [number, number, number, number][] = [];
-    const free = (b: [number, number, number, number]) => !boxes.some((o) => b[0] < o[2] && o[0] < b[2] && b[1] < o[3] && o[1] < b[3]);
+    const boxes: Box[] = [];
+    const free = (b: Box) => !boxes.some((o) => b[0] < o[2] && o[0] < b[2] && b[1] < o[3] && o[1] < b[3]);
     for (const d of [...list].sort((a, b) => rank(b.p) - rank(a.p) || b.p.entries - a.p.entries)) {
       const w = d.p.title.length * 6.6;
-      const below: [number, number, number, number] = [d.x - w / 2, d.y + d.r + 3, d.x + w / 2, d.y + d.r + 17];
-      const above: [number, number, number, number] = [d.x - w / 2, d.y - d.r - 17, d.x + w / 2, d.y - d.r - 3];
+      const below: Box = [d.x - w / 2, d.y + d.r + 3, d.x + w / 2, d.y + d.r + 17];
+      const above: Box = [d.x - w / 2, d.y - d.r - 17, d.x + w / 2, d.y - d.r - 3];
       if (free(below)) { boxes.push(below); d.label = 1; }
       else if (free(above)) { boxes.push(above); d.label = -1; }
     }
-    return list.sort((a, b) => rank(a.p) - rank(b.p) || b.p.entries - a.p.entries);
+    // The pins themselves too, so a border's name doesn't sit under one.
+    for (const d of list) boxes.push([d.x - d.r, d.y - d.r, d.x + d.r, d.y + d.r]);
+    return { pins: list.sort((a, b) => rank(a.p) - rank(b.p) || b.p.entries - a.p.entries), boxes };
   }, [pts, view, W, H, selected, homeNow]);
+
+  // Borders: countries always, US states from zoom 3, counties from zoom 6. Names go where
+  // they fit, behind the pins' labels: bigger areas first, and only an area wide enough on
+  // screen to hold its name.
+  const borders = useMemo(() => {
+    if (!view) return { paths: [], labels: [] };
+    const z = Math.log2(view.s);
+    const layers = layersFor(z, () => setBordersIn((n) => n + 1));
+    const paths = layers.map(({ level, layer }) => ({ level, d: pathIn(layer.lines, view, W, H) }));
+    // Clear of the pins and their names, and of the zoom buttons (bottom left).
+    const boxes: Box[] = [...drawn.boxes, [0, H - 48, 132, H]];
+    const free = (b: Box) => !boxes.some((o) => b[0] < o[2] && o[0] < b[2] && b[1] < o[3] && o[1] < b[3]);
+    // Each level's names over a range of zooms: past it, the area fills the map and its name
+    // would only crowd the finer names out.
+    const shown = { country: z >= 1 && z < SHOW.countyNames - 1, state: z >= SHOW.stateNames && z < SHOW.countyNames + 2, county: z >= SHOW.countyNames };
+    const labels: { level: Level; name: string; x: number; y: number }[] = [];
+    for (const { level, layer } of layers) {
+      if (!shown[level]) continue;
+      const font = LABEL_FONT[level];
+      // At the area's middle; or, when that's off screen, the middle of the part that's on it.
+      const fits = layer.labels.flatMap((l) => {
+        const x0 = Math.max(0, l.x0 * view.s + view.x), x1 = Math.min(W, l.x1 * view.s + view.x);
+        const y0 = Math.max(0, l.y0 * view.s + view.y), y1 = Math.min(H, l.y1 * view.s + view.y);
+        if (x1 <= x0 || y1 <= y0) return [];
+        let x = l.x * view.s + view.x, y = l.y * view.s + view.y;
+        if (x < 0 || x > W || y < 0 || y > H) { x = (x0 + x1) / 2; y = (y0 + y1) / 2; }
+        return [{ name: l.name, x, y, sw: x1 - x0, sh: y1 - y0 }];
+      }).sort((a, b) => b.sw * b.sh - a.sw * a.sh);
+      for (const l of fits) {
+        const tw = l.name.length * font.w + 8;
+        if (l.sw < tw || l.sh < font.h * 2 || labels.length >= 80) continue;
+        const b: Box = [l.x - tw / 2, l.y - font.h / 2, l.x + tw / 2, l.y + font.h / 2];
+        if (b[0] < 2 || b[2] > W - 2 || b[1] < 2 || b[3] > H - 2 || !free(b)) continue;
+        boxes.push(b);
+        labels.push({ level, name: l.name, x: l.x, y: l.y });
+      }
+    }
+    return { paths, labels };
+  }, [view, W, H, drawn, bordersIn]);
   const fmt = (v: number) => `${Math.abs(v).toFixed(grid.step && grid.step < 0.01 ? 3 : grid.step && grid.step < 1 ? 2 : 0)}°`;
 
   return (
@@ -229,7 +281,13 @@ function PlaceMap({ places, tiles, selected, homeNow, onSelect }: {
                 })}
               </g>
             )}
-            {drawn.map(({ p, x, y, r, label }) => {
+            <g className="map-borders" aria-hidden="true">
+              {borders.paths.map(({ level, d }) => d && <path key={level} className={level} d={d} />)}
+              {borders.labels.map(({ level, name, x, y }) => (
+                <text key={`${level}/${name}/${Math.round(x)}`} className={level} x={x} y={y} dy="0.35em" textAnchor="middle">{level === "county" ? name : name.toUpperCase()}</text>
+              ))}
+            </g>
+            {drawn.pins.map(({ p, x, y, r, label }) => {
               const on = p.slug === selected;
               return (
                 <g key={p.slug} className={`map-pin${on ? " sel" : ""}${p.slug === homeNow ? " home" : ""}`} transform={`translate(${x},${y})`}
