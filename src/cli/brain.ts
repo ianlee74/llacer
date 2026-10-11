@@ -22,6 +22,7 @@ import { appConfigPath, readAppConfig, readRegistry, remoteIndexPath, samePath }
 import { LlacerServer, browserToken, serverInfoPath, type ServerInfo } from "../server/server.ts";
 import { ClaudeCodeEngine } from "../agent/claude-code.ts";
 import { ApiEngine, apiSettings } from "../agent/api.ts";
+import { foodWebSetting } from "../agent/prompts.ts";
 import { EngineRouter } from "../agent/router.ts";
 import { Worker } from "../agent/worker.ts";
 import { linkListen, mapTiles, remoteSettings } from "../server/settings.ts";
@@ -508,7 +509,7 @@ function startWorker(info: ServerInfo, format: LogFormat): Worker {
 
 async function serve() {
   const format = logFormat(); // a bad LLACER_LOG_FORMAT stops here, before anything starts
-  if (!values["no-worker"]) apiSettings(); // and so does a bad LLACER_API_EFFORT
+  if (!values["no-worker"]) { apiSettings(); foodWebSetting(); } // and so does a bad LLACER_API_EFFORT or LLACER_FOOD_WEB
   const remote = remoteSettings(); // and a half-done remote access setup
   const tiles = mapTiles(); // and a bad LLACER_MAP_TILES
   const nudgeHours = journalNudgeHours(); // and a bad LLACER_JOURNAL_NUDGE_HOURS
@@ -555,6 +556,7 @@ async function serve() {
 
 async function worker() {
   apiSettings();
+  foodWebSetting();
   let info: ServerInfo;
   try {
     info = JSON.parse(await readFile(serverInfoPath(), "utf8"));

@@ -18,6 +18,10 @@
 // `?lens=<lens>` overrides the lens a selection would pick (the timeline's own query rides along).
 //   /work                      Work: today's log
 //   /work/<project>[/<tab>]    a project hub: overview (default), history, todos, or p/<page>
+//   /health                    Health: today's food, exercise and weight
+//   /health/day/<date>         another day
+//   /health/trends[?range=N]   trends over the last N days (7, 30, 90 or 365)
+//   /health/foods[/<slug>]     the food library, a food opened
 import { useCallback, useEffect, useState } from "react";
 
 export type Lens = "river" | "timeline" | "graph" | "places" | "tags" | "family";
@@ -30,9 +34,13 @@ export type Selection = { kind: "topic" | "entry" | "date"; id: string };
 
 export type WorkTab = "overview" | "history" | "todos" | { page: string };
 
+export type HealthTab = "day" | "trends" | "foods";
+export const HEALTH_RANGES = [7, 30, 90, 365] as const;
+
 export type Route =
   | { view: "converse" }
   | { view: "work"; project?: string; tab?: WorkTab }
+  | { view: "health"; tab?: HealthTab; date?: string; food?: string; range?: number }
   | { view: "explore"; lens?: Lens; year?: number; sel?: Selection; path?: [string, string]; zoom?: Zoom; at?: string; filter?: TimelineFilter };
 
 export type ExploreRoute = Extract<Route, { view: "explore" }>;
@@ -50,6 +58,16 @@ export function parseRoute(pathname: string, search = ""): Route {
     if (!project) return { view: "work" };
     const t: WorkTab | undefined = tab === "history" || tab === "todos" ? tab : tab === "p" && page ? { page } : undefined;
     return { view: "work", project, tab: t };
+  }
+  if (parts[0] === "health") {
+    const [, tab, x] = parts;
+    if (tab === "day" && x && /^\d{4}-\d{2}-\d{2}$/.test(x)) return { view: "health", tab: "day", date: x };
+    if (tab === "trends") {
+      const range = Number(new URLSearchParams(search).get("range"));
+      return { view: "health", tab: "trends", range: (HEALTH_RANGES as readonly number[]).includes(range) ? range : undefined };
+    }
+    if (tab === "foods") return { view: "health", tab: "foods", food: x || undefined };
+    return { view: "health" };
   }
   if (parts[0] !== "explore") return { view: "converse" };
   const q = new URLSearchParams(search);
@@ -89,6 +107,11 @@ export function formatRoute(r: Route): string {
     if (!r.project) return "/work";
     const t = r.tab;
     return `/work/${encodeURIComponent(r.project)}${!t || t === "overview" ? "" : typeof t === "string" ? `/${t}` : `/p/${encodeURIComponent(t.page)}`}`;
+  }
+  if (r.view === "health") {
+    if (r.tab === "trends") return `/health/trends${r.range ? `?range=${r.range}` : ""}`;
+    if (r.tab === "foods") return `/health/foods${r.food ? `/${encodeURIComponent(r.food)}` : ""}`;
+    return r.date ? `/health/day/${r.date}` : "/health";
   }
   const enc = encodeURIComponent;
   let p = "/explore";

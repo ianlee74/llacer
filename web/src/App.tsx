@@ -24,6 +24,7 @@ import { canListen, canSpeak, Listener, listenProblem, useReadAloud } from "./sp
 import { VoiceMode } from "./VoiceMode.tsx";
 import { Explore } from "./Explore.tsx";
 import { Work } from "./work/Work.tsx";
+import { Health } from "./Health.tsx";
 import { SearchPalette } from "./Search.tsx";
 import { Omnibox } from "./Omnibox.tsx";
 import { useRoute, type Route } from "./router.ts";
@@ -313,6 +314,7 @@ export function App() {
       <button type="button" aria-pressed={route.view === "converse"} onClick={() => go({ view: "converse" })}>Converse</button>
       <button type="button" aria-pressed={route.view === "explore"} onClick={() => go(route.view === "explore" ? route : { view: "explore" })}>Explore</button>
       <button type="button" aria-pressed={route.view === "work"} onClick={() => go(route.view === "work" ? route : { view: "work" })}>Work</button>
+      <button type="button" aria-pressed={route.view === "health"} onClick={() => go(route.view === "health" ? route : { view: "health" })}>Health</button>
     </nav>
   );
   const journalNudge = ctx?.nudges?.find((n) => n.kind === "journal");
@@ -501,6 +503,9 @@ export function App() {
       {route.view === "work" && (
         <Work project={route.project} tab={route.tab} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""}
           onUnlock={() => setUnlockAsk({ reason: "Work leaves private entries out while they're locked." })} />
+      )}
+      {route.view === "health" && (
+        <Health tab={route.tab} date={route.date} food={route.food} range={route.range} go={go} reloadKey={reloadKey} />
       )}
       {route.view === "explore" && (
         <Explore route={route} go={go} reloadKey={reloadKey}

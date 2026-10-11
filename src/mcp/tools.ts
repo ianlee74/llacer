@@ -21,6 +21,11 @@ import { importContacts, migrateContactCards } from "../core/contacts-import.ts"
 import { connections } from "../core/connections.ts";
 import { PRECISIONS } from "../core/time.ts";
 import { permits, type ToolPolicy } from "./policy.ts";
+import { FoodLookup } from "../core/food-lookup.ts";
+import { FOOD_KINDS, SOURCE_TYPES } from "../core/foods.ts";
+import { healthBackfill, healthSummary, healthUnits } from "../core/health.ts";
+import { MEALS } from "../core/types.ts";
+import { NUTRIENT_IDS } from "../shared/nutrients.ts";
 
 /**
  * What every MCP server on the same brains shares: the vaults themselves (so unlock state, caches
@@ -167,6 +172,7 @@ function instructions(root: string, brains?: { list: string; default: string; re
 - Contacts: every person, organization and pet has one contact record (its topic), the starting point for everything about them: names, emails, phones, addresses, dates, organization, relations and public notes (the body). Only ID numbers and private notes are encrypted (upsert_topic \`private\`, which any topic can have, not just contacts). read_topic returns the whole record plus its timeline. Never put ID numbers or private-note content in public fields, entries or titles.
 - Connections: topics carry \`relations\` [{kind, with}] (spouse, parent, member-of, works-at...). \`connections\` answers how people relate and when they were together; \`family\` names a person's relatives a few generations out.
 - Never copy source files into the vault; link them in \`sources\`.
+- Food, exercise and weight go on the entry that mentions them: \`intake\` (foods from the food library), \`activity\`, \`weight\`. Each food is looked up once and reused: food_find first; if it's new, food_lookup (USDA, Open Food Facts) and save the best match with food_upsert, estimating only what no source has. Results then include \`day_so_far\`: pass that line on.
 - To Do list (add_todo / list_todos / resolve_todo): questions llacer needs the user to answer, tasks for the user, and gaps in the journal story. When unsure during research, file a question linked to what it's about and keep going instead of waiting or guessing. interview_agenda gathers everything worth asking the user.
 - Current local time: call get_context.`;
 }
@@ -174,6 +180,8 @@ function instructions(root: string, brains?: { list: string; default: string; re
 export interface McpServerOptions {
   /** Which tools exist on this server. Tools outside it aren't registered, so they can't be listed or called. */
   policy?: ToolPolicy;
+  /** Food lookups (USDA, Open Food Facts); tests pass one with a fake fetch. */
+  foodLookup?: FoodLookup;
   /** Share one context between servers on the same vault (the HTTP endpoint makes one server per request). */
   context?: McpContext;
   /**
@@ -295,6 +303,25 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     confidence: z.enum(["high", "medium", "low"]).optional(),
   });
   const source = z.object({ type: z.string().describe("file | email | calendar | drive | url | photo | git"), ref: z.string(), title: z.string().optional() });
+  const intakeItem = z.object({
+    food: z.string().describe("Food library slug (food_find / food_upsert). A recipe is pinned to its current version."),
+    qty: z.number().optional().describe("How much (default 1)"),
+    unit: z.string().optional().describe('Default: servings. Or a portion of the food ("medium", "slice", "scoop"), or g, oz, lb, ml, fl oz, cup, tbsp, tsp'),
+    meal: z.enum(MEALS).optional(),
+    at: z.string().optional().describe("When it was eaten, if not the entry's time (\"last night's dinner\" in a morning entry)"),
+    estimated: z.boolean().optional().describe("The amount is a guess (\"about 6 oz\")"),
+  });
+  const activityItem = z.object({
+    name: z.string().describe('What they did, as they said it ("hilly bike ride")'),
+    minutes: z.number().optional(),
+    kcal: z.number().optional().describe("Only when the user (or their watch) gave it; otherwise it's worked out from METs and their weight"),
+    kcal_basis: z.enum(["device", "user"]).optional(),
+    met: z.number().optional().describe("How hard it was in METs, when the table's guess wouldn't fit"),
+    at: z.string().optional(),
+  });
+  const weightField = z.union([z.string(), z.number(), z.object({ value: z.number().optional(), unit: z.string().optional(), kg: z.number().optional(), at: z.string().optional() })])
+    .describe(`A weigh-in: "182.4 lb", "82.7 kg", or {value, unit}. A bare number is in ${healthUnits() === "metric" ? "kg" : "lb"}.`);
+  const portion = z.object({ label: z.string().describe('"1 sandwich", "1 cup", "medium"'), g: z.number().optional(), ml: z.number().optional(), servings: z.number().optional().describe("Servings in this portion, when it has no weight") });
   const relation = z.object({
     kind: z.string().describe("spouse | parent | child | sibling | friend | manager | member-of | works-at | pet-of | lives-at | ..."),
     with: z.string().describe("Slug of the other topic"),
@@ -324,6 +351,9 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     review: z.enum(["pending", "approved"]).optional(),
     research_run: z.string().optional(),
     follow_ups: z.array(z.string()).optional().describe("Shortcut: each becomes a To Do task linked to this entry (see todos_created). Use add_todo for gaps, questions or due dates."),
+    intake: z.array(intakeItem).optional().describe("What was eaten or drunk (replaces the list on update_entry_meta; [] clears it)"),
+    activity: z.array(activityItem).optional().describe("Exercise (replaces the list on update_entry_meta)"),
+    weight: weightField.nullable().optional(),
   };
 
   // --- Context ------------------------------------------------------------------
@@ -395,7 +425,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   tool(
     "update_entry_meta",
     "Change an entry's metadata (tags, review status, itinerary, events, people...). Does not change the body.",
-    { id: z.string(), ...Object.fromEntries(Object.entries(entryFields).filter(([k]) => k !== "body").map(([k, s]) => [k, (s as any).optional()])), add_tags: z.array(z.string()).optional(), remove_tags: z.array(z.string()).optional() },
+    { id: z.string(), ...Object.fromEntries(Object.entries(entryFields).filter(([k]) => k !== "body").map(([k, s]) => [k, (s as any).optional()])), add_tags: z.array(z.string()).optional(), remove_tags: z.array(z.string()).optional(), add_intake: z.array(intakeItem).optional().describe("Foods to add to the entry's intake"), add_activity: z.array(activityItem).optional() },
     async ({ id, ...patch }: any) => (await targetOf({ entryId: id })).vault.updateEntryMeta(id, patch),
   );
 
@@ -740,15 +770,135 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
 
   tool("list_templates", "Entry templates (Meeting, 1:1, Standup, Decision record and the user's own): name, entry type, default project and Markdown body with {{date}}, {{time}}, {{project}}.", { ...writeBrain }, async ({ brain }) => ({ templates: await (await targetOf({ brain })).vault.templates.list() }));
 
+  // --- Food and health ---------------------------------------------------------------------
+  const lookup = opts.foodLookup ?? new FoodLookup();
+  const brief = (f: any, extra: Record<string, unknown> = {}) => ({
+    slug: f.slug, name: f.name, brand: f.brand, kind: f.kind, serving: f.serving, portions: f.portions?.map((p: any) => p.label),
+    version: f.kind === "composite" ? f.version ?? 1 : undefined, pending: f.pending, ...extra,
+  });
+
+  tool(
+    "food_find",
+    "Search the food library (foods already looked up) by name, brand or alias. Use it before food_lookup: a food found here needs no lookup.",
+    { query: z.string(), limit: z.number().int().optional(), ...oneBrain },
+    async ({ query, limit, brain }) => {
+      const v = (await targetOf({ brain })).vault;
+      const found = await v.foods.find(query, limit ?? 8);
+      return {
+        matches: await Promise.all(found.map(async ({ food, score }) => {
+          const n = await v.foods.nutrientsOf(food.meta.slug).catch(() => undefined);
+          return brief(food.meta, { score, basis: await v.foods.basis(food.meta), per_serving: n ? { calories: Math.round(n.nutrients.calories ?? 0), protein: n.nutrients.protein } : undefined });
+        })),
+      };
+    },
+  );
+
+  tool(
+    "food_lookup",
+    "Look a food up in USDA FoodData Central and Open Food Facts (a name, optionally its brand, or a barcode). Returns candidates mapped to llacer's nutrients, per serving, best first; saves nothing. Save the right one with food_upsert, passing its name, brand, kind, serving, portions, nutrients and source.",
+    { query: z.string().optional(), brand: z.string().optional(), barcode: z.string().optional(), limit: z.number().int().optional() },
+    async (q) => {
+      const r = await lookup.lookup(q);
+      return {
+        ...r,
+        advice: r.candidates.length
+          ? "Pick the candidate that is the food the user ate (brand and preparation matter); avoid ones with problems. Save it with food_upsert, then fill in any label nutrient none had with your estimate (estimated: [ids]). If none is right and you can't search the web, save your best estimate with pending: \"web-lookup\" and a pending_note saying what's missing."
+          : "Nothing found. If you can search the web, look for the official nutrition facts; otherwise save your best estimate with food_upsert (estimated: every nutrient, pending: \"web-lookup\").",
+      };
+    },
+  );
+
+  tool(
+    "food_upsert",
+    `Create a food in the library, or correct one (a correction updates every entry that logged it). Nutrients are per serving, keyed by id: ${NUTRIENT_IDS.join(", ")}. \`source\` says where this call's values came from (usda-fdc, off, label, web, user); list AI-estimated ones in \`estimated\`. A recipe or usual meal is a composite: give \`components\` instead of nutrients; when the recipe itself changes, pass new_version (earlier entries keep the old one). Values that can't be right (calories that don't match the macros, a nutrient heavier than the serving) are refused unless accept_check_failures says why they are.`,
+    {
+      slug: z.string().optional().describe("To update an existing food; omit to create (made from brand + name)"),
+      name: z.string().optional(), brand: z.string().optional(), kind: z.enum(FOOD_KINDS).optional(),
+      aliases: z.array(z.string()).optional().describe("Other names people use (\"bigmac\", \"my shake\")"), remove_aliases: z.array(z.string()).optional(),
+      serving: portion.optional().describe("What the nutrients are per, with its weight (g) or volume (ml) when known"),
+      portions: z.array(portion).optional().describe("Other amounts (sizes, scoops, slices); added to or replacing ones with the same label"),
+      nutrients: z.record(z.string(), z.number().nullable()).optional().describe("Per serving; merged into what the food has (null removes one)"),
+      source: z.object({ type: z.enum(SOURCE_TYPES), ref: z.string().optional().describe("fdc:<id>, off:<barcode>, a URL…"), title: z.string().optional(), note: z.string().optional() }).optional(),
+      estimated: z.array(z.string()).optional().describe("Ids among `nutrients` that are your estimates"),
+      components: z.array(z.object({ food: z.string(), qty: z.number(), unit: z.string().optional() })).optional(),
+      notes: z.string().optional(), append_notes: z.boolean().optional(),
+      pending: z.enum(["web-lookup"]).nullable().optional().describe("web-lookup: better data needs the web (research looks it up later); null clears it"),
+      pending_note: z.string().nullable().optional(),
+      new_version: z.boolean().optional(),
+      accept_check_failures: z.string().optional(),
+      ...writeBrain,
+    },
+    async ({ brain, ...input }) => {
+      const b = await targetOf({ brain });
+      const res = await b.vault.foods.upsert(input as any);
+      return tagged(b, { ...res, food: brief(res.food, { revision: res.food.revision }), uses: b.vault.foods.usesOf(res.food.slug).length });
+    },
+  );
+
+  tool(
+    "food_read",
+    "One food: its serving and portions, every nutrient with where its value came from, its revisions and the entries that log it. With `revision` (a file from revisions), that earlier revision.",
+    { slug: z.string(), revision: z.string().optional(), ...oneBrain },
+    async ({ slug, revision, brain }) => {
+      const foods = (await targetOf({ brain })).vault.foods;
+      return revision ? { revision: await foods.revision(slug, revision) } : foods.read(slug);
+    },
+  );
+
+  tool(
+    "food_merge",
+    "Fold a duplicate food into another: its name becomes an alias, entries and recipes that log it are re-pointed, and its file goes to .brain/trash. Can't be undone: dry_run first, say what will happen and get a yes.",
+    { from: z.string(), into: z.string(), dry_run: z.boolean().optional(), ...writeBrain },
+    async ({ from, into, dry_run, brain }) => {
+      const b = await targetOf({ brain });
+      return tagged(b, await b.vault.foods.merge(from, into, { dry_run }));
+    },
+  );
+
+  tool(
+    "food_queue",
+    "Foods waiting for a web lookup (saved from a database or an estimate with pending: web-lookup), most used first. Resolve one by saving the better values with food_upsert (source web, pending: null): every entry that logged it updates. `drop` clears the flag and keeps the values.",
+    { action: z.enum(["list", "drop"]).optional(), slug: z.string().optional(), ...writeBrain },
+    async ({ action, slug, brain }) => {
+      const b = await targetOf({ brain });
+      if (action === "drop") {
+        if (!slug) throw new Error("drop needs the food's slug");
+        await b.vault.foods.upsert({ slug, pending: null });
+      }
+      return tagged(b, { pending: await b.vault.foods.pending() });
+    },
+  );
+
+  tool(
+    "health_summary",
+    "What was eaten, burned and weighed, by day, from entries' intake, activity and weight: every nutrient's total, calories in and out, the share that's estimated, the weight and its smoothed trend, and averages over the range. `items`: also each day's foods and activities.",
+    { from: z.string().describe("YYYY-MM-DD"), to: z.string().describe("YYYY-MM-DD"), items: z.boolean().optional(), ...oneBrain },
+    async ({ from, to, items, brain }) => healthSummary((await targetOf({ brain })).vault, { from, to, items }),
+  );
+
+  tool(
+    "health_backfill",
+    "Log food, exercise and weight on past entries that describe them in text (daily check-ins' Meals and Exercise sections, health and fitness entries), a batch at a time; resumable. next: entries to read, newest first, with their food/exercise/weight sections. done: record the ones you finished (logged or nothing to log). status: how many remain.",
+    { action: z.enum(["next", "done", "status"]), limit: z.number().int().optional(), ids: z.array(z.string()).optional(), from: z.string().optional(), to: z.string().optional(), ...writeBrain },
+    async ({ brain, ...q }) => {
+      const b = await targetOf({ brain });
+      return tagged(b, await healthBackfill(b.vault, q));
+    },
+  );
+
   // --- Research -------------------------------------------------------------------------
   tool("research_begin", "Start a research run: takes the lock, returns per-source windows (forward: new since the last run; backfill: walks from the most recent to the oldest, with no lower limit), rules.md and source settings.", { mode: z.enum(["interactive", "unattended"]).optional(), force: z.boolean().optional(), ...writeBrain }, async ({ brain, ...o }) => {
     const b = await targetOf({ brain });
     return tagged(b, await ctx.researchFor(b.def.id).begin(o));
   });
 
-  tool("research_status", "Cursors, reviewed counts, recent runs, lock and pending-review count.", { ...writeBrain }, async ({ brain }) => {
+  tool("research_status", "Cursors, reviewed counts, recent runs, lock and pending-review count, and how many foods wait for a web lookup (food_queue).", { ...writeBrain }, async ({ brain }) => {
     const b = await targetOf({ brain });
-    return tagged(b, { ...(await ctx.researchFor(b.def.id).status()), open_questions: (await b.vault.todos.list({ todo_type: "question", author: "agent", limit: 1 })).total });
+    return tagged(b, {
+      ...(await ctx.researchFor(b.def.id).status()),
+      open_questions: (await b.vault.todos.list({ todo_type: "question", author: "agent", limit: 1 })).total,
+      foods_waiting: (await b.vault.foods.pending()).length,
+    });
   });
 
   tool(

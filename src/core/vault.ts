@@ -25,6 +25,8 @@ import type {
 } from "./types.ts";
 import { applyPrivatePatch, dateKind, emptyPrivate, normalizeGender, privateSearchText } from "./contact-record.ts";
 import { isBlock, parseParts, placeholder, replaceParts, revealed } from "../shared/private-parts.ts";
+import { Foods, parseFoodRef } from "./foods.ts";
+import { daySoFar, dayOf, healthUnits, normalizeActivity, normalizeIntake, normalizeWeight, type ActivityInput, type IntakeInput, type WeightInput } from "./health.ts";
 import { entryRefs, mergeBodies, type MergeConflict, mergeTopicMeta, redirectEntry, redirectTopic, resolveRedirect } from "./topic-merge.ts";
 
 import { DEFAULT_VAULT } from "./app-config.ts";
@@ -72,6 +74,12 @@ export interface EntryInput {
   research_run?: string;
   /** Each becomes a To Do task linked to the entry (kept encrypted on private entries). */
   follow_ups?: string[];
+  /** What was eaten or drunk: foods from the food library (see Foods). */
+  intake?: IntakeInput[];
+  /** Exercise; calories come from METs when not given. */
+  activity?: ActivityInput[];
+  /** A weigh-in ("182.4 lb", {value, unit}); null clears it. */
+  weight?: WeightInput | null;
 }
 
 export interface WriteResult {
@@ -81,6 +89,8 @@ export interface WriteResult {
   warnings: string[];
   tag_warnings: TagWarning[];
   todos_created?: string[];
+  /** After logging food, exercise or weight: the day's totals so far, one line per day. */
+  day_so_far?: string;
 }
 
 export interface TimelineQuery {
@@ -184,6 +194,8 @@ export class Vault {
   readonly templates = new Templates(this);
   /** A project's own pages (topics/projects/<slug>/). */
   readonly pages = new ProjectPages(this);
+  /** The food library (foods/). */
+  readonly foods: Foods = new Foods(this);
 
   private privateEntries = new Map<string, Entry>(); // by id; only while unlocked
   private contactPrivate = new Map<string, ContactPrivate>(); // by topic slug; only while unlocked
@@ -412,6 +424,7 @@ export class Vault {
       follow_ups: opts.private ? input.follow_ups : undefined, // public: tracked as to-dos instead
     };
     meta.events = this.normalizeEvents(input.events ?? [], []);
+    await this.applyHealth(meta, input);
     this.resolvePlaceRefs(meta, warnings);
     const body = opts.private ? unwrapParts((input.body ?? "").trim()) : await this.sealParts(meta, (input.body ?? "").trim(), warnings);
     meta.topics = this.linkedTopics(meta, body, input.topics ?? [], warnings);
@@ -422,7 +435,48 @@ export class Vault {
     if (tagRes.created.length || split.people.length) await this.saveTags();
     const rel = opts.private ? await this.writePrivate(meta, body) : await this.writeEntry(meta, body);
     const todos = await this.followUpTodos(meta, input.follow_ups ?? []);
-    return { id, path: rel, tags_created: tagRes.created, warnings, tag_warnings: tagRes.warnings, todos_created: todos.length ? todos : undefined };
+    return { id, path: rel, tags_created: tagRes.created, warnings, tag_warnings: tagRes.warnings, todos_created: todos.length ? todos : undefined, day_so_far: await this.healthLine(meta, input) };
+  }
+
+  /** Checks and fills in an entry's intake, activity and weight (only the fields `input` has). */
+  private async applyHealth(meta: EntryMeta, input: Partial<EntryInput> & { add_intake?: IntakeInput[]; add_activity?: ActivityInput[] }): Promise<void> {
+    if (input.intake !== undefined || input.add_intake?.length) {
+      const items = [...(input.intake ?? meta.intake ?? []), ...(input.add_intake ?? [])];
+      meta.intake = items.length ? await normalizeIntake(this.foods, items) : undefined;
+    }
+    if (input.weight !== undefined) meta.weight = input.weight === null ? undefined : normalizeWeight(input.weight, healthUnits() === "metric" ? "kg" : "lb");
+    if (input.activity !== undefined || input.add_activity?.length) {
+      const items = [...(input.activity ?? meta.activity ?? []), ...(input.add_activity ?? [])];
+      meta.activity = items.length ? normalizeActivity(this, items, meta.occurred, meta.weight?.kg) : undefined;
+    }
+  }
+
+  /** The "day so far" line for the days an entry logs, when it logs anything. */
+  private async healthLine(meta: EntryMeta, input: Partial<EntryInput> & { add_intake?: unknown[]; add_activity?: unknown[] }): Promise<string | undefined> {
+    if (input.intake === undefined && input.activity === undefined && input.weight === undefined && !input.add_intake?.length && !input.add_activity?.length) return undefined;
+    const days = uniq([
+      ...(meta.intake ?? []).map((i) => dayOf(i.at ?? meta.occurred)),
+      ...(meta.activity ?? []).map((a) => dayOf(a.at ?? meta.occurred)),
+      ...(meta.weight ? [dayOf(meta.weight.at ?? meta.occurred)] : []),
+    ]).sort();
+    if (!days.length) return undefined;
+    try {
+      return (await Promise.all(days.map(async (d) => (await daySoFar(this, d, healthUnits())).line))).join("\n");
+    } catch {
+      return undefined; // the totals are a courtesy; the entry is saved
+    }
+  }
+
+  /** Points an entry's intake at another food (after a merge). */
+  async repointIntake(id: string, from: string, to: string): Promise<void> {
+    const entry = await this.loadEntry(id);
+    let changed = false;
+    entry.meta.intake = (entry.meta.intake ?? []).map((i) => {
+      if (parseFoodRef(i.food).slug !== from) return i;
+      changed = true;
+      return { ...i, food: to };
+    });
+    if (changed) await this.saveEntry(entry);
   }
 
   /**
@@ -718,7 +772,7 @@ export class Vault {
   }
 
   /** Metadata-only update (the body is append-only; use appendToEntry). */
-  async updateEntryMeta(id: string, patch: Partial<EntryInput> & { add_tags?: string[]; remove_tags?: string[] }): Promise<WriteResult> {
+  async updateEntryMeta(id: string, patch: Partial<EntryInput> & { add_tags?: string[]; remove_tags?: string[]; add_intake?: IntakeInput[]; add_activity?: ActivityInput[] }): Promise<WriteResult> {
     await this.refresh();
     const entry = await this.loadEntry(id);
     const m = entry.meta;
@@ -746,12 +800,13 @@ export class Vault {
       if (created.length) await this.saveTags();
     }
     if (patch.events) m.events = this.normalizeEvents(patch.events, []);
+    await this.applyHealth(m, patch);
     this.resolvePlaceRefs(m, warnings);
     m.topics = this.linkedTopics(m, entry.body, uniq([...(patch.topics ?? []), ...m.topics]), warnings);
     if (m.private && patch.follow_ups !== undefined) m.follow_ups = patch.follow_ups;
     await this.saveEntry(entry);
     const todos = await this.followUpTodos(m, patch.follow_ups ?? []);
-    return { id, path: entry.path, tags_created: created, warnings, tag_warnings: tagWarnings, todos_created: todos.length ? todos : undefined };
+    return { id, path: entry.path, tags_created: created, warnings, tag_warnings: tagWarnings, todos_created: todos.length ? todos : undefined, day_so_far: await this.healthLine(m, patch) };
   }
 
   async addEvent(entryId: string, event: Omit<EntryEvent, "id">): Promise<EntryEvent> {
@@ -1859,7 +1914,27 @@ function renderGenerated(m: EntryMeta, vault: Vault): string {
       parts.push(`- ${date} — ${e.summary}${extra ? ` (${extra})` : ""}`);
     }
   }
+  const logged = renderLogged(m, vault);
+  if (logged.length) parts.push("", "## Logged", ...logged);
   return parts.join("\n").trim();
+}
+
+/** What an entry logs, as list lines: foods by meal (linked to the food's file), exercise, weight. */
+function renderLogged(m: EntryMeta, vault: Vault): string[] {
+  const out: string[] = [];
+  const meals = new Map<string, string[]>();
+  for (const i of m.intake ?? []) {
+    const slug = parseFoodRef(i.food).slug;
+    const name = vault.foods.peek(slug)?.name;
+    const amount = `${i.estimated ? "~" : ""}${i.qty}${i.unit ? ` ${i.unit}` : i.qty === 1 ? " serving" : " servings"}`;
+    const line = `${name && name !== slug ? `[[${slug}|${name}]]` : `[[${slug}]]`} (${amount})`;
+    const key = i.meal ? i.meal[0].toUpperCase() + i.meal.slice(1) : "Ate";
+    meals.set(key, [...(meals.get(key) ?? []), line]);
+  }
+  for (const [meal, items] of meals) out.push(`- ${meal}: ${items.join(", ")}`);
+  for (const a of m.activity ?? []) out.push(`- Exercise: ${a.name}${a.minutes ? `, ${a.minutes} min` : ""}${a.kcal ? `, ${a.kcal} kcal` : ""}`);
+  if (m.weight) out.push(`- Weight: ${m.weight.entered ?? `${m.weight.kg} kg`}`);
+  return out;
 }
 
 /** A private entry is encrypted whole, so its own `<private>` marks are just text. */

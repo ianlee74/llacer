@@ -37,6 +37,7 @@ import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
 import { handleWorkAcross } from "./work-brains.ts";
+import { handleHealth } from "./health.ts";
 import { FamilyError, addFamilyLink, familyTree, removeFamilyLink, selfSlug, setGender } from "./family.ts";
 import { ContactError, updateContact } from "./contact.ts";
 import { AuthError, ENROLL_MINUTES, FRESH_MS, RemoteAuth, SESSION_COOKIE, createEnrollment, type Session } from "./auth.ts";
@@ -725,6 +726,17 @@ export class LlacerServer {
     if (p.startsWith("/api/work/")) {
       await view();
       const r = await handleWorkAcross(this.brains, selection, { method: req.method ?? "GET", path: p.slice("/api/work".length), query: url.searchParams, body: () => body(req) });
+      return send(res, r.status, r.data);
+    }
+    // Health: food, exercise and weight, and the food library (see health.ts). It reads one brain on
+    // this computer: the default one when it's selected, else the first selected.
+    if (p === "/api/health" || p.startsWith("/api/health/")) {
+      await view();
+      const picked = this.brains.select(selection).filter((b) => !this.brains.isRemote(b.def.id));
+      const b = picked.find((x) => x.def.id === this.brains.defaultId) ?? picked[0];
+      if (!b) throw new HttpError(409, "The Health view reads a brain on this computer; select one.");
+      await b.vault.refresh();
+      const r = await handleHealth(b.vault, { method: req.method ?? "GET", path: p.slice("/api/health".length), query: url.searchParams, body: () => body(req) });
       return send(res, r.status, r.data);
     }
     if (POST && p === "/api/lock") {

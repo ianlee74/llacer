@@ -23,6 +23,7 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   topics/projects/<slug>/<page>.md                 a project's own pages (Goals, a Mermaid diagram, a decision log…)
   templates/<slug>.md                              entry templates (Meeting, 1:1, Standup, Decision record are built in)
   todos/YYYY/MM/<created-stamp>_<slug>.md          To Do items: questions, tasks, journal gaps
+  foods/<slug>.md                                  the food library: nutrition per serving, and where each value came from
   .brain/config.json                               settings + age public key
   .brain/identity.age                              private key, passphrase-encrypted
   .brain/tags.yaml                                 tag registry (hierarchy, aliases, event date ranges)
@@ -67,11 +68,21 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
 - **Daily check-in.** Say "journal today" (`journal-today`) and llacer reads today's
   entries, then lists every daily question they haven't answered yet, all at once: to-dos
   due today, your health, your pets' health and temperament, breakfast, lunch, dinner and
-  snacks, vitamins, anything memorable, and exercise. Answer in your own words; after each
+  snacks, vitamins, anything memorable, exercise and weight. Answer in your own words; after each
   reply it saves what you said and lists what's still open. The answers go in one "Daily
   check-in" entry for the day, with health kept private. Once they're all answered, it
   asks llacer's most important research question, then the next, one at a time, until you
   say stop.
+- **Food, exercise and weight.** Say what you ate, how you moved or what you weighed in any
+  entry ("Big Mac and medium fries for lunch", "45 min hilly bike ride", "182.4 this
+  morning"), and llacer logs it on the entry. Each food is looked up once (USDA FoodData
+  Central, Open Food Facts, or the brand's own page) and kept in a food library under
+  `foods/`, so the next Big Mac needs no lookup; every value says where it came from, and a
+  correction updates every day that logged it. Exercise calories come from how hard the
+  activity is and your weight. The web app's **Health** view shows each day's meals and every
+  nutrient against its Daily Value, trends (weight with a smoothed trend line, calories, any
+  nutrient), and the food library. Meals, nutrients and weight are public; medications and
+  health issues stay private. See [docs/health-tracking.md](docs/health-tracking.md).
 - **Contact and company look-ups.** When research creates a person or an organization,
   `research-contact` looks the person up on the public web for their profiles (LinkedIn,
   GitHub, X, Mastodon, Bluesky, a personal site) and a published email, and
