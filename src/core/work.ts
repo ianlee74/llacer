@@ -69,9 +69,12 @@ export class History {
 
   private dir(key: string) { return this.vault.p(HISTORY_DIR, ...key.split("/")); }
 
-  /** Saves `text` as the version before a change. Private text is encrypted to the vault's key. */
-  async keep(key: string, text: string, opts: { encrypt?: boolean } = {}): Promise<Version | null> {
-    const last = (await this.list(key))[0];
+  /**
+   * Saves `text` as the version before a change. Private text is encrypted to the vault's key.
+   * `always`: keep it even within an editing burst (a food's corrections each count).
+   */
+  async keep(key: string, text: string, opts: { encrypt?: boolean; always?: boolean } = {}): Promise<Version | null> {
+    const last = opts.always ? undefined : (await this.list(key))[0];
     if (last && Date.now() - new Date(last.at).getTime() < this.burstMs) return null;
     const at = localIso();
     const ext = opts.encrypt ? ".md.age" : ".md";

@@ -1,0 +1,337 @@
+// Nutrition, exercise and weight, read from journal entries' `intake`, `activity` and `weight`
+// fields: checking what an entry logs, and adding it up by day for the Health view and the
+// "day so far" line. The files stay the source of truth; nothing here is stored.
+import { startKey, normalizeDate } from "./time.ts";
+import { FoodError, parseFoodRef, type Foods } from "./foods.ts";
+import { MEALS, type ActivityItem, type EntryMeta, type IntakeItem, type Meal, type WeightRecord } from "./types.ts";
+import { addNutrients, roundAll, roundNutrient, type Nutrients } from "../shared/nutrients.ts";
+import { kgToLb, parseWeight } from "../shared/units.ts";
+import { metFor, metKcal } from "../shared/met.ts";
+import type { Vault } from "./vault.ts";
+
+/** The weight assumed for exercise calories before the first weigh-in. */
+export const DEFAULT_KG = 70;
+/** Each day's weight trend moves this share of the way toward that day's weigh-in (Hacker's Diet). */
+export const TREND_SMOOTHING = 0.1;
+
+export interface IntakeInput {
+  food: string;
+  qty?: number;
+  unit?: string;
+  meal?: Meal;
+  at?: string;
+  estimated?: boolean;
+}
+
+export interface ActivityInput {
+  name: string;
+  minutes?: number;
+  kcal?: number;
+  kcal_basis?: "met" | "device" | "user";
+  met?: number;
+  at?: string;
+}
+
+export type WeightInput = string | number | { value?: number; unit?: string; kg?: number; at?: string };
+
+/** Units for display: LLACER_HEALTH_UNITS=metric, or US (lb, oz, cups) by default. */
+export function healthUnits(): "us" | "metric" {
+  return process.env.LLACER_HEALTH_UNITS?.trim().toLowerCase() === "metric" ? "metric" : "us";
+}
+
+/** The day (YYYY-MM-DD, local wall clock) a timestamp falls on. */
+export function dayOf(at: string): string {
+  return startKey(at).slice(0, 10);
+}
+
+/**
+ * Checks an entry's intake against the food library and pins recipes to their current version,
+ * so a later recipe change doesn't rewrite this day. Unknown foods and amounts that can't be
+ * measured are errors: save the food first (food_upsert).
+ */
+export async function normalizeIntake(foods: Foods, items: IntakeInput[]): Promise<IntakeItem[]> {
+  const out: IntakeItem[] = [];
+  for (const raw of items) {
+    if (!raw?.food) throw new FoodError("Each intake item needs a food (a food library slug).");
+    const ref = parseFoodRef(String(raw.food));
+    const food = await foods.require(ref.slug);
+    const slug = food.meta.slug;
+    const pinned = food.meta.kind === "composite" ? `${slug}@${ref.version ?? food.meta.version ?? 1}` : slug;
+    const qty = raw.qty ?? 1;
+    await foods.amount(pinned, qty, raw.unit);
+    if (raw.meal && !(MEALS as readonly string[]).includes(raw.meal)) throw new FoodError(`meal must be one of ${MEALS.join(", ")}`);
+    out.push(prune({ food: pinned, qty, unit: raw.unit?.trim() || undefined, meal: raw.meal, at: raw.at ? normalizeDate(raw.at) : undefined, estimated: raw.estimated || undefined }));
+  }
+  return out;
+}
+
+/** A weigh-in as typed ("182.4 lb", 82.7 with unit kg, {kg}) → kg, keeping what was typed. */
+export function normalizeWeight(input: WeightInput, defaultUnit: "lb" | "kg" = "lb"): WeightRecord {
+  let kg: number | undefined;
+  let entered: string | undefined;
+  let at: string | undefined;
+  if (typeof input === "string" || typeof input === "number") {
+    kg = parseWeight(input, defaultUnit);
+    entered = typeof input === "string" ? input.trim() : `${input} ${defaultUnit}`;
+  } else if (input && typeof input === "object") {
+    at = input.at;
+    if (input.kg !== undefined) {
+      kg = Number(input.kg);
+      entered = input.value !== undefined ? `${input.value} ${input.unit ?? defaultUnit}` : undefined;
+    } else if (input.value !== undefined) {
+      kg = parseWeight(`${input.value} ${input.unit ?? defaultUnit}`, defaultUnit);
+      entered = `${input.value} ${input.unit ?? defaultUnit}`;
+    }
+  }
+  if (kg === undefined || !Number.isFinite(kg) || kg < 20 || kg > 400) throw new FoodError(`"${JSON.stringify(input)}" isn't a body weight (give e.g. "182.4 lb" or {value: 82.7, unit: "kg"}).`);
+  return prune({ kg: Math.round(kg * 100) / 100, entered, at: at ? normalizeDate(at) : undefined });
+}
+
+/** Fills in exercise calories from METs (MET × kg × hours) when the user didn't give them. */
+export function normalizeActivity(vault: Vault, items: ActivityInput[], occurred: string, ownWeightKg?: number): ActivityItem[] {
+  return items.map((raw) => {
+    if (!raw?.name?.trim()) throw new FoodError("Each activity needs a name.");
+    const item: ActivityItem = { name: raw.name.trim(), minutes: raw.minutes, at: raw.at ? normalizeDate(raw.at) : undefined };
+    if (raw.kcal !== undefined) {
+      item.kcal = Math.round(raw.kcal);
+      item.kcal_basis = raw.kcal_basis && raw.kcal_basis !== "met" ? raw.kcal_basis : "user";
+      if (raw.met) item.met = raw.met;
+    } else {
+      const met = raw.met ?? metFor(item.name)?.met;
+      if (met && raw.minutes) {
+        const kg = ownWeightKg ?? weightAt(vault, item.at ?? occurred)?.kg ?? DEFAULT_KG;
+        item.met = met;
+        item.kcal = metKcal(met, kg, raw.minutes);
+        item.kcal_basis = "met";
+      }
+    }
+    return prune(item);
+  });
+}
+
+// --- Reading back ---------------------------------------------------------------------------
+
+export interface WeighIn { at: string; day: string; kg: number; entry: string }
+
+/** Every weigh-in, oldest first. */
+export function weighIns(vault: Vault): WeighIn[] {
+  const out: WeighIn[] = [];
+  for (const e of vault.allEntries()) {
+    const w = e.meta.weight as WeightRecord | undefined;
+    if (!w || typeof w.kg !== "number") continue;
+    const at = w.at ?? e.meta.occurred;
+    out.push({ at, day: dayOf(at), kg: w.kg, entry: e.meta.id });
+  }
+  return out.sort((a, b) => startKey(a.at).localeCompare(startKey(b.at)));
+}
+
+/** The latest weigh-in at or before a moment. */
+export function weightAt(vault: Vault, at: string): WeighIn | undefined {
+  const key = startKey(at);
+  let last: WeighIn | undefined;
+  for (const w of weighIns(vault)) {
+    if (startKey(w.at) > key) break;
+    last = w;
+  }
+  return last;
+}
+
+/**
+ * The smoothed weight for each day from the first weigh-in to `to`: each day moves 10% of the way
+ * toward that day's (earliest) weigh-in; a day without one keeps the trend.
+ */
+export function weightTrend(vault: Vault, to?: string): { day: string; kg?: number; trend: number }[] {
+  const byDay = new Map<string, number>();
+  for (const w of weighIns(vault)) if (!byDay.has(w.day)) byDay.set(w.day, w.kg);
+  const days = [...byDay.keys()].sort();
+  if (!days.length) return [];
+  const out: { day: string; kg?: number; trend: number }[] = [];
+  let trend = byDay.get(days[0])!;
+  const last = to && to > days[days.length - 1] ? to : days[days.length - 1];
+  for (let d = days[0]; d <= last; d = nextDay(d)) {
+    const kg = byDay.get(d);
+    if (kg !== undefined) trend += TREND_SMOOTHING * (kg - trend);
+    out.push({ day: d, kg, trend: Math.round(trend * 100) / 100 });
+  }
+  return out;
+}
+
+export interface DayItem {
+  entry: string;
+  entry_title: string;
+  food: string;
+  name: string;
+  brand?: string;
+  qty: number;
+  unit?: string;
+  meal?: Meal;
+  at: string;
+  kcal: number;
+  protein: number;
+  estimated: boolean;
+  pending: boolean;
+  /** Why it couldn't be counted (an unknown food, an amount that can't be measured). */
+  problem?: string;
+}
+
+export interface DayTotals {
+  day: string;
+  nutrients: Nutrients;
+  calories_in: number;
+  exercise_kcal: number;
+  exercise_minutes: number;
+  net: number;
+  /** The share of calories resting on an estimate (an estimated food or amount), 0..1. */
+  estimated_share: number;
+  pending: number;
+  items: number;
+  weight_kg?: number;
+  trend_kg?: number;
+}
+
+export interface HealthSummary {
+  from: string;
+  to: string;
+  days: DayTotals[];
+  /** Averages over the days with anything logged. */
+  averages: { days_logged: number; calories_in: number; exercise_kcal: number; exercise_minutes: number; nutrients: Nutrients };
+  weight: { start?: number; end?: number; trend_start?: number; trend_end?: number; change_kg?: number };
+  problems: { entry: string; food: string; problem: string }[];
+  /** Per day (only with `items: true`): what was eaten and the activities. */
+  detail?: Record<string, { items: DayItem[]; activity: (ActivityItem & { entry: string; entry_title: string })[]; weigh_ins: WeighIn[] }>;
+}
+
+/** Totals by day between two dates (inclusive), from public entries and, while unlocked, private ones. */
+export async function healthSummary(vault: Vault, q: { from: string; to: string; items?: boolean }): Promise<HealthSummary> {
+  const from = q.from.slice(0, 10);
+  const to = q.to.slice(0, 10);
+  if (from > to) throw new FoodError("from must not be after to");
+  const days = new Map<string, DayTotals & { estKcal: number }>();
+  const detail: HealthSummary["detail"] = {};
+  const problems: HealthSummary["problems"] = [];
+  const day = (d: string) => {
+    let t = days.get(d);
+    if (!t) days.set(d, (t = { day: d, nutrients: {}, calories_in: 0, exercise_kcal: 0, exercise_minutes: 0, net: 0, estimated_share: 0, pending: 0, items: 0, estKcal: 0 }));
+    return t;
+  };
+  const det = (d: string) => (detail[d] ??= { items: [], activity: [], weigh_ins: [] });
+  const resolved = new Map<string, Awaited<ReturnType<Foods["nutrientsOf"]>> | Error>();
+
+  for (const e of vault.allEntries()) {
+    const m = e.meta as EntryMeta;
+    for (const item of m.intake ?? []) {
+      const at = item.at ?? m.occurred;
+      const d = dayOf(at);
+      if (d < from || d > to) continue;
+      const key = `${item.food}|${item.qty}|${item.unit ?? ""}`;
+      if (!resolved.has(key)) {
+        try {
+          resolved.set(key, await vault.foods.nutrientsOf(item.food, item.qty ?? 1, item.unit));
+        } catch (err: any) {
+          resolved.set(key, err);
+        }
+      }
+      const r = resolved.get(key)!;
+      const food = await vault.foods.get(parseFoodRef(item.food).slug);
+      if (r instanceof Error) {
+        problems.push({ entry: m.id, food: item.food, problem: r.message });
+        if (q.items) det(d).items.push({ entry: m.id, entry_title: m.title, food: item.food, name: food?.meta.name ?? item.food, qty: item.qty, unit: item.unit, meal: item.meal, at, kcal: 0, protein: 0, estimated: true, pending: false, problem: r.message });
+        continue;
+      }
+      const t = day(d);
+      addNutrients(t.nutrients, r.nutrients);
+      const kcal = r.nutrients.calories ?? 0;
+      t.calories_in += kcal;
+      t.items++;
+      const estimated = r.estimated || !!item.estimated;
+      if (estimated) t.estKcal += kcal;
+      if (r.pending) t.pending++;
+      if (q.items) {
+        det(d).items.push({
+          entry: m.id, entry_title: m.title, food: item.food, name: food?.meta.name ?? item.food, brand: food?.meta.brand,
+          qty: item.qty, unit: item.unit, meal: item.meal, at, kcal: Math.round(kcal), protein: roundNutrient(r.nutrients.protein ?? 0), estimated, pending: r.pending,
+        });
+      }
+    }
+    for (const a of m.activity ?? []) {
+      const at = a.at ?? m.occurred;
+      const d = dayOf(at);
+      if (d < from || d > to) continue;
+      const t = day(d);
+      t.exercise_kcal += a.kcal ?? 0;
+      t.exercise_minutes += a.minutes ?? 0;
+      if (q.items) det(d).activity.push({ ...a, at, entry: m.id, entry_title: m.title });
+    }
+  }
+
+  const trend = weightTrend(vault, to);
+  const trendOf = new Map(trend.map((x) => [x.day, x]));
+  for (const w of weighIns(vault)) {
+    if (w.day < from || w.day > to) continue;
+    const t = day(w.day);
+    t.weight_kg ??= w.kg;
+    if (q.items) det(w.day).weigh_ins.push(w);
+  }
+  for (const t of days.values()) {
+    t.trend_kg = trendOf.get(t.day)?.trend;
+    t.net = Math.round(t.calories_in - t.exercise_kcal);
+    t.estimated_share = t.calories_in ? Math.round((t.estKcal / t.calories_in) * 100) / 100 : 0;
+    t.calories_in = Math.round(t.calories_in);
+    t.nutrients = roundAll(t.nutrients);
+  }
+
+  const list = [...days.values()].map(({ estKcal: _e, ...t }) => t).sort((a, b) => a.day.localeCompare(b.day));
+  const logged = list.filter((t) => t.items || t.exercise_minutes || t.exercise_kcal);
+  const eaten = list.filter((t) => t.items);
+  const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0);
+  const nutrientAvg: Nutrients = {};
+  for (const t of eaten) addNutrients(nutrientAvg, t.nutrients, 1 / eaten.length);
+  const inRange = trend.filter((x) => x.day >= from && x.day <= to);
+  const weighed = inRange.filter((x) => x.kg !== undefined);
+  return {
+    from, to, days: list,
+    averages: {
+      days_logged: logged.length,
+      calories_in: avg(eaten.map((t) => t.calories_in)),
+      exercise_kcal: avg(logged.map((t) => t.exercise_kcal)),
+      exercise_minutes: avg(logged.map((t) => t.exercise_minutes)),
+      nutrients: roundAll(nutrientAvg),
+    },
+    weight: {
+      start: weighed[0]?.kg, end: weighed[weighed.length - 1]?.kg,
+      trend_start: inRange[0]?.trend, trend_end: inRange[inRange.length - 1]?.trend,
+      change_kg: inRange.length > 1 ? Math.round((inRange[inRange.length - 1].trend - inRange[0].trend) * 100) / 100 : undefined,
+    },
+    problems,
+    ...(q.items ? { detail } : {}),
+  };
+}
+
+/**
+ * One line for the chat after an entry is saved: "Oct 11 so far: 1,840 kcal · 112 g protein ·
+ * 31 g fiber · 520 kcal exercise · ~12% estimated (2 items waiting for a lookup)".
+ */
+export async function daySoFar(vault: Vault, day: string, units: "us" | "metric" = "us"): Promise<{ day: string; line: string; totals?: DayTotals }> {
+  const s = await healthSummary(vault, { from: day, to: day });
+  const t = s.days[0];
+  const label = new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  if (!t) return { day, line: `${label}: nothing logged yet.` };
+  const fmt = (n: number) => roundNutrient(n).toLocaleString("en-US");
+  const parts = [`${fmt(t.calories_in)} kcal`, `${fmt(t.nutrients.protein ?? 0)} g protein`];
+  if (t.nutrients.dietary_fiber !== undefined) parts.push(`${fmt(t.nutrients.dietary_fiber)} g fiber`);
+  if (t.exercise_kcal) parts.push(`${fmt(t.exercise_kcal)} kcal exercise`);
+  if (t.weight_kg !== undefined) parts.push(units === "metric" ? `${t.weight_kg.toFixed(1)} kg` : `${kgToLb(t.weight_kg).toFixed(1)} lb`);
+  if (t.estimated_share >= 0.01) parts.push(`~${Math.round(t.estimated_share * 100)}% estimated`);
+  const pending = t.pending ? ` (${t.pending} item${t.pending === 1 ? "" : "s"} waiting for a lookup)` : "";
+  return { day, line: `${label} so far: ${parts.join(" · ")}${pending}`, totals: t };
+}
+
+function nextDay(d: string): string {
+  const x = new Date(`${d}T12:00:00Z`);
+  x.setUTCDate(x.getUTCDate() + 1);
+  return x.toISOString().slice(0, 10);
+}
+
+function prune<T extends object>(o: T): T {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null)) as T;
+}

@@ -71,7 +71,45 @@ export interface EntryMeta {
   review?: "pending" | "approved";
   research_run?: string;
   follow_ups?: string[];
+  /** What was eaten or drunk (foods in the food library; see src/core/health.ts). */
+  intake?: IntakeItem[];
+  /** Exercise. */
+  activity?: ActivityItem[];
+  /** A weigh-in. */
+  weight?: WeightRecord;
   [key: string]: any;
+}
+
+export const MEALS = ["breakfast", "lunch", "dinner", "snack", "drink"] as const;
+export type Meal = (typeof MEALS)[number];
+
+/** `qty` `unit` (default: servings) of a food: `food` is its slug, `slug@N` for a recipe's version N. */
+export interface IntakeItem {
+  food: string;
+  qty: number;
+  unit?: string;
+  meal?: Meal;
+  /** When it was eaten, when not the entry's occurred time ("last night's dinner" in a morning entry). */
+  at?: string;
+  /** The amount is a guess ("about 6 oz"). */
+  estimated?: boolean;
+}
+
+export interface ActivityItem {
+  name: string;
+  minutes?: number;
+  kcal?: number;
+  /** met: from MET × weight × time; device: a watch or machine said; user: the user said. */
+  kcal_basis?: "met" | "device" | "user";
+  met?: number;
+  at?: string;
+}
+
+export interface WeightRecord {
+  kg: number;
+  /** As typed ("182.4 lb"). */
+  entered?: string;
+  at?: string;
 }
 
 export interface Entry {
