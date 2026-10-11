@@ -166,11 +166,22 @@ test("links: changes go to the brain's own server and read back at once", async 
     assert.equal(read.brain, "work");
     assert.ok((await tools.get("entry_history")!({ id: s.kickoff.id })).versions);
 
-    // A topic only the work PC has.
+    // A topic only the work PC has; retyping it finds it there by its slug.
     await tools.get("upsert_topic")!({ type: "orgs", slug: "acme", title: "Acme", brain: "work" });
     await s.work.refresh();
     assert.ok(s.work.getTopic("acme"));
     assert.ok(s.brains.reader("work").getTopic("acme"));
+    const retyped = await tools.get("retype_topic")!({ slug: "acme", type: "ideas" });
+    assert.equal(retyped.brain, "work");
+    await s.work.refresh();
+    assert.equal(s.work.getTopic("acme")!.meta.type, "ideas");
+    // Resolving tags or places against a named brain runs on its computer.
+    await s.work.upsertTag("clients", { name: "Clients" });
+    assert.equal((await tools.get("resolve_tags")!({ names: ["clients"], brain: "work" })).resolved[0].slug, "clients");
+    assert.ok(await tools.get("resolve_place")!({ text: "nowhere", brain: "work" }));
+    // Lock state across both, without forwarding.
+    const status = await tools.get("unlock_status")!({});
+    assert.deepEqual(status.brains.map((b: any) => b.id).sort(), ["personal", "work"]);
 
     // To-dos: listed across both, changed where they live.
     const todo = await tools.get("add_todo")!({ todo_type: "task", title: "Send the deck", brain: "work" });
