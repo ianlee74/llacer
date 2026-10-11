@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type PlaceInfo, type PlacesResponse, type RoleHistory } from "./api.ts";
 import { useWidth } from "./River.tsx";
-import { layersFor, pathIn, SHOW, type Level } from "./borders.ts";
+import { inside, layersFor, pathIn, SHOW, type Level } from "./borders.ts";
 
 const TILE = 256;
 const TYPED = new Set(["people", "places", "orgs", "projects", "pets"]);
@@ -95,7 +95,12 @@ function PlaceMap({ places, tiles, selected, homeNow, onSelect }: {
     const s = Math.min(2 ** 13, Math.max(1, Math.min((W - 120) / Math.max(x1 - x0, 1e-6), (H - 100) / Math.max(y1 - y0, 1e-6))));
     return { s, x: W / 2 - ((x0 + x1) / 2) * s, y: H / 2 - ((y0 + y1) / 2) * s };
   }
-  useEffect(() => { if (width) setView(fit()); }, [pts, width]);
+  // Fitted on its own until the user pans or zooms; after that only when the places themselves
+  // change (a load settling, the width changing or an entry count changing leave the view alone).
+  const moved = useRef(false);
+  const fitKey = places.map((p) => `${p.slug}@${p.coords!.lat},${p.coords!.lon}`).join("|");
+  useEffect(() => { moved.current = false; }, [fitKey]);
+  useEffect(() => { if (width && !moved.current) setView(fit()); }, [pts, width]);
   // A place picked elsewhere (the list, the record panel): bring it into view.
   useEffect(() => {
     if (!view || !selected) return;
@@ -115,6 +120,7 @@ function PlaceMap({ places, tiles, selected, homeNow, onSelect }: {
     const wheel = (e: WheelEvent) => {
       if (!view) return;
       e.preventDefault();
+      moved.current = true;
       const r = el.getBoundingClientRect();
       setView((v) => v && zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.002), v));
     };
@@ -148,6 +154,7 @@ function PlaceMap({ places, tiles, selected, homeNow, onSelect }: {
     if (ps.length > 1 && s.dist) {
       const mid = { x: (ps[0].x + ps[1].x) / 2, y: (ps[0].y + ps[1].y) / 2 };
       const z = zoomAt(s.mid.x, s.mid.y, Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) / s.dist, s.view);
+      moved.current = true;
       setView({ ...z, x: z.x + mid.x - s.mid.x, y: z.y + mid.y - s.mid.y });
       s.moved = 99;
     } else if (ps.length === 1) {
@@ -155,6 +162,7 @@ function PlaceMap({ places, tiles, selected, homeNow, onSelect }: {
       s.moved = Math.max(s.moved, Math.hypot(dx, dy));
       if (s.moved > 4) {
         if (!(e.currentTarget as Element).hasPointerCapture(e.pointerId)) (e.currentTarget as Element).setPointerCapture(e.pointerId);
+        moved.current = true;
         setView({ ...s.view, x: s.view.x + dx, y: s.view.y + dy });
       }
     }
@@ -238,13 +246,17 @@ function PlaceMap({ places, tiles, selected, homeNow, onSelect }: {
     for (const { level, layer } of layers) {
       if (!shown[level]) continue;
       const font = LABEL_FONT[level];
-      // At the area's middle; or, when that's off screen, the middle of the part that's on it.
+      // At the area's middle; or, when that's off screen, the middle of the part that's on it
+      // (if that spot is in the area: Canada's bounds reach well into the United States).
       const fits = layer.labels.flatMap((l) => {
         const x0 = Math.max(0, l.x0 * view.s + view.x), x1 = Math.min(W, l.x1 * view.s + view.x);
         const y0 = Math.max(0, l.y0 * view.s + view.y), y1 = Math.min(H, l.y1 * view.s + view.y);
         if (x1 <= x0 || y1 <= y0) return [];
         let x = l.x * view.s + view.x, y = l.y * view.s + view.y;
-        if (x < 0 || x > W || y < 0 || y > H) { x = (x0 + x1) / 2; y = (y0 + y1) / 2; }
+        if (x < 0 || x > W || y < 0 || y > H) {
+          x = (x0 + x1) / 2; y = (y0 + y1) / 2;
+          if (!inside(l, (x - view.x) / view.s, (y - view.y) / view.s)) return [];
+        }
         return [{ name: l.name, x, y, sw: x1 - x0, sh: y1 - y0 }];
       }).sort((a, b) => b.sw * b.sh - a.sw * a.sh);
       for (const l of fits) {
@@ -305,9 +317,9 @@ function PlaceMap({ places, tiles, selected, homeNow, onSelect }: {
           </svg>
         )}
         <div className="graph-tools" onPointerDown={(e) => e.stopPropagation()}>
-          <button type="button" className="pill-btn" onClick={() => setView(fit())}>Fit</button>
-          <button type="button" className="pill-btn" aria-label="Zoom in" onClick={() => setView((v) => v && zoomAt(W / 2, H / 2, 1.6, v))}>+</button>
-          <button type="button" className="pill-btn" aria-label="Zoom out" onClick={() => setView((v) => v && zoomAt(W / 2, H / 2, 1 / 1.6, v))}>−</button>
+          <button type="button" className="pill-btn" onClick={() => { moved.current = false; setView(fit()); }}>Fit</button>
+          <button type="button" className="pill-btn" aria-label="Zoom in" onClick={() => { moved.current = true; setView((v) => v && zoomAt(W / 2, H / 2, 1.6, v)); }}>+</button>
+          <button type="button" className="pill-btn" aria-label="Zoom out" onClick={() => { moved.current = true; setView((v) => v && zoomAt(W / 2, H / 2, 1 / 1.6, v)); }}>−</button>
           {tiles && <button type="button" className={`pill-btn${showTiles ? " on" : ""}`} aria-pressed={showTiles} onClick={toggleTiles}>Map tiles</button>}
         </div>
         {tileLayer.length > 0 && <span className="map-attrib">{tiles!.attribution}</span>}
