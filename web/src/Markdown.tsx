@@ -203,7 +203,7 @@ const partProps = (node: any) => {
 export interface DraftActions {
   /** Only the latest finished reply's draft can be saved or changed. */
   active: boolean;
-  /** Sends "save", followed by any privacy changes made on the card. */
+  /** Sends "save", followed by any privacy changes and marked words made on the card. */
   save(message?: string): void;
   change(): void;
 }
@@ -215,13 +215,39 @@ const quote = (text: string, max: number) => {
   return `“${t.length > max ? `${t.slice(0, max)}…` : t}”`;
 };
 
-/** "save", plus what the user changed: parts made public, and text they marked private. */
-export function saveMessage(parts: PrivatePart[], made: Set<number>, marked: string[]): string {
-  const lines = [
+/**
+ * What a selection in the draft can be marked as: kept private, or a person, organization,
+ * place or tag that llacer didn't pick up (it links or creates them when saving).
+ */
+export type MarkKind = "private" | "people" | "orgs" | "places" | "tag";
+export interface Mark { kind: MarkKind; text: string }
+
+export const MARK_KINDS: { kind: MarkKind; label: string; word: string; title: string }[] = [
+  { kind: "private", label: "◌ private", word: "Keep private", title: "Keep the selected words private (encrypted)" },
+  { kind: "people", label: "person", word: "Person", title: "The selected words name a person (a contact)" },
+  { kind: "orgs", label: "org", word: "Organization", title: "The selected words name an organization" },
+  { kind: "places", label: "place", word: "Place", title: "The selected words name a place" },
+  { kind: "tag", label: "tag", word: "Tag", title: "Tag the entry with the selected words" },
+];
+
+const markWord = (kind: MarkKind) => MARK_KINDS.find((k) => k.kind === kind)!.word;
+
+/**
+ * "save", plus what the user changed on the card: parts made public and text marked private
+ * (under "Privacy changes:"), and words marked as a person, org, place or tag (under
+ * "Link these:"). The agent's prompt (src/agent/prompts.ts) reads both lists.
+ */
+export function saveMessage(parts: PrivatePart[], made: Set<number>, marks: Mark[]): string {
+  const privacy = [
     ...[...made].sort((a, b) => a - b).map((i) => `- Make part ${i + 1} public: ${quote(parts[i]?.text ?? "", 80)}`),
-    ...marked.map((t) => `- Keep private: ${quote(t, 400)}`),
+    ...marks.filter((m) => m.kind === "private").map((m) => `- Keep private: ${quote(m.text, 400)}`),
   ];
-  return lines.length ? `save\n\nPrivacy changes:\n${lines.join("\n")}` : "save";
+  const links = marks.filter((m) => m.kind !== "private").map((m) => `- ${markWord(m.kind)}: ${quote(m.text, 120)}`);
+  const sections = [
+    ...(privacy.length ? [`Privacy changes:\n${privacy.join("\n")}`] : []),
+    ...(links.length ? [`Link these:\n${links.join("\n")}`] : []),
+  ];
+  return sections.length ? `save\n\n${sections.join("\n\n")}` : "save";
 }
 
 function DraftCard({ text }: { text: string }) {
@@ -229,7 +255,7 @@ function DraftCard({ text }: { text: string }) {
   const card = useRef<HTMLDivElement>(null);
   const parts = parseParts(text).filter((p) => p.text !== undefined);
   const [madePublic, setMadePublic] = useState<Set<number>>(new Set());
-  const [marked, setMarked] = useState<string[]>([]);
+  const [marks, setMarks] = useState<Mark[]>([]);
   const [hint, setHint] = useState("");
   const active = !!actions?.active;
   const choices: PartChoices = {
@@ -242,39 +268,58 @@ function DraftCard({ text }: { text: string }) {
     }),
   };
 
-  function markSelection() {
+  /** Marks the words selected in the draft as `kind`; a selection outside the card doesn't count. */
+  function markSelection(kind: MarkKind) {
     const sel = window.getSelection();
     const picked = sel?.toString().trim() ?? "";
     if (!picked || !sel?.anchorNode || !card.current?.contains(sel.anchorNode)) {
-      setHint("Select words in the draft first, then mark them private.");
+      setHint(kind === "private" ? "Select words in the draft first, then mark them private." : `Select words in the draft first, then mark them as a ${markWord(kind).toLowerCase()}.`);
       return;
     }
     setHint("");
-    setMarked((m) => (m.includes(picked) ? m : [...m, picked]));
+    // The same words carry one link mark (marking them again changes what they are) and can
+    // also be kept private; a sentence marked private can hold words marked as a person.
+    const same = (x: Mark) => x.text === picked && (x.kind === "private") === (kind === "private");
+    setMarks((m) => (m.some(same) ? m.map((x) => (same(x) ? { kind, text: picked } : x)) : [...m, { kind, text: picked }]));
     sel.removeAllRanges();
   }
 
-  const privateCount = parts.length - madePublic.size + marked.length;
+  const privateMarks = marks.filter((m) => m.kind === "private").length;
+  const linkMarks = marks.length - privateMarks;
+  const privateCount = parts.length - madePublic.size + privateMarks;
+  const notes = [
+    ...(privateCount > 0 ? [`${privateCount} private ${privateCount === 1 ? "part" : "parts"}: encrypted, the rest is public.`] : []),
+    ...(linkMarks > 0 ? [`${linkMarks} marked ${linkMarks === 1 ? "word" : "words"} will be linked when you save (new ones get created).`] : []),
+  ];
   return (
     <div className="draft-card" ref={card}>
       <span className="draftbadge">Draft entry</span>
       <PartsContext.Provider value={choices}><Markdown text={text} /></PartsContext.Provider>
-      {marked.length > 0 && (
-        <div className="pv-marked" aria-label="Marked private">
-          {marked.map((t) => (
-            <span key={t} className="pv">{quote(t, 60)}{active && <> <button type="button" className="pv-toggle" title="Don't mark this private" onClick={() => setMarked((m) => m.filter((x) => x !== t))}>×</button></>}</span>
+      {marks.length > 0 && (
+        <div className="pv-marked" aria-label="Marked words">
+          {marks.map((m) => (
+            <span key={`${m.kind}:${m.text}`} className={m.kind === "private" ? "pv" : `mk c-${m.kind}`}
+              title={m.kind === "private" ? "Kept private: encrypted, shown only while unlocked" : `Marked as a ${markWord(m.kind).toLowerCase()}: linked when you save`}>
+              {m.kind !== "private" && <i className="mk-kind">{markWord(m.kind)}</i>}{quote(m.text, 60)}
+              {active && <> <button type="button" className="pv-toggle" title="Remove this mark" onClick={() => setMarks((list) => list.filter((x) => x !== m))}>×</button></>}
+            </span>
           ))}
         </div>
       )}
       {active && (
         <>
           <div className="draft-actions">
-            <button type="button" className="btn-primary" onClick={() => actions!.save(saveMessage(parts, madePublic, marked))}>Save</button>
+            <button type="button" className="btn-primary" onClick={() => actions!.save(saveMessage(parts, madePublic, marks))}>Save</button>
             <button type="button" className="btn-ghost" onClick={actions!.change}>Change…</button>
-            <button type="button" className="btn-ghost" onMouseDown={(e) => e.preventDefault()} onClick={markSelection}
-              title="Select words in the draft, then keep them private">◌ Mark selection private</button>
           </div>
-          {(hint || privateCount > 0) && <p className="fine pv-note">{hint || `${privateCount} private ${privateCount === 1 ? "part" : "parts"}: encrypted, the rest is public.`}</p>}
+          <div className="draft-mark" role="group" aria-label="Mark the selected words as">
+            <span className="mk-label" title="Select words in the draft, then say what they are">Selected words are…</span>
+            {MARK_KINDS.map((k) => (
+              <button key={k.kind} type="button" className={`pv-toggle mk-btn c-${k.kind}`} title={k.title}
+                onMouseDown={(e) => e.preventDefault()} onClick={() => markSelection(k.kind)}>{k.label}</button>
+            ))}
+          </div>
+          {(hint || notes.length > 0) && <p className="fine pv-note">{hint || notes.join(" ")}</p>}
         </>
       )}
     </div>
