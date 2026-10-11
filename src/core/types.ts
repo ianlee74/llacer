@@ -56,6 +56,8 @@ export interface EntryMeta {
   project?: string;
   /** When the text was last rewritten (editEntry); earlier versions are in .brain/history. */
   edited?: string;
+  /** When text was last added to the end (appendToEntry). */
+  appended?: string;
   tags: string[];
   topics: string[];
   people?: string[];

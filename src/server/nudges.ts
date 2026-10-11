@@ -2,7 +2,7 @@
 // no journal entry for a while (4 hours by default). It shows as an indicator in the web app
 // (GET /api/context) and, on Windows, as a toast. Nudges of one kind never stack: there's at
 // most one active, the latest, and its toast replaces the one before it (same tag). Writing an
-// entry clears it, toast included. Still nothing hours later, it's raised again (replacing it).
+// entry, or adding to one, clears it, toast included. Still nothing hours later, it's raised again (replacing it).
 import { stat } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -30,16 +30,19 @@ export function journalNudgeHours(env: NodeJS.ProcessEnv = process.env, config: 
 }
 
 /**
- * When the user last journaled (ms), or null if never: the newest entry they wrote
- * (author "me"; research's entries don't count). While locked, a private entry's metadata
- * can't be read, so its file's last write stands in for it.
+ * When the user last journaled (ms), or null if never: the last time they wrote, added to or
+ * rewrote one of their entries (author "me"; research's entries don't count). The daily
+ * check-in appends to one entry all day, so an append resets the clock like a new entry.
+ * Metadata-only changes (`updated`: tagging, review) don't. While locked, a private entry's
+ * metadata can't be read, so its file's last write stands in for it.
  */
 export async function lastJournaled(vault: Vault): Promise<number | null> {
   await vault.refresh();
   let last: number | null = null;
   const seen = (t: number) => { if (Number.isFinite(t) && (last === null || t > last)) last = t; };
   for (const e of vault.allEntries()) {
-    if ((e.meta.author ?? "me") === "me") seen(Date.parse(e.meta.created));
+    if ((e.meta.author ?? "me") !== "me") continue;
+    for (const t of [e.meta.created, e.meta.appended, e.meta.edited]) if (t) seen(Date.parse(t));
   }
   if (!vault.session.unlocked) {
     for (const s of await vault.listPrivateStubs().catch(() => [])) {

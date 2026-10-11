@@ -50,6 +50,33 @@ test("only the user's own entries count as journaling", async () => {
   v.close();
 });
 
+test("adding to an entry counts as journaling; retagging it doesn't", async () => {
+  const v = await tempVault();
+  let now = Date.now();
+  const nudge = new JournalNudge(v, { hours: 4, now: () => now });
+  const { id } = await v.createEntry({ title: "Daily check-in: Oct 11" });
+  const created = (await lastJournaled(v))!;
+  now = created + 5 * HOUR;
+  await nudge.check();
+  assert.equal(nudge.active?.kind, "journal");
+
+  await v.updateEntryMeta(id, { add_tags: ["food"] });
+  assert.equal(await lastJournaled(v), created, "a metadata change isn't journaling");
+
+  await new Promise((r) => setTimeout(r, 1100)); // localIso has whole seconds
+  await v.appendToEntry(id, "Lunch was a turkey sandwich.");
+  const appended = (await lastJournaled(v))!;
+  assert.ok(appended > created, "the append resets the clock");
+  now = appended + HOUR;
+  await nudge.check();
+  assert.equal(nudge.active, null, "the append clears the nudge");
+  now = appended + 4.5 * HOUR;
+  await nudge.check();
+  const active = () => nudge.active; // read fresh (assert narrows a property)
+  assert.match(active()!.message, /No journal entry for 4 hours/, "4 hours after the append, nudged again");
+  v.close();
+});
+
 test("the journal nudge: raised after the gap, never stacked, cleared by an entry", async () => {
   const v = await tempVault();
   let now = Date.now();
