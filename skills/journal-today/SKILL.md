@@ -23,7 +23,7 @@ question, and keeps going one question at a time for as long as the user wants. 
 | 5 | vitamins | Did you take your vitamins? | a yes or no for today |
 | 6 | memorable | Did anything memorable happen? | a highlight, or an explicit "nothing special" |
 | 7 | exercise | What exercise did you get? | any activity (a walk, a workout, yard work), or an explicit "none" |
-| 8 | weight | Did you weigh in today? | a weight, or "no" (ask only if they've logged a weight in the last 30 days: `health_summary` for that range) |
+| 8 | weight | Did you weigh in this week? | a weight logged in the last 7 days (today included). Weekly is enough; more often is fine but never needed. Ask only when they track weight (a weight in the last 30 days) and none in the last 7 (`health_summary` for those ranges). A "no" today leaves it for tomorrow's check-in, not done for the week |
 
 "Today" is the user's local day from `get_context.now`. If it's before about 4 AM and they
 haven't checked in since yesterday's evening, ask whether they mean yesterday, and use that

@@ -764,7 +764,9 @@ export class Vault {
     await this.refresh();
     const entry = await this.loadEntry(id);
     const warnings: string[] = [];
-    entry.body = `${entry.body.trim()}\n\n## Addendum ${localIso()}\n\n${text.trim()}`;
+    const now = localIso();
+    entry.body = `${entry.body.trim()}\n\n## Addendum ${now}\n\n${text.trim()}`;
+    entry.meta.appended = now;
     if (!entry.meta.private) entry.body = await this.sealParts(entry.meta, entry.body, warnings);
     entry.meta.topics = this.linkedTopics(entry.meta, entry.body, entry.meta.topics, warnings);
     await this.saveEntry(entry);
