@@ -130,16 +130,23 @@ function sameBirthday(a?: string, b?: string): boolean {
 /**
  * Merges address-book `theirs` into the record `meta` (mutated) against `base` from the
  * last import (undefined on the first). Returns the conflicts, where the record's value was kept.
+ * `appendOnly` (an older or secondary address book) only fills empty fields and adds list
+ * values: nothing on the record is replaced or removed, and every disagreement is a conflict.
  */
-export function mergeFields(meta: Record<string, any>, theirs: ContactFields, base: MergeBase | undefined): Conflict[] {
+export function mergeFields(meta: Record<string, any>, theirs: ContactFields, base: MergeBase | undefined, appendOnly = false): Conflict[] {
   const conflicts: Conflict[] = [];
   for (const f of SCALAR_FIELDS) {
     const ours = meta[f];
     const next = theirs[f];
-    const [o, t, b] = [fingerprint(ours), fingerprint(next), base?.scalars[f]];
+    const [o, t, b] = [fingerprint(ours), fingerprint(next), appendOnly ? undefined : base?.scalars[f]];
     if (o === t) continue;
     if (f === "birthday" && sameBirthday(ours as string, next as string)) {
       if (next && !(next as string).startsWith("--")) meta[f] = next; // learn the year
+      continue;
+    }
+    if (appendOnly) {
+      if (ours === undefined) meta[f] = next;
+      else if (next !== undefined) conflicts.push({ field: f, ours, theirs: next });
       continue;
     }
     if (ours === undefined && b === undefined) meta[f] = next; // new information
@@ -152,8 +159,9 @@ export function mergeFields(meta: Record<string, any>, theirs: ContactFields, ba
     const next = (theirs[f] ?? []) as any[];
     const b = base?.lists[f] ?? { keys: [], items: [] };
     const nextByKey = new Map(next.map((x) => [itemKey(f, x), x]));
-    const baseKeys = new Set(b.keys);
-    const baseItems = new Set(b.items);
+    // Append-only never drops or relabels a value on the record.
+    const baseKeys = new Set(appendOnly ? [] : b.keys);
+    const baseItems = new Set(appendOnly ? [] : b.items);
     const out: any[] = [];
     for (const item of ours) {
       const k = itemKey(f, item);
