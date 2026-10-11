@@ -80,6 +80,7 @@ span.lockchip { cursor: default; }
 }
 .msg-me .via { display: block; font: 400 10.5px/1.6 var(--f-mono); color: var(--fg-3); margin-top: 3px; white-space: normal; }
 .msg-me .via .linkbtn { color: var(--fg-2); }
+.msg-me.queued { border-style: dashed; opacity: .75; }
 .answer { display: grid; gap: 9px; min-width: 0; }
 .who { display: flex; align-items: center; gap: 7px; font: 500 11px/1 var(--f-mono); color: var(--fg-3); letter-spacing: .06em; text-transform: uppercase; }
 .who i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }

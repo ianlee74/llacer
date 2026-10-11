@@ -5,6 +5,8 @@
 // carried on. One conversation is for asking, journaling and fixing things alike: Claude works
 // out which each message is. An idea from the rail opens a conversation the other way round:
 // llacer's question shows first, and nothing is sent until the user answers it.
+// The user can talk while llacer is still answering: what they add waits (as a queued bubble)
+// and goes as the next turn once the answer is done, several additions together as one.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, follow, Locked, NotSignedIn, type ConversationTurn, type JobEvent, type Opening, type TurnUsage, type VaultRef } from "./api.ts";
 
@@ -26,6 +28,8 @@ export interface Mine {
   key: string;
   text: string;
   voice?: boolean;
+  /** Said while llacer was still answering: sent once that answer is done. */
+  queued?: boolean;
 }
 
 export interface Reply {
@@ -116,6 +120,8 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
   const currentRef = useRef(currentId);
   /** Conversations with a turn in flight (state updates lag; this doesn't). */
   const busyRef = useRef(new Set<string>());
+  /** What the user added while a turn was in flight, per conversation, and who's waiting for it to go. */
+  const queuedRef = useRef(new Map<string, { key: string; text: string; voice?: boolean; sent(reply: string | null): void }[]>());
   const callbacks = useRef(opts);
   callbacks.current = opts;
 
@@ -134,13 +140,35 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     storeCurrent(id);
   };
 
+  /** The turn is over: what the user added meanwhile goes next, as one message. */
+  const idle = (id: string) => {
+    setBusy(id, false);
+    const waiting = queuedRef.current.get(id);
+    if (!waiting?.length) return;
+    queuedRef.current.delete(id);
+    const text = waiting.map((q) => q.text).join("\n\n");
+    const voice = waiting.some((q) => q.voice) || undefined;
+    const keys = new Set(waiting.map((q) => q.key));
+    const key = nextKey();
+    setBusy(id, true);
+    patch(id, (t) => ({
+      ...t,
+      items: [
+        ...t.items.map((m) => (m.role === "me" && keys.has(m.key) ? { ...m, queued: undefined } : m)),
+        { role: "llacer", key, ask: text, voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
+      ],
+    }));
+    for (const q of waiting) q.sent(key);
+    void runRef.current(id, key, text, { voice });
+  };
+
   /** Streams a turn's events into the reply `key` of conversation `id`. */
   const followTurn = useCallback((id: string, key: string, job: string) => {
     follow(job, (e) => updateReply(id, key, (r) => apply(r, e)), () => {
       updateReply(id, key, (r) => ({ ...r, done: true, status: undefined, waiting: false }));
-      setBusy(id, false);
       if (currentRef.current !== id) patch(id, (t) => ({ ...t, unseen: true }));
       callbacks.current.onTurnDone?.(id);
+      idle(id);
     });
   }, []);
 
@@ -157,13 +185,16 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     } catch (err) {
       if (err instanceof NotSignedIn) callbacks.current.onSignedOut();
       updateReply(id, key, (r) => ({ ...r, done: true, status: undefined, error: (err as Error).message }));
-      setBusy(id, false);
+      idle(id);
     }
   }, [followTurn]);
+  const runRef = useRef(run);
+  runRef.current = run;
 
   /**
    * Sends a message: into the conversation showing, or (`fresh`) into a new one, which then
-   * shows. Returns the reply's key.
+   * shows. Returns the reply's key. While llacer is still answering, the message waits its turn
+   * (a queued bubble) and this resolves once it's sent, or with null if it's taken back.
    */
   const send = useCallback(async (text: string, how: { voice?: boolean; fresh?: boolean } = {}): Promise<string | null> => {
     text = text.trim();
@@ -173,7 +204,15 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
       id = newId();
       show(id);
     }
-    if (busyRef.current.has(id)) return null;
+    if (busyRef.current.has(id)) {
+      const mine = nextKey();
+      patch(id, (t) => ({ ...t, items: [...t.items, { role: "me", key: mine, text, voice: how.voice, queued: true }] }));
+      return new Promise<string | null>((sent) => {
+        const list = queuedRef.current.get(id) ?? [];
+        list.push({ key: mine, text, voice: how.voice, sent });
+        queuedRef.current.set(id, list);
+      });
+    }
     setBusy(id, true);
     const key = nextKey();
     patch(id, (t) => ({
@@ -187,6 +226,20 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     await run(id, key, text, how);
     return key;
   }, [run]);
+
+  /** Takes back a message that's still waiting for llacer to finish. */
+  const unqueue = useCallback((key: string) => {
+    for (const [id, list] of queuedRef.current) {
+      const q = list.find((x) => x.key === key);
+      if (!q) continue;
+      const rest = list.filter((x) => x !== q);
+      if (rest.length) queuedRef.current.set(id, rest);
+      else queuedRef.current.delete(id);
+      patch(id, (t) => ({ ...t, items: t.items.filter((m) => m.key !== key) }));
+      q.sent(null);
+      return;
+    }
+  }, []);
 
   /**
    * The user's answer to `approval_needed`: yes sends the same message again, into the same
@@ -259,6 +312,8 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
       const { [id]: _gone, ...rest } = all;
       return rest;
     });
+    for (const q of queuedRef.current.get(id) ?? []) q.sent(null);
+    queuedRef.current.delete(id);
     if (currentRef.current === id) newConversation();
   }, [newConversation]);
 
@@ -275,7 +330,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     /** Conversations with a turn in flight, and ones with a reply not yet seen. */
     busyIds: all.filter((t) => t.busy).map((t) => t.id),
     unseenIds: all.filter((t) => t.unseen).map((t) => t.id),
-    send, answerApproval, open, openWith, newConversation, forget,
+    send, unqueue, answerApproval, open, openWith, newConversation, forget,
   };
 }
 

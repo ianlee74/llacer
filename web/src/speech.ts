@@ -130,6 +130,8 @@ export class Speaker {
   onIdle?: () => void;
   /** A word is being spoken (drives the orb). */
   onWord?: () => void;
+  /** An utterance started: the words now coming out of the speaker. */
+  onSay?: (text: string) => void;
 
   get busy(): boolean {
     return this.current !== null || this.queue.length > 0;
@@ -158,6 +160,7 @@ export class Speaker {
       if (this.current === u) this.next();
     };
     this.current = u;
+    this.onSay?.(text);
     speechSynthesis.speak(u);
   }
 
@@ -219,18 +222,21 @@ function balanced(s: string): boolean {
  * Reads a reply aloud as it streams in. `text` grows; `done` says it's complete. Returns
  * whether it's speaking, and a way to stop.
  */
-export function useReadAloud(key: string | null, text: string, done: boolean, opts: { onWord?: () => void } = {}) {
+export function useReadAloud(key: string | null, text: string, done: boolean, opts: { onWord?: () => void; onSay?: (text: string) => void } = {}) {
   const speaker = useRef<Speaker | null>(null);
   const feed = useRef<{ key: string | null; feed: SentenceFeed; stopped?: boolean }>({ key: null, feed: new SentenceFeed() });
   const [speaking, setSpeaking] = useState(false);
   const onWord = useRef(opts.onWord);
   onWord.current = opts.onWord;
+  const onSay = useRef(opts.onSay);
+  onSay.current = opts.onSay;
 
   if (!speaker.current) {
     speaker.current = new Speaker();
     speaker.current.onStart = () => setSpeaking(true);
     speaker.current.onIdle = () => setSpeaking(false);
     speaker.current.onWord = () => onWord.current?.();
+    speaker.current.onSay = (t) => onSay.current?.(t);
   }
 
   useEffect(() => {
@@ -253,6 +259,31 @@ export function useReadAloud(key: string | null, text: string, done: boolean, op
       speaker.current!.cancel();
     },
   };
+}
+
+/*
+ * Barge-in: the microphone stays open while llacer talks, so the user can cut in. Without
+ * headphones it also hears llacer itself (the browser's echo cancellation doesn't cover
+ * speechSynthesis), so what's heard while llacer is audible is checked against what it just said.
+ */
+const word = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
+const words = (s: string) => s.split(/\s+/).map(word).filter(Boolean);
+
+/** Whether what was heard is the user, not llacer's own voice: a couple of words it didn't say, or mostly new words. */
+export function fromUser(heard: string, said: string): boolean {
+  const own = new Set(words(said));
+  const w = words(heard);
+  const novel = w.filter((x) => !own.has(x)).length;
+  return novel >= 2 || (w.length > 0 && novel / w.length >= 0.5);
+}
+
+/** What was heard without llacer's own words at the start (picked up before the user cut in). */
+export function dropEcho(heard: string, said: string): string {
+  const own = new Set(words(said));
+  const parts = heard.trim().split(/\s+/);
+  let i = 0;
+  while (i < parts.length && (own.has(word(parts[i])) || !word(parts[i]))) i++;
+  return i >= 3 ? parts.slice(i).join(" ") : heard.trim();
 }
 
 /** Keeps the screen on while `active` (screen wake lock), taking it again when the page comes back. */

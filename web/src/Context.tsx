@@ -115,7 +115,7 @@ export function ConverseRail({ ctx, suggestions, showIdeas, busy, history, onNew
         <h2 className="eyebrow">Shortcuts</h2>
         <button type="button" className="cr-key" onClick={onSearch}><span>Jump to anything</span><span className="kbd">Ctrl K</span></button>
         <div className="cr-key"><span>New line</span><span className="kbd">Shift Enter</span></div>
-        {onVoice && <button type="button" className="cr-key" onClick={onVoice} disabled={busy}><span>Talk hands-free</span><span className="kbd">◉ Voice</span></button>}
+        {onVoice && <button type="button" className="cr-key" onClick={onVoice}><span>Talk hands-free</span><span className="kbd">◉ Voice</span></button>}
       </section>
     </aside>
   );

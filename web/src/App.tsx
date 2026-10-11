@@ -243,7 +243,7 @@ export function App() {
 
   /** Enter in the ask box. Outside Converse the conversation opens: beside Explore when there's room, else Converse. */
   function submit() {
-    if (!draft.trim() || busy) return;
+    if (!draft.trim()) return; // while llacer answers, it waits its turn (a queued bubble)
     const text = draft;
     setDraft("");
     const away = route.view !== "converse";
@@ -274,7 +274,7 @@ export function App() {
   function tapOrb() {
     if (listening) listener.current.stop();
     else if (reading.speaking) reading.stop();
-    else if (!busy) listen();
+    else listen();
   }
 
   // --- Private data ----------------------------------------------------------------------------
@@ -341,7 +341,7 @@ export function App() {
         <div className="transcript-row">
           <div className={`transcript${listening ? " live" : ""}`} aria-live="polite">{transcript}</div>
           {canListen && route.view === "converse" && (
-            <button type="button" className="pill-btn" onClick={() => { reading.stop(); setVoiceOpen(true); }} disabled={busy}>
+            <button type="button" className="pill-btn" onClick={() => { reading.stop(); setVoiceOpen(true); }}>
               ◉ Voice mode
             </button>
           )}
@@ -351,9 +351,9 @@ export function App() {
         below={phone} placeholder={placeholder ?? (route.view === "converse" ? PLACEHOLDER : "Ask, or jump to a person, place, entry or date…")}
         onUnlock={() => setUnlockAsk({})}>
         {draft.trim()
-          ? <button className="send" disabled={busy} aria-label="Send">Send</button>
+          ? <button className="send" aria-label={busy ? "Send when llacer is done" : "Send"} title={busy ? "Goes as soon as llacer finishes this answer" : undefined}>Send</button>
           : <Orb state={orbState} title={canListen ? undefined : listenProblem() ?? undefined}
-              onTap={tapOrb} onHoldStart={() => { if (!busy) listen(true); }} onHoldEnd={() => listener.current.stop()} />}
+              onTap={tapOrb} onHoldStart={() => listen(true)} onHoldEnd={() => listener.current.stop()} />}
       </Omnibox>
     </div>
   );
@@ -474,6 +474,7 @@ export function App() {
                 : { reason: "Private entries weren't included in this answer. Unlocking lets llacer check again.", then: recheck(r) })}
               onRecheck={(r) => recheck(r)()}
               onApproval={(r, yes) => void chat.answerApproval(r, yes)}
+              onUnqueue={chat.unqueue}
               onReadAloud={canSpeak ? (r) => setAloud((a) => ({ key: r.key, n: (a?.n ?? 0) + 1 })) : undefined} />
           ))}
         </main>
@@ -539,18 +540,20 @@ const CHANGE_WORDS: Record<string, Record<Change["change"], string>> = {
   todo: { created: "Added to-do", updated: "Updated to-do", resolved: "Closed to-do" },
 };
 
-function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, onUnlock, onRecheck, onApproval, onReadAloud }: {
+function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, onUnlock, onRecheck, onApproval, onUnqueue, onReadAloud }: {
   item: Item; last: boolean; busy: boolean; unlockedNow: boolean;
   onJournal(text: string): void; onSave(r: Reply, message?: string): void; onChange(): void;
-  onUnlock(r: Reply): void; onRecheck(r: Reply): void; onApproval(r: Reply, yes: boolean): void; onReadAloud?: (r: Reply) => void;
+  onUnlock(r: Reply): void; onRecheck(r: Reply): void; onApproval(r: Reply, yes: boolean): void; onUnqueue(key: string): void; onReadAloud?: (r: Reply) => void;
 }) {
   if (item.role === "me") {
     return (
-      <div className="msg-me">
+      <div className={`msg-me${item.queued ? " queued" : ""}`}>
         {item.text}
         <span className="via">
           {item.voice && <>🎙 spoken · </>}
-          <button type="button" className="linkbtn" onClick={() => onJournal(item.text)}>Journal this</button>
+          {item.queued
+            ? <>sends when llacer is done · <button type="button" className="linkbtn" onClick={() => onUnqueue(item.key)}>Take back</button></>
+            : <button type="button" className="linkbtn" onClick={() => onJournal(item.text)}>Journal this</button>}
         </span>
       </div>
     );
