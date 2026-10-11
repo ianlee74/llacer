@@ -195,6 +195,38 @@ test("import: a true merge with hand and research edits", async () => {
   assert.equal(v.getTopic("pat-kim")!.meta.gender, "female");
 });
 
+test("import: append_only (an older address book) adds values and never replaces or removes", async () => {
+  const card = (extra: string[]) => ["BEGIN:VCARD", "VERSION:3.0", "FN:Pat Kim", "N:Kim;Pat;;;", ...extra, "END:VCARD"].join("\n");
+  const { v, r, dir } = await setup(card(["EMAIL:pat@new.com", "TEL:+1 555 555 0100", "TITLE:Director", "CATEGORIES:myContacts,Book Club"]));
+  await importContacts(v, r, { paths: [dir] });
+  const before = await readFile(v.p(".brain", "contacts-base.json"), "utf8");
+
+  // The older account: a stale email (no current one), an old title, a new phone, a birthday, a new group.
+  const old = await mkdtemp(path.join(os.tmpdir(), "llacer-import-old-"));
+  await writeFile(path.join(old, "old.vcf"), [
+    card(["EMAIL:pat@old.com", "TEL:+1 555 555 0177", "TITLE:Engineer", "BDAY:1990-04-02", "CATEGORIES:myContacts,Chess Club"]),
+    ["BEGIN:VCARD", "VERSION:3.0", "FN:Lee Park", "N:Park;Lee;;;", "TITLE:Chef", "END:VCARD"].join("\n"),
+  ].join("\n"));
+  const res: any = await importContacts(v, r, { paths: [old], append_only: true });
+  const m = v.getTopic("pat-kim")!.meta;
+  assert.deepEqual(m.emails.map((e: any) => e.value), ["pat@new.com", "pat@old.com"], "the current email is kept, the old one added");
+  assert.deepEqual(m.phones.map((p: any) => p.value).length, 2);
+  assert.equal(m.job_title, "Director", "an existing value is never replaced");
+  assert.equal(m.birthday, "1990-04-02", "an empty field is filled");
+  assert.deepEqual(res.conflicts, [{ topic: "pat-kim", field: "job_title", kept: "Director", address_book: "Engineer" }]);
+  const groups = (m.relations ?? []).map((x: any) => x.with).sort();
+  assert.ok(groups.includes("book-club") && groups.includes("chess-club"), "relations are only added");
+  assert.equal(v.getTopic("lee-park")!.meta.job_title, "Chef", "new records are created as usual");
+
+  // The main address book still merges as before: its base for Pat was left alone.
+  const base = JSON.parse(await readFile(v.p(".brain", "contacts-base.json"), "utf8"));
+  assert.deepEqual(base["pat-kim"].scalars, JSON.parse(before)["pat-kim"].scalars);
+  await importContacts(v, r, { paths: [dir] });
+  const again = v.getTopic("pat-kim")!.meta;
+  assert.ok(again.emails.some((e: any) => e.value === "pat@old.com"), "the appended email counts as added by hand");
+  assert.equal(again.job_title, "Director");
+});
+
 test("private notes and IDs: one API, queued while locked", async () => {
   const { v, r, dir, unlock } = await setup("BEGIN:VCARD\nVERSION:3.0\nFN:Sam Lee\nEND:VCARD\n");
   await importContacts(v, r, { paths: [dir] });

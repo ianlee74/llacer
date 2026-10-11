@@ -37,6 +37,12 @@ export interface ImportOptions {
   contacts?: { contact: Contact; file: string }[];
   /** Answers saved to contacts-map.yaml before importing (a dry run only tries them). */
   classify?: Partial<ContactsMap>;
+  /**
+   * For an older or secondary address book: records that already exist only gain values
+   * (empty fields filled, new list values, relations and tags added); nothing on them is
+   * replaced or removed, and the merge base of the main address book is left as it was.
+   */
+  append_only?: boolean;
 }
 
 interface Group { key: string; ref: string; cards: Contact[]; files: Set<string>; merged: Contact }
@@ -290,7 +296,7 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
     const list: Relation[] = [...(t.meta.relations ?? [])];
     const same = list.find((x) => x.kind === r.kind && x.with === r.with);
     if (!same) list.push(r);
-    else if (!same.source || same.source.startsWith("contacts:")) Object.assign(same, r);
+    else if (!opts.append_only && (!same.source || same.source.startsWith("contacts:"))) Object.assign(same, r);
     t.meta.relations = list;
     if (!fresh.has(t.meta.slug)) fresh.set(t.meta.slug, new Set());
     fresh.get(t.meta.slug)!.add(key);
@@ -329,8 +335,11 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
     const theirs = contactFields(c);
     // Only people and pets have a gender; on anything else it's a sign the record is misfiled.
     if ((p.type !== "people" && p.type !== "pets") || reclassify.some((x) => x.topic === slug)) delete theirs.gender;
-    for (const x of mergeFields(m, theirs, base[slug])) conflicts.push({ ...x, topic: slug, title: m.title });
-    nextBase[slug] = { ...mergeBase(theirs), refs, imported: now };
+    const appendOnly = !!opts.append_only && original.has(slug);
+    for (const x of mergeFields(m, theirs, base[slug], appendOnly)) conflicts.push({ ...x, topic: slug, title: m.title });
+    nextBase[slug] = appendOnly && base[slug]
+      ? { ...base[slug], refs: uniq([...(base[slug].refs ?? []), ...refs]) }
+      : { ...mergeBase(theirs), refs, imported: now };
     if (c.note) privatePatches.push({ topic: slug, google_note: c.note, google_note_label: `From Google Contacts (${now.slice(0, 10)})` });
     if (p.type === "people" && !reclassify.some((x) => x.topic === slug)) {
       if (c.org) {
@@ -365,12 +374,16 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
     }
     // Relations from an earlier import that the address book no longer has.
     const keep = fresh.get(slug) ?? new Set<string>();
-    const rels = ((m.relations ?? []) as Relation[]).filter((r) => !r.source || !refs.includes(r.source) || keep.has(`${r.kind}|${r.with}`));
+    const rels = ((m.relations ?? []) as Relation[]).filter((r) => appendOnly || !r.source || !refs.includes(r.source) || keep.has(`${r.kind}|${r.with}`));
     if (rels.length) m.relations = rels;
     else delete m.relations;
     const o = offered.get(slug);
-    if (o?.relations.size) nextBase[slug].relations = [...o.relations];
-    if (o?.tags.size) nextBase[slug].tags = [...o.tags];
+    if (appendOnly && base[slug]) {
+      // Keep the main address book's offers; what this one adds counts as added by hand.
+    } else {
+      if (o?.relations.size) nextBase[slug].relations = [...o.relations];
+      if (o?.tags.size) nextBase[slug].tags = [...o.tags];
+    }
   }
 
   // Organizations an import made that nothing points at any more (e.g. a label now read as a tag).
