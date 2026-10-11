@@ -177,6 +177,9 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
 .c-tag { --c: var(--accent); }
 .mk { background: color-mix(in srgb, var(--c, var(--fg-2)) 16%, transparent); border-radius: 4px; padding: 0 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .mk-kind { font: 600 10px/1 var(--f-mono); letter-spacing: .06em; text-transform: uppercase; font-style: normal; color: var(--c, var(--fg-2)); margin-right: 5px; }
+.mk .mk-pill { color: var(--fg); border-color: var(--c, var(--line-strong)); }
+.mk .mk-pill::before { content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--c, var(--fg-2)); margin-right: 4px; vertical-align: 1px; }
+.pv .mk-pill { color: var(--fg); border-color: var(--pv, var(--t-private)); }
 .draft-mark { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .mk-label { font: 500 12px/1.4 var(--f-body); color: var(--fg-3); margin-right: 2px; }
 .mk-btn::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--c, var(--fg-2)); margin-right: 5px; vertical-align: 1px; }

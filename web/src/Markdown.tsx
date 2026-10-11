@@ -250,6 +250,66 @@ export function saveMessage(parts: PrivatePart[], made: Set<number>, marks: Mark
   return sections.length ? `save\n\n${sections.join("\n\n")}` : "save";
 }
 
+/** The marks a draft card shows inline: `matched` collects the ones the text contained as the tree was built. */
+interface MarksInText { list: Mark[]; matched: Set<number> }
+
+/**
+ * Wraps each mark's words, wherever a text node contains them, in an element the renderer shows
+ * tinted (data-mark = the mark's index). The earliest match wins, the longest at the same spot,
+ * and the words inside a match are split again, so a sentence kept private can hold a person.
+ */
+function remarkMarks({ list, matched }: MarksInText) {
+  const split = (value: string, pool: number[]): any[] => {
+    let best: { i: number; at: number } | null = null;
+    for (const i of pool) {
+      const at = value.indexOf(list[i].text);
+      if (at >= 0 && (!best || at < best.at || (at === best.at && list[i].text.length > list[best.i].text.length))) best = { i, at };
+    }
+    if (!best) return value ? [{ type: "text", value }] : [];
+    const m = list[best.i];
+    matched.add(best.i);
+    return [
+      ...split(value.slice(0, best.at), []),
+      { type: "markedWords", children: split(m.text, pool.filter((i) => i !== best.i)), data: { hName: "span", hProperties: { dataMark: String(best.i) } } },
+      ...split(value.slice(best.at + m.text.length), pool),
+    ];
+  };
+  return (tree: any) => {
+    if (!list.length) return;
+    const pool = list.map((_, i) => i);
+    const walk = (parent: any) => {
+      if (!Array.isArray(parent.children)) return;
+      parent.children = parent.children.flatMap((child: any) => {
+        if (child.type === "text") return split(child.value, pool);
+        walk(child);
+        return [child];
+      });
+    };
+    walk(tree);
+  };
+}
+
+/** A draft card's marks, for the inline renderer: which they are, and how to take one off. */
+interface MarkChoices { marks: Mark[]; active: boolean; remove(i: number): void }
+
+const MarksContext = createContext<MarkChoices | null>(null);
+
+const markTitle = (m: Mark) => (m.kind === "private" ? "Kept private: encrypted, shown only while unlocked" : `Marked as a ${markWord(m.kind).toLowerCase()}: linked when you save`);
+
+/** Marked words in the draft text: tinted like a private part, with a pill that says what they are and takes the mark off. */
+function InlineMark({ index, children }: { index: number; children: ReactNode }) {
+  const ctx = useContext(MarksContext);
+  const m = ctx?.marks[index];
+  if (!m || !ctx) return <>{children}</>;
+  const kind = MARK_KINDS.find((k) => k.kind === m.kind)!;
+  return (
+    <span className={m.kind === "private" ? "pv" : `mk c-${m.kind}`} title={markTitle(m)}>
+      {children}
+      {ctx.active && <> <button type="button" className="pv-toggle mk-pill" title="Remove this mark" onClick={() => ctx.remove(index)}>{kind.label} ×</button></>}
+    </span>
+  );
+}
+
 function DraftCard({ text }: { text: string }) {
   const actions = useContext(DraftContext);
   const card = useRef<HTMLDivElement>(null);
@@ -258,6 +318,16 @@ function DraftCard({ text }: { text: string }) {
   const [marks, setMarks] = useState<Mark[]>([]);
   const [hint, setHint] = useState("");
   const active = !!actions?.active;
+  // Marks show inline where the text contains their words; the rest are listed under the text.
+  // The plugin fills `matched` while the Markdown below renders, so the list catches up after.
+  const inText = useRef<MarksInText>({ list: marks, matched: new Set() });
+  inText.current = { list: marks, matched: new Set() };
+  const [unmatched, setUnmatched] = useState<number[]>([]);
+  useEffect(() => {
+    const now = marks.map((_, i) => i).filter((i) => !inText.current.matched.has(i));
+    setUnmatched((was) => (was.length === now.length && was.every((x, j) => x === now[j]) ? was : now));
+  });
+  const markChoices: MarkChoices = { marks, active, remove: (i) => setMarks((list) => list.filter((_, j) => j !== i)) };
   const choices: PartChoices = {
     active,
     isPrivate: (i) => !madePublic.has(i),
@@ -294,14 +364,15 @@ function DraftCard({ text }: { text: string }) {
   return (
     <div className="draft-card" ref={card}>
       <span className="draftbadge">Draft entry</span>
-      <PartsContext.Provider value={choices}><Markdown text={text} /></PartsContext.Provider>
-      {marks.length > 0 && (
-        <div className="pv-marked" aria-label="Marked words">
-          {marks.map((m) => (
-            <span key={`${m.kind}:${m.text}`} className={m.kind === "private" ? "pv" : `mk c-${m.kind}`}
-              title={m.kind === "private" ? "Kept private: encrypted, shown only while unlocked" : `Marked as a ${markWord(m.kind).toLowerCase()}: linked when you save`}>
+      <PartsContext.Provider value={choices}>
+        <MarksContext.Provider value={markChoices}><Markdown text={text} marks={inText.current} /></MarksContext.Provider>
+      </PartsContext.Provider>
+      {unmatched.length > 0 && (
+        <div className="pv-marked" aria-label="Marked words not found in the text as written">
+          {unmatched.map((i) => marks[i]).filter(Boolean).map((m, j) => (
+            <span key={`${m.kind}:${m.text}`} className={m.kind === "private" ? "pv" : `mk c-${m.kind}`} title={markTitle(m)}>
               {m.kind !== "private" && <i className="mk-kind">{markWord(m.kind)}</i>}{quote(m.text, 60)}
-              {active && <> <button type="button" className="pv-toggle" title="Remove this mark" onClick={() => setMarks((list) => list.filter((x) => x !== m))}>×</button></>}
+              {active && <> <button type="button" className="pv-toggle" title="Remove this mark" onClick={() => markChoices.remove(unmatched[j])}>×</button></>}
             </span>
           ))}
         </div>
@@ -341,6 +412,8 @@ const components: Components = {
   span: ({ node, children }) => {
     const p = partProps(node);
     if (p) return <Part block={false} {...p}>{children}</Part>;
+    const mark = node?.properties?.dataMark;
+    if (mark !== undefined) return <InlineMark index={Number(mark)}>{children}</InlineMark>;
     const cls: string[] = (node?.properties?.className as string[]) ?? [];
     return <span className={cls.join(" ") || undefined} title={node?.properties?.title as string | undefined}>{children}</span>;
   },
@@ -357,9 +430,10 @@ const components: Components = {
   },
 };
 
-/** Renders Markdown safely. `draft` wires the Save/Change buttons of a ```draft block. */
-export function Markdown({ text, draft }: { text: string; draft?: DraftActions }) {
+/** Renders Markdown safely. `draft` wires the Save/Change buttons of a ```draft block; `marks` is the card's own (words it shows tinted). */
+export function Markdown({ text, draft, marks }: { text: string; draft?: DraftActions; marks?: MarksInText }) {
   const source = wikilinks(/<private\b/i.test(text) ? normalizeParts(text) : text);
-  const md = <div className="md"><ReactMarkdown remarkPlugins={[remarkGfm, remarkPrivate]} components={components} urlTransform={safeUrl} skipHtml>{source}</ReactMarkdown></div>;
+  const plugins = marks?.list.length ? [remarkGfm, remarkPrivate, [remarkMarks, marks] as any] : [remarkGfm, remarkPrivate];
+  const md = <div className="md"><ReactMarkdown remarkPlugins={plugins} components={components} urlTransform={safeUrl} skipHtml>{source}</ReactMarkdown></div>;
   return draft ? <DraftContext.Provider value={draft}>{md}</DraftContext.Provider> : md;
 }
