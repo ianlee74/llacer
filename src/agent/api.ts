@@ -12,13 +12,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type {
   BetaContentBlock, BetaContentBlockParam, BetaMessage, BetaMessageParam, BetaMessageStreamParams,
-  BetaRawMessageStreamEvent, BetaTextBlockParam, BetaTool, BetaToolResultBlockParam, BetaToolUseBlock,
+  BetaRawMessageStreamEvent, BetaTextBlockParam, BetaTool, BetaToolResultBlockParam, BetaToolUnion, BetaToolUseBlock,
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Availability, JobEvent } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
-import { systemPrompt, userMessage } from "./prompts.ts";
+import { foodWebFor, systemPrompt, userMessage } from "./prompts.ts";
 import { UsageTally } from "./usage.ts";
 
 export const DEFAULT_API_MODEL = "claude-sonnet-5-5";
@@ -62,7 +62,9 @@ interface Conversation {
   token: string;
   mcp: Client;
   /** The chat's tools, as the API takes them (fixed for the conversation, so the cache holds). */
-  tools: BetaTool[];
+  tools: BetaToolUnion[];
+  /** Whether the server's web search is among them (food lookups only). */
+  web: boolean;
   history: BetaMessageParam[];
   idle?: NodeJS.Timeout;
 }
@@ -163,7 +165,7 @@ export class ApiEngine implements Engine {
   private async request(conv: Conversation, emit: (e: JobEvent) => void, signal: AbortSignal, turn: { text?: boolean; newBlock?: boolean }): Promise<BetaMessage> {
     // Haiku has no server-side fallback (the parameter is pointless there).
     const fallbacks = /^claude-haiku-/.test(this.model) ? {} : { fallbacks: "default" as const, betas: [FALLBACK_BETA] };
-    const system: BetaTextBlockParam[] = [{ type: "text", text: systemPrompt(), cache_control: { type: "ephemeral" } }];
+    const system: BetaTextBlockParam[] = [{ type: "text", text: systemPrompt({ web: conv.web }), cache_control: { type: "ephemeral" } }];
     const stream = this.sdk().beta.messages.stream({
       model: this.model,
       max_tokens: MAX_TOKENS,
@@ -219,15 +221,16 @@ export class ApiEngine implements Engine {
       return existing;
     }
     const { tools } = await mcp.listTools(undefined, { signal });
+    const web = foodWebFor("api");
     const conv: Conversation = {
-      token: job.mcp.token, mcp, history: [],
-      tools: tools.map((t, i): BetaTool => ({
+      token: job.mcp.token, mcp, history: [], web,
+      tools: [...(web ? webTools(this.model) : []), ...tools.map((t, i): BetaTool => ({
         name: t.name,
         description: t.description ?? "",
         input_schema: t.inputSchema as BetaTool["input_schema"],
         // The breakpoint on the last tool caches the whole (deterministic) tool list.
         ...(i === tools.length - 1 ? { cache_control: { type: "ephemeral" } } : {}),
-      })),
+      }))],
     };
     this.conversations.set(job.conversation, conv);
     return conv;
@@ -257,6 +260,20 @@ export function echo(content: BetaContentBlock[]): BetaContentBlockParam[] {
   const boundary = content.findLastIndex((b) => b.type === "fallback");
   const internal = new Set(["thinking", "redacted_thinking", "tool_use", "server_tool_use"]);
   return (boundary < 0 ? content : content.filter((b, i) => i >= boundary || !internal.has(b.type))) as BetaContentBlockParam[];
+}
+
+/** Searches a turn may make (each is billed). A food lookup needs one or two. */
+const WEB_MAX_USES = 5;
+
+/**
+ * The server's web search and fetch, for food lookups (LLACER_FOOD_WEB). Models that have them use
+ * the dynamic-filtering versions; older ones the basic ones.
+ */
+export function webTools(model: string): BetaToolUnion[] {
+  const dynamic = /^claude-(fable|mythos|opus-5|opus-4-[6-9]|sonnet-5|sonnet-4-6)/.test(model);
+  return dynamic
+    ? [{ type: "web_search_20260209", name: "web_search", max_uses: WEB_MAX_USES }, { type: "web_fetch_20260209", name: "web_fetch", max_uses: WEB_MAX_USES }]
+    : [{ type: "web_search_20250305", name: "web_search", max_uses: WEB_MAX_USES }, { type: "web_fetch_20250910", name: "web_fetch", max_uses: WEB_MAX_USES }];
 }
 
 /** The SDK's errors, said plainly. */

@@ -882,9 +882,13 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     return tagged(b, await ctx.researchFor(b.def.id).begin(o));
   });
 
-  tool("research_status", "Cursors, reviewed counts, recent runs, lock and pending-review count.", { ...writeBrain }, async ({ brain }) => {
+  tool("research_status", "Cursors, reviewed counts, recent runs, lock and pending-review count, and how many foods wait for a web lookup (food_queue).", { ...writeBrain }, async ({ brain }) => {
     const b = await targetOf({ brain });
-    return tagged(b, { ...(await ctx.researchFor(b.def.id).status()), open_questions: (await b.vault.todos.list({ todo_type: "question", author: "agent", limit: 1 })).total });
+    return tagged(b, {
+      ...(await ctx.researchFor(b.def.id).status()),
+      open_questions: (await b.vault.todos.list({ todo_type: "question", author: "agent", limit: 1 })).total,
+      foods_waiting: (await b.vault.foods.pending()).length,
+    });
   });
 
   tool(

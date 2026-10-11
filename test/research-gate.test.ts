@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, utimes } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { decide, lastSessionActivity, parseTime, parseUsage, shape, type Usage } from "../scripts/research-gate.ts";
+import { decide, foodsWaiting, lastSessionActivity, parseTime, parseUsage, shape, type Usage } from "../scripts/research-gate.ts";
 
 const MIN = 60_000;
 const now = Date.parse("2026-10-10T16:00:00Z");
@@ -74,4 +74,17 @@ test("shape never exposes string values", () => {
   assert.equal(JSON.stringify(out).includes("sk-secret"), false);
   assert.equal(JSON.stringify(out).includes("Ian"), false);
   assert.deepEqual((out as any).five_hour, { utilization: 46, resets_at: "2026-10-10T17:00:00Z" });
+});
+
+test("foods waiting for a web lookup are a go whenever there's headroom", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "llacer-gate-"));
+  assert.equal(foodsWaiting(root), 0, "no foods folder");
+  await mkdir(path.join(root, "foods"));
+  await writeFile(path.join(root, "foods", "glaze.md"), "---\nname: Glaze\npending: web-lookup\n---\n");
+  await writeFile(path.join(root, "foods", "rice.md"), "---\nname: Rice\n---\nNotes mention pending: web-lookup but outside the frontmatter.\n");
+  assert.equal(foodsWaiting(root), 1);
+  assert.deepEqual(decide(usage({ resetMin: 200 }), now - MIN, now, 1), { go: true, reason: "1 food waiting for a web lookup" }, "no need to wait for the reset or an idle machine");
+  assert.equal(decide(usage({ resetMin: 200, five: 91 }), null, now, 1).go, false);
+  assert.equal(decide(usage({ resetMin: 200, seven: 95 }), null, now, 3).go, false);
+  assert.equal(decide(null, null, now, 3).go, false);
 });

@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { appDataDir } from "../core/app-config.ts";
 import type { Availability, JobEvent } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
-import { systemPrompt, toolPolicy, userMessage } from "./prompts.ts";
+import { foodWebFor, systemPrompt, toolPolicy, userMessage } from "./prompts.ts";
 
 export interface ClaudeCodeOptions {
   /** The Claude Code command; a list adds leading arguments (tests use a fake). */
@@ -152,14 +152,15 @@ export class ClaudeCodeEngine implements Engine {
     }, null, 2), { mode: 0o600 });
     // The system prompt goes in a file too: it's too long for a Windows command line (32,767 characters).
     const promptFile = path.join(this.opts.workDir, `prompt-${job.conversation}.md`);
-    writeFileSync(promptFile, systemPrompt(), { mode: 0o600 });
+    const web = foodWebFor("claude-code");
+    writeFileSync(promptFile, systemPrompt({ web }), { mode: 0o600 });
 
-    const flags = cliToolFlags();
+    const flags = cliToolFlags({ web });
     const args = [
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
       "--no-session-persistence", "--permission-mode", "dontAsk",
       "--strict-mcp-config", "--mcp-config", configFile,
-      "--tools", "", // no built-in tools (files, shell, web): llacer's tools only
+      "--tools", web ? WEB_TOOLS.join(",") : "", // no built-in tools (files, shell), and web search only for food lookups
       "--allowedTools", flags.allowed.join(","),
       ...(flags.denied.length ? ["--disallowedTools", flags.denied.join(",")] : []),
       ...(this.opts.model ? ["--model", this.opts.model] : []),
@@ -221,10 +222,14 @@ function notFound(cmd: string): string {
 }
 
 /** The chat's tool policy as Claude Code flags (the /mcp endpoint enforces it as well). */
-export function cliToolFlags(): { allowed: string[]; denied: string[] } {
+/** Claude Code's built-in web tools, for food lookups only (LLACER_FOOD_WEB). */
+export const WEB_TOOLS = ["WebSearch", "WebFetch"];
+
+export function cliToolFlags(opts: { web?: boolean } = {}): { allowed: string[]; denied: string[] } {
   const policy = toolPolicy();
   const prefix = (t: string) => `mcp__llacer__${t}`;
-  return { allowed: policy.allow ? policy.allow.map(prefix) : ["mcp__llacer"], denied: (policy.deny ?? []).map(prefix) };
+  const allowed = policy.allow ? policy.allow.map(prefix) : ["mcp__llacer"];
+  return { allowed: opts.web ? [...allowed, ...WEB_TOOLS] : allowed, denied: (policy.deny ?? []).map(prefix) };
 }
 
 /**

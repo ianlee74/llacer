@@ -6,22 +6,27 @@
 //   node scripts/research-gate.ts                   exit 0 = go, 10 = skip (reason on stdout), 2 = error
 //   node scripts/research-gate.ts -- <command...>   run <command> only when the gate says go
 //   node scripts/research-gate.ts --probe           print the usage response's shape (never the token)
+//   node scripts/research-gate.ts --vault <path>    also go when foods there wait for a web lookup
 //
 // Go means all of: the 5-hour limit resets within 30 minutes, at most 80% of the 5-hour and weekly
 // limits used, and no other session active in the last 10 minutes. Any doubt (a failed request, a
-// missing field, a reset time in the past) is a skip.
+// missing field, a reset time in the past) is a skip. With --vault (or LLACER_VAULT), foods waiting
+// for a web lookup are a go whenever at most 90% of both limits is used: they're quick, and the
+// day's totals rest on them.
 //
 // The usage endpoint is undocumented and its shape comes from third-party reports, so --probe
 // exists to check it against a live response. Overrides: CLAUDE_CODE_OAUTH_TOKEN (the token),
 // CLAUDE_CONFIG_DIR (default ~/.claude).
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 export const RESET_WITHIN_MS = 30 * 60_000;
 export const MAX_USED_PERCENT = 80;
 export const ACTIVE_WITHIN_MS = 10 * 60_000;
+/** Food lookups go ahead up to this much of either limit used. */
+export const FOOD_MAX_USED_PERCENT = 90;
 
 export interface Window { usedPercent: number; resetsAt: number }
 export interface Usage { fiveHour: Window; sevenDay: Window }
@@ -55,8 +60,11 @@ export function parseUsage(body: unknown): Usage | null {
   return fiveHour && sevenDay ? { fiveHour, sevenDay } : null;
 }
 
-export function decide(usage: Usage | null, lastActivity: number | null, now: number): Decision {
+export function decide(usage: Usage | null, lastActivity: number | null, now: number, foodsWaiting = 0): Decision {
   if (!usage) return { go: false, reason: "usage unavailable or unreadable" };
+  if (foodsWaiting > 0 && usage.fiveHour.usedPercent <= FOOD_MAX_USED_PERCENT && usage.sevenDay.usedPercent <= FOOD_MAX_USED_PERCENT) {
+    return { go: true, reason: `${foodsWaiting} food${foodsWaiting === 1 ? "" : "s"} waiting for a web lookup` };
+  }
   const untilReset = usage.fiveHour.resetsAt - now;
   if (untilReset <= 0) return { go: false, reason: "5-hour reset time is in the past (stale data)" };
   if (untilReset > RESET_WITHIN_MS) {
@@ -72,6 +80,23 @@ export function decide(usage: Usage | null, lastActivity: number | null, now: nu
     return { go: false, reason: `a session was active ${Math.round((now - lastActivity) / 60_000)} min ago` };
   }
   return { go: true, reason: `resets in ${Math.round(untilReset / 60_000)} min, ${usage.fiveHour.usedPercent}% used, no active session` };
+}
+
+/** How many foods in a vault wait for a web lookup (`pending: web-lookup` in foods/<slug>.md). */
+export function foodsWaiting(vaultRoot: string): number {
+  const dir = path.join(vaultRoot, "foods");
+  if (!existsSync(dir)) return 0;
+  let n = 0;
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".md")) continue;
+    try {
+      const head = readFileSync(path.join(dir, name), "utf8").split(/\r?\n---/)[0];
+      if (/^pending:\s*web-lookup\s*$/m.test(head)) n++;
+    } catch {
+      // unreadable right now (a sync client): counted next time
+    }
+  }
+  return n;
 }
 
 /**
@@ -144,7 +169,9 @@ async function main() {
       console.log(usage ? "\nparsed OK" : "\nCOULD NOT PARSE: the gate will always skip until parseUsage matches this shape");
       return;
     }
-    const decision = decide(parseUsage(body), lastSessionActivity(path.join(configDir(), "projects")), Date.now());
+    const vi = flags.indexOf("--vault");
+    const vault = vi >= 0 ? flags[vi + 1] : process.env.LLACER_VAULT;
+    const decision = decide(parseUsage(body), lastSessionActivity(path.join(configDir(), "projects")), Date.now(), vault ? foodsWaiting(vault) : 0);
     console.log(`${decision.go ? "go" : "skip"}: ${decision.reason}`);
     if (!decision.go) process.exit(10);
     if (command.length) {

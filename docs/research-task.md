@@ -5,12 +5,18 @@ task in Claude. Create the task with the schedule `*/10 * * * *` (every 10 minut
 and paste the prompt below as its instructions. Keep this file in sync if you change the task.
 
 The task polls often but does almost nothing most of the time. A cheap gate runs first and ends the
-run at the first failing check, so a skip costs three turns (tool load, `get_usage`, final message).
+run at the first failing check, so a skip costs four turns (`food_queue`, tool load, `get_usage`, final message).
 Real research starts only when all of these hold:
 
 1. The 5-hour limit resets within 30 minutes.
 2. At least 20% of the 5-hour limit is free, and the weekly all-models limit is at most 80% used.
 3. No other session is active. Sessions started by `llacer:` scheduled tasks don't count.
+
+Foods waiting for a web lookup are the exception. Foods logged from the web app's chat in API mode
+are saved from a database or an estimate and marked `pending: web-lookup`, and the day's totals rest
+on them. So every poll first asks `food_queue`. When foods wait, it looks them up as soon as at most
+90% of the 5-hour and weekly limits are used, without waiting for the reset or an idle machine, and
+then goes on to the gate as usual.
 
 The research steps follow the `llacer:research` skill in unattended mode. Like every scheduled
 task, it only fires while the Claude app is open.
@@ -25,7 +31,13 @@ description: Opportunistic, unattended llacer research run over Gmail, Calendar,
 
 Opportunistic unattended research run for Ian's llacer second brain. This task fires every 10 minutes but only does real work when the gate below passes. Nobody is watching, so do not ask questions.
 
-## Gate (check first, cheaply; checks run strictly in order, one per turn, and the FIRST failing check ends the run immediately with a one-line message such as "Skipped: <reason>". Never run a later check once one has failed, and never call any llacer tool when skipping.)
+## Food lookups (every poll, before the gate)
+
+1. Call `food_queue` (llacer). If it lists nothing (or errors), go straight to the Gate.
+2. Foods wait: call `get_usage`. If the "5-hour limit" or the "Weekly · all models" window is over 90% used, go to the Gate.
+3. Otherwise look them up as the `llacer:research` skill's "Food lookups first" section says (web search for the official nutrition facts, `food_upsert` with `source: {type: "web", ref: <url>}` and `pending: null`), up to 10 foods, most used first. Then go to the Gate.
+
+## Gate (check first, cheaply; checks run strictly in order, one per turn, and the FIRST failing check ends the run immediately with a one-line message such as "Skipped: <reason>". Never run a later check once one has failed, and never call any other llacer tool when skipping.)
 
 Load the schemas for both `get_usage` and `list_sessions` (ccd_session_mgmt) in a single ToolSearch call up front. Do not call `list_sessions` unless check 1 passes.
 
@@ -71,6 +83,7 @@ transcripts. Run it from a timer (Windows Task Scheduler) and start the research
 npm run research:gate -- --probe       # first: confirm the usage response matches what the script expects
 npm run research:gate                  # exit 0 = go, 10 = skip (with the reason), 2 = error
 npm run research:gate -- -- <command>  # run <command> only on a go
+npm run research:gate -- --vault <path> # also go whenever foods there wait for a web lookup (≤ 90% used)
 ```
 
 The usage endpoint (`/api/oauth/usage`) is undocumented, and the script's field names come from
