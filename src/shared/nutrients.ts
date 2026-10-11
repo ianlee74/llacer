@@ -106,11 +106,11 @@ function normUnit(u: string): string {
   return x;
 }
 
-/** Rounds for display and storage: whole numbers from 10 up, otherwise up to 2 significant decimals. */
+/** Rounds for display and storage: whole numbers from 100 up, one decimal from 1 (labels say 10.5 g), two below. */
 export function roundNutrient(v: number): number {
   if (!Number.isFinite(v)) return 0;
   const a = Math.abs(v);
-  if (a >= 10) return Math.round(v);
+  if (a >= 100) return Math.round(v);
   if (a >= 1) return Math.round(v * 10) / 10;
   return Math.round(v * 100) / 100;
 }
@@ -128,5 +128,5 @@ export function scaleNutrients(b: Nutrients, factor: number): Nutrients {
 }
 
 export function roundAll(b: Nutrients): Nutrients {
-  return Object.fromEntries(Object.entries(b).map(([k, v]) => [k, roundNutrient(v)]));
+  return Object.fromEntries(Object.entries(b).map(([k, v]) => [k, k === "calories" ? Math.round(v) : roundNutrient(v)]));
 }

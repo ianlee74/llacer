@@ -1,6 +1,6 @@
 ---
 name: journal-today
-description: Make sure today's daily questions are answered in the user's llacer second brain (to-dos due today, health, pets, meals, vitamins, anything memorable, exercise). Checks today's journal entries, lists every question that's still open in one go, journals what the user sends, and replies with whatever is still open until all are answered. Then offers llacer's most important research question, and keeps asking them one at a time until the user stops. Use when the user says "journal today", "journal-today", "daily check-in", "what haven't I answered today", "today's questions", or when the journal nudge's "Journal now" brings them in.
+description: Make sure today's daily questions are answered in the user's llacer second brain (to-dos due today, health, pets, meals, vitamins, anything memorable, exercise, weight), logging meals, exercise and weight for the Health view. Checks today's journal entries, lists every question that's still open in one go, journals what the user sends, and replies with whatever is still open until all are answered. Then offers llacer's most important research question, and keeps asking them one at a time until the user stops. Use when the user says "journal today", "journal-today", "daily check-in", "what haven't I answered today", "today's questions", or when the journal nudge's "Journal now" brings them in.
 ---
 
 # journal-today
@@ -23,6 +23,7 @@ question, and keeps going one question at a time for as long as the user wants. 
 | 5 | vitamins | Did you take your vitamins? | a yes or no for today |
 | 6 | memorable | Did anything memorable happen? | a highlight, or an explicit "nothing special" |
 | 7 | exercise | What exercise did you get? | any activity (a walk, a workout, yard work), or an explicit "none" |
+| 8 | weight | Did you weigh in today? | a weight, or "no" (ask only if they've logged a weight in the last 30 days: `health_summary` for that range) |
 
 "Today" is the user's local day from `get_context.now`. If it's before about 4 AM and they
 haven't checked in since yesterday's evening, ask whether they mean yesterday, and use that
@@ -99,10 +100,15 @@ for structure, tags, people and topics, and its sensitivity check (but not its o
 - Body: one short section per answered question, in the user's words:
   `## Health`, `## Pets` (a line per pet), `## Meals` (Breakfast / Lunch / Dinner / Snacks, each with what they ate in their words,
   plus where or with whom if they said),
-  `## Vitamins`, `## Memorable`, `## Exercise`, `## To-dos`.
-- **Private by default**: the user's health and vitamins go in `<private>…</private>` parts
-  (as the journal skill says for their own health). Pets, meals and exercise stay public
-  unless they ask otherwise; a meal note that's really about a health condition is private.
+  `## Vitamins`, `## Memorable`, `## Exercise`, `## Weight`, `## To-dos`.
+- **Log meals, vitamins, exercise and weight too**, following the journal skill's section 3a:
+  each food in `intake` (with its `meal`), each vitamin or supplement as a supplement food, each
+  activity in `activity`, a weigh-in in `weight`. When appending to today's check-in, add them
+  with `update_entry_meta` (`add_intake`, `add_activity`, `weight`).
+- **Private by default**: the user's health (how they felt, symptoms, illness, appointments)
+  and any medications go in `<private>…</private>` parts (as the journal skill says for their
+  own health). Meals, vitamins, exercise, weight and pets stay public unless they ask otherwise;
+  a meal note that's really about a health condition is private.
 - The first time, show a compact draft and ask "Save it?", with the updated checklist of
   what's still open after it, so the user can confirm and answer more in one message. Later
   replies in the same check-in are appended after a one-line confirmation, again followed by
@@ -111,6 +117,8 @@ for structure, tags, people and topics, and its sensitivity check (but not its o
 
 ## 5. Wrap up the check-in
 - Say what's now covered and what was skipped.
+- Give the day's totals: the last save's `day_so_far` line. If foods are still waiting for a
+  lookup (`food_queue`), say their numbers are estimates until research finds them.
 - Questions that can only be answered later today (dinner at 2 PM) stay off the list for now;
   mention them in one line ("dinner's still to come"), so running this skill again in the
   evening picks them up.

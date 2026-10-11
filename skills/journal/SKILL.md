@@ -112,6 +112,53 @@ Build the `create_entry` arguments:
   - Don't use the `follow_ups` field. It's only a shortcut that creates linked tasks, and
     `add_todo` can also set the type, due date and links.
 
+## 3a. Food, drink, exercise and weight
+When the entry mentions what the user ate or drank, exercise, or a weigh-in, log it on the entry
+as well as in the text. All of it is public: meals, calories, nutrients, vitamins and supplements,
+exercise and weight. Only medications and health issues are private (section 4).
+1. **Each food or drink** becomes an `intake` item: `{food, qty, unit, meal, at?, estimated?}`.
+   - Split a meal into its foods ("Big Mac and medium fries" is two items). Something they make
+     the same way every time ("my shake", "my usual breakfast") is one composite food: save it
+     once with `components`, then log it as one item.
+   - **Find it**: `food_find` with what they called it (and the brand). Use a match when it's
+     clearly the same food. A food found here needs no lookup.
+   - **New food**: `food_lookup` with the name and brand (or a barcode). Pick the candidate that
+     is what they ate (brand and preparation matter; avoid ones with `problems`), then
+     `food_upsert` with its name, brand, kind, serving, portions, nutrients and `source`, plus
+     `aliases` for what the user called it. If a key label nutrient is missing (calories,
+     protein, fat, carbohydrate, fiber, sugars, sodium), add your estimate and list it in
+     `estimated`.
+   - **Restaurant dishes and branded products**: the brand's own nutrition facts are best. If you
+     can search the web, find the official values and save them with `source: {type: "web", ref:
+     <url>}`. If you can't, save the best database match or your estimate with
+     `pending: "web-lookup"` and a `pending_note` saying what's missing. Research looks it up
+     later, and every entry that logged it updates.
+   - **Homemade or vague** ("pasta", "leftovers"): a generic food from the lookup, or your own
+     estimate (`source: {type: "ai-estimate"}`, every nutrient in `estimated`).
+   - **Vitamins and supplements** are foods too (`kind: "supplement"`). **Medications are never
+     intake**: they go in a private part.
+2. **Amounts** as they said them: `qty` and `unit` ("12 fl oz", "1 medium", "2 slices"); no unit
+   means servings. A guess ("a bowl", "about 6 oz") gets `estimated: true`. If an amount is
+   refused because the food can't be measured that way, add the portion to the food first
+   (`food_upsert` `portions`, with your estimate of its weight), then log it.
+3. **Ask only when it matters**: a follow-up about the size of a big item (a steak, a pasta dish,
+   a restaurant main) is worth one short, skippable question; condiments, fruit and coffee are
+   not. Skipped → estimate and mark it `estimated`.
+4. **meal**: breakfast, lunch, dinner, snack or drink. **at**: when it was eaten, if that isn't
+   the entry's time ("last night's dinner" in a morning entry).
+5. **Exercise** becomes an `activity` item: `{name, minutes}` in their words ("hilly bike ride").
+   Give `kcal` only when they or a device said it (`kcal_basis: "device"` or `"user"`); otherwise
+   llacer works it out from how hard the activity is and their weight.
+6. **A weigh-in** becomes `weight` ("182.4 lb").
+7. **In the draft**, end with a **Logged** list: one line per meal with each food, its amount and
+   its calories (from `food_find` / `food_upsert`), then exercise and weight, so the user can
+   catch a wrong match before saving.
+8. **Later corrections**: the wrong food or amount on an entry → `update_entry_meta` with the
+   corrected `intake` (the whole list), or `add_intake` for something they forgot. Wrong nutrition
+   for a food → `food_upsert` on that food (a correction: every entry that logged it updates).
+   A recipe that changed → `food_upsert` with `new_version` (earlier days keep the old one).
+   Duplicate foods → `food_merge` (dry run first, and ask).
+
 ## 4. Sensitivity check (before saving)
 Privacy can cover **part of an entry**. Wrap a private part of the body in
 `<private>…</private>`: words inside a sentence, or whole paragraphs (tags on their own
@@ -120,8 +167,9 @@ part rather than a private entry when only part of it is sensitive.
 - **The user asks while journaling** ("keep this part private", "this is just for me",
   "don't make that public") → wrap that part in `<private>`. If they mean the whole entry,
   save it with `private: true` (as in **journal-private**).
-- **The user's own health or finances** → private by default. Mark those parts private
-  (or the whole entry if that's all it's about), and say so.
+- **The user's own health issues, medications or finances** → private by default. Mark those
+  parts private (or the whole entry if that's all it's about), and say so. What they ate,
+  their exercise, their weight and their vitamins stay public.
 - **Someone else's** health, legal, safety or relationship matters (mom's doctor visit,
   Jane's window incident) → suggest keeping that part private, and **ask each time**.
 - In the draft, mark the parts you suggest as `<private suggested="reason">…</private>` so
@@ -144,6 +192,9 @@ part rather than a private entry when only part of it is sensitive.
    `origin: "journal"`, `about_entries: [<new entry id>]`).
 4. Report the result:
    - the file path, and any to-dos added
+   - the `day_so_far` line, when the save returned one (food, exercise or weight was logged).
+     If it mentions items waiting for a lookup, say the final numbers come with the evening
+     check-in
    - any `warnings`, offering to create the missing topics or places they mention
    - offer to update the summaries of topics that meaningfully changed (`upsert_topic`
      with `append_summary`)

@@ -284,7 +284,7 @@ test("MCP: food tools and entry intake round-trip", async () => {
   assert.equal((await call("food_find", { query: "Big Mac" })).matches[0].per_serving.calories, 563);
 
   const e = await call("create_entry", { title: "Lunch run", occurred: "2026-10-11T12:30:00-05:00", intake: [{ food: "mcdonalds-big-mac", meal: "lunch" }], weight: "182.4" });
-  assert.match(e.day_so_far, /^Oct 11 so far: 563 kcal · 26 g protein/);
+  assert.match(e.day_so_far, /^Oct 11 so far: 563 kcal · 25.9 g protein/);
   const est = await call("food_upsert", { name: "House fries", serving: { label: "1 basket" }, nutrients: { calories: 400 }, estimated: ["calories"], source: { type: "ai-estimate" }, pending: "web-lookup", pending_note: "Menu has no nutrition" });
   assert.equal(est.basis, "estimated");
   await call("update_entry_meta", { id: e.id, add_intake: [{ food: "house-fries", meal: "lunch" }] });
@@ -293,4 +293,49 @@ test("MCP: food tools and entry intake round-trip", async () => {
   const sum = await call("health_summary", { from: "2026-10-11", to: "2026-10-11" });
   assert.equal(sum.days[0].calories_in, 963);
   assert.equal((await call("food_read", { slug: "mcdonalds-big-mac" })).uses.length, 1);
+});
+
+test("Health API: a day, trends, the food library and corrections", async () => {
+  const { handleHealth } = await import("../src/server/health.ts");
+  const v = await tempVault();
+  await v.foods.upsert({ ...BIG_MAC, aliases: ["bigmac"] });
+  await v.foods.upsert({ name: "Bigmac burger", serving: { label: "1" }, nutrients: { calories: 550 }, source: { type: "ai-estimate" }, estimated: ["calories"], pending: "web-lookup" });
+  await v.createEntry({ title: "Weigh-in", occurred: "2026-10-10T07:00:00-05:00", weight: "184 lb" });
+  await v.createEntry({ title: "Lunch run", occurred: "2026-10-11T12:30:00-05:00", intake: [{ food: "mcdonalds-big-mac", meal: "lunch" }, { food: "bigmac-burger", meal: "snack" }], activity: [{ name: "Brisk walk", minutes: 30, kcal: 150, kcal_basis: "device" }] });
+  const call = async (method: string, path: string, query: Record<string, string> = {}, body?: unknown) =>
+    handleHealth(v, { method, path, query: new URLSearchParams(query), body: async () => body });
+
+  const day = await call("GET", "/day", { d: "2026-10-11" });
+  assert.equal(day.status, 200);
+  const d = day.data as any;
+  assert.equal(d.calories_in, 1113);
+  assert.equal(d.exercise_kcal, 150);
+  assert.equal(d.pending, 1);
+  assert.deepEqual(d.items.map((i: any) => i.name), ["Big Mac", "Bigmac burger"]);
+  assert.equal(d.activity[0].kcal_basis, "device");
+  assert.equal(d.trend_kg, 83.46, "the trend carries into a day without a weigh-in");
+  assert.equal((await call("GET", "/day", { d: "not-a-date" })).status, 400);
+
+  const t = (await call("GET", "/trends", { from: "2026-10-01", to: "2026-10-11" })).data as any;
+  assert.deepEqual(t.days.map((x: any) => [x.day, x.items]), [["2026-10-10", 0], ["2026-10-11", 2]], "a weigh-in day counts too");
+  assert.deepEqual(t.weight.map((x: any) => x.day), ["2026-10-10", "2026-10-11"]);
+  assert.equal((await call("GET", "/trends", { from: "2020-01-01", to: "2026-10-11" })).status, 400, "at most three years");
+
+  const list = (await call("GET", "/foods")).data as any;
+  assert.deepEqual(list.items.map((f: any) => [f.slug, f.basis, !!f.pending, f.uses]), [["mcdonalds-big-mac", "exact", false, 1], ["bigmac-burger", "estimated", true, 1]]);
+  assert.deepEqual(((await call("GET", "/foods", { filter: "pending" })).data as any).items.map((f: any) => f.slug), ["bigmac-burger"]);
+  assert.equal((await call("GET", "/foods/nope")).status, 404);
+
+  const fixed = await call("PUT", "/foods/mcdonalds-big-mac", {}, { nutrients: { saturated_fat: 10.5, vitamin_k: null } });
+  assert.equal(fixed.status, 200);
+  const fd = fixed.data as any;
+  assert.equal(fd.nutrients.saturated_fat, 10.5, "one decimal kept");
+  assert.equal(fd.nutrients.vitamin_k, undefined);
+  assert.equal(fd.food.sources.find((s: any) => s.key === fd.nutrient_sources.saturated_fat).type, "user");
+  assert.equal((await call("PUT", "/foods/mcdonalds-big-mac", {}, { nutrients: { calories: "lots" } })).status, 400);
+
+  const dry = (await call("POST", "/foods/merge", {}, { from: "bigmac-burger", into: "mcdonalds-big-mac", dry_run: true })).data as any;
+  assert.equal(dry.entries, 1);
+  await call("POST", "/foods/merge", {}, { from: "bigmac-burger", into: "mcdonalds-big-mac" });
+  assert.equal(((await call("GET", "/day", { d: "2026-10-11" })).data as any).calories_in, 1126);
 });

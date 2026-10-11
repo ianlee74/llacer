@@ -17,7 +17,8 @@ field shows what's open.
 |---|---|
 | record something / journal / "remember that…" / tell about their day | **journal** skill |
 | "journal today", daily check-in, "what haven't I answered today" | **journal-today** skill |
-| record something private (including any entry that starts with "private"), or their own health/finance | **journal-private** skill |
+| record something private (including any entry that starts with "private"), or their own health issues/finances | **journal-private** skill |
+| log what they ate, drank, exercise or a weigh-in | **journal** skill (section 3a): it goes on an entry |
 | scan, research, backfill, catch up from email/calendar/photos/repos | **research** skill |
 | "research <person>", "look up <person>", "find <person>'s LinkedIn/email" | **research-contact** skill |
 | "research <company>", "look up <company>", "what does <company> do" | **research-company** skill |
@@ -37,6 +38,11 @@ If the intent is unclear, ask one short question.
 - **"What do I know about X"**: `find_topic`, then `read_topic`. That gives the summary,
   facts (with conflicts flagged), and a chronological timeline.
 - **Keyword recall**: `search`. Then `read_entry` for detail.
+- **Nutrition, exercise and weight** ("how much protein this week?", "what did I eat Tuesday?",
+  "how's my weight trending?"): `health_summary` for the range (`items: true` for what was eaten).
+  Weights are stored in kg; say them in lb unless the user uses kg. Say when a total rests on
+  estimates (`estimated_share`) or foods still waiting for a lookup (`pending`). A food's details
+  and where its numbers came from: `food_find`, then `food_read`.
 - **Places**: `resolve_place` with an `at_date`. "Home" means different houses at
   different times.
 - **Private data**: only after `request_unlock`. The user types the passphrase in the PC

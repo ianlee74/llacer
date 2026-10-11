@@ -198,7 +198,7 @@ export interface HealthSummary {
   weight: { start?: number; end?: number; trend_start?: number; trend_end?: number; change_kg?: number };
   problems: { entry: string; food: string; problem: string }[];
   /** Per day (only with `items: true`): what was eaten and the activities. */
-  detail?: Record<string, { items: DayItem[]; activity: (ActivityItem & { entry: string; entry_title: string })[]; weigh_ins: WeighIn[] }>;
+  detail?: Record<string, { items: DayItem[]; activity: (ActivityItem & { entry: string; entry_title: string; at: string })[]; weigh_ins: WeighIn[] }>;
 }
 
 /** Totals by day between two dates (inclusive), from public entries and, while unlocked, private ones. */

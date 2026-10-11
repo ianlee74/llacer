@@ -963,3 +963,134 @@ export interface FamilyTreeResponse {
   /** The kinds the editor can record. */
   kinds: string[];
 }
+
+// --- Health (/api/health/*) ------------------------------------------------------------------
+
+export type HealthUnits = "us" | "metric";
+export type HealthMeal = "breakfast" | "lunch" | "dinner" | "snack" | "drink";
+
+/** A food eaten on a day, from an entry's intake. */
+export interface HealthItem {
+  entry: string;
+  entry_title: string;
+  /** The food's slug (`slug@N` for a recipe's version). */
+  food: string;
+  name: string;
+  brand?: string;
+  qty: number;
+  unit?: string;
+  meal?: HealthMeal;
+  at: string;
+  kcal: number;
+  protein: number;
+  /** The food or the amount rests on an estimate. */
+  estimated: boolean;
+  /** Waiting for a web lookup. */
+  pending: boolean;
+  /** Why it couldn't be counted. */
+  problem?: string;
+}
+
+export interface HealthActivity {
+  entry: string;
+  entry_title: string;
+  name: string;
+  minutes?: number;
+  kcal?: number;
+  kcal_basis?: "met" | "device" | "user";
+  met?: number;
+  at: string;
+}
+
+/** GET /api/health/day?d=YYYY-MM-DD */
+export interface HealthDayResponse {
+  day: string;
+  units: HealthUnits;
+  calories_in: number;
+  exercise_kcal: number;
+  exercise_minutes: number;
+  net: number;
+  /** The share of calories resting on an estimate, 0..1. */
+  estimated_share: number;
+  pending: number;
+  /** Totals by nutrient id (src/shared/nutrients.ts). */
+  nutrients: Record<string, number>;
+  items: HealthItem[];
+  activity: HealthActivity[];
+  weigh_ins: { at: string; kg: number; entry: string }[];
+  weight_kg?: number;
+  trend_kg?: number;
+}
+
+export interface HealthTrendDay {
+  day: string;
+  calories_in: number;
+  exercise_kcal: number;
+  exercise_minutes: number;
+  estimated_share: number;
+  items: number;
+  nutrients: Record<string, number>;
+}
+
+/** GET /api/health/trends?from=&to= */
+export interface HealthTrendsResponse {
+  from: string;
+  to: string;
+  units: HealthUnits;
+  /** Days with anything logged. */
+  days: HealthTrendDay[];
+  /** Every day from the first weigh-in in range (or the trend coming into it) to `to`. */
+  weight: { day: string; kg?: number; trend: number }[];
+  averages: { days_logged: number; calories_in: number; exercise_kcal: number; exercise_minutes: number; nutrients: Record<string, number> };
+  weight_change_kg?: number;
+}
+
+/** GET /api/health/foods */
+export interface FoodListItem {
+  slug: string;
+  name: string;
+  brand?: string;
+  kind: "branded" | "generic" | "composite" | "supplement";
+  basis: "exact" | "estimated";
+  pending?: boolean;
+  pending_note?: string;
+  uses: number;
+  serving: string;
+  calories?: number;
+  protein?: number;
+  updated: string;
+}
+
+export interface FoodPortionView { label: string; g?: number; ml?: number; servings?: number }
+export interface FoodSourceView { key: string; type: string; ref?: string; title?: string; retrieved?: string; note?: string }
+
+/** GET /api/health/foods/<slug> */
+export interface FoodDetailResponse {
+  food: {
+    slug: string; name: string; brand?: string; kind: FoodListItem["kind"]; aliases?: string[];
+    serving: FoodPortionView; portions?: FoodPortionView[];
+    components?: { food: string; qty: number; unit?: string }[];
+    sources?: FoodSourceView[];
+    version?: number; revision: number; pending?: "web-lookup"; pending_note?: string; created: string; updated: string;
+  };
+  notes?: string;
+  basis: "exact" | "estimated";
+  /** Per serving (a recipe's: from its parts). */
+  nutrients: Record<string, number>;
+  /** Each nutrient's source key ("components" for a recipe's). */
+  nutrient_sources: Record<string, string>;
+  revisions: { at: string; file: string }[];
+  uses: { id: string; occurred: string; title: string }[];
+}
+
+/** PUT /api/health/foods/<slug>: a correction typed in the Health view (its values count as the user's). */
+export interface FoodPatch {
+  name?: string;
+  brand?: string;
+  aliases?: string[];
+  serving?: FoodPortionView;
+  nutrients?: Record<string, number | null>;
+  notes?: string;
+  /** null: stop waiting for a web lookup. */
+  pending?: null;
+}

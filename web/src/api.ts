@@ -4,6 +4,7 @@ import {
   type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
   type ContactPatch, type ContactUpdate,
+  type FoodDetailResponse, type FoodListItem, type FoodPatch, type HealthDayResponse, type HealthTrendsResponse,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
@@ -14,6 +15,7 @@ export type {
   MapTiles, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
 export { EXPLORE_STREAMS, PRIORITIES } from "../../src/shared/api.ts";
+export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthItem, HealthTrendsResponse } from "../../src/shared/api.ts";
 export type {
   Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../../src/shared/api.ts";
@@ -126,6 +128,16 @@ export const api = {
   auth: () => call<AuthState>("/api/auth"),
   /** On the PC: a one-time link (and QR code) that adds a passkey on another device. Replaces the last one. */
   passkeyLink: (name?: string) => call<PasskeyLink>("/api/passkeys/link", { method: "POST", body: JSON.stringify({ name }) }),
+  health: {
+    day: (date: string) => call<HealthDayResponse>(`/api/health/day?d=${date}`),
+    trends: (from: string, to: string) => call<HealthTrendsResponse>(`/api/health/trends?from=${from}&to=${to}`),
+    foods: (q = "", filter = "") => call<{ items: FoodListItem[] }>(`/api/health/foods?q=${encodeURIComponent(q)}&filter=${filter}`),
+    food: (slug: string) => call<FoodDetailResponse>(`/api/health/foods/${enc(slug)}`),
+    /** A correction typed in the Health view: every entry that logged the food updates. */
+    saveFood: (slug: string, patch: FoodPatch) => send<FoodDetailResponse>("PUT", `/api/health/foods/${enc(slug)}`, patch),
+    mergeFoods: (from: string, into: string, dryRun: boolean) =>
+      send<{ dry_run: boolean; from: string; into: string; entries: number; recipes: string[]; added_aliases: string[] }>("POST", "/api/health/foods/merge", { from, into, dry_run: dryRun }),
+  },
   work: {
     today: (date?: string) => call<TodayResponse>(`/api/work/today${date ? `?date=${date}` : ""}`),
     projects: () => call<{ items: WorkProject[] }>("/api/work/projects"),
