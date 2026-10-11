@@ -5,6 +5,7 @@
 // after 20 seconds without a touch. Everything said lands in the Converse thread, and ending
 // shows what llacer did, from the job's tool results.
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { noteActivity } from "./api.ts";
 import type { Change, Item, Reply } from "./chat.ts";
 import { Chip, llacerLinks, type LinkTarget } from "./Markdown.tsx";
 import { LoopOrb, type OrbState } from "./Orb.tsx";
@@ -61,7 +62,7 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
   const saidText = () => said.current.map((x) => x.text).join(" ");
 
   const reply = items.find((i): i is Reply => i.role === "llacer" && i.key === replyKey);
-  const aloud = useReadAloud(ended ? null : replyKey, reply?.text ?? "", !!reply?.done, { onWord: () => { energy.current = 1; }, onSay: noteSaid });
+  const aloud = useReadAloud(ended ? null : replyKey, reply?.text ?? "", !!reply?.done, { onWord: () => { energy.current = 1; noteActivity(); }, onSay: noteSaid });
   /** llacer is talking, or only just stopped: what the mic hears may be llacer itself. */
   const audible = () => aloud.busy() || !!nudge.current?.busy || Date.now() - quietSince.current < ECHO_TAIL_MS;
   useEffect(() => { if (!aloud.speaking) quietSince.current = Date.now(); }, [aloud.speaking]);
@@ -108,6 +109,7 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
         }
         setHeard(barged.current ? dropEcho(t, saidText()) : t);
         energy.current = 1;
+        noteActivity(); // talking keeps an unlock open, like typing
       },
       onFinal: (heardText) => {
         let t = heardText;

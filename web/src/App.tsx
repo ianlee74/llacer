@@ -12,7 +12,7 @@
 // view (at the foot of Converse's column, or the top on a phone): Enter asks, and its jump-to list
 // opens things in Explore. Ctrl K focuses it.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type ConversationInfo, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
+import { api, FIX_CLAUDE_CODE, noteActivity, NotSignedIn, type ContextResponse, type ConversationInfo, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
 import { toolWords, useChat, type Change, type Item, type Reply } from "./chat.ts";
 import { AddDeviceDialog, ManageBrainsDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { BrainPicker, BrainsProvider } from "./Brains.tsx";
@@ -119,6 +119,27 @@ export function App() {
   // Locking or unlocking changes what the history can show: private titles, a private conversation's turns.
   const tier = ctx?.private_tier;
   const reopen = chat.current.state === "locked" && tier === "unlocked";
+  // Conversations are encrypted with the default brain: its lock is the one that hides them.
+  const convTier = ctx?.brains?.find((b) => b.id === ctx.default_brain)?.private_tier ?? tier;
+  const lastConvTier = useRef(convTier);
+  useEffect(() => {
+    const was = lastConvTier.current;
+    lastConvTier.current = convTier;
+    if (was === "unlocked" && convTier === "locked") {
+      chat.seal([...(conversations ?? []).filter((c) => c.private).map((c) => c.id), ...madePrivate]);
+    } else if (was === "locked" && convTier === "unlocked") {
+      chat.unseal();
+    }
+  }, [convTier]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // While unlocked, using the app keeps the unlock from running out (the server extends it a few minutes at a time).
+  const unlockedNow = tier === "unlocked";
+  useEffect(() => {
+    if (!unlockedNow) return;
+    const events = ["keydown", "pointerdown", "wheel", "touchstart"] as const;
+    for (const e of events) window.addEventListener(e, noteActivity, { passive: true, capture: true });
+    return () => { for (const e of events) window.removeEventListener(e, noteActivity, { capture: true }); };
+  }, [unlockedNow]);
   useEffect(() => {
     loadConversations();
   }, [tier, loadConversations]);
@@ -451,6 +472,9 @@ export function App() {
 
         <main className="thread" ref={thread}>
           {current.state === "loading" && items.length === 0 && <div className="empty"><p className="fine">Opening the conversation…</p></div>}
+          {current.sealed !== undefined && current.state !== "locked" && (
+            <div className="banner lock">◌ The vault locked, so this private conversation is hidden. <button type="button" className="linkbtn" onClick={() => setUnlockAsk({ reason: "This conversation is private; unlocking shows it again." })}>Unlock</button> to see it.{items.length > 0 && " What's said meanwhile shows below."}</div>
+          )}
           {current.state === "locked" && (
             <div className="banner lock">◌ This conversation is private. <button type="button" className="linkbtn" onClick={() => setUnlockAsk({ reason: "This conversation touched private data, so it's kept encrypted." })}>Unlock</button> to read it.</div>
           )}

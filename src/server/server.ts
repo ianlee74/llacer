@@ -47,6 +47,7 @@ import { certProblems, readTls, watchTls } from "./tls.ts";
 import { logger, type Log } from "./log.ts";
 import type { JournalNudge } from "./nudges.ts";
 import type { EngineJob } from "../agent/engine.ts";
+import type { MemberSession } from "../core/union.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WEB_DIST = path.join(REPO, "web", "dist");
@@ -104,6 +105,8 @@ function send(res: ServerResponse, status: number, data: unknown, headers: Recor
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...headers }).end(JSON.stringify(data));
 }
 
+/** Something the user did this recently counts as still being busy (an unlock stays open). */
+const ACTIVE_MS = 60_000;
 const LOCAL_NAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const isLoopback = (addr = "") => addr === "::1" || /^(::ffff:)?127\./.test(addr);
 
@@ -174,6 +177,11 @@ export class LlacerServer {
   readonly conversations: ConversationStore;
   /** Conversations whose engine state (Claude's process or history) is alive in the worker. */
   private live = new Set<string>();
+  /**
+   * Live conversations that Claude was told were locked (private, and the vault was locked when
+   * it picked them up): how many turns came before. They're sent with the first turn after an unlock.
+   */
+  private missing = new Map<string, number>();
   private server: Server | null = null;
   private https: HttpsServer | null = null;
   private proxy: Server | null = null;
@@ -185,6 +193,17 @@ export class LlacerServer {
   private webRoot: string;
   private opts: LlacerServerOptions;
   private log: Log;
+  /** When the user last did something in the web app (POST /api/activity, or a message sent). */
+  private lastActivity = 0;
+  /**
+   * An unlock about to run out stays open (3 minutes at a time) while the user is busy: they did
+   * something in the last minute, or they're waiting for a reply.
+   */
+  private busy = () => Date.now() - this.lastActivity < ACTIVE_MS || this.jobs.active;
+  private watch = (b: { reader: { session: MemberSession } }) => {
+    b.reader.session.lockListeners.add(this.onLocked);
+    if ("keepAlive" in b.reader.session) b.reader.session.keepAlive = this.busy; // brains on this computer
+  };
   /** Who asked for the lock that's about to happen (for the audit log). */
   private lockOrigin: Omit<AuditEvent, "event"> | null = null;
   private onLocked = (reason: "timeout" | "manual") => {
@@ -283,8 +302,8 @@ export class LlacerServer {
       });
       this.linkPort = (this.linkServer.address() as any).port;
     }
-    for (const b of this.brains.openBrains()) b.reader.session.lockListeners.add(this.onLocked);
-    this.brains.onOpen = (b) => b.reader.session.lockListeners.add(this.onLocked);
+    for (const b of this.brains.openBrains()) this.watch(b);
+    this.brains.onOpen = (b) => this.watch(b);
     this.context.unlock.onUnlock = (via, minutes) => {
       if (via === "page") this.audit.record({ event: "unlock", origin: "unlock page", minutes });
     };
@@ -313,7 +332,10 @@ export class LlacerServer {
 
   async stop(): Promise<void> {
     await rm(serverInfoPath(), { force: true });
-    for (const b of this.brains.openBrains()) b.reader.session.lockListeners.delete(this.onLocked);
+    for (const b of this.brains.openBrains()) {
+      b.reader.session.lockListeners.delete(this.onLocked);
+      if ("keepAlive" in b.reader.session) b.reader.session.keepAlive = null;
+    }
     this.brains.onOpen = null;
     this.unwatchTls?.();
     this.jobs.close();
@@ -753,8 +775,15 @@ export class LlacerServer {
       return send(res, 200, { unlocked: false });
     }
 
+    // The user is doing something (typing, tapping, talking): an unlock about to run out stays open.
+    if (POST && p === "/api/activity") {
+      this.lastActivity = Date.now();
+      return send(res, 200, { ok: true });
+    }
+
     // Chat: queue a turn for the worker.
     if (POST && p === "/api/jobs") {
+      this.lastActivity = Date.now();
       let job;
       try {
         const b = await body(req);
@@ -1014,13 +1043,27 @@ export class LlacerServer {
       if (!job) { res.writeHead(204).end(); return; }
       const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation, job.brains) };
       // Claude no longer holds this conversation (it went idle, or the server restarted): send what was said.
+      // It was told the start was locked: send that start once the vault is unlocked.
       let history: EngineJob["history"];
-      if (!this.live.has(job.conversation)) {
-        const turns = await this.conversations.history(job.conversation).catch(() => []);
-        history = turns === "locked" ? "locked" : turns.length ? turns.map((t) => ({ opening: t.opening?.ask, text: t.text, reply: replyText(t.events) })) : undefined;
-        this.live.add(job.conversation);
+      let earlier: true | undefined;
+      const c = job.conversation;
+      const before = this.missing.get(c);
+      if (!this.live.has(c) || before !== undefined) {
+        const turns = await this.conversations.history(c).catch(() => []);
+        if (turns === "locked") {
+          if (!this.live.has(c)) {
+            history = "locked";
+            this.missing.set(c, await this.conversations.count(c));
+          }
+        } else {
+          const shown = before === undefined ? turns : turns.slice(0, before);
+          history = shown.length ? shown.map((t) => ({ opening: t.opening?.ask, text: t.text, reply: replyText(t.events) })) : undefined;
+          if (before !== undefined && history) earlier = true;
+          this.missing.delete(c);
+        }
+        this.live.add(c);
       }
-      return send(res, 200, { id: job.id, conversation: job.conversation, text: job.text, voice: job.voice, opening: job.opening, api_approved: job.api_approved, history, mcp });
+      return send(res, 200, { id: job.id, conversation: c, text: job.text, voice: job.voice, opening: job.opening, api_approved: job.api_approved, history, history_earlier: earlier, mcp });
     }
     if (req.method === "POST" && p === "/worker/status") {
       const b = await body(req);
@@ -1032,6 +1075,7 @@ export class LlacerServer {
     if (req.method === "POST" && (m = /^\/worker\/conversations\/([^/]+)\/closed$/.exec(p))) {
       this.mcpTokens.revoke(decodeURIComponent(m[1]));
       this.live.delete(decodeURIComponent(m[1]));
+      this.missing.delete(decodeURIComponent(m[1]));
       return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && (m = /^\/worker\/jobs\/([^/]+)\/events$/.exec(p))) {

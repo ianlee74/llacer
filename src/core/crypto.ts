@@ -49,14 +49,37 @@ export class UnlockSession {
   readonly lockListeners = new Set<(reason: "timeout" | "manual") => void>();
   /** Told about every unlock. */
   readonly unlockListeners = new Set<() => void>();
+  /**
+   * Asked when the window runs out: true while the user is still busy (they did something in
+   * the last minute, or a reply is on its way), and the window is extended instead of locking.
+   * A manual lock always locks.
+   */
+  keepAlive: (() => boolean) | null = null;
+  /** How long each extension lasts. */
+  static readonly EXTEND_MS = 3 * 60_000;
 
   unlock(identity: string, ttlMinutes: number): void {
     this.identity = identity;
-    this.expiresAt = Date.now() + ttlMinutes * 60_000;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.lock("timeout"), ttlMinutes * 60_000);
-    this.timer.unref();
+    this.schedule(ttlMinutes * 60_000);
     for (const l of this.unlockListeners) l();
+  }
+
+  private schedule(ms: number): void {
+    this.expiresAt = Date.now() + ms;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.expire(), ms);
+    this.timer.unref();
+  }
+
+  /** The window ran out: extend it while the user is busy, else lock. True when it locked. */
+  private expire(): boolean {
+    if (this.identity === null || Date.now() < this.expiresAt) return false;
+    if (this.keepAlive?.()) {
+      this.schedule(UnlockSession.EXTEND_MS);
+      return false;
+    }
+    this.lock("timeout");
+    return true;
   }
 
   lock(reason: "timeout" | "manual" = "manual"): void {
@@ -72,7 +95,7 @@ export class UnlockSession {
   }
 
   get unlocked(): boolean {
-    if (this.identity && Date.now() >= this.expiresAt) this.lock("timeout");
+    this.expire();
     return this.identity !== null;
   }
 

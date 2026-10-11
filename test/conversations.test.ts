@@ -197,6 +197,44 @@ test("conversations: Claude gets what was said when it no longer holds the conve
   }
 });
 
+test("conversations: after a lock, Claude gets the private start it was told it couldn't have", async () => {
+  const { v, server, api, chat, close } = await setup({ worker: false });
+  const worker = async (p: string, init: RequestInit = {}) => {
+    const res = await fetch(`${server.origin}${p}`, { ...init, headers: { Authorization: `Bearer ${server.workerToken}`, "Content-Type": "application/json" } });
+    return res.status === 200 ? res.json() as any : null;
+  };
+  const turn = async (text: string, reply: string, conversation?: string) => {
+    const sent = chat(text, conversation);
+    const job = await worker("/worker/next");
+    await worker(`/worker/jobs/${job.id}/events`, { method: "POST", body: JSON.stringify({ events: [{ t: "text", text: reply }] }) });
+    await worker(`/worker/jobs/${job.id}/done`, { method: "POST", body: JSON.stringify({ ok: true }) });
+    const { conversation: id } = await sent;
+    const turns = (await server.conversations.count(id)) + 1;
+    for (let i = 0; i < 100 && (await server.conversations.count(id)) < turns; i++) await new Promise((r) => setTimeout(r, 20));
+    return { job, id };
+  };
+  try {
+    assert.equal((await api("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase: PASSPHRASE }) })).data.status, "unlocked");
+    const { id } = await turn("My PIN is 4242", "Noted.");
+    await api(`/api/conversations/${id}/private`, { method: "POST" });
+    await worker(`/worker/conversations/${id}/closed`, { method: "POST" }); // Claude went idle
+
+    v.session.lock();
+    const locked = await turn("What else?", "I can't see the start; it's locked.", id);
+    assert.equal(locked.job.history, "locked");
+
+    assert.equal((await api("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase: PASSPHRASE }) })).data.status, "unlocked");
+    const after = await turn("What's my PIN?", "4242.", id);
+    assert.deepEqual(after.job.history, [{ text: "My PIN is 4242", reply: "Noted." }], "only the part Claude was missing");
+    assert.equal(after.job.history_earlier, true);
+
+    const next = await turn("Thanks", "Any time.", id);
+    assert.equal(next.job.history, undefined, "sent once");
+  } finally {
+    await close();
+  }
+});
+
 test("conversations: stored events and the resume preamble", () => {
   assert.deepEqual(compactEvents([
     { t: "status", text: "Queued" }, { t: "text", text: "a" }, { t: "text", text: "b" },
@@ -209,6 +247,9 @@ test("conversations: stored events and the resume preamble", () => {
   assert.match(resumed, /User: first\n\nllacer: one/);
   assert.ok(resumed.endsWith("and then?"));
   assert.match(userMessage("x", true, "locked"), /private and the vault is locked[\s\S]*\[voice\] x$/);
+  const earlier = userMessage("and now?", false, [{ text: "first", reply: "one" }], undefined, true);
+  assert.match(earlier, /unlocked now[\s\S]*before the part you have/);
+  assert.match(earlier, /User: first\n\nllacer: one[\s\S]*and now\?$/);
 
   const long = Array.from({ length: 50 }, (_, i) => ({ text: `q${i}`, reply: "r".repeat(2000) }));
   const cut = userMessage("next", false, long);

@@ -74,6 +74,12 @@ export interface Thread {
   unseen?: boolean;
   /** llacer asked first and the answer hasn't been sent yet: it goes with the first message. */
   opening?: Opening;
+  /**
+   * A private conversation and the vault locked: its first `sealed` items are hidden (a turn in
+   * flight is kept for its stream; the rest are dropped). What's said while locked still shows.
+   * It's read back from the server once unlocked.
+   */
+  sealed?: number;
 }
 
 let seq = 0;
@@ -264,12 +270,23 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     setThreads((all) => ({ ...untouched(all), [id]: { ...blank(id), items: [openingItem(opening)], opening } }));
   }, []);
 
-  /** Loads a conversation from the server, and follows its turn in progress (sent from another device). */
+  /**
+   * Loads a conversation from the server, and follows its turn in progress (sent from another
+   * device). A turn already streaming in here keeps its bubbles, after the stored turns.
+   */
   const load = useCallback(async (id: string) => {
     patch(id, (t) => ({ ...t, state: "loading", error: undefined }));
     try {
       const doc = await api.conversation(id);
-      if (busyRef.current.has(id)) { patch(id, (t) => ({ ...t, state: "ready" })); return; } // streaming in already
+      if (busyRef.current.has(id)) {
+        patch(id, (t) => {
+          const queued = t.items.filter((m) => m.role === "me" && m.queued);
+          const live = t.items.findLastIndex((m) => m.role === "llacer" && !m.done);
+          const tail = doc.pending && live > 0 ? t.items.slice(live - 1).filter((m) => !(m.role === "me" && m.queued)) : [];
+          return { ...t, items: [...itemsFromTurns(doc.turns), ...tail, ...queued], state: "ready", sealed: undefined };
+        });
+        return;
+      }
       const items = itemsFromTurns(doc.turns);
       const pendingKey = doc.pending ? nextKey() : null;
       if (doc.pending && pendingKey) {
@@ -279,7 +296,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
           { role: "llacer", key: pendingKey, ask: doc.pending.text, voice: doc.pending.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
         );
       }
-      patch(id, (t) => ({ ...t, items, state: "ready" }));
+      patch(id, (t) => ({ ...t, items, state: "ready", sealed: undefined }));
       if (doc.pending && pendingKey) {
         setBusy(id, true);
         followTurn(id, pendingKey, doc.pending.job);
@@ -296,7 +313,28 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     const t = threadsRef.current[id];
     show(id);
     patch(id, (x) => ({ ...x, unseen: false }));
-    if (!t || t.state === "locked" || t.state === "error") void load(id);
+    if (!t || t.state === "locked" || t.state === "error" || t.sealed !== undefined) void load(id);
+  }, [load]);
+
+  /** The vault locked: these private conversations leave the screen until it's unlocked. */
+  const seal = useCallback((ids: string[]) => {
+    setThreads((all) => {
+      const next = { ...all };
+      for (const id of ids) {
+        const t = all[id];
+        if (!t || t.sealed !== undefined || (!t.items.length && t.state !== "ready")) continue;
+        next[id] = busyRef.current.has(id)
+          ? { ...t, sealed: t.items.length }
+          : { ...t, items: t.items.filter((m) => m.role === "me" && m.queued), sealed: 0 };
+      }
+      return next;
+    });
+  }, []);
+
+  /** Unlocked again: the sealed conversation showing is read back now, the others when opened. */
+  const unseal = useCallback(() => {
+    const t = threadsRef.current[currentRef.current];
+    if (t?.sealed !== undefined) void load(t.id);
   }, [load]);
 
   /** Shows a new, empty conversation. The one that was showing carries on in the background. */
@@ -326,11 +364,11 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
   const current = threads[currentId] ?? blank(currentId);
   const all = Object.values(threads);
   return {
-    current, currentId, items: current.items, busy: current.busy,
+    current, currentId, items: current.sealed ? current.items.slice(current.sealed) : current.items, busy: current.busy,
     /** Conversations with a turn in flight, and ones with a reply not yet seen. */
     busyIds: all.filter((t) => t.busy).map((t) => t.id),
     unseenIds: all.filter((t) => t.unseen).map((t) => t.id),
-    send, unqueue, answerApproval, open, openWith, newConversation, forget,
+    send, unqueue, answerApproval, open, seal, unseal, openWith, newConversation, forget,
   };
 }
 

@@ -22,6 +22,11 @@ export interface EngineJob {
    * server restarted): the turns so far, or "locked" when they're private and the vault is locked.
    */
   history?: { opening?: string; text: string; reply: string }[] | "locked";
+  /**
+   * `history` is only the start of the conversation, which Claude was told it couldn't have (it
+   * was private and locked then). It holds every turn since.
+   */
+  history_earlier?: boolean;
 }
 
 export interface Engine {

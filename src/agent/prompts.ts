@@ -82,9 +82,11 @@ const RESUME_MAX_CHARS = 40_000;
 /**
  * The user's message as Claude receives it. `opening`: llacer asked first (an idea from the
  * rail), so the message answers that question. `history`: Claude no longer holds this
- * conversation (it was idle, or the server restarted), so what was said comes first.
+ * conversation (it was idle, or the server restarted), so what was said comes first. `earlier`:
+ * Claude has the conversation since it was told the transcript was locked; `history` is what
+ * came before that, now unlocked.
  */
-export function userMessage(text: string, voice?: boolean, history?: EngineJob["history"], opening?: Opening): string {
+export function userMessage(text: string, voice?: boolean, history?: EngineJob["history"], opening?: Opening, earlier?: boolean): string {
   let message = voice ? `${VOICE_TAG} ${text}` : text;
   if (opening) {
     message = `[You opened this conversation by asking the user: "${opening.ask}" (${opening.context}). Their answer follows; act on it, don't ask again.]\n\n${message}`;
@@ -103,6 +105,10 @@ export function userMessage(text: string, voice?: boolean, history?: EngineJob["
     size += turn.length;
   }
   const cut = lines.length < history.length ? " (the most recent part)" : "";
+  if (earlier) {
+    return `[The vault is unlocked now, so here is the start of this conversation${cut}: what was said before the part you have, which you were told was locked. For context; don't repeat it or redo what it already did:]\n\n`
+      + `${lines.join("\n\n---\n\n")}\n\n[The user's new message:]\n\n${message}`;
+  }
   return `[This continues an earlier conversation${cut}. What was said so far, for context; don't repeat it or redo what it already did:]\n\n`
     + `${lines.join("\n\n---\n\n")}\n\n[The user's new message:]\n\n${message}`;
 }

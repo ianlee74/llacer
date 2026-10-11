@@ -92,6 +92,8 @@ export const api = {
   unlock: (passphrase: string, brain?: string, remember?: boolean) =>
     call<UnlockResponse>("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase, brain, remember }) }),
   lock: (brain?: string) => call<{ unlocked: false }>("/api/lock", { method: "POST", body: JSON.stringify({ brain }) }),
+  /** The user is doing something: an unlock about to run out stays open. Use noteActivity(). */
+  activity: () => call<{ ok: true }>("/api/activity", { method: "POST", body: "{}" }),
   brains: {
     list: () => call<BrainsResponse>("/api/brains"),
     /** Registers a vault folder (create: a new, empty vault there), or another computer's brain by its connection code (its passphrase, checked there, is remembered). This PC only. */
@@ -264,4 +266,15 @@ export function follow(jobId: string, onEvent: (e: JobEvent) => void, onEnd: () 
   source.addEventListener("end", end);
   source.onerror = end;
   return end;
+}
+
+let lastActivity = 0;
+/**
+ * Tells the server the user is busy (typing, tapping, talking), at most every 20 seconds. While
+ * they are, an unlock that runs out is extended a few minutes at a time instead of locking.
+ */
+export function noteActivity(): void {
+  if (Date.now() - lastActivity < 20_000) return;
+  lastActivity = Date.now();
+  api.activity().catch(() => { lastActivity = 0; });
 }
