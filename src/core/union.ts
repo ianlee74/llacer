@@ -73,12 +73,22 @@ export interface TopicRecordPart {
   private?: ReturnType<Vault["readTopic"]>["private"];
 }
 
+/** A brain's unlock: a folder's own (with keepAlive), or one another computer keeps. */
+export interface MemberSession {
+  readonly unlocked: boolean;
+  readonly remaining: number;
+  lock(reason?: "timeout" | "manual"): void;
+  readonly lockListeners: Set<(reason: "timeout" | "manual") => void>;
+  /** Folders only: asked before the unlock runs out (UnlockSession.keepAlive). */
+  keepAlive?: (() => boolean) | null;
+}
+
 /**
  * What a union needs from each brain: a Vault (a folder on this computer), or a RemoteVault (a
  * brain another computer serves: its catalogue here, the rest fetched over the link).
  */
 export interface MemberVault {
-  readonly session: { readonly unlocked: boolean; readonly remaining: number; lock(reason?: "timeout" | "manual"): void; readonly lockListeners: Set<(reason: "timeout" | "manual") => void> };
+  readonly session: MemberSession;
   readonly config: { readonly recipient?: string; readonly unlock_ttl_minutes?: number };
   readonly tags: TagRegistry;
   readonly todos: { all(): Promise<Todo[]>; about(ref: string): Promise<unknown> };

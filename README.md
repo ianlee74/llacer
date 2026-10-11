@@ -101,7 +101,9 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   panel in Explore shows the contact card (phones, emails, websites, social handles,
   addresses, employer and job title, birthday…) and edits it in place.
 - **Private tier.** Writing works without unlocking. Reading needs the passphrase,
-  typed into a page on 127.0.0.1, never into chat. It auto-locks after 15 minutes.
+  typed into a page on 127.0.0.1, never into chat. It auto-locks after 15 minutes, or 3 minutes
+  at a time later while you're still using the app or waiting for a reply. While locked, a private
+  conversation on screen is hidden until you unlock.
 
 ## Setup
 Needs Node.js 24 or later and [Claude Code](https://claude.com/claude-code) (or Claude Desktop).

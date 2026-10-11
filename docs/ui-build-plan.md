@@ -280,9 +280,17 @@ Built. Notes from building it:
 - **Markdown:** react-markdown + remark-gfm, raw HTML skipped, images shown as their alt text,
   only `llacer:` and http(s) links.
 - `translate()` puts a paragraph break between text blocks of a turn.
-- Not done here: confirming a save by 3 s of silence (say "yes"), interrupting by voice with
-  headphones (tap to interrupt), and the orb's long-press into voice mode (a Voice mode button
-  instead; the orb's hold is push-to-talk). Voice on a phone needs Phase 3's HTTPS.
+- Not done here: confirming a save by 3 s of silence (say "yes"), and the orb's long-press into
+  voice mode (a Voice mode button instead; the orb's hold is push-to-talk). Voice on a phone
+  needs Phase 3's HTTPS.
+- **Talking over llacer:** a message typed or spoken while a turn is in flight shows as a queued
+  bubble (dashed; "Take back" removes it) and goes as the next turn when the answer is done,
+  several together as one message (`useChat`'s queue, client side only: a reload drops it).
+  Voice mode keeps the microphone open on llacer's turn too: speaking stops llacer at once and it
+  listens (barge-in), and speaking while it thinks queues what's said. Without headphones the
+  mic hears llacer itself (echo cancellation doesn't cover speechSynthesis), so what's heard while
+  llacer is audible (and 2.5 s after) counts only if it isn't mostly words llacer just said
+  (`fromUser`, `dropEcho` in speech.ts).
 
 - Chat with streaming text, tool-activity lines, one conversation for asking, journaling and
   fixing (originally Ask / Journal / Private modes), the "Journal this" draft flow, and suggested prompts from `interview_agenda`/to-dos.

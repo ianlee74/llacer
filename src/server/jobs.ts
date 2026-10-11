@@ -22,6 +22,8 @@ export interface Job {
   status: "queued" | "running" | "done" | "error";
   created: number;
   finished?: number;
+  /** When it last showed signs of life (queued, or an event from the worker). */
+  touched?: number;
   events: JobEvent[];
 }
 
@@ -39,6 +41,8 @@ function opening(raw: unknown): Opening | undefined {
   return { ask, context };
 }
 const POLL_WAIT_MS = 25_000;
+/** A turn that's said nothing for this long isn't counted as "waiting for a reply" (it may be stuck). */
+const STALLED_MS = 10 * 60_000;
 
 export class JobQueue {
   private jobs = new Map<string, Job>();
@@ -130,6 +134,7 @@ export class JobQueue {
   }
 
   private emit(job: Job, e: JobEvent): void {
+    job.touched = Date.now();
     job.events.push(e);
     for (const res of this.streams.get(job.id) ?? []) res.write(`data: ${JSON.stringify(e)}\n\n`);
   }
@@ -154,6 +159,16 @@ export class JobQueue {
     for (const res of this.streams.get(id) ?? []) res.end("event: end\ndata: {}\n\n");
     this.streams.delete(id);
     this.onFinish?.(job);
+  }
+
+  /**
+   * The user is waiting for a reply: a turn is running, or queued for a worker that's online,
+   * and it hasn't stalled. (Keeps an unlock open while it lasts.)
+   */
+  get active(): boolean {
+    const now = Date.now();
+    return [...this.jobs.values()].some((j) =>
+      (j.status === "running" || (j.status === "queued" && this.workerOnline)) && now - (j.touched ?? j.created) < STALLED_MS);
   }
 
   /** The conversation's turn that's queued or running, if any. */

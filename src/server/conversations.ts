@@ -244,6 +244,11 @@ export class ConversationStore {
     return out;
   }
 
+  /** How many turns it has (readable while locked). */
+  async count(id: string): Promise<number> {
+    return (await this.load()).get(id)?.turns ?? 0;
+  }
+
   /** The turns so far for resuming with Claude, or "locked" when they're private and locked. */
   async history(id: string): Promise<ConversationTurn[] | "locked"> {
     if (!(await this.load()).get(id)?.turns) return []; // nothing said yet (made private before the first message)

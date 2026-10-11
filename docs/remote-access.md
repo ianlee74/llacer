@@ -229,7 +229,8 @@ From the phone on cellular, with the VPN on:
    then the vault passphrase. A remote unlock lasts 5 minutes (`LLACER_REMOTE_UNLOCK_MINUTES`),
    and *Lock now* is always in the header. Every unlock and lock is written, with where it came
    from, to `%USERPROFILE%\.llacer\unlock.log` and to the server's output.
-4. Wait 5 minutes: private data locks again by itself.
+4. Leave it alone for 5 minutes: private data locks again by itself (using the app keeps it open,
+   3 minutes at a time).
 5. Split tunnel: a "what's my IP" site shows your mobile carrier's address, not your home's.
 6. Turn the VPN off: llacer is unreachable.
 7. Restart the PC and sign in: llacer comes back on its own (`brain service status`).

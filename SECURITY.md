@@ -49,8 +49,11 @@ Not encrypted, by design:
 - It reads the public tier whenever it runs.
 - It sees private entries only while the private tier is unlocked. Unlocking decrypts the key
   in the server's memory for the unlock window: the vault's `unlock_ttl_minutes` (15 by
-  default) on the PC, `LLACER_REMOTE_UNLOCK_MINUTES` (5) from another device. When the window
-  ends, or you press *Lock now*, the key is dropped. A remote unlock also needs a passkey check
+  default) on the PC, `LLACER_REMOTE_UNLOCK_MINUTES` (5) from another device. A window that runs
+  out while you're busy (you typed, tapped or talked in the web app in the last minute, or a reply
+  is on its way) is extended 3 minutes at a time instead, for brains on this computer. When it
+  ends, or you press *Lock now* (which never waits), the key is dropped, and the web app hides
+  any private conversation it's showing until you unlock. A remote unlock also needs a passkey check
   with user verification from the last 60 seconds. Five wrong passphrases lock unlocking for a
   minute.
 - Your passphrase passes through its memory during an unlock. From another device it arrives

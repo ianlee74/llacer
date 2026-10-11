@@ -1,18 +1,24 @@
 // Voice mode: a full-screen, eyes-free conversation. Turns pass back and forth on their own:
-// llacer listens until you pause, thinks, answers aloud, then listens again. Tap anywhere to
-// interrupt it. The screen stays on (wake lock) and goes to pocket mode (black, a dim ring)
+// llacer listens until you pause, thinks, answers aloud, then listens again. The microphone
+// stays open throughout: start talking and llacer stops talking and listens (barge-in); talk
+// while it's thinking and what you say goes next. Tapping anywhere interrupts it too. The screen stays on (wake lock) and goes to pocket mode (black, a dim ring)
 // after 20 seconds without a touch. Everything said lands in the Converse thread, and ending
 // shows what llacer did, from the job's tool results.
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { noteActivity } from "./api.ts";
 import type { Change, Item, Reply } from "./chat.ts";
 import { Chip, llacerLinks, type LinkTarget } from "./Markdown.tsx";
 import { LoopOrb, type OrbState } from "./Orb.tsx";
-import { canSpeak, Listener, Speaker, speakable, useReadAloud, useWakeLock } from "./speech.ts";
+import { canSpeak, dropEcho, fromUser, Listener, Speaker, speakable, useReadAloud, useWakeLock } from "./speech.ts";
 
 const END_PHRASE = /^(ok(ay)?,? )?(that'?s all|that is all|bye|good ?bye|bye bye|end (the )?(call|conversation)|stop listening)( for now)?[.!]*$/i;
 const POCKET_AFTER_MS = 20_000;
 const STILL_THERE_MS = 120_000;
 const GIVE_UP_MS = 150_000;
+/** How long after llacer stops talking its own voice may still turn up in what's heard. */
+const ECHO_TAIL_MS = 2500;
+/** What llacer said this long ago can't be echo any more. */
+const SAID_FOR_MS = 60_000;
 
 const clock = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -45,9 +51,21 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
   const lastTouch = useRef(Date.now());
   const askedStillThere = useRef(false);
   const nudge = useRef<Speaker | null>(null);
+  /** The user cut in on this recognition turn. */
+  const barged = useRef(false);
+  /** What llacer said lately, and when it last went quiet: for telling the user from its echo. */
+  const said = useRef<{ text: string; at: number }[]>([]);
+  const quietSince = useRef(0);
+  const noteSaid = (text: string) => {
+    said.current = [...said.current.filter((x) => Date.now() - x.at < SAID_FOR_MS), { text, at: Date.now() }];
+  };
+  const saidText = () => said.current.map((x) => x.text).join(" ");
 
   const reply = items.find((i): i is Reply => i.role === "llacer" && i.key === replyKey);
-  const aloud = useReadAloud(ended ? null : replyKey, reply?.text ?? "", !!reply?.done, { onWord: () => { energy.current = 1; } });
+  const aloud = useReadAloud(ended ? null : replyKey, reply?.text ?? "", !!reply?.done, { onWord: () => { energy.current = 1; noteActivity(); }, onSay: noteSaid });
+  /** llacer is talking, or only just stopped: what the mic hears may be llacer itself. */
+  const audible = () => aloud.busy() || !!nudge.current?.busy || Date.now() - quietSince.current < ECHO_TAIL_MS;
+  useEffect(() => { if (!aloud.speaking) quietSince.current = Date.now(); }, [aloud.speaking]);
 
   useWakeLock(ended === null);
 
@@ -59,14 +77,52 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
     setEnded(Date.now());
   }, [aloud]);
 
+  /** The user started talking over llacer: it stops and listens. */
+  const bargeIn = () => {
+    barged.current = true;
+    lastTouch.current = Date.now();
+    if (turnRef.current === "user" && !aloud.busy()) return;
+    aloud.stop();
+    nudge.current?.cancel();
+    setCut(true);
+    turnRef.current = "user";
+    setTurn("user");
+    setListening(true);
+  };
+
+  /**
+   * Opens the microphone, or keeps it open. It listens on llacer's turn too (not shown as
+   * listening) so the user can cut in; what's heard then only counts once it isn't llacer's echo.
+   */
   const listen = useCallback(() => {
+    if (turnRef.current === "user") setListening(true);
     if (listener.current.active) return;
     setError("");
     setHeard("");
-    setListening(true);
+    barged.current = false;
+    const again = () => setTimeout(() => listenRef.current(), 150);
     listener.current.start({
-      onInterim: (t) => { setHeard(t); energy.current = 1; },
-      onFinal: (t) => {
+      onInterim: (t) => {
+        if (!barged.current) {
+          if (audible() && !fromUser(t, saidText())) return; // llacer hearing itself
+          if (turnRef.current === "llacer" || audible()) bargeIn();
+        }
+        setHeard(barged.current ? dropEcho(t, saidText()) : t);
+        energy.current = 1;
+        noteActivity(); // talking keeps an unlock open, like typing
+      },
+      onFinal: (heardText) => {
+        let t = heardText;
+        const cutIn = barged.current;
+        barged.current = false;
+        if (cutIn || audible()) {
+          const own = dropEcho(t, saidText());
+          if (!cutIn && !fromUser(own, saidText())) { again(); return; } // only llacer's echo
+          t = own || t;
+        } else if (turnRef.current === "llacer") {
+          again(); // nothing that counts (the turn ended on llacer's side)
+          return;
+        }
         setListening(false);
         lastSpeech.current = Date.now();
         askedStillThere.current = false;
@@ -75,14 +131,19 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
         if (END_PHRASE.test(t.trim())) return end();
         setCut(false);
         setReplyKey(null); // until the new reply exists, the last one (already done) mustn't end this turn
+        turnRef.current = "llacer";
         setTurn("llacer");
+        // While llacer is still on the last turn, this waits and goes next; the key comes once it's sent.
         void send(t, { voice: true }).then((key) => {
-          if (!key) { setTurn("user"); return; } // still busy with the last turn
+          if (!key) { turnRef.current = "user"; setTurn("user"); listenRef.current(); return; }
           sessionKeys.current.push(key);
           setReplyKey(key);
         });
+        again(); // keep listening, so the user can add to it or cut in
       },
       onEmpty: () => {
+        barged.current = false;
+        if (turnRef.current === "llacer") { again(); return; }
         setListening(false);
         silence();
       },
@@ -92,7 +153,7 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
         setMuted(true);
       },
     });
-  }, [send, end]);
+  }, [send, end]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Nothing was said: listen again, ask once after two minutes, then end.
   const silence = () => {
@@ -101,14 +162,15 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
     if (quiet > STILL_THERE_MS && !askedStillThere.current && canSpeak) {
       askedStillThere.current = true;
       nudge.current ??= new Speaker();
-      nudge.current.onIdle = () => setTimeout(() => listenRef.current(), 200);
+      nudge.current.onSay = noteSaid;
+      nudge.current.onIdle = () => { quietSince.current = Date.now(); setTimeout(() => listenRef.current(), 200); };
       nudge.current.say("Are you still there?");
       return;
     }
     setTimeout(() => listenRef.current(), 250);
   };
   const listenRef = useRef(listen);
-  listenRef.current = () => { if (!mutedRef.current && endedRef.current === null && turnRef.current === "user") listen(); };
+  listenRef.current = () => { if (!mutedRef.current && endedRef.current === null) listen(); };
   const mutedRef = useRef(muted); mutedRef.current = muted;
   const endedRef = useRef(ended); endedRef.current = ended;
   const turnRef = useRef(turn); turnRef.current = turn;
@@ -152,6 +214,7 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
     if (aloud.speaking || aloud.busy()) {
       aloud.stop();
       setCut(true);
+      turnRef.current = "user";
       setTurn("user");
       if (!muted) listen();
     }
@@ -161,7 +224,7 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
     if (muted) {
       setMuted(false);
       setError("");
-      if (turn === "user") listen();
+      listen();
     } else {
       setMuted(true);
       listener.current.abort();

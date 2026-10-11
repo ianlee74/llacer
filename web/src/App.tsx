@@ -12,7 +12,7 @@
 // view (at the foot of Converse's column, or the top on a phone): Enter asks, and its jump-to list
 // opens things in Explore. Ctrl K focuses it.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, FIX_CLAUDE_CODE, NotSignedIn, type ContextResponse, type ConversationInfo, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
+import { api, FIX_CLAUDE_CODE, noteActivity, NotSignedIn, type ContextResponse, type ConversationInfo, type SearchHit, type Suggestion, type TurnUsage } from "./api.ts";
 import { toolWords, useChat, type Change, type Item, type Reply } from "./chat.ts";
 import { AddDeviceDialog, ManageBrainsDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { BrainPicker, BrainsProvider } from "./Brains.tsx";
@@ -119,6 +119,27 @@ export function App() {
   // Locking or unlocking changes what the history can show: private titles, a private conversation's turns.
   const tier = ctx?.private_tier;
   const reopen = chat.current.state === "locked" && tier === "unlocked";
+  // Conversations are encrypted with the default brain: its lock is the one that hides them.
+  const convTier = ctx?.brains?.find((b) => b.id === ctx.default_brain)?.private_tier ?? tier;
+  const lastConvTier = useRef(convTier);
+  useEffect(() => {
+    const was = lastConvTier.current;
+    lastConvTier.current = convTier;
+    if (was === "unlocked" && convTier === "locked") {
+      chat.seal([...(conversations ?? []).filter((c) => c.private).map((c) => c.id), ...madePrivate]);
+    } else if (was === "locked" && convTier === "unlocked") {
+      chat.unseal();
+    }
+  }, [convTier]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // While unlocked, using the app keeps the unlock from running out (the server extends it a few minutes at a time).
+  const unlockedNow = tier === "unlocked";
+  useEffect(() => {
+    if (!unlockedNow) return;
+    const events = ["keydown", "pointerdown", "wheel", "touchstart"] as const;
+    for (const e of events) window.addEventListener(e, noteActivity, { passive: true, capture: true });
+    return () => { for (const e of events) window.removeEventListener(e, noteActivity, { capture: true }); };
+  }, [unlockedNow]);
   useEffect(() => {
     loadConversations();
   }, [tier, loadConversations]);
@@ -243,7 +264,7 @@ export function App() {
 
   /** Enter in the ask box. Outside Converse the conversation opens: beside Explore when there's room, else Converse. */
   function submit() {
-    if (!draft.trim() || busy) return;
+    if (!draft.trim()) return; // while llacer answers, it waits its turn (a queued bubble)
     const text = draft;
     setDraft("");
     const away = route.view !== "converse";
@@ -274,7 +295,7 @@ export function App() {
   function tapOrb() {
     if (listening) listener.current.stop();
     else if (reading.speaking) reading.stop();
-    else if (!busy) listen();
+    else listen();
   }
 
   // --- Private data ----------------------------------------------------------------------------
@@ -341,7 +362,7 @@ export function App() {
         <div className="transcript-row">
           <div className={`transcript${listening ? " live" : ""}`} aria-live="polite">{transcript}</div>
           {canListen && route.view === "converse" && (
-            <button type="button" className="pill-btn" onClick={() => { reading.stop(); setVoiceOpen(true); }} disabled={busy}>
+            <button type="button" className="pill-btn" onClick={() => { reading.stop(); setVoiceOpen(true); }}>
               ◉ Voice mode
             </button>
           )}
@@ -351,9 +372,9 @@ export function App() {
         below={phone} placeholder={placeholder ?? (route.view === "converse" ? PLACEHOLDER : "Ask, or jump to a person, place, entry or date…")}
         onUnlock={() => setUnlockAsk({})}>
         {draft.trim()
-          ? <button className="send" disabled={busy} aria-label="Send">Send</button>
+          ? <button className="send" aria-label={busy ? "Send when llacer is done" : "Send"} title={busy ? "Goes as soon as llacer finishes this answer" : undefined}>Send</button>
           : <Orb state={orbState} title={canListen ? undefined : listenProblem() ?? undefined}
-              onTap={tapOrb} onHoldStart={() => { if (!busy) listen(true); }} onHoldEnd={() => listener.current.stop()} />}
+              onTap={tapOrb} onHoldStart={() => listen(true)} onHoldEnd={() => listener.current.stop()} />}
       </Omnibox>
     </div>
   );
@@ -451,6 +472,9 @@ export function App() {
 
         <main className="thread" ref={thread}>
           {current.state === "loading" && items.length === 0 && <div className="empty"><p className="fine">Opening the conversation…</p></div>}
+          {current.sealed !== undefined && current.state !== "locked" && (
+            <div className="banner lock">◌ The vault locked, so this private conversation is hidden. <button type="button" className="linkbtn" onClick={() => setUnlockAsk({ reason: "This conversation is private; unlocking shows it again." })}>Unlock</button> to see it.{items.length > 0 && " What's said meanwhile shows below."}</div>
+          )}
           {current.state === "locked" && (
             <div className="banner lock">◌ This conversation is private. <button type="button" className="linkbtn" onClick={() => setUnlockAsk({ reason: "This conversation touched private data, so it's kept encrypted." })}>Unlock</button> to read it.</div>
           )}
@@ -474,6 +498,7 @@ export function App() {
                 : { reason: "Private entries weren't included in this answer. Unlocking lets llacer check again.", then: recheck(r) })}
               onRecheck={(r) => recheck(r)()}
               onApproval={(r, yes) => void chat.answerApproval(r, yes)}
+              onUnqueue={chat.unqueue}
               onReadAloud={canSpeak ? (r) => setAloud((a) => ({ key: r.key, n: (a?.n ?? 0) + 1 })) : undefined} />
           ))}
         </main>
@@ -539,18 +564,20 @@ const CHANGE_WORDS: Record<string, Record<Change["change"], string>> = {
   todo: { created: "Added to-do", updated: "Updated to-do", resolved: "Closed to-do" },
 };
 
-function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, onUnlock, onRecheck, onApproval, onReadAloud }: {
+function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, onUnlock, onRecheck, onApproval, onUnqueue, onReadAloud }: {
   item: Item; last: boolean; busy: boolean; unlockedNow: boolean;
   onJournal(text: string): void; onSave(r: Reply, message?: string): void; onChange(): void;
-  onUnlock(r: Reply): void; onRecheck(r: Reply): void; onApproval(r: Reply, yes: boolean): void; onReadAloud?: (r: Reply) => void;
+  onUnlock(r: Reply): void; onRecheck(r: Reply): void; onApproval(r: Reply, yes: boolean): void; onUnqueue(key: string): void; onReadAloud?: (r: Reply) => void;
 }) {
   if (item.role === "me") {
     return (
-      <div className="msg-me">
+      <div className={`msg-me${item.queued ? " queued" : ""}`}>
         {item.text}
         <span className="via">
           {item.voice && <>🎙 spoken · </>}
-          <button type="button" className="linkbtn" onClick={() => onJournal(item.text)}>Journal this</button>
+          {item.queued
+            ? <>sends when llacer is done · <button type="button" className="linkbtn" onClick={() => onUnqueue(item.key)}>Take back</button></>
+            : <button type="button" className="linkbtn" onClick={() => onJournal(item.text)}>Journal this</button>}
         </span>
       </div>
     );
