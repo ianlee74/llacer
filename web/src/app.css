@@ -904,9 +904,12 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .tsec { display: grid; gap: 6px; }
 .tsec-h { display: flex; justify-content: space-between; align-items: baseline; }
 .small { font-size: 13px; margin: 0; }
-.rem { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 10px; align-items: start; font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.rem { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: start; font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .rem time { font: 500 11.5px var(--f-mono); color: var(--fg-2); padding-top: 1px; }
 .rem.past { opacity: .5; }
+.rem.overdue time { color: var(--danger); }
+.rem-h { font: 600 10px var(--f-mono); color: var(--fg-3); letter-spacing: .12em; text-transform: uppercase; padding: 8px 0 2px; }
+.rem-h.overdue { color: var(--danger); }
 .nowline { display: flex; align-items: center; gap: 8px; font: 600 10px var(--f-mono); color: var(--live); letter-spacing: .12em; padding: 4px 0; }
 .nowline::after { content: ""; flex: 1; border-top: 1.5px solid var(--live); }
 .todo { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: start; font-size: 13px; padding: 5px 0; }

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { tempVault } from "./helpers.ts";
 import { generateKeypair, protectIdentity } from "../src/core/crypto.ts";
-import { localIso } from "../src/core/time.ts";
+import { addDays, localIso } from "../src/core/time.ts";
 import { UnlockPrompt } from "../src/core/unlock.ts";
 import { McpContext } from "../src/mcp/tools.ts";
 import { LlacerServer } from "../src/server/server.ts";
@@ -174,6 +174,20 @@ test("Work API: today's to-dos are work only; one to-do opened, changed, complet
     assert.equal(plain.tags, undefined, "added on the Today view: not tagged work");
     assert.ok(!(await api("/today")).data.todos.some((t: any) => t.id === plain.id), "a personal to-do stays off Work");
     await api(`/todos/${plain.id}`, "DELETE");
+
+    // Today's reminders: tasks overdue, due today or soon; never llacer's questions.
+    const late = await v.todos.add({ todo_type: "task", title: "Renew passport", due: addDays(today, -3) });
+    const now = await v.todos.add({ todo_type: "task", title: "Dentist", due: `${today}T16:30` });
+    const tomorrow = await v.todos.add({ todo_type: "task", title: "Call mom", due: addDays(today, 1) });
+    await v.todos.add({ todo_type: "task", title: "Taxes", due: addDays(today, 10) });
+    await v.todos.add({ todo_type: "question", title: "Where did you live in 2009?", due: today });
+    const rem = (await api("/today?scope=all")).data.reminders;
+    assert.deepEqual(rem.map((r: any) => [r.title, r.due, r.time]), [
+      ["Renew passport", addDays(today, -3), undefined], ["Dentist", today, "16:30"], ["Call mom", addDays(today, 1), undefined],
+    ]);
+    const workRem = (await api("/today")).data.reminders.map((r: any) => r.title);
+    assert.deepEqual(workRem.sort(), ["Dentist", "Where did you live in 2009?"], "Work: what's due that day, as before");
+    for (const t of [late, now, tomorrow]) await v.todos.remove(t.id);
 
     // Opened: notes, due date and time, project, then done.
     const changed = (await api(`/todos/${proj.id}`, "PATCH", { title: "Book the coach", notes: "Ask for 50 seats.", due: "2026-12-01T09:30", project: "atlas" })).data;

@@ -251,17 +251,28 @@ export function TodoList({ project, projects, reloadKey }: { project: string; pr
 }
 
 /** Reminders today, with a NOW line between what's past and what's coming. */
-export function Reminders({ items, now }: { items: Reminder[]; now: string }) {
+const shortDay = (d: string, opts: Intl.DateTimeFormatOptions) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, opts);
+
+/**
+ * Reminders for `date` (the day shown): overdue ones first, then that day's (all day, then by
+ * time around a NOW line), then the ones coming up.
+ */
+export function Reminders({ items, now, date }: { items: Reminder[]; now: string; date: string }) {
   if (!items.length) return <p className="muted small">No reminders today.</p>;
-  const timed = items.filter((r) => r.time), allDay = items.filter((r) => !r.time);
+  const overdue = items.filter((r) => r.due < date), on = items.filter((r) => r.due === date), later = items.filter((r) => r.due > date);
+  const timed = on.filter((r) => r.time), allDay = on.filter((r) => !r.time);
   const past = timed.filter((r) => r.time! <= now), next = timed.filter((r) => r.time! > now);
-  const row = (r: Reminder, cls = "") => <div key={r.todo} className={`rem ${cls}`}><time>{r.time ?? "today"}</time><span><BrainDot id={r.brain} />{r.title}</span></div>;
+  const row = (r: Reminder, when: string, cls = "") => <div key={r.todo} className={`rem ${cls}`}><time>{when}</time><span><BrainDot id={r.brain} />{r.title}</span></div>;
   return (
     <div>
-      {allDay.map((r) => row(r))}
-      {past.map((r) => row(r, "past"))}
+      {overdue.length > 0 && <div className="rem-h overdue">Overdue</div>}
+      {overdue.map((r) => row(r, shortDay(r.due, { month: "short", day: "numeric" }), "overdue"))}
+      {allDay.map((r) => row(r, "today"))}
+      {past.map((r) => row(r, r.time!, "past"))}
       <div className="nowline">NOW {now}</div>
-      {next.map((r) => row(r))}
+      {next.map((r) => row(r, r.time!))}
+      {later.length > 0 && <div className="rem-h">Coming up</div>}
+      {later.map((r) => row(r, `${shortDay(r.due, { weekday: "short" })}${r.time ? ` ${r.time}` : ""}`))}
     </div>
   );
 }

@@ -86,6 +86,9 @@ function workFilter(vault: Vault): (m: Pick<TodoMeta, "about_topics" | "about_en
 
 const lockedNow = (vault: Vault) => !!vault.config.recipient && !vault.session.unlocked;
 
+/** Reminders by day, then time (all day first). */
+export const byWhen = (a: Reminder, b: Reminder) => a.due.localeCompare(b.due) || (a.time ?? "").localeCompare(b.time ?? "");
+
 /** Monday of the week a date falls in (YYYY-MM-DD). */
 function weekOf(date: string): string {
   const d = new Date(`${date.slice(0, 10)}T12:00:00Z`);
@@ -108,10 +111,15 @@ async function today(vault: Vault, date: string, scope: "work" | "all" = "work")
   const isWork = workFilter(vault);
   const open = (await vault.todos.all()).filter((t) => t.meta.status === "open");
   const soon = addDays(date, 2);
+  // Work: what's due that day. Today: tasks only (not llacer's questions or gaps), overdue, due
+  // that day or coming up soon.
+  const remind = scope === "all"
+    ? (m: TodoMeta) => m.todo_type === "task" && !!m.due && m.due.slice(0, 10) <= soon
+    : (m: TodoMeta) => m.due?.slice(0, 10) === date;
   const reminders: Reminder[] = open
-    .filter((t) => t.meta.due?.slice(0, 10) === date)
-    .map((t) => ({ todo: t.meta.id, title: t.meta.title, time: t.meta.due!.length > 10 ? t.meta.due!.slice(11, 16) : undefined, project: projectOf(vault, t.meta) }))
-    .sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
+    .filter((t) => remind(t.meta))
+    .map((t) => ({ todo: t.meta.id, title: t.meta.title, due: t.meta.due!.slice(0, 10), time: t.meta.due!.length > 10 ? t.meta.due!.slice(11, 16) : undefined, project: projectOf(vault, t.meta) }))
+    .sort(byWhen);
   const pressing = (m: TodoMeta) => m.priority === "P1" || (!!m.due && m.due.slice(0, 10) <= soon);
   const matters = (m: TodoMeta) => pressing(m) || m.todo_type === "question" || m.created.slice(0, 10) === date;
   // On Work, only work to-dos: personal ones and llacer's questions about your life stay off it.
