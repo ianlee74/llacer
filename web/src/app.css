@@ -857,6 +857,7 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .md-wrap .md { font-size: 14px; }
 .bfoot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font: 400 11px var(--f-mono); color: var(--fg-3); }
 .btn-ghost.warn { color: var(--accent); border-color: var(--accent); }
+.btn-ghost.bdel { min-height: 0; height: 28px; padding: 0 10px; font-size: 12.5px; }
 .saved { font: 400 11px var(--f-mono); color: var(--fg-3); }
 .saved.dirty, .saved.saving { color: var(--fg-2); }
 .saved.error, .saved.conflict { color: var(--danger); }

@@ -49,7 +49,8 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
 
   const newDraft = useCallback(async (t?: TemplateInfo) => {
     try {
-      const d = await api.work.newDraft({ template: t?.slug, project: t?.project });
+      // Written here, at the end of the journal, whatever the template (Work writes in the side panel).
+      const d = await api.work.newDraft({ template: t?.slug, project: t?.project, view: "inline" });
       setDay((cur) => cur && { ...cur, drafts: [...cur.drafts, d] });
       setFresh(d.id);
       setPane("log");
@@ -74,6 +75,10 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
   }, [newDraft]);
 
   const setEntry = (e: WorkEntry) => setDay((cur) => cur && { ...cur, entries: cur.entries.map((x) => (x.id === e.id ? e : x)) });
+  const dropEntry = (id: string) => {
+    setDay((cur) => cur && { ...cur, entries: cur.entries.filter((x) => x.id !== id) });
+    setNotice("Deleted. It's in the vault's trash (.brain/trash) if you need it back.");
+  };
   // A draft given a project in another brain moved there, with a new id (`moved_from`: its old one).
   const setDraft = (d: WorkDraft) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.map((x) => (x.id === d.id || x.id === d.moved_from ? d : x)) });
   const dropDraft = (id: string) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.filter((x) => x.id !== id) });
@@ -103,7 +108,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
     for (const e of day.entries) {
       items.push({
         at: e.occurred.slice(11, 16), node: (
-          <EntryCard key={e.id} entry={e} projects={projects} onChanged={setEntry}
+          <EntryCard key={e.id} entry={e} projects={projects} onChanged={setEntry} onDeleted={() => dropEntry(e.id)}
             focused={panelEntry?.id === e.id} onFocus={(mode) => setFocusEntry({ id: e.id, mode })} />
         ),
       });
@@ -216,7 +221,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
                   <button type="button" className="bicon" aria-label={focusEntry!.mode === "full" ? "Side panel" : "Full width"} onClick={() => setFocusEntry({ id: panelEntry.id, mode: focusEntry!.mode === "full" ? "panel" : "full" })}>{focusEntry!.mode === "full" ? "⇥" : "⇤"}</button>
                   <button type="button" className="bicon" aria-label="Close the side panel" onClick={() => setFocusEntry(null)}>✕</button>
                 </div>
-                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} startEditing focused /></div>
+                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} onDeleted={() => dropEntry(panelEntry.id)} startEditing focused /></div>
               </div>
             )}
           </section>

@@ -168,6 +168,8 @@ export const api = {
     entry: (id: string) => call<WorkEntry>(`/api/work/entries/${enc(id)}`),
     editEntry: (id: string, patch: { body?: string; title?: string; project?: string; type?: string; expected_rev?: string }) =>
       send<WorkEntry>("PATCH", `/api/work/entries/${enc(id)}`, patch),
+    /** Moves it to the vault's trash (recoverable). */
+    deleteEntry: (id: string) => send<{ trashed: string }>("DELETE", `/api/work/entries/${enc(id)}`),
     entryHistory: (id: string) => call<{ versions: VersionInfo[] }>(`/api/work/entries/${enc(id)}/history`),
     drafts: () => call<{ items: WorkDraft[] }>("/api/work/drafts"),
     newDraft: (d: { template?: string; project?: string; type?: string; title?: string; view?: WorkDraft["view"] }) => send<WorkDraft>("POST", "/api/work/drafts", d),

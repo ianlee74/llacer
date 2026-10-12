@@ -1,6 +1,7 @@
 // Templates: "From template ▾" starts a draft from one; "Templates…" edits them. A template
-// sets the entry type, a default project, its Markdown ({{date}}, {{time}}, {{project}}) and
-// whether it opens straight into the side panel. They're Markdown files in the vault's
+// sets the entry type, a default project and its Markdown ({{date}}, {{time}}, {{project}}).
+// Where a draft is written is the view's: inline on Today, the side panel on Work. They're
+// Markdown files in the vault's
 // templates/ folder; the built-ins need no file until you change one.
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { api, type TemplateInfo, type WorkProject } from "../api.ts";
@@ -45,7 +46,7 @@ export function TemplateMenu({ templates, onPick, onManage }: { templates: Templ
         <div className="menu" role="menu" style={place}>
           {templates.map((t) => (
             <button key={t.slug} type="button" role="menuitem" className="mi" onClick={() => { setOpen(false); onPick(t); }}>
-              {t.name}<small>{[t.type, t.panel ? "opens in the side panel" : null].filter(Boolean).join(" · ") || "note"}</small>
+              {t.name}<small>{t.type || "note"}</small>
             </button>
           ))}
           <hr />
@@ -56,7 +57,7 @@ export function TemplateMenu({ templates, onPick, onManage }: { templates: Templ
   );
 }
 
-const BLANK = { slug: "", name: "", type: "", project: "", panel: false, body: "" };
+const BLANK = { slug: "", name: "", type: "", project: "", body: "" };
 
 export function TemplateManager({ projects, onClose, onSaved }: { projects: WorkProject[]; onClose(): void; onSaved(): void }) {
   const [list, setList] = useState<TemplateInfo[]>([]);
@@ -70,12 +71,12 @@ export function TemplateManager({ projects, onClose, onSaved }: { projects: Work
     return () => document.removeEventListener("keydown", k);
   }, [onClose]);
 
-  const pick = (t: TemplateInfo) => setForm({ slug: t.slug, name: t.name, type: t.type ?? "", project: t.project ?? "", panel: !!t.panel, body: t.body, builtin: t.builtin });
+  const pick = (t: TemplateInfo) => setForm({ slug: t.slug, name: t.name, type: t.type ?? "", project: t.project ?? "", body: t.body, builtin: t.builtin });
   async function save(e: FormEvent) {
     e.preventDefault();
     setError("");
     try {
-      const t = await api.work.saveTemplate({ slug: form.slug || undefined, name: form.name, type: form.type || undefined, project: form.project || undefined, panel: form.panel, body: form.body });
+      const t = await api.work.saveTemplate({ slug: form.slug || undefined, name: form.name, type: form.type || undefined, project: form.project || undefined, body: form.body });
       await load();
       pick(t);
       onSaved();
@@ -115,7 +116,6 @@ export function TemplateManager({ projects, onClose, onSaved }: { projects: Work
                 </select>
               </label>
             </div>
-            <label className="fcheck"><input type="checkbox" checked={form.panel} onChange={(e) => setForm({ ...form, panel: e.target.checked })} /> Open in the side panel (long meetings)</label>
             <label className="fl">Text (Markdown; {"{{date}}"}, {"{{time}}"} and {"{{project}}"} are filled in)
               <textarea className="fin mdedit" rows={10} value={form.body} onChange={(e) => setForm({ ...form, body: e.target.value })} />
             </label>

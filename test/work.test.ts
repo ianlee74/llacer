@@ -70,7 +70,7 @@ test("drafts: autosave, conflicts, append with start and end, and - [ ] items be
   const v = await withProject();
   const d = await v.drafts.create({ template: "meeting", project: "q4-offsite" });
   assert.equal(d.meta.type, "meeting");
-  assert.equal(d.meta.view, "panel", "the Meeting template opens in the side panel");
+  assert.equal(d.meta.view, undefined, "where it's written is the view's choice, not the template's");
   assert.match(d.body, /\*\*Project:\*\* Q4 offsite/);
   assert.ok(existsSync(v.p(".brain", "drafts", `${d.meta.id}.md`)));
 

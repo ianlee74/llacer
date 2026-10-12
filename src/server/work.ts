@@ -348,6 +348,8 @@ async function route(vault: Vault, req: WorkRequest): Promise<unknown> {
       return await shownEntry(vault, e);
     }
     if (PATCH && !c) return editEntry(vault, b, await req.body());
+    // Deleted: moved to .brain/trash, where it can be recovered.
+    if (DELETE && !c) return { trashed: await vault.trashEntry(b) };
     if (GET && c === "history") {
       const file = query.get("file");
       return file ? vault.entryVersion(b, file) : { versions: await vault.entryHistory(b) };
