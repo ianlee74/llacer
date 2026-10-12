@@ -92,7 +92,9 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
   const panelDraft = day?.drafts.find((d) => d.view === "panel" || d.view === "full");
   const panelEntry = !panelDraft && focusEntry ? day?.entries.find((e) => e.id === focusEntry.id) : undefined;
   const focusMode = panelDraft ? (panelDraft.view as "panel" | "full") : panelEntry ? focusEntry!.mode : undefined;
-  const nextReminder = day?.reminders.find((r) => r.time && r.time > now);
+  // Today's own reminders (the list also has overdue ones and ones coming up).
+  const dueToday = useMemo(() => day?.reminders.filter((r) => r.due === date) ?? [], [day, date]);
+  const nextReminder = dueToday.find((r) => r.time && r.time > now);
 
   // The journal: entries, drafts written inline, and reminders that have fired (dashed markers).
   const log = useMemo(() => {
@@ -107,7 +109,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
       });
     }
     if (isToday) {
-      for (const r of day.reminders.filter((r) => r.time && r.time <= now)) {
+      for (const r of dueToday.filter((r) => r.time && r.time <= now)) {
         items.push({ at: r.time!, node: <div key={`rem-${r.todo}`} className="blk rem"><time>{r.time}</time><div className="body">⏰ {r.title}</div></div> });
       }
     }
@@ -121,7 +123,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
       }
     }
     return items;
-  }, [day, projects, now, isToday, panelDraft, panelEntry?.id, fresh]);
+  }, [day, dueToday, projects, now, isToday, panelDraft, panelEntry?.id, fresh]);
 
   async function addQuick(e: FormEvent) {
     e.preventDefault();
@@ -135,7 +137,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
     }
   }
 
-  const remindersLeft = day?.reminders.filter((r) => !r.time || r.time > now).length ?? 0;
+  const remindersLeft = dueToday.filter((r) => !r.time || r.time > now).length;
   return (
     <div className="work-view today-view">
       <header className="whead">
@@ -179,7 +181,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
           {isToday && (
             <section className="tsec">
               <div className="tsec-h"><span className="section-label">Reminders</span><span className="fine">today</span></div>
-              {day && <Reminders items={day.reminders} now={now} />}
+              {day && <Reminders items={day.reminders} now={now} date={day.date} />}
             </section>
           )}
           <section className="tsec">

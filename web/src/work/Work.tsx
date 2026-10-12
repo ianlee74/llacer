@@ -187,7 +187,7 @@ export function Work({ project, tab, go, reloadKey }: {
         <aside className="wtoday" aria-label="Today's work">
           <section className="tsec">
             <div className="tsec-h"><span className="section-label">Reminders</span><span className="fine">today</span></div>
-            {day && <Reminders items={day.reminders} now={now} />}
+            {day && <Reminders items={day.reminders} now={now} date={day.date} />}
           </section>
           <section className="tsec">
             <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{day?.todos.length ?? ""}</span></div>

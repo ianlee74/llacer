@@ -866,10 +866,15 @@ export interface WorkTodo {
   brain?: string;
 }
 
-/** Something due at a time today: a to-do with a due time (or due today, all day). */
+/**
+ * A to-do with a due date: on Work, due that day; on Today (scope=all), a task overdue, due that
+ * day or within two days.
+ */
 export interface Reminder {
   todo: string;
   title: string;
+  /** Its due day (YYYY-MM-DD). */
+  due: string;
   /** "HH:mm", or absent for all day. */
   time?: string;
   project?: string;

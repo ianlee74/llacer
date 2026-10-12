@@ -9,8 +9,8 @@
 // With one brain read, requests pass straight through and answers are exactly as before.
 import { BrainSet, type Brain } from "../core/brains.ts";
 import { compareTodos, TODO_SORTS, type TodoSort } from "../core/todos.ts";
-import { handleWork, type WorkReply, type WorkRequest } from "./work.ts";
-import type { Reminder, TemplateInfo, TodayResponse, WorkDraft, WorkEntry, WorkProject, WorkTodo } from "../shared/api.ts";
+import { byWhen, handleWork, type WorkReply, type WorkRequest } from "./work.ts";
+import type { TemplateInfo, TodayResponse, WorkDraft, WorkEntry, WorkProject, WorkTodo } from "../shared/api.ts";
 
 const ok = (data: unknown): WorkReply => ({ status: 200, data });
 const fail = (status: number, error: string): WorkReply => ({ status, data: { error } });
@@ -227,7 +227,7 @@ class Across {
     }
     merged.entries.sort((x: WorkEntry, y: WorkEntry) => x.occurred.localeCompare(y.occurred));
     merged.drafts.sort((x, y) => x.started.localeCompare(y.started));
-    merged.reminders.sort((x: Reminder, y: Reminder) => (x.time ?? "").localeCompare(y.time ?? ""));
+    merged.reminders.sort(byWhen);
     merged.more.sort((x, y) => y.count - x.count);
     return ok(merged);
   }
