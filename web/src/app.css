@@ -911,7 +911,9 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .nowline { display: flex; align-items: center; gap: 8px; font: 600 10px var(--f-mono); color: var(--live); letter-spacing: .12em; padding: 4px 0; }
 .nowline::after { content: ""; flex: 1; border-top: 1.5px solid var(--live); }
 .todo { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: start; font-size: 13px; padding: 5px 0; }
-.todo-list .todo { grid-template-columns: 22px 18px minmax(0, 1fr) auto; border-bottom: 1px solid var(--line); padding: 7px 0; }
+.todo.has-grip { grid-template-columns: 14px 18px minmax(0, 1fr) auto; }
+.todo-list .todo.has-grip { grid-template-columns: 22px 18px minmax(0, 1fr) auto; }
+.todo-list .todo { border-bottom: 1px solid var(--line); padding: 7px 0; }
 .todo input { accent-color: var(--live); margin: 2px 0 0; width: 15px; height: 15px; }
 .todo-main { display: grid; min-width: 0; overflow-wrap: anywhere; border: 0; background: none; padding: 0; text-align: left; font: inherit; color: inherit; cursor: pointer; border-radius: 4px; }
 .todo-main:hover > span:first-child { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
