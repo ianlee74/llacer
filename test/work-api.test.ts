@@ -54,8 +54,8 @@ test("Work API: today's log, drafts appended with start and end, edits with conf
     assert.ok(day.entries[0].rev);
 
     // A draft from a template, autosaved, then appended.
-    const draft = (await api("/drafts", "POST", { template: "meeting", project: "q4-offsite" })).data;
-    assert.equal(draft.view, "panel");
+    const draft = (await api("/drafts", "POST", { template: "meeting", project: "q4-offsite", view: "inline" })).data;
+    assert.equal(draft.view, "inline", "Today writes it at the end of the journal");
     const saved = (await api(`/drafts/${draft.id}`, "PUT", { body: "Venue call.\n- [ ] Book the bus", title: "Venue call", expected_rev: draft.rev })).data;
     assert.equal((await api(`/drafts/${draft.id}`, "PUT", { body: "stale", expected_rev: draft.rev })).status, 409);
     assert.equal((await api("/today")).data.drafts.length, 1);
@@ -84,6 +84,14 @@ test("Work API: today's log, drafts appended with start and end, edits with conf
     assert.equal((await api(`/entries/${e.id}/history?file=${encodeURIComponent(versions[0].file)}`)).data.body.trim(), "Yesterday: venues.");
     assert.equal((await api(`/entries/${e.id}`, "PATCH", { project: "priya-raman" })).status, 400);
     assert.equal((await api("/entries/nope")).status, 404);
+
+    // Deleted: to the trash, and off the day.
+    assert.equal((await api(`/entries/${e.id}`, "DELETE", undefined, false)).status, 403, "deleting needs the CSRF header");
+    const gone = (await api(`/entries/${e.id}`, "DELETE")).data;
+    assert.match(gone.trashed, /^\.brain\/trash\//);
+    assert.ok(!(await api("/today?scope=all")).data.entries.some((x: any) => x.id === e.id));
+    assert.equal((await api(`/entries/${e.id}`)).status, 404);
+    assert.equal((await api(`/entries/${e.id}`, "DELETE")).status, 404);
 
     // The CSRF header is required for every change.
     assert.equal((await api(`/entries/${e.id}`, "PATCH", { body: "x" }, false)).status, 403);

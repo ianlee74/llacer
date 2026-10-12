@@ -265,7 +265,7 @@ export interface Template {
   type?: string;
   /** A default project. */
   project?: string;
-  /** Opens straight into the side panel (long meetings). */
+  /** Opens straight into the side panel when a draft asks for no view (the web views always ask). */
   panel?: boolean;
   body: string;
   /** Built in, and not changed in this vault (no file yet). */
@@ -273,7 +273,7 @@ export interface Template {
 }
 
 export const BUILTIN_TEMPLATES: Template[] = [
-  { slug: "meeting", name: "Meeting", type: "meeting", panel: true, body: "**When:** {{date}} {{time}} · **Project:** {{project}}\n\n## Attendees\n\n## Notes\n\n## Decisions\n\n## Action items\n- [ ] \n" },
+  { slug: "meeting", name: "Meeting", type: "meeting", body: "**When:** {{date}} {{time}} · **Project:** {{project}}\n\n## Attendees\n\n## Notes\n\n## Decisions\n\n## Action items\n- [ ] \n" },
   { slug: "one-on-one", name: "1:1", type: "1:1", body: "## Their updates\n\n## My updates\n\n## Feedback\n\n## Action items\n- [ ] \n" },
   { slug: "standup", name: "Standup", type: "standup", body: "**Yesterday:** \n\n**Today:** \n\n**Blockers:** \n" },
   { slug: "decision-record", name: "Decision record", type: "decision", body: "## Context\n\n## Options\n\n## Decision\n\n## Consequences\n" },

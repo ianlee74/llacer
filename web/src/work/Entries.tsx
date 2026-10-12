@@ -1,5 +1,6 @@
 // Entries and drafts as the Work log shows them. An entry reads as Markdown; ✎ or a double-click
-// edits it in place, saving as you type (the vault keeps the earlier text). A draft is always
+// edits it in place, saving as you type (the vault keeps the earlier text), and 🗑 (where the view
+// allows it) deletes it to the vault's trash, after a second click to be sure. A draft is always
 // being written until it's appended. Both can move to the side panel (⤢) or full width.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, Conflict, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
@@ -34,14 +35,17 @@ export function TypePick({ value, onChange }: { value?: string; onChange(t: stri
 }
 
 /** A logged entry: read it, or edit it in place. */
-export function EntryCard({ entry, projects, onChanged, onFocus, focused, dim, startEditing }: {
+export function EntryCard({ entry, projects, onChanged, onDeleted, onFocus, focused, dim, startEditing }: {
   entry: WorkEntry; projects: WorkProject[]; onChanged(e: WorkEntry): void;
+  /** Offers 🗑; called once it's in the trash. */ onDeleted?: () => void;
   onFocus?: (mode: "panel" | "full") => void; focused?: boolean; dim?: boolean; startEditing?: boolean;
 }) {
   const [editing, setEditing] = useState(!!startEditing);
   const [mode, setMode] = useState<EditMode>("edit");
   const [text, setText] = useState(entry.body ?? "");
   const [notice, setNotice] = useState("");
+  const [sure, setSure] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const rev = useRef(entry.rev);
   useEffect(() => { if (!editing) { setText(entry.body ?? ""); rev.current = entry.rev; } }, [entry.body, entry.rev, editing]);
 
@@ -70,6 +74,18 @@ export function EntryCard({ entry, projects, onChanged, onFocus, focused, dim, s
   async function close() {
     if (await auto.flush()) setEditing(false);
   }
+  async function remove() {
+    if (!sure) { setSure(true); return; }
+    setDeleting(true);
+    try {
+      await api.work.deleteEntry(entry.id);
+      onDeleted?.();
+    } catch (err) {
+      setNotice((err as Error).message);
+      setDeleting(false);
+      setSure(false);
+    }
+  }
 
   return (
     <div className={`blk${editing ? " editing" : ""}${dim ? " dim" : ""}${entry.private ? " priv" : ""}`} id={`entry-${entry.id}`}>
@@ -87,6 +103,10 @@ export function EntryCard({ entry, projects, onChanged, onFocus, focused, dim, s
             <button type="button" className="bicon" title="Edit (or double-click)" aria-label={`Edit ${entry.title}`} onClick={() => setEditing(true)}>✎</button>
           )}
           {onFocus && !focused && <button type="button" className="bicon" title="Open in the side panel" aria-label="Open in the side panel" onClick={() => onFocus("panel")}>⤢</button>}
+          {onDeleted && (sure
+            ? <button type="button" className="btn-ghost warn bdel" autoFocus disabled={deleting} onClick={() => void remove()} onBlur={() => setSure(false)}
+                onKeyDown={(e) => { if (e.key === "Escape") setSure(false); }}>Delete it?</button>
+            : <button type="button" className="bicon" title="Delete (to the trash)" aria-label={`Delete ${entry.title}`} onClick={() => void remove()}>{"\u{1F5D1}︎"}</button>)}
         </div>
         {notice && <p className="error">{notice}</p>}
         {auto.state.state === "conflict" && (
