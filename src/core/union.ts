@@ -92,6 +92,8 @@ export interface MemberVault {
   readonly config: { readonly recipient?: string; readonly unlock_ttl_minutes?: number };
   readonly tags: TagRegistry;
   readonly todos: { all(): Promise<Todo[]>; about(ref: string): Promise<unknown> };
+  /** Goals' dates for the timeline (a brain on another computer has none here). */
+  readonly goals?: { dates(): ReturnType<Vault["goals"]["dates"]> };
   /** Changes whenever what the brain holds (or its lock state) changes: the union's merge cache key. */
   changeKey(): string;
   refresh(): Promise<void>;
@@ -326,6 +328,11 @@ export class UnionView implements VaultReader {
       records,
       conflicts: t.conflicts.length ? t.conflicts : undefined,
     };
+  }
+
+  /** Every brain's goals, for the timeline (goals are set and scored per brain, through its own vault). */
+  get goals(): Pick<Vault["goals"], "dates"> {
+    return { dates: () => this.members.flatMap((m) => m.vault.goals?.dates() ?? []) };
   }
 
   // Borrowed from Vault (below).

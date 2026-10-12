@@ -119,6 +119,18 @@ for structure, tags, people and topics, and its sensitivity check (but not its o
 - Say what's now covered and what was skipped.
 - Give the day's totals: the last save's `day_so_far` line. If foods are still waiting for a
   lookup (`food_queue`), say their numbers are estimates until research finds them.
+- **Goals**, when `goal_list` has any: `goal_progress` for the day. In two or three lines: the
+  targets met and what's left, any streak worth mentioning, the week's exercise so far, and the
+  weight goal's pace ("on pace for Feb 12"). Weights in lb unless the user uses kg.
+- **Coaching, in the evening only** (after 5 PM, or once dinner is logged; never after an ordinary
+  entry): for a minimum still short or a maximum close to being passed, one practical suggestion
+  from the user's own foods (the ones they log often, found with `food_find`): "62 g short on
+  protein; your usual shake has 30 g". At most two suggestions, no lecture, and nothing when the
+  day went fine.
+- **A proposal** (`goal_progress` returned `proposal`): say its text in a line and ask yes or no.
+  Yes: change the budget as the question to-do's details say (`goal_set` with the new max and
+  `basis`). No: `goal_set` with `declined_tdee`. Either way, `resolve_todo` the question
+  (`proposal.todo`) with the answer.
 - Questions that can only be answered later today (dinner at 2 PM) stay off the list for now;
   mention them in one line ("dinner's still to come"), so running this skill again in the
   evening picks them up.

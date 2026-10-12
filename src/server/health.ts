@@ -1,12 +1,13 @@
 // The browser API behind the Health view (/api/health/*): a day's food, exercise and weight,
-// trends over a range, and the food library (list, read, correct, merge). A thin layer over
+// trends over a range, goals and how they're going, and the food library (list, read, correct, merge). A thin layer over
 // src/core/health.ts and src/core/foods.ts; nothing here calls the model. All of it is public
 // data (private entries count only while unlocked, like everywhere else).
 import type { Vault } from "../core/vault.ts";
 import { FoodError } from "../core/foods.ts";
 import { healthSummary, healthUnits, weightTrend } from "../core/health.ts";
+import { fileProposal, goalProgress, settleReached } from "../core/goals.ts";
 import { localIso, normalizeDate } from "../core/time.ts";
-import type { FoodDetailResponse, FoodListItem, FoodPatch, HealthDayResponse, HealthTrendsResponse } from "../shared/api.ts";
+import type { FoodDetailResponse, FoodListItem, FoodPatch, HealthDayResponse, HealthGoalsResponse, HealthTrendsResponse } from "../shared/api.ts";
 
 export interface HealthRequest {
   method: string;
@@ -61,6 +62,7 @@ async function route(vault: Vault, req: HealthRequest): Promise<unknown> {
     if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > MAX_DAYS) throw new HealthError(400, "That range is too long (at most three years).");
     return trends(vault, from, to);
   }
+  if (GET && a === "goals" && !b) return goals(vault, day(query.get("d"), localIso().slice(0, 10)));
   if (a === "foods") {
     if (GET && !b) return { items: await foodList(vault, query.get("q") ?? "", query.get("filter") ?? "") };
     if (POST && b === "merge" && !c) {
@@ -97,7 +99,32 @@ async function dayView(vault: Vault, d: string): Promise<HealthDayResponse> {
     weigh_ins: (detail?.weigh_ins ?? []).map(({ at, kg, entry }) => ({ at, kg, entry })),
     weight_kg: t?.weight_kg,
     trend_kg: weightTrend(vault, d).find((x) => x.day === d)?.trend,
+    targets: t?.targets ?? nonEmpty(vault.goals.targetsOn(d, weightTrend(vault, d).find((x) => x.day === d)?.trend)),
   };
+}
+
+/**
+ * Goals and how they're going. Like goal_progress, a weight goal the trend has reached is marked
+ * achieved, and a budget proposal is filed as a question (once), so it waits for the user either way.
+ */
+async function goals(vault: Vault, d: string): Promise<HealthGoalsResponse> {
+  const r = await goalProgress(vault, { date: d });
+  await settleReached(vault, r.goals);
+  if (r.proposal && d === localIso().slice(0, 10)) r.proposal.todo = await fileProposal(vault, r.proposal);
+  const past = vault.goals.list("all").filter((g) => g.meta.status === "achieved" || g.meta.status === "dropped")
+    .map((g) => ({ slug: g.meta.slug, name: g.meta.name, kind: g.meta.kind, status: g.meta.status as "achieved" | "dropped", ended: g.meta.ended }))
+    .sort((x, y) => (y.ended ?? "").localeCompare(x.ended ?? ""));
+  const m = r.tdee.measured_detail;
+  return {
+    date: d, units: healthUnits(), goals: r.goals.filter((g) => g.status === "active" || g.status === "paused"), past,
+    tdee: { formula: r.tdee.formula, bmr: r.tdee.bmr, measured: r.tdee.measured, days_logged: m.days_logged, reason: m.reason },
+    proposal: r.proposal && { goal: r.proposal.goal, current: r.proposal.current, proposed: r.proposal.proposed, current_tdee: r.proposal.current_tdee, measured_tdee: r.proposal.measured_tdee, text: r.proposal.text, todo: r.proposal.todo },
+    missing: r.profile.missing,
+  };
+}
+
+function nonEmpty<T extends object>(o: T): T | undefined {
+  return Object.keys(o).length ? o : undefined;
 }
 
 async function trends(vault: Vault, from: string, to: string): Promise<HealthTrendsResponse> {
@@ -107,11 +134,21 @@ async function trends(vault: Vault, from: string, to: string): Promise<HealthTre
   const weight = all.filter((x) => x.day >= from && x.day <= to);
   return {
     from, to, units: healthUnits(),
-    days: s.days.map(({ day, calories_in, exercise_kcal, exercise_minutes, estimated_share, items, nutrients }) => ({ day, calories_in, exercise_kcal, exercise_minutes, estimated_share, items, nutrients })),
+    days: s.days.map(({ day, calories_in, exercise_kcal, exercise_minutes, estimated_share, items, nutrients, targets }) => ({ day, calories_in, exercise_kcal, exercise_minutes, estimated_share, items, nutrients, targets })),
     weight,
     averages: s.averages,
     weight_change_kg: s.weight.change_kg,
+    weight_goal: await weightGoal(vault, to),
   };
+}
+
+/** The active weight goal at the end of a range, with its pace, for the Trends chart. */
+async function weightGoal(vault: Vault, to: string): Promise<HealthTrendsResponse["weight_goal"]> {
+  const g = vault.goals.activeOn(to).find((x) => x.meta.kind === "weight" && x.meta.status === "active");
+  if (!g) return undefined;
+  const w = (await goalProgress(vault, { date: to, slugs: [g.meta.slug] })).goals[0]?.weight;
+  if (!w) return undefined;
+  return { slug: g.meta.slug, name: g.meta.name, target_kg: w.target_kg, by: w.by, projected: w.projected, trend_kg: w.trend_kg, pace_kg_week: w.pace_kg_week };
 }
 
 async function foodList(vault: Vault, q: string, filter: string): Promise<FoodListItem[]> {

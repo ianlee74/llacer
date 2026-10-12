@@ -530,7 +530,8 @@ export function App() {
           onUnlock={() => setUnlockAsk({ reason: "Work leaves private entries out while they're locked." })} />
       )}
       {route.view === "health" && (
-        <Health tab={route.tab} date={route.date} food={route.food} range={route.range} go={go} reloadKey={reloadKey} />
+        <Health tab={route.tab} date={route.date} food={route.food} range={route.range} go={go} reloadKey={reloadKey}
+          onAsk={(text) => { go({ view: "converse" }); void sendText(text, { fresh: true }); }} />
       )}
       {route.view === "explore" && (
         <Explore route={route} go={go} reloadKey={reloadKey}

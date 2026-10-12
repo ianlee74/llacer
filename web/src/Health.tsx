@@ -1,10 +1,11 @@
 // Health: what was eaten, burned and weighed, from the journal's intake, activity and weight, and
-// the food library they come from. Three tabs: Day (one day's meals, totals and every nutrient
-// against its Daily Value), Trends (weight and its smoothed trend, calories, any nutrient over a
-// range) and Foods (the library: where each value came from, corrections, merges). Nothing is
-// typed in here except corrections to a food: logging happens in the journal.
+// the food library they come from. Four tabs: Day (one day's meals, totals and every nutrient
+// against its Daily Value and any goal), Trends (weight and its smoothed trend, calories, any
+// nutrient over a range, with goal lines), Foods (the library: where each value came from,
+// corrections, merges) and Goals (how each goal is going). Nothing is typed in here except
+// corrections to a food: logging and goals happen in the conversation.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type FoodDetailResponse, type FoodListItem, type HealthDayResponse, type HealthItem, type HealthTrendsResponse } from "./api.ts";
+import { api, type FoodDetailResponse, type FoodListItem, type HealthDayResponse, type HealthGoal, type HealthGoalsResponse, type HealthItem, type HealthTarget, type HealthTrendsResponse } from "./api.ts";
 import { NUTRIENTS, nutrient, roundNutrient, type NutrientCategory, type NutrientDef } from "../../src/shared/nutrients.ts";
 import { kgToLb } from "../../src/shared/units.ts";
 import { HEALTH_RANGES, type HealthTab, type Route } from "./router.ts";
@@ -29,19 +30,21 @@ const CATEGORY_NAMES: Record<NutrientCategory, string> = {
   energy: "Energy", fat: "Fats", carbohydrate: "Carbohydrates", protein: "Protein", vitamin: "Vitamins", mineral: "Minerals", other: "Other",
 };
 
-export function Health({ tab = "day", date, food, range, go, reloadKey }: {
+export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }: {
   tab?: HealthTab; date?: string; food?: string; range?: number; go(r: Route): void; reloadKey: string;
+  /** Starts a conversation with this message (goals are set and changed by talking). */
+  onAsk?(text: string): void;
 }) {
   const today = local();
   const day = date ?? today;
-  const tabs: { id: HealthTab; label: string }[] = [{ id: "day", label: "Day" }, { id: "trends", label: "Trends" }, { id: "foods", label: "Foods" }];
+  const tabs: { id: HealthTab; label: string }[] = [{ id: "day", label: "Day" }, { id: "trends", label: "Trends" }, { id: "foods", label: "Foods" }, { id: "goals", label: "Goals" }];
   return (
     <div className="health-view">
       <div className="whead">
         <nav className="seg" aria-label="Health">
           {tabs.map((t) => (
             <button key={t.id} type="button" aria-pressed={tab === t.id}
-              onClick={() => go(t.id === "day" ? { view: "health", date } : t.id === "trends" ? { view: "health", tab: "trends", range } : { view: "health", tab: "foods" })}>{t.label}</button>
+              onClick={() => go(t.id === "day" ? { view: "health", date } : t.id === "trends" ? { view: "health", tab: "trends", range } : { view: "health", tab: t.id })}>{t.label}</button>
           ))}
         </nav>
         {tab === "day" && (
@@ -66,6 +69,7 @@ export function Health({ tab = "day", date, food, range, go, reloadKey }: {
         {tab === "day" && <DayView day={day} go={go} reloadKey={reloadKey} />}
         {tab === "trends" && <TrendsView days={range ?? 30} go={go} reloadKey={reloadKey} />}
         {tab === "foods" && <FoodsView open={food} go={go} reloadKey={reloadKey} />}
+        {tab === "goals" && <GoalsView go={go} reloadKey={reloadKey} onAsk={onAsk} />}
       </div>
     </div>
   );
@@ -89,11 +93,15 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
   const empty = !data.items.length && !data.activity.length && !data.weigh_ins.length;
   const openEntry = (id: string) => go({ view: "explore", sel: { kind: "entry", id } });
   const meals = MEAL_ORDER.map((m) => ({ meal: m, items: data.items.filter((i) => (i.meal ?? "") === m) })).filter((g) => g.items.length);
+  const cal = data.targets?.calories;
+  const calGoal = cal ? cal.max ?? cal.min : undefined;
 
   return (
     <div className="health-day">
       <div className="h-tiles">
-        <Tile label="Eaten" value={kcal(data.calories_in)} sub="kcal" />
+        <Tile label="Eaten" value={kcal(data.calories_in)} sub={calGoal === undefined ? "kcal" : cal?.max !== undefined
+          ? `of ${kcal(calGoal)} kcal · ${data.calories_in > calGoal ? `${kcal(data.calories_in - calGoal)} over` : `${kcal(calGoal - data.calories_in)} left`}`
+          : `of ${kcal(calGoal)} kcal${data.calories_in < calGoal ? ` · ${kcal(calGoal - data.calories_in)} to go` : ""}`} />
         <Tile label="Exercise" value={kcal(data.exercise_kcal)} sub={data.exercise_minutes ? `kcal · ${data.exercise_minutes} min` : "kcal"} tone="live" />
         <Tile label="Net" value={kcal(data.net)} sub="kcal" />
         <Tile label="Protein" value={`${num(n.protein ?? 0)} g`} sub={`C ${num(n.total_carbohydrate ?? 0)} g · F ${num(n.total_fat ?? 0)} g`} tone="accent" />
@@ -150,8 +158,8 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
 
       {data.items.length > 0 && (
         <section className="h-card" aria-label="Nutrients">
-          <h3>Nutrients <span className="fine">% Daily Value</span></h3>
-          <NutrientTable values={n} all={allNutrients} />
+          <h3>Nutrients <span className="fine">% Daily Value{data.targets ? " · tick: your goal" : ""}</span></h3>
+          <NutrientTable values={n} all={allNutrients} targets={data.targets} />
           <button type="button" className="linkbtn fine" onClick={() => setAllNutrients((x) => !x)}>
             {allNutrients ? "Show the main ones" : `Show all ${Object.keys(n).length}`}
           </button>
@@ -188,17 +196,17 @@ function ItemRow({ item, onFood, onEntry }: { item: HealthItem; onFood(): void; 
 }
 
 /** Rows grouped by category: the amount, a bar against the Daily Value, and the percentage. */
-function NutrientTable({ values, all, targets }: { values: Record<string, number>; all: boolean; targets?: Record<string, number> }) {
-  const shown = NUTRIENTS.filter((d) => values[d.id] !== undefined && d.id !== "calories" && (all || d.label));
+function NutrientTable({ values, all, targets }: { values: Record<string, number>; all: boolean; targets?: Record<string, HealthTarget> }) {
+  const shown = NUTRIENTS.filter((d) => d.id !== "calories" && (values[d.id] !== undefined || targets?.[d.id]) && (all || d.label || targets?.[d.id]));
   const groups = new Map<NutrientCategory, NutrientDef[]>();
   for (const d of shown) groups.set(d.category, [...(groups.get(d.category) ?? []), d]);
   if (!shown.length) return <p className="fine">No nutrients beyond calories yet.</p>;
   return (
-    <div className="h-nutrients">
+    <div className={`h-nutrients${targets ? " with-goals" : ""}`}>
       {[...groups].map(([cat, defs]) => (
         <div key={cat} className="h-ngroup">
           {all && <div className="eyebrow">{CATEGORY_NAMES[cat]}</div>}
-          {defs.map((d) => <NutrientRow key={d.id} def={d} value={values[d.id]} target={targets?.[d.id]} />)}
+          {defs.map((d) => <NutrientRow key={d.id} def={d} value={values[d.id] ?? 0} target={targets?.[d.id]} />)}
         </div>
       ))}
     </div>
@@ -206,12 +214,13 @@ function NutrientTable({ values, all, targets }: { values: Record<string, number
 }
 
 /**
- * One nutrient: the bar fills against the FDA Daily Value (scale 0–300%); a personal target, once
- * goals exist, is a tick on the bar and a second percentage.
+ * One nutrient: the bar fills against the FDA Daily Value (scale 0–300%); a goal is a tick on the
+ * bar and a second percentage (of its maximum, else its minimum).
  */
-function NutrientRow({ def, value, target }: { def: NutrientDef; value: number; target?: number }) {
+function NutrientRow({ def, value, target: t }: { def: NutrientDef; value: number; target?: HealthTarget }) {
   const dv = def.dv ? value / def.dv : undefined;
-  const over = def.limit && (target !== undefined ? value > target : dv !== undefined && dv > 1);
+  const target = t ? t.max ?? t.min : undefined;
+  const over = t?.max !== undefined ? value > t.max : def.limit && dv !== undefined && dv > 1;
   const scale = (x: number) => `${Math.min(x, 3) / 3 * 100}%`;
   return (
     <div className={`h-nrow${over ? " over" : ""}`}>
@@ -223,7 +232,7 @@ function NutrientRow({ def, value, target }: { def: NutrientDef; value: number; 
         {target !== undefined && def.dv && <b className="target" style={{ left: scale(target / def.dv) }} />}
       </span>
       <span className="h-npct mono">{dv !== undefined ? `${Math.round(dv * 100)}%` : ""}</span>
-      {target !== undefined && <span className="h-npct mono">{Math.round((value / target) * 100)}% of goal</span>}
+      {target === undefined ? <span className="h-npct" /> : <span className={`h-npct mono goal${t?.min !== undefined && value >= t.min && !over ? " met" : ""}`} title={t?.max !== undefined ? `Goal: at most ${num(t.max)} ${def.unit}` : `Goal: at least ${num(target)} ${def.unit}`}>{Math.round((value / target) * 100)}% of {num(target)}</span>}
     </div>
   );
 }
@@ -252,6 +261,15 @@ function TrendsView({ days, go, reloadKey }: { days: number; go(r: Route): void;
   const dayList = Array.from({ length: days }, (_, i) => shift(from, i));
   const byDay = new Map(data.days.map((d) => [d.day, d]));
   const openDay = (d: string) => go(d === local() ? { view: "health" } : { view: "health", date: d });
+  const goalOf = (id: string) => dayList.map((d) => { const t = byDay.get(d)?.targets?.[id]; return t ? t.max ?? t.min : undefined; });
+  const wg = data.weight_goal;
+  // With a weight goal, the weight chart runs a quarter of the range past today to show where the pace leads.
+  const ahead = wg ? Math.max(3, Math.ceil(days / 4)) : 0;
+  const weightDays = [...dayList, ...Array.from({ length: ahead }, (_, i) => shift(to, i + 1))];
+  const last = data.weight.at(-1);
+  const projection = wg && last && wg.pace_kg_week !== undefined
+    ? weightDays.filter((d) => d >= last.day).map((d, i) => ({ day: d, v: toUnits(last.trend + (wg.pace_kg_week! / 7) * i) }))
+    : undefined;
 
   return (
     <div className="health-trends">
@@ -264,19 +282,20 @@ function TrendsView({ days, go, reloadKey }: { days: number; go(r: Route): void;
       </div>
 
       <section className="h-card">
-        <h3>Weight <span className="fine">dots: weigh-ins · line: trend</span></h3>
+        <h3>Weight <span className="fine">dots: weigh-ins · line: trend{wg ? ` · dashed: goal ${weight(wg.target_kg, units, 0)}${wg.projected ? `, on pace for ${shortDay(wg.projected)}` : ""}` : ""}</span></h3>
         {data.weight.length
-          ? <LineChart days={dayList} points={data.weight.map((w) => ({ day: w.day, dot: w.kg !== undefined ? toUnits(w.kg) : undefined, line: toUnits(w.trend) }))} unit={units === "metric" ? "kg" : "lb"} onDay={openDay} />
+          ? <LineChart days={weightDays} points={data.weight.map((w) => ({ day: w.day, dot: w.kg !== undefined ? toUnits(w.kg) : undefined, line: toUnits(w.trend) }))} unit={units === "metric" ? "kg" : "lb"} onDay={(d) => { if (d <= to) openDay(d); }}
+              target={wg ? toUnits(wg.target_kg) : undefined} projection={projection} />
           : <p className="fine">No weigh-ins yet. Mention your weight when you journal ("182.4 this morning").</p>}
       </section>
 
       <section className="h-card">
-        <h3>Calories <span className="fine">bars: eaten · line: 7-day average · teal: exercise</span></h3>
-        <BarChart days={dayList} bars={dayList.map((d) => byDay.get(d)?.calories_in)} second={dayList.map((d) => byDay.get(d)?.exercise_kcal || undefined)} avg onDay={openDay} unit="kcal" />
+        <h3>Calories <span className="fine">bars: eaten · line: 7-day average · teal: exercise{goalOf("calories").some((v) => v !== undefined) ? " · rose: your budget" : ""}</span></h3>
+        <BarChart days={dayList} bars={dayList.map((d) => byDay.get(d)?.calories_in)} second={dayList.map((d) => byDay.get(d)?.exercise_kcal || undefined)} avg onDay={openDay} unit="kcal" goal={goalOf("calories")} />
       </section>
 
       <section className="h-card">
-        <h3>{picked.name} <span className="fine">a day{picked.dv ? ` · dashed: Daily Value (${num(picked.dv)} ${picked.unit})` : ""}</span></h3>
+        <h3>{picked.name} <span className="fine">a day{picked.dv ? ` · dashed: Daily Value (${num(picked.dv)} ${picked.unit})` : ""}{goalOf(pick).some((v) => v !== undefined) ? " · rose: your goal" : ""}</span></h3>
         <div className="h-picks">
           {pickable.slice(0, 12).map((d) => (
             <button key={d.id} type="button" className="chip" aria-pressed={pick === d.id} onClick={() => setPick(d.id)}>{d.name}</button>
@@ -288,7 +307,7 @@ function TrendsView({ days, go, reloadKey }: { days: number; go(r: Route): void;
             </select>
           )}
         </div>
-        <BarChart days={dayList} bars={dayList.map((d) => byDay.get(d)?.nutrients[pick])} reference={picked.dv} onDay={openDay} unit={picked.unit} />
+        <BarChart days={dayList} bars={dayList.map((d) => byDay.get(d)?.nutrients[pick])} reference={picked.dv} onDay={openDay} unit={picked.unit} goal={goalOf(pick)} />
       </section>
     </div>
   );
@@ -329,8 +348,14 @@ function Frame({ days, min, max, unit, children, onDay }: { days: string[]; min:
   );
 }
 
-function LineChart({ days, points, unit, onDay }: { days: string[]; points: { day: string; dot?: number; line: number }[]; unit: string; onDay(d: string): void }) {
-  const vals = points.flatMap((p) => [p.line, ...(p.dot !== undefined ? [p.dot] : [])]);
+function LineChart({ days, points, unit, onDay, target, projection }: {
+  days: string[]; points: { day: string; dot?: number; line: number }[]; unit: string; onDay(d: string): void;
+  /** A goal: a line across. */
+  target?: number;
+  /** Where the current pace leads, from the last trend point on. */
+  projection?: { day: string; v: number }[];
+}) {
+  const vals = [...points.flatMap((p) => [p.line, ...(p.dot !== undefined ? [p.dot] : [])]), ...(target !== undefined ? [target] : []), ...(projection ?? []).map((p) => p.v)];
   const min = Math.floor(Math.min(...vals) - 1), max = Math.ceil(Math.max(...vals) + 1);
   const step = (W - PAD_L) / days.length;
   const x = (d: string) => PAD_L + days.indexOf(d) * step + step / 2;
@@ -340,14 +365,19 @@ function LineChart({ days, points, unit, onDay }: { days: string[]; points: { da
     <Frame days={days} min={min} max={max} unit={unit} onDay={onDay}>
       {inRange.map((p) => p.dot !== undefined && <circle key={p.day} cx={x(p.day)} cy={y(p.dot)} r={2.6} className="dot"><title>{`${shortDay(p.day)}: ${p.dot.toFixed(1)} ${unit}`}</title></circle>)}
       <polyline className="trend" points={inRange.map((p) => `${x(p.day)},${y(p.line)}`).join(" ")} />
+      {target !== undefined && <line x1={PAD_L} x2={W} y1={y(target)} y2={y(target)} className="goal"><title>{`Goal: ${target.toFixed(1)} ${unit}`}</title></line>}
+      {projection && projection.length > 1 && <polyline className="proj" points={projection.filter((p) => days.includes(p.day)).map((p) => `${x(p.day)},${y(p.v)}`).join(" ")} />}
     </Frame>
   );
 }
 
-function BarChart({ days, bars, second, avg, reference, unit, onDay }: {
-  days: string[]; bars: (number | undefined)[]; second?: (number | undefined)[]; avg?: boolean; reference?: number; unit: string; onDay(d: string): void;
+function BarChart({ days, bars, second, avg, reference, goal, unit, onDay }: {
+  days: string[]; bars: (number | undefined)[]; second?: (number | undefined)[]; avg?: boolean; reference?: number;
+  /** Each day's goal (it steps where the goal changed). */
+  goal?: (number | undefined)[];
+  unit: string; onDay(d: string): void;
 }) {
-  const vals = [...bars, ...(second ?? []), reference].filter((v): v is number => v !== undefined);
+  const vals = [...bars, ...(second ?? []), ...(goal ?? []), reference].filter((v): v is number => v !== undefined);
   if (!bars.some((b) => b !== undefined)) return <p className="fine">Nothing logged in this range.</p>;
   const max = Math.max(...vals, 1) * 1.08;
   const step = (W - PAD_L) / days.length;
@@ -372,7 +402,190 @@ function BarChart({ days, bars, second, avg, reference, unit, onDay }: {
         </rect>
       ))}
       {avg && <polyline className="avg" points={rolling.map((v, i) => (v === undefined ? "" : `${PAD_L + i * step + step / 2},${y(v)}`)).filter(Boolean).join(" ")} />}
+      {goal && goal.some((v) => v !== undefined) && <polyline className="goal" points={goal.flatMap((v, i) => (v === undefined ? [] : [`${PAD_L + i * step},${y(v)}`, `${PAD_L + (i + 1) * step},${y(v)}`])).join(" ")} />}
     </Frame>
+  );
+}
+
+// --- Goals ---------------------------------------------------------------------------------
+
+const PACE: Record<string, string> = { ahead: "Ahead", "on-track": "On track", behind: "Behind", reached: "Reached", unknown: "Too early to tell" };
+
+function GoalsView({ go, reloadKey, onAsk }: { go(r: Route): void; reloadKey: string; onAsk?(text: string): void }) {
+  const [data, setData] = useState<HealthGoalsResponse | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    setError("");
+    api.health.goals().then((d) => live && setData(d), (e) => live && setError(e.message));
+    return () => { live = false; };
+  }, [reloadKey]);
+  if (error) return <p className="w-notice fine">{error}</p>;
+  if (!data) return <p className="fine health-loading">Loading…</p>;
+  const units = data.units;
+  const weights = data.goals.filter((g) => g.kind === "weight");
+  const others = data.goals.filter((g) => g.kind !== "weight");
+  const ask = (text: string) => onAsk?.(text);
+  const openDay = (d: string) => go(d === local() ? { view: "health" } : { view: "health", date: d });
+
+  return (
+    <div className="health-goals">
+      {data.proposal && (
+        <div className="h-proposal" role="note">
+          <p>{data.proposal.text}</p>
+          {onAsk && <button type="button" className="pill-btn" onClick={() => ask(`About your proposal to change my calorie budget from ${kcal(data.proposal!.current)} to ${kcal(data.proposal!.proposed)} kcal:`)}>Answer in chat</button>}
+        </div>
+      )}
+
+      {!data.goals.length && (
+        <div className="h-card h-empty">
+          <p>No goals yet.</p>
+          <p className="fine">Tell llacer what you're working toward: "I want to lose 15 lb by March", "at least 160 g of protein a day", "150 active minutes a week".</p>
+          {onAsk && <button type="button" className="pill-btn" onClick={() => ask("I'd like to set a health goal.")}>Set a goal</button>}
+        </div>
+      )}
+
+      {weights.map((g) => <WeightGoal key={g.slug} g={g} units={units} />)}
+
+      {others.length > 0 && (
+        <div className="h-goalgrid">
+          {others.map((g) => g.kind === "nutrient" ? <NutrientGoal key={g.slug} g={g} onDay={openDay} /> : <ExerciseGoal key={g.slug} g={g} />)}
+        </div>
+      )}
+
+      {data.goals.length > 0 && (
+        <p className="fine h-burn">
+          {data.tdee.measured !== undefined
+            ? `You burn about ${kcal(data.tdee.measured)} kcal a day, measured from ${data.tdee.days_logged} logged days${data.tdee.formula !== undefined ? ` (the formula says ${kcal(data.tdee.formula)})` : ""}.`
+            : data.tdee.formula !== undefined
+              ? `Estimated burn: ${kcal(data.tdee.formula)} kcal a day. ${data.tdee.reason ?? ""}`
+              : data.missing.length
+                ? `For a calorie estimate, llacer needs your ${data.missing.filter((m) => m !== "self" && m !== "weight").join(", ") || "profile"}${data.missing.includes("weight") ? " and a weigh-in" : ""}.`
+                : ""}
+          {data.tdee.formula === undefined && data.missing.length > 0 && onAsk && <> <button type="button" className="linkbtn" onClick={() => ask("Let's fill in my health profile so you can estimate my calories.")}>Add it in chat</button></>}
+        </p>
+      )}
+
+      {data.past.length > 0 && (
+        <section className="h-card h-past" aria-label="Past goals">
+          <div className="eyebrow">Past goals</div>
+          {data.past.map((p) => (
+            <div key={p.slug} className="h-row">
+              <span className="h-name">{p.status === "achieved" ? "✓" : "×"} {p.name}</span>
+              <span className="fine">{p.status === "achieved" ? "reached" : "dropped"}{p.ended ? ` ${shortDay(p.ended)}` : ""}</span>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {data.goals.length > 0 && <p className="fine h-hint">To add or change a goal, say so in the conversation: "change my protein goal to 170 g".</p>}
+    </div>
+  );
+}
+
+function WeightGoal({ g, units }: { g: HealthGoal; units: "us" | "metric" }) {
+  const w = g.weight!;
+  const toUnits = (kg: number) => (units === "metric" ? kg : kgToLb(kg));
+  const u = units === "metric" ? "kg" : "lb";
+  return (
+    <section className="h-card h-goal" aria-label={g.name}>
+      <div className="h-goalhead">
+        <h3>{g.name}</h3>
+        <span className={`h-pace ${w.pace}`}>{PACE[w.pace]}</span>
+      </div>
+      <div className="h-wgoal">
+        <GoalSparkline trend={w.trend} start={g.started} startKg={w.start_kg} target={w.target_kg} by={w.by ?? w.projected} toUnits={toUnits} unit={u} />
+        <div className="h-wstats">
+          <div><span className="h-big">{toUnits(Math.max(0, w.moved_kg)).toFixed(1)}</span> <span className="fine">of {toUnits(Math.abs(w.target_kg - w.start_kg)).toFixed(1)} {u} {w.target_kg < w.start_kg ? "lost" : "gained"} (trend)</span></div>
+          <div className="h-gbar"><i style={{ width: `${Math.round(w.progress * 100)}%` }} /></div>
+          <div>Trend {weight(w.trend_kg, units)} · goal {weight(w.target_kg, units)}</div>
+          {w.projected && <div>On pace for <b>{shortDay(w.projected)}</b>{w.pace_kg_week !== undefined ? ` · ${toUnits(Math.abs(w.pace_kg_week)).toFixed(1)} ${u} a week` : ""}</div>}
+          {!w.projected && w.pace_kg_week !== undefined && w.pace !== "reached" && <div>Pace {w.pace_kg_week > 0 ? "+" : "−"}{toUnits(Math.abs(w.pace_kg_week)).toFixed(1)} {u} a week</div>}
+          {w.needed_kg_week !== undefined && w.by && w.pace !== "reached" && <div className="fine">Needs {toUnits(Math.abs(w.needed_kg_week)).toFixed(1)} {u} a week to make {shortDay(w.by)}</div>}
+          {w.reached && <div className="fine">Reached {shortDay(w.reached)}</div>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** The trend since the goal started, the line from the start to the target, and the target. */
+function GoalSparkline({ trend, start, startKg, target, by, toUnits, unit }: {
+  trend: { day: string; kg?: number; trend: number }[]; start: string; startKg: number; target: number; by?: string; toUnits(kg: number): number; unit: string;
+}) {
+  const w = 560, h = 160, pad = 6;
+  const end = by && by > (trend.at(-1)?.day ?? start) ? by : trend.at(-1)?.day ?? start;
+  const t0 = Date.parse(`${trend[0]?.day ?? start}T12:00:00`), t1 = Math.max(Date.parse(`${end}T12:00:00`), t0 + 86_400_000);
+  const vals = [...trend.flatMap((p) => [p.trend, ...(p.kg !== undefined ? [p.kg] : [])]), startKg, target].map(toUnits);
+  const lo = Math.min(...vals) - 0.5, hi = Math.max(...vals) + 0.5;
+  const x = (d: string) => pad + ((Date.parse(`${d}T12:00:00`) - t0) / (t1 - t0)) * (w - 2 * pad);
+  const y = (kg: number) => pad + (1 - (toUnits(kg) - lo) / (hi - lo || 1)) * (h - 2 * pad - 18);
+  return (
+    <svg className="h-spark" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`Weight trend against the goal of ${toUnits(target).toFixed(1)} ${unit}`}>
+      <line x1={pad} x2={w - pad} y1={y(target)} y2={y(target)} className="goal" />
+      {by && <line x1={x(start)} x2={x(by)} y1={y(startKg)} y2={y(target)} className="plan" />}
+      {trend.map((p) => p.kg !== undefined && <circle key={p.day} cx={x(p.day)} cy={y(p.kg)} r={2} className="dot" />)}
+      <polyline className="trend" points={trend.map((p) => `${x(p.day)},${y(p.trend)}`).join(" ")} />
+      <text x={pad} y={h - 2} className="tick">{shortDay(trend[0]?.day ?? start)}</text>
+      <text x={w - pad} y={h - 2} textAnchor="end" className="tick">{shortDay(end)}</text>
+      <text x={pad} y={y(target) - 4} className="tick goal-label">goal {toUnits(target).toFixed(1)} {unit}</text>
+    </svg>
+  );
+}
+
+function NutrientGoal({ g, onDay }: { g: HealthGoal; onDay(d: string): void }) {
+  const n = g.nutrient!;
+  const def = nutrient(n.nutrient);
+  const u = n.unit === "kcal" ? " kcal" : ` ${n.unit}`;
+  const target = n.max ?? n.min;
+  const fill = target && n.today ? Math.min(1, n.today.value / target) : 0;
+  const over = n.max !== undefined && (n.today?.value ?? 0) > n.max;
+  const rule = n.min !== undefined && n.max !== undefined ? `${num(n.min)}–${num(n.max)}${u}` : n.max !== undefined ? `at most ${num(n.max)}${u}` : n.min !== undefined ? `at least ${num(n.min)}${u}` : "";
+  return (
+    <section className="h-card h-goal" aria-label={g.name}>
+      <div className="h-goalhead">
+        <h3>{def?.name ?? n.nutrient}<span className="fine h-rule">{rule}</span></h3>
+        {n.streak > 1 && <span className="h-pace streak">{n.streak}-day streak</span>}
+      </div>
+      <div>
+        <span className="h-big">{n.today ? num(n.today.value) : "—"}{n.unit === "kcal" ? "" : ` ${n.unit}`}</span>{" "}
+        <span className="fine">{n.today?.left !== undefined ? (over ? `${num(-n.today.left)}${u} over` : n.max !== undefined ? `${num(n.today.left)}${u} left` : n.today.left > 0 ? `${num(n.today.left)}${u} to go` : "met") : "nothing logged today"}</span>
+      </div>
+      <div className={`h-gbar${over ? " over" : ""}`}><i style={{ width: `${Math.round(fill * 100)}%` }} /></div>
+      <div className="h-days" aria-label="The last 7 days">
+        {n.recent.map((d) => (
+          <button key={d.day} type="button" className={`h-daymark ${d.hit === true ? "hit" : d.hit === false ? "miss" : d.logged ? "open" : "none"}`} onClick={() => onDay(d.day)}
+            title={`${shortDay(d.day)}: ${d.value !== undefined ? `${num(d.value)}${u}` : "nothing logged"}${d.hit === true ? " · met" : d.hit === false ? " · missed" : ""}`} />
+        ))}
+      </div>
+      <div className="fine">
+        {n.hits_7[1] ? `${n.hits_7[0]} of the last ${n.hits_7[1]} logged days` : "No full days yet"}
+        {n.avg_7 !== undefined ? ` · avg ${num(n.avg_7)}${u}` : ""}
+        {g.basis ? ` · ${kcal(g.basis.tdee)} burn estimate (${g.basis.source})` : ""}
+      </div>
+    </section>
+  );
+}
+
+function ExerciseGoal({ g }: { g: HealthGoal }) {
+  const e = g.exercise!;
+  const u = e.metric === "minutes" ? "min" : e.metric === "kcal" ? "kcal" : "workouts";
+  const fill = e.min ? Math.min(1, e.total / e.min) : 0;
+  const letters = ["M", "T", "W", "T", "F", "S", "S"];
+  const today = local();
+  return (
+    <section className="h-card h-goal" aria-label={g.name}>
+      <div className="h-goalhead">
+        <h3>{g.name}</h3>
+        {e.left === 0 && e.min !== undefined && <span className="h-pace ahead">Met</span>}
+      </div>
+      <div><span className="h-big">{e.total.toLocaleString()} {u}</span> <span className="fine">{e.left > 0 ? `${e.left.toLocaleString()} to go, ${e.days_left} day${e.days_left === 1 ? "" : "s"} left` : "this week"}</span></div>
+      <div className="h-gbar ex"><i style={{ width: `${Math.round(fill * 100)}%` }} /></div>
+      <div className="h-week fine">
+        {e.days.map((d, i) => <span key={d.day} className={d.day > today ? "later" : d.value ? "did" : ""}>{letters[i]} {d.day > today ? "–" : d.value}</span>)}
+      </div>
+      {e.weeks_met[1] > 0 && <div className="fine">Last {e.weeks_met[1]} week{e.weeks_met[1] === 1 ? "" : "s"}: {e.weeks_met[0]} met</div>}
+    </section>
   );
 }
 

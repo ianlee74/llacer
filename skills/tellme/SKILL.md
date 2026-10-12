@@ -20,6 +20,7 @@ field shows what's open.
 | record something private (including any entry that starts with "private"), or their own health issues/finances | **journal-private** skill |
 | log what they ate, drank, exercise or a weigh-in | **journal** skill (section 3a): it goes on an entry |
 | backfill old meals, exercise and weight from past entries | "Health backfill" below |
+| set, change or drop a health goal; "how am I doing?", "am I on track?" | "Health goals" below |
 | scan, research, backfill, catch up from email/calendar/photos/repos | **research** skill |
 | "research <person>", "look up <person>", "find <person>'s LinkedIn/email" | **research-contact** skill |
 | "research <company>", "look up <company>", "what does <company> do" | **research-company** skill |
@@ -94,6 +95,36 @@ entries describe food, exercise and weight in their text but don't log them yet.
 4. `health_backfill({action: "done", ids})` for every entry in the batch, including ones with
    nothing to log. Say in one line what the batch logged, then do the next batch, until none
    remain or the user stops.
+
+## Health goals
+Goals are said, not typed into forms: "lose 15 lb by March", "at least 160 g of protein a day",
+"no more than 2,300 mg of sodium", "150 active minutes a week". Weights in lb unless the user uses kg.
+1. **A weight goal**: `goal_set({kind: "weight", target_weight: "168 lb", by: "2027-03-01"})` (or
+   `rate_per_week: "1 lb"` instead of a date). Pass their own words as `note`.
+   - `needs` lists what a calorie estimate is missing from the user's own people record (the one
+     with `relationship: self`; create it with `upsert_topic` if there's none). Ask for all of it in
+     one question: height, birthday, sex (gender), and how active they are on a usual week
+     (sedentary: a desk job and little exercise; light: exercise 1–3 days; moderate: 3–5 days;
+     active: 6–7 days; very-active: hard daily training or a physical job). Save with
+     `upsert_topic` (`height` in cm), then `goal_set({slug, target_weight})` again for the
+     suggestions.
+   - `suggestions` (a calorie budget and a protein goal) are **not saved**. Say them in one line,
+     with the reason each gives and any `warnings` (too fast, a budget under the floor: suggest a
+     later date). Save only the ones the user agrees to, each with `goal_set({kind: "nutrient",
+     nutrient, max or min, derived_from, basis})` as the suggestion gave them.
+2. **A nutrient goal**: `goal_set({kind: "nutrient", nutrient, min and/or max})` per day, or
+   `per_lb_min` ("0.8 g per lb") to scale with the weight trend. **Exercise**: `goal_set({kind:
+   "exercise", exercise: "minutes" | "sessions" | "kcal", min})` per week (Monday to Sunday).
+3. **Changing one**: `goal_list`, then `goal_set({slug, min/max/target_weight/by…})`. A new target
+   applies from today (or `from`); past days keep the one they had.
+4. **Done or dropped**: `goal_close({slug, status: "achieved" | "dropped" | "paused", note})`. A
+   weight goal is marked achieved by itself once the trend reaches the target.
+5. **"How am I doing?"**: `goal_progress`, and answer in a few lines: the weight trend and pace
+   (projected date), today's targets and what's left, streaks, the week's exercise. Numbers, not
+   advice; tips are for the evening check-in.
+6. **A budget proposal** (`goal_progress` `proposal`, also a question to-do from llacer): say what
+   it found and ask. Yes → `goal_set` with the new max and `basis` from the to-do's details. No →
+   `goal_set({slug, declined_tdee})`. Then `resolve_todo`.
 
 ## Maintenance
 - **Moves, job changes, new roles**: `set_role`, e.g. a new home from a date. It closes

@@ -1,6 +1,7 @@
 # Health tracking: design
 
-Status: built, 2026-10-11 (phases 1–5 below). Goals and the "Later" list are still to come.
+Status: phases 1–5 built 2026-10-11; goals (phase 6, *Goals* below) built 2026-10-12. The
+"Later" list is still to come.
 
 llacer tracks what you eat, how you move and what you weigh, from the journal entries you already
 write. There are no food forms. You write "Big Mac and a medium fries for lunch", and llacer finds
@@ -28,6 +29,7 @@ calculations, and replaces its data entry with the journal.
 | Version 1 scope | Track all nutrients, exercise and weight; Health view; backfill of past check-ins. Goals come later. |
 | Health view | A fourth top-level view next to Converse, Explore and Work. Nutrients are measured against both the FDA Daily Value and your own targets. |
 | Feedback | A "day so far" line after every entry that logs something, when every food is already resolved. Otherwise a partial line, and the full numbers in the evening check-in. |
+| Goals | Weight, daily nutrient and weekly exercise goals, set in conversation. Targets can be worked out from a profile on your own person record (public, like weight). Coaching suggestions only in the evening check-in. A changed calorie budget is proposed and waits for your yes. |
 
 ## How a food gets resolved
 
@@ -321,30 +323,167 @@ it works while the brain is locked.
   - **Your target**, when you've set one.
 
   The bar fills against the FDA value, a tick on the bar marks your target, and the row shows both
-  percentages (for example `Protein 138 g · 276% DV · 86% of 160 g`). Version 1 has no goals yet,
-  so it shows only the FDA column. The view is built for both from the start, so goals add a column
-  rather than a redesign.
+  percentages (for example `Protein 138 g · 276% DV · 86% of 160 g`). A target is a goal's minimum
+  or maximum (*Goals* below); nutrients without one show only the FDA column.
 - **Charts** are hand-written SVG, so no chart library is added.
 - **One brain.** The view reads one brain on this computer: the default brain when it's selected,
   otherwise the first selected. A brain on another computer can't be shown yet.
 
+## Goals
+
+Goals follow GoalFueled's model (a goal targets weight or one nutrient, is one-time or repeating, and
+knows whether going past the target is good or bad), with exercise added. As with logging, you set
+them by saying them: "I want to lose 15 lb by March", "at least 160 g of protein a day", "150 active
+minutes a week". There are no goal forms; the Health view shows goals and links to the chat to
+change them.
+
+### Kinds
+
+| Kind | Examples | Scored |
+|---|---|---|
+| **Weight** | "Lose 15 lb by March 1", "lose a pound a week", "get to 175" | Against the trend line, never a single weigh-in |
+| **Nutrient** | "Protein at least 160 g", "calories at most 2,100", "sodium under 2,300 mg", "fiber 30–40 g" | Each day: hit or miss |
+| **Exercise** | "150 active minutes a week", "4 workouts a week", "burn 2,000 kcal a week" | Each week (Monday to Sunday) |
+
+- **Weight goals:**
+  - Progress is how far the trend has moved from where it was when the goal started.
+  - **Pace:** the trend's slope over the last 14 days (a least-squares line) gives the projected
+    date: "on pace for Feb 12", or "at this rate, Apr 3". The goal is *ahead*, *on track* or
+    *behind* by comparing that slope with the rate the deadline needs.
+  - A goal with a rate and no deadline ("a pound a week") gets its date from the rate.
+  - **Reached** when the trend crosses the target; a single low weigh-in isn't enough.
+- **Nutrient goals:**
+  - A minimum, a maximum, or both. "Going over" is good for a minimum and bad for a maximum, so
+    there's no separate flag to set.
+  - A target can scale with body weight ("0.8 g of protein per lb"), using the weight trend that
+    day.
+  - Days with no food logged are skipped, not counted as misses.
+  - **Streak:** consecutive logged days hit. Also shown: days hit in the last 7 and 30, and the
+    7-day average.
+- **Exercise goals:** minutes, sessions or kcal, totalled per week. The current week shows what's
+  left and the days remaining.
+
+### Targets llacer works out
+
+- **The profile** lives on your own person record (the people record with `relationship: self`),
+  public like weight. It already has `birthday` and `gender`; phase 6 adds `height` (cm, shown in
+  ft/in) and `activity` (`sedentary`, `light`, `moderate`, `active`, `very-active`). When something
+  is missing and a goal needs it, the agent asks once and saves it with `upsert_topic`.
+- **Calories burned per day (TDEE).** Mifflin-St Jeor BMR (from weight trend, height, age and sex)
+  times the activity factor (1.2, 1.375, 1.55, 1.725, 1.9).
+  - Logged exercise is **not** added on top of the activity factor, to avoid counting it twice. The
+    activity level is meant to include your usual workouts.
+- **From a weight goal to a budget.** 1 lb of fat ≈ 3,500 kcal (1 kg ≈ 7,700), so "a pound a week"
+  is a budget about 500 kcal under TDEE. A deadline gives the rate.
+  - **Guard rails:** the agent warns, and suggests a later date, when the budget falls under 1,500
+    kcal (men) or 1,200 kcal (women), or the rate is more than 1% of body weight a week.
+- **Suggested, then confirmed.** Setting a weight goal returns suggested calorie and protein goals
+  (protein 0.7–1 g per lb of goal weight while losing). The agent says them in one line, and saves
+  only the ones you agree to. A suggested goal records what it came from (`derived_from`), so the
+  Goals tab can say "2,100 kcal: 550 under your estimated 2,650".
+- **The adaptive estimate.** Once there are at least 21 days in the last 28 with food logged, and a
+  weight trend over the same span:
+  - Measured TDEE = average daily intake − (trend change × 7,700 kcal/kg ÷ days).
+  - Days that are mostly estimated or pending still count; the result says how much of it rests on
+    estimates.
+  - **Propose and wait.** When the measured TDEE differs from the one in use by more than 150 kcal,
+    `goal_progress` returns a proposal ("you burn about 2,450, not 2,650; a pound a week would be
+    1,950 instead of 2,100"). The evening check-in mentions it, and it becomes a **question** to-do
+    so it isn't lost. Nothing changes until you answer; your answer updates the budget (or keeps
+    it) and resolves the question.
+  - After a no, the same proposal isn't raised again unless the gap grows by another 150 kcal.
+
+### Records
+
+- **Storage:** one file per goal, `goals/<slug>.md` (like `foods/`), public. The body holds your own
+  words for the goal and any notes.
+
+  ```yaml
+  id: goal_9f2c
+  name: Lose 15 lb by March
+  kind: weight            # weight | nutrient | exercise
+  status: active          # active | paused | achieved | dropped
+  started: 2026-10-12
+  ended:                  # the date it was achieved or dropped
+  target:                 # weight: {kg, by?, rate_kg_week?, start_kg}
+    kg: 76.2
+    by: 2027-03-01
+    start_kg: 83.0        # the trend when the goal started
+  schedule:               # nutrient and exercise: targets with the date each took effect
+    - from: 2026-10-12
+      min: 160            # in the nutrient's unit; or per_kg_min / per_kg_max
+  nutrient: protein       # nutrient goals
+  exercise: minutes       # exercise goals: minutes | sessions | kcal, per week
+  derived_from: lose-15-lb-by-march   # a suggested goal: the goal and TDEE it came from
+  basis: {tdee: 2650, source: formula} # formula | measured
+  ```
+- **Changes keep history.** A changed target adds a `schedule` row from that date, so past days are
+  still scored against the target in effect then (the same idea as roles with dates). Edits are also
+  kept in `.brain/history/goals/`, like foods.
+- **On the timeline.** Starting, reaching and dropping a goal are dated events (kind `goal`), so
+  "when did I hit 180?" works with `timeline`.
+
+### MCP tools
+
+| Tool | What it does |
+|---|---|
+| `goal_set(…)` | Creates or changes a goal. A weight goal returns the suggested calorie and protein goals (not saved), plus any guard-rail warnings. `dry_run` previews without saving. |
+| `goal_list(status?)` | Goals with their current targets. |
+| `goal_progress(date?, slugs?)` | For each goal: progress, pace, streak, hits, the week so far, and an adaptive-TDEE proposal when there is one. |
+| `goal_close(slug, status, note?)` | Marks a goal achieved, dropped or paused (or active again). |
+
+- `health_summary` gains each day's targets, so answers and charts use the target in effect that day.
+- `day_so_far` gains the goal numbers: "1,420 of 2,100 kcal · protein 98/160 g".
+
+### Where you see them
+
+- **The "day so far" line** after an entry: progress on the day's calorie and nutrient goals.
+  Numbers only, no advice.
+- **The evening check-in** (`journal-today`), once the day's food is in:
+  - Which targets were hit, the streaks, the week's exercise so far, and the weight goal's pace.
+  - **Coaching**, here only: when you're short or over, one practical suggestion drawn from your own
+    food library ("62 g short on protein; your usual protein shake has 42 g"). Never a lecture, never
+    after an ordinary entry.
+  - An adaptive-TDEE proposal, when there is one: yes or no, applied and the question resolved.
+- **In chat:** "how am I doing?", "am I on track for March?" use `goal_progress`. "Set a goal…",
+  "change my protein target…", "I give up on the sodium goal" go to `goal_set` / `goal_close`.
+- **The Health view:**
+  - A **Goals** tab (`/health/goals`, from `GET /api/health/goals`): a proposal banner when there
+    is one, a card per active goal with progress, pace and streak (weight goals with a small chart
+    of the trend against the line to the target), the burn estimate, then reached and dropped
+    goals. Its buttons ("Answer in chat", "Set a goal") start a conversation; nothing is edited in
+    the view. Opening it does what `goal_progress` does: marks reached weight goals achieved and
+    files a proposal as a question (once).
+  - **Day:** each nutrient with a goal shows the target tick and "% of goal"; the calorie row says
+    what's left.
+  - **Trends:** the weight chart shows the target and, a quarter of the range past today, the
+    projected path; the calorie chart shows the budget as a line (stepping where it changed); a
+    nutrient chart shows its goal.
+
+### Skills
+
+- **`journal`, `journal-today`:** pass on the goal numbers in the "day so far" line; the evening
+  recap, coaching and proposals as above.
+- **`tellme`:** routes setting, changing and closing goals, and "how am I doing?".
+
 ## Phases
 
-All five are built, with tests that use recorded USDA and Open Food Facts responses through a fake
-`fetch` (tests never call Claude or the network).
+All six are built, with tests that use recorded USDA and Open Food Facts responses through a fake
+`fetch` (tests never call Claude or the network); goals have their own (`test/goals.test.ts`).
 
 1. **Food library:** the catalog, `foods/` read and write, revisions and versions, `food_find`,
    `food_lookup` (USDA, Open Food Facts), `food_upsert`, `food_read`, `food_merge`, and the checks.
 2. **Logging:** `intake`, `activity` and `weight` on entries, `health_summary` (added up from the
    files, no index tables), the MET table, the skill changes and the "day so far" line.
-3. **Health view:** Day, Trends, Foods, served by `/api/health/*`.
+3. **Health view:** Day, Trends, Foods (and Goals, phase 6), served by `/api/health/*`.
 4. **Web tier and queue:** `LLACER_FOOD_WEB` in both engines, `food_queue`, the research skill's
    queue-first step, the scheduled task's every-poll check and the gate's `--vault`.
 5. **Backfill:** `health_backfill` and the tellme skill's steps.
+6. **Goals:** `goals/` files (`src/core/goals.ts`), the profile fields, TDEE and the adaptive estimate, the
+   four goal tools, goal numbers in `health_summary` and the "day so far" line, the Goals tab and
+   the targets on Day and Trends, and the skill changes.
 
 **Later:**
-- Goals ("lose 15 lb by March", "160 g protein a day"), a profile, Mifflin-St Jeor plus an activity
-  factor, and an adaptive TDEE from intake against the weight trend.
 - Label and plate photos.
 - Food-delivery receipts from Gmail.
 - Links between food and mood or energy.

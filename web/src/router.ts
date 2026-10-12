@@ -22,6 +22,7 @@
 //   /health/day/<date>         another day
 //   /health/trends[?range=N]   trends over the last N days (7, 30, 90 or 365)
 //   /health/foods[/<slug>]     the food library, a food opened
+//   /health/goals              goals and how they're going
 import { useCallback, useEffect, useState } from "react";
 
 export type Lens = "river" | "timeline" | "graph" | "places" | "tags" | "family";
@@ -34,7 +35,7 @@ export type Selection = { kind: "topic" | "entry" | "date"; id: string };
 
 export type WorkTab = "overview" | "history" | "todos" | { page: string };
 
-export type HealthTab = "day" | "trends" | "foods";
+export type HealthTab = "day" | "trends" | "foods" | "goals";
 export const HEALTH_RANGES = [7, 30, 90, 365] as const;
 
 export type Route =
@@ -67,6 +68,7 @@ export function parseRoute(pathname: string, search = ""): Route {
       return { view: "health", tab: "trends", range: (HEALTH_RANGES as readonly number[]).includes(range) ? range : undefined };
     }
     if (tab === "foods") return { view: "health", tab: "foods", food: x || undefined };
+    if (tab === "goals") return { view: "health", tab: "goals" };
     return { view: "health" };
   }
   if (parts[0] !== "explore") return { view: "converse" };
@@ -110,6 +112,7 @@ export function formatRoute(r: Route): string {
   }
   if (r.view === "health") {
     if (r.tab === "trends") return `/health/trends${r.range ? `?range=${r.range}` : ""}`;
+    if (r.tab === "goals") return "/health/goals";
     if (r.tab === "foods") return `/health/foods${r.food ? `/${encodeURIComponent(r.food)}` : ""}`;
     return r.date ? `/health/day/${r.date}` : "/health";
   }

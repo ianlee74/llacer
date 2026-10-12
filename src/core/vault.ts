@@ -26,6 +26,7 @@ import type {
 import { applyPrivatePatch, dateKind, emptyPrivate, normalizeGender, privateSearchText } from "./contact-record.ts";
 import { isBlock, parseParts, placeholder, replaceParts, revealed } from "../shared/private-parts.ts";
 import { Foods, parseFoodRef } from "./foods.ts";
+import { Goals } from "./goals.ts";
 import { daySoFar, dayOf, healthUnits, normalizeActivity, normalizeIntake, normalizeWeight, type ActivityInput, type IntakeInput, type WeightInput } from "./health.ts";
 import { entryRefs, mergeBodies, type MergeConflict, mergeTopicMeta, redirectEntry, redirectTopic, resolveRedirect } from "./topic-merge.ts";
 
@@ -196,6 +197,8 @@ export class Vault {
   readonly pages = new ProjectPages(this);
   /** The food library (foods/). */
   readonly foods: Foods = new Foods(this);
+  /** Health goals (goals/). */
+  readonly goals: Goals = new Goals(this);
 
   private privateEntries = new Map<string, Entry>(); // by id; only while unlocked
   private contactPrivate = new Map<string, ContactPrivate>(); // by topic slug; only while unlocked
@@ -957,6 +960,15 @@ export class Vault {
         if (people && !people.has(d.topic)) continue;
         if (q.topic && q.topic !== d.topic) continue;
         items.push({ item: "event", id: d.id, date: d.date, ...iv, precision: "day", title: d.title, topic: d.topic, kind: d.kind, people: [d.topic] });
+      }
+      // Goals: when each was set, reached or dropped.
+      if (!people && !q.topic) {
+        for (const d of this.goals.dates()) {
+          const iv = interval(d.date, "day");
+          if (!overlaps(iv, range)) continue;
+          if (kinds && !kinds.has(d.kind)) continue;
+          items.push({ item: "event", id: d.id, date: d.date, ...iv, precision: "day", title: d.title, kind: d.kind });
+        }
       }
     }
     items.sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
