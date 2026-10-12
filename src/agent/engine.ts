@@ -27,6 +27,8 @@ export interface EngineJob {
    * was private and locked then). It holds every turn since.
    */
   history_earlier?: boolean;
+  /** An earlier attempt at this turn was cut off mid-answer: some of its tool calls may have run. */
+  interrupted?: boolean;
 }
 
 export interface Engine {

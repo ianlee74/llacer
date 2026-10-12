@@ -1,6 +1,6 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
-  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type BrainsResponse, type LinkCreated, type LinksResponse, type UnlockResponse, type ContextResponse, type ConversationDoc, type ConversationInfo, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent,
+  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type BrainsResponse, type LinkCreated, type LinksResponse, type UnlockResponse, type ContextResponse, type ConversationDoc, type ConversationInfo, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent, type JobState,
   type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
   type ContactPatch, type ContactUpdate,
@@ -35,6 +35,10 @@ export class Conflict extends Error {
 }
 /** It's private and the private tier is locked. */
 export class Locked extends Error {}
+/** llacer's server didn't answer: it's down, restarting, or the network dropped. Worth trying again. */
+export class Unreachable extends Error {}
+/** The server doesn't have it (404). */
+export class NotFound extends Error {}
 
 // The brains this tab reads (null: the enabled ones), sent with every request. Kept for the tab only.
 const BRAINS_KEY = "llacer.brains";
@@ -59,16 +63,23 @@ export function setBrainSelection(ids: string[] | null): void {
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(path, {
-    ...init,
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      ...(init.method && init.method !== "GET" ? { [CSRF_HEADER]: "1" } : {}),
-      ...(brainSelection ? { "x-llacer-brains": brainSelection.join(",") } : {}),
-    },
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...init,
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        ...(init.method && init.method !== "GET" ? { [CSRF_HEADER]: "1" } : {}),
+        ...(brainSelection ? { "x-llacer-brains": brainSelection.join(",") } : {}),
+      },
+    });
+  } catch {
+    throw new Unreachable("Can't reach llacer.");
+  }
   if (res.status === 401) throw new NotSignedIn();
+  // A proxy in front of llacer answers for it while it's down.
+  if (res.status === 502 || res.status === 503 || res.status === 504) throw new Unreachable("Can't reach llacer.");
   const data = await res.json().catch(() => ({}));
   // A brain this tab chose was removed (on the PC, or in another tab): go back to the enabled ones.
   if (res.status === 400 && brainSelection && /^No brain /.test(data.error ?? "")) {
@@ -78,6 +89,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (data.passkey_needed) throw new PasskeyNeeded(data.error);
   if (res.status === 409 && data.conflict) throw new Conflict(data.error, data.rev);
   if (res.status === 423) throw new Locked(data.error);
+  if (res.status === 404) throw new NotFound(data.error ?? "Not found.");
   if (!res.ok) throw new Error(data.error ?? `llacer answered ${res.status}`);
   return data as T;
 }
@@ -113,6 +125,8 @@ export const api = {
     remove: (id: string) => send<LinksResponse>("DELETE", `/api/links/${enc(id)}`),
   },
   send: (req: JobRequest) => call<JobCreated>("/api/jobs", { method: "POST", body: JSON.stringify(req) }),
+  /** A turn the server still has; null when it doesn't (it restarted, or the turn ended over an hour ago). */
+  job: (id: string) => call<JobState>(`/api/jobs/${enc(id)}`).catch((err) => (err instanceof NotFound ? null : Promise.reject(err))),
   suggestions: () => call<{ items: Suggestion[] }>("/api/suggestions"),
   /** Converse's history (archived ones included; the list filters). */
   conversations: () => call<{ items: ConversationInfo[] }>("/api/conversations"),
@@ -256,20 +270,27 @@ export const passkeys = {
   },
 };
 
-/** Follows a job's events until it ends. Returns a function that stops listening. */
-export function follow(jobId: string, onEvent: (e: JobEvent) => void, onEnd: () => void): () => void {
+/**
+ * Follows a job's events until it ends. The stream starts with every event so far: the first
+ * `skip` are left out (already shown). `onLost`: the stream broke before the end (the server
+ * went away, or the network did). Returns a function that stops listening.
+ */
+export function follow(jobId: string, on: { event: (e: JobEvent) => void; end: () => void; lost: () => void }, skip = 0): () => void {
   const source = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/stream`);
-  let ended = false;
-  const end = () => {
-    if (ended) return;
-    ended = true;
+  let seen = 0;
+  let over = false;
+  const close = (then?: () => void) => {
+    if (over) return;
+    over = true;
     source.close();
-    onEnd();
+    then?.();
   };
-  source.onmessage = (m) => onEvent(JSON.parse(m.data) as JobEvent);
-  source.addEventListener("end", end);
-  source.onerror = end;
-  return end;
+  source.onmessage = (m) => {
+    if (seen++ >= skip) on.event(JSON.parse(m.data) as JobEvent);
+  };
+  source.addEventListener("end", () => close(on.end));
+  source.onerror = () => close(on.lost);
+  return () => close();
 }
 
 let lastActivity = 0;

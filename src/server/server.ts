@@ -28,7 +28,7 @@ import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
 import { appDataDir } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { CSRF_HEADER, type AuthState, type BrainStatus, type BrainsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type LinkCreated, type LinksResponse, type MapTiles, type UnlockResponse } from "../shared/api.ts";
+import { CSRF_HEADER, type AuthState, type BrainStatus, type BrainsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type UnlockResponse } from "../shared/api.ts";
 import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from "./links.ts";
 import { JobQueue, type Job } from "./jobs.ts";
 import { ConversationLocked, ConversationStore, compactEvents } from "./conversations.ts";
@@ -791,12 +791,17 @@ export class LlacerServer {
         if (b.brains !== undefined && (!Array.isArray(b.brains) || b.brains.some((x: unknown) => typeof x !== "string" || !this.brains.has(x)))) {
           throw new HttpError(400, "brains: ids of registered brains.");
         }
+        // A message sent again after losing the server (`resend`): the turn already queued or
+        // running in the conversation is the one it was waiting for.
+        const pending = b.resend === true && typeof b.conversation === "string" ? this.jobs.pending(b.conversation) : undefined;
+        const already = pending?.text === String(b.text ?? "").trim() ? pending : undefined;
+        if (already) return send(res, 200, { id: already.id, conversation: already.conversation, engine: this.jobs.engine, created: already.created, attempt: already.attempt } satisfies JobCreated);
         job = this.jobs.add({ ...b, brains: b.brains ?? selection });
       } catch (err: any) {
         throw err instanceof HttpError ? err : new HttpError(400, err.message);
       }
       await this.conversations.begin(job.conversation, job.opening?.ask ?? job.text);
-      const created: JobCreated = { id: job.id, conversation: job.conversation, engine: this.jobs.engine };
+      const created: JobCreated = { id: job.id, conversation: job.conversation, engine: this.jobs.engine, created: job.created, attempt: job.attempt };
       return send(res, 200, created);
     }
 
@@ -826,7 +831,7 @@ export class LlacerServer {
           throw err;
         }
         const job = this.jobs.pending(id);
-        const doc: ConversationDoc = { info: job ? { ...info, running: true } : info, turns, pending: job ? { job: job.id, text: job.text, voice: job.voice, opening: job.opening } : undefined };
+        const doc: ConversationDoc = { info: job ? { ...info, running: true } : info, turns, pending: job ? { job: job.id, text: job.text, voice: job.voice, opening: job.opening, created: job.created, attempt: job.attempt } : undefined };
         return send(res, 200, doc);
       }
       if (req.method === "PATCH") {
@@ -840,6 +845,13 @@ export class LlacerServer {
         if (!(await this.conversations.remove(id))) throw new HttpError(404, "No such conversation.");
         return send(res, 200, { deleted: id });
       }
+    }
+    // Whether a turn is still known, and which attempt at it is running (the web app asks after losing the server).
+    if (GET && (m = /^\/api\/jobs\/([^/]+)$/.exec(p))) {
+      const job = this.jobs.get(m[1]);
+      if (!job) throw new HttpError(404, "No such job (finished jobs are kept for an hour).");
+      const state: JobState = { id: job.id, conversation: job.conversation, status: job.status, created: job.created, attempt: job.attempt };
+      return send(res, 200, state);
     }
     if (GET && (m = /^\/api\/jobs\/([^/]+)\/stream$/.exec(p))) {
       if (!this.jobs.get(m[1])) throw new HttpError(404, "No such job (finished jobs are kept for an hour).");
@@ -1063,7 +1075,7 @@ export class LlacerServer {
         }
         this.live.add(c);
       }
-      return send(res, 200, { id: job.id, conversation: c, text: job.text, voice: job.voice, opening: job.opening, api_approved: job.api_approved, history, history_earlier: earlier, mcp });
+      return send(res, 200, { id: job.id, conversation: c, text: job.text, voice: job.voice, opening: job.opening, api_approved: job.api_approved, interrupted: job.interrupted, history, history_earlier: earlier, mcp });
     }
     if (req.method === "POST" && p === "/worker/status") {
       const b = await body(req);
@@ -1080,6 +1092,14 @@ export class LlacerServer {
     }
     if (req.method === "POST" && (m = /^\/worker\/jobs\/([^/]+)\/events$/.exec(p))) {
       this.jobs.push(m[1], ((await body(req)).events ?? []) as JobEvent[]);
+      return send(res, 200, { ok: true });
+    }
+    // The worker is stopping mid-turn: the turn goes back in the queue, and Claude's state for
+    // every conversation went with the worker, so each is sent its history next time.
+    if (req.method === "POST" && (m = /^\/worker\/jobs\/([^/]+)\/interrupted$/.exec(p))) {
+      this.jobs.interrupt(m[1]);
+      this.live.clear();
+      this.missing.clear();
       return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && (m = /^\/worker\/jobs\/([^/]+)\/done$/.exec(p))) {

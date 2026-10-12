@@ -242,6 +242,20 @@ export interface JobRequest {
   approve_api?: boolean;
   /** The brains the turn's tools read (the web app's selection); absent: the enabled ones. */
   brains?: string[];
+  /** Sent again after the server lost the turn mid-answer (it restarted): Claude checks what already ran. */
+  interrupted?: boolean;
+  /** Sent again after losing the server: if the conversation has a turn queued or running, that's the answer. */
+  resend?: boolean;
+}
+
+/** GET /api/jobs/:id: a turn the server still knows. */
+export interface JobState {
+  id: string;
+  conversation: string;
+  status: "queued" | "running" | "done" | "error";
+  created: number;
+  /** Which attempt is streaming: it goes up when a stopped worker hands the turn back to start over. */
+  attempt: number;
 }
 
 /** A suggested prompt for Converse, from the To Do list and the interview agenda. */
@@ -288,6 +302,10 @@ export interface JobCreated {
   id: string;
   conversation: string;
   engine: EngineStatus;
+  /** When it was queued (ms): its turn in the history is stored `at` this time. */
+  created: number;
+  /** See JobState. */
+  attempt: number;
 }
 
 /** A conversation in the history list. */
@@ -322,7 +340,7 @@ export interface ConversationDoc {
   info: ConversationInfo;
   turns: ConversationTurn[];
   /** The turn in progress, to follow (GET /api/jobs/:id/stream). */
-  pending?: { job: string; text: string; voice?: boolean; opening?: Opening };
+  pending?: { job: string; text: string; voice?: boolean; opening?: Opening; created: number; attempt: number };
 }
 
 /** What to do when Claude Code isn't available (the router's error, and the chat after a "no" to API credits). */

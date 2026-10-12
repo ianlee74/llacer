@@ -9,6 +9,7 @@
 //                        unsafe HTML and links that must not render, and a journal draft block
 //                        (for trying the web app without spending model calls)
 //   "crash"              exits with code 3
+//   "hang"               says it's working, then never finishes (until it's stopped)
 //   "authfail"           fails the way an expired claude.ai login does
 //   anything else        calls get_context and echoes the message and some of its flags
 // Spoken messages ("[voice] …") run the same commands.
@@ -64,6 +65,10 @@ async function turn(message) {
   // Spoken messages arrive marked "[voice] "; commands work spoken too. The echo keeps the mark.
   const text = message.replace(/^\[voice\] /, "");
   if (text === "crash") process.exit(3);
+  if (text === "hang") {
+    say("working…");
+    return new Promise(() => {});
+  }
   if (text === "authfail") {
     out({ type: "result", subtype: "success", is_error: true, num_turns: 1, duration_ms: 5, result: "Failed to authenticate: OAuth session expired and could not be refreshed" });
     return;

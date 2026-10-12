@@ -198,6 +198,56 @@ test("an idea opens a conversation with llacer's question; the answer is the fir
   }
 });
 
+test("a worker stopped mid-turn hands the turn back: it starts over, and the web app can pick it up again", async () => {
+  const { server, api, cookie, stored, close } = await setup({ worker: false });
+  const startWorker = () => {
+    let w: Worker | undefined = undefined;
+    const engine = new ClaudeCodeEngine({ claude: [process.execPath, FAKE_CLAUDE], onClose: (c) => w?.conversationClosed(c) });
+    w = new Worker({ url: server.origin, token: server.workerToken, engine });
+    void w.run();
+    return w;
+  };
+  let second: Worker | undefined;
+  try {
+    assert.equal((await api("/api/jobs/no-such-job")).status, 404);
+    const first = startWorker();
+    const job = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ text: "hang" }) })).data;
+    assert.equal(job.attempt, 0);
+    assert.equal(typeof job.created, "number");
+
+    // Follow the stream until the turn is under way, then stop the worker under it.
+    const res = await fetch(`${server.origin}/api/jobs/${job.id}/stream`, { headers: { cookie } });
+    const reader = res.body!.getReader();
+    let seen = "";
+    while (!seen.includes("working")) seen += new TextDecoder().decode((await reader.read()).value);
+    first.stop();
+    let rest = "";
+    for (let r = await reader.read(); !r.done; r = await reader.read()) rest += new TextDecoder().decode(r.value);
+    assert.doesNotMatch(seen + rest, /event: end/, "the stream closes without an end: the follower reconnects");
+    assert.doesNotMatch(seen + rest, /Stopped\./, "being stopped isn't reported as the answer");
+
+    const state = (await api(`/api/jobs/${job.id}`)).data;
+    assert.deepEqual({ status: state.status, attempt: state.attempt }, { status: "queued", attempt: 1 });
+    // Sending the message again (the web app lost the server) finds the same turn instead of queueing another.
+    const again = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ text: "hang", conversation: job.conversation, resend: true }) })).data;
+    assert.equal(again.id, job.id);
+
+    // The next worker runs it again, told that the first attempt was cut off.
+    second = startWorker();
+    const replay = await (await fetch(`${server.origin}/api/jobs/${job.id}/stream`, { headers: { cookie } })).text();
+    assert.match(replay, /event: end/);
+    assert.match(replay, /\[You started answering this message before, but llacer stopped mid-answer/);
+    assert.match(replay, /\\n\\nhang"/, "then the message itself");
+    const doc = await stored(job.conversation, 1);
+    assert.equal(doc.turns.length, 1, "one turn, not a failed one and a retry");
+    assert.equal(doc.turns[0].at, new Date(job.created).toISOString(), "stored at the time the web app knows it by");
+    assert.ok(doc.turns[0].events.some((e: any) => e.t === "result" && e.ok));
+  } finally {
+    second?.stop();
+    await close();
+  }
+});
+
 test("one conversation writes public entries, and private ones when asked", async () => {
   const { v, chat, close } = await setup();
   try {

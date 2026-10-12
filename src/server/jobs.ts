@@ -19,6 +19,10 @@ export interface Job {
   api_approved?: boolean;
   /** The brains the turn's tools read (the web app's selection). */
   brains?: string[];
+  /** An earlier attempt at this turn was cut off (the worker or the server stopped mid-turn). */
+  interrupted?: boolean;
+  /** How many times it was cut off and started over; each new attempt streams from scratch. */
+  attempt: number;
   status: "queued" | "running" | "done" | "error";
   created: number;
   finished?: number;
@@ -71,7 +75,7 @@ export class JobQueue {
    * Queues a message. `approve_api` records the
    * user's yes to API credits for this conversation (and only this one).
    */
-  add(input: { conversation?: string; text: string; voice?: boolean; opening?: unknown; approve_api?: boolean; brains?: unknown }): Job {
+  add(input: { conversation?: string; text: string; voice?: boolean; opening?: unknown; approve_api?: boolean; brains?: unknown; interrupted?: unknown }): Job {
     if (!input.text?.trim()) throw new Error("text is required");
     if (input.conversation && !/^[\w-]{1,100}$/.test(input.conversation)) throw new Error("Bad conversation id.");
     const conversation = input.conversation || randomUUID();
@@ -79,7 +83,8 @@ export class JobQueue {
     const job: Job = {
       id: randomUUID(), conversation, text: input.text.trim(), voice: input.voice === true || undefined,
       opening: opening(input.opening),
-      api_approved: this.apiApproved.has(conversation) || undefined, status: "queued", created: Date.now(), events: [],
+      api_approved: this.apiApproved.has(conversation) || undefined, interrupted: input.interrupted === true || undefined,
+      attempt: 0, status: "queued", created: Date.now(), events: [],
       brains: Array.isArray(input.brains) && input.brains.length && input.brains.every((b) => typeof b === "string") ? input.brains : undefined,
     };
     this.jobs.set(job.id, job);
@@ -120,6 +125,23 @@ export class JobQueue {
     const poller = this.pollers.shift();
     if (poller) this.start(job, poller);
     else this.queue.unshift(job.id);
+  }
+
+  /**
+   * The worker stopped in the middle of the job (it's shutting down): the job starts over, from
+   * the front of the queue, for the next worker. Its followers' streams close without an end, so
+   * they reconnect and follow the new attempt from scratch.
+   */
+  interrupt(id: string): void {
+    const job = this.mustGet(id);
+    if (job.status !== "running") return;
+    job.events = [];
+    job.interrupted = true;
+    job.attempt++;
+    job.touched = Date.now();
+    for (const res of this.streams.get(id) ?? []) res.end();
+    this.streams.delete(id);
+    this.requeue(job);
   }
 
   private start(job: Job, poller: (job: Job) => void): void {
