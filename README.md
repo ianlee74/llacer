@@ -24,6 +24,7 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   templates/<slug>.md                              entry templates (Meeting, 1:1, Standup, Decision record are built in)
   todos/YYYY/MM/<created-stamp>_<slug>.md          To Do items: questions, tasks, journal gaps
   foods/<slug>.md                                  the food library: nutrition per serving, and where each value came from
+  goals/<slug>.md                                  health goals: weight, a daily nutrient, weekly exercise
   .brain/config.json                               settings + age public key
   .brain/identity.age                              private key, passphrase-encrypted
   .brain/tags.yaml                                 tag registry (hierarchy, aliases, event date ranges)
@@ -82,7 +83,16 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   activity is and your weight. The web app's **Health** view shows each day's meals and every
   nutrient against its Daily Value, trends (weight with a smoothed trend line, calories, any
   nutrient), and the food library. Meals, nutrients and weight are public; medications and
-  health issues stay private. See [docs/health-tracking.md](docs/health-tracking.md).
+  health issues stay private.
+- **Health goals.** Say a goal ("lose 15 lb by March", "160 g of protein a day", "150 active
+  minutes a week") and llacer tracks it: weight against the smoothed trend with a projected date,
+  each day's nutrients against their targets (with streaks), and each week's exercise. A weight
+  goal comes with a suggested calorie budget and protein goal, worked out from your height, age,
+  sex and activity (kept on your own person record), and once a few weeks are logged, from what
+  you actually ate against how your weight moved; a changed budget is only proposed, never
+  applied without your yes. The Health view's **Goals** tab shows them, the "day so far" line
+  counts toward them, and the evening check-in adds a tip when you're short. See
+  [docs/health-tracking.md](docs/health-tracking.md).
 - **Contact and company look-ups.** When research creates a person or an organization,
   `research-contact` looks the person up on the public web for their profiles (LinkedIn,
   GitHub, X, Mastodon, Bluesky, a personal site) and a published email, and

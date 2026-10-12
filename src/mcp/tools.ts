@@ -24,6 +24,7 @@ import { permits, type ToolPolicy } from "./policy.ts";
 import { FoodLookup } from "../core/food-lookup.ts";
 import { FOOD_KINDS, SOURCE_TYPES } from "../core/foods.ts";
 import { healthBackfill, healthSummary, healthUnits } from "../core/health.ts";
+import { EXERCISE_METRICS, GOAL_KINDS, GOAL_STATUSES, fileProposal, goalProgress, settleReached } from "../core/goals.ts";
 import { MEALS } from "../core/types.ts";
 import { NUTRIENT_IDS } from "../shared/nutrients.ts";
 
@@ -173,6 +174,7 @@ function instructions(root: string, brains?: { list: string; default: string; re
 - Connections: topics carry \`relations\` [{kind, with}] (spouse, parent, member-of, works-at...). \`connections\` answers how people relate and when they were together; \`family\` names a person's relatives a few generations out.
 - Never copy source files into the vault; link them in \`sources\`.
 - Food, exercise and weight go on the entry that mentions them: \`intake\` (foods from the food library), \`activity\`, \`weight\`. Each food is looked up once and reused: food_find first; if it's new, food_lookup (USDA, Open Food Facts) and save the best match with food_upsert, estimating only what no source has. Results then include \`day_so_far\`: pass that line on.
+- Goals (weight, a daily nutrient, weekly exercise) are set by saying them: goal_set, then confirm any suggested calorie/protein goals before saving them. "How am I doing?": goal_progress. Coaching tips only in the evening check-in.
 - To Do list (add_todo / list_todos / resolve_todo): questions llacer needs the user to answer, tasks for the user, and gaps in the journal story. When unsure during research, file a question linked to what it's about and keep going instead of waiting or guessing. interview_agenda gathers everything worth asking the user.
 - Current local time: call get_context.`;
 }
@@ -494,7 +496,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
 
   tool(
     "upsert_topic",
-    "Create or update a topic note. `summary` (the public notes) replaces the body, or appends with append_summary. `fields` holds type-specific data: contact records (people, orgs, pets) {relationship, met, birthday (YYYY-MM-DD or --MM-DD), gender (female|male; null clears), pronouns, name: {prefix, given, middle, family, suffix, phonetic_given, phonetic_family, file_as}, emails/phones/websites/handles/custom: [{value, label?}], addresses: [{label?, street, po_box?, extended?, city, region, postal, country}], dates: [{label, date}] (anniversary, death, graduation...; shown on the timeline), job_title, department, photo, starred, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|pet-of (a pet's owner)|lives-at (a place, with from/to)|..., with: <slug>, label?, from?, to?}] (kind is what `with` is to this record: {kind: parent, with: x} means x is their parent)} (a list replaces the whole list, so to change one relation use add_relations / remove_relations instead; store each relation on one side only, the other side is derived). Employment: one works-at relation per stint, {kind: works-at, with: <org>, label: <title then>, from, to}; job_title is the current title only; pets also {species, breed, vet, trainer}; orgs also {role, start, end, company_type (public|private|nonprofit|government|subsidiary|...), ticker ('NASDAQ: MDB'), size (employees), industry, headquarters, founded, parent (org slug)}, with websites labeled 'website' and 'jobs'; any contact record may carry researched (YYYY-MM-DD, when the research-contact / research-company skill last looked it up); projects {status: idea|active|paused|done|dropped, start, end}; media {status, rating}. `private` (any topic type, encrypted): {notes: text to append, replace_notes (unlocked only), ids: [{kind: ssn|passport|license|ktn|..., value, issued?, expires?, note?}], remove_ids: [value]}; works while locked (queued until the next unlock).",
+    "Create or update a topic note. `summary` (the public notes) replaces the body, or appends with append_summary. `fields` holds type-specific data: contact records (people, orgs, pets) {relationship, met, birthday (YYYY-MM-DD or --MM-DD), gender (female|male; null clears), pronouns, name: {prefix, given, middle, family, suffix, phonetic_given, phonetic_family, file_as}, emails/phones/websites/handles/custom: [{value, label?}], addresses: [{label?, street, po_box?, extended?, city, region, postal, country}], dates: [{label, date}] (anniversary, death, graduation...; shown on the timeline), job_title, department, photo, starred, relations: [{kind: spouse|parent|child|sibling|relative|friend|ex-spouse|manager|member-of|works-at|pet-of (a pet's owner)|lives-at (a place, with from/to)|..., with: <slug>, label?, from?, to?}] (kind is what `with` is to this record: {kind: parent, with: x} means x is their parent)} (a list replaces the whole list, so to change one relation use add_relations / remove_relations instead; store each relation on one side only, the other side is derived). Employment: one works-at relation per stint, {kind: works-at, with: <org>, label: <title then>, from, to}; job_title is the current title only; the user's own people record (relationship: self) also {height (cm), activity: sedentary|light|moderate|active|very-active}, for health goals; pets also {species, breed, vet, trainer}; orgs also {role, start, end, company_type (public|private|nonprofit|government|subsidiary|...), ticker ('NASDAQ: MDB'), size (employees), industry, headquarters, founded, parent (org slug)}, with websites labeled 'website' and 'jobs'; any contact record may carry researched (YYYY-MM-DD, when the research-contact / research-company skill last looked it up); projects {status: idea|active|paused|done|dropped, start, end}; media {status, rating}. `private` (any topic type, encrypted): {notes: text to append, replace_notes (unlocked only), ids: [{kind: ssn|passport|license|ktn|..., value, issued?, expires?, note?}], remove_ids: [value]}; works while locked (queued until the next unlock).",
     {
       type: z.string(), slug: z.string().optional(), title: z.string(), summary: z.string().optional(), append_summary: z.boolean().optional(),
       aliases: z.array(z.string()).optional(), tags: z.array(z.string()).optional().describe("Tags to add (any topic type, people too)"),
@@ -883,6 +885,69 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     async ({ brain, ...q }) => {
       const b = await targetOf({ brain });
       return tagged(b, await healthBackfill(b.vault, q));
+    },
+  );
+
+  tool(
+    "goal_set",
+    "Create or change a health goal. weight: target_weight (\"168 lb\") with by (YYYY-MM-DD) or rate_per_week (\"1 lb\"); returns suggested calorie and protein goals (NOT saved: say them and save the ones the user agrees to with goal_set, passing derived_from and basis as given), warnings, and `needs` (profile fields missing on the user's own people record, relationship: self: gender, birthday, height in cm, activity sedentary|light|moderate|active|very-active; ask once and save with upsert_topic). nutrient: a catalog nutrient with min and/or max a day (or per_lb_min / per_kg_min… scaling with the weight trend). exercise: minutes | sessions | kcal with min a week. Changing a target (slug + min/max) takes effect from `from` (default today); earlier days keep the old one. declined_tdee: the user said no to a proposal. dry_run previews.",
+    {
+      slug: z.string().optional().describe("An existing goal to change (goal_list)"),
+      kind: z.enum(GOAL_KINDS).optional().describe("Required to create"),
+      name: z.string().optional(),
+      note: z.string().optional().describe("The user's own words for the goal (the goal's text)"),
+      status: z.enum(GOAL_STATUSES).optional(),
+      from: z.string().optional().describe("YYYY-MM-DD: when a new goal starts or a changed target applies"),
+      target_weight: z.union([z.string(), z.number()]).optional(),
+      by: z.string().nullable().optional(),
+      rate_per_week: z.union([z.string(), z.number()]).nullable().optional(),
+      nutrient: z.enum(NUTRIENT_IDS as [string, ...string[]]).optional(),
+      exercise: z.enum(EXERCISE_METRICS).optional(),
+      min: z.number().nullable().optional(), max: z.number().nullable().optional(),
+      per_kg_min: z.number().nullable().optional(), per_kg_max: z.number().nullable().optional(),
+      per_lb_min: z.number().nullable().optional(), per_lb_max: z.number().nullable().optional(),
+      derived_from: z.string().optional(),
+      basis: z.object({ tdee: z.number(), source: z.enum(["formula", "measured"]).optional(), deficit: z.number().optional() }).nullable().optional(),
+      declined_tdee: z.number().optional(),
+      dry_run: z.boolean().optional(),
+      ...writeBrain,
+    },
+    async ({ brain, ...input }) => {
+      const b = await targetOf({ brain });
+      return tagged(b, await b.vault.goals.set(input));
+    },
+  );
+
+  tool(
+    "goal_list",
+    "Health goals with their current targets (default: active ones).",
+    { status: z.enum([...GOAL_STATUSES, "all"] as [string, ...string[]]).optional(), ...oneBrain },
+    async ({ status, brain }) => {
+      const b = await targetOf({ brain });
+      return b.vault.goals.list((status as any) ?? "active").map((g) => ({ ...g.meta, text: g.body || undefined }));
+    },
+  );
+
+  tool(
+    "goal_progress",
+    "How the goals are going on a day (default today): weight trend, pace (ahead | on-track | behind) and projected date; each nutrient goal's value today, what's left, the last 7 days, streak and hits; this week's exercise. Also the burn estimates (formula and measured) and a `proposal` when the measured burn has moved more than 150 kcal from the one the calorie budget was set against: it's filed as a question to-do; mention it, and change nothing until the user says yes. Weight goals the trend has reached are marked achieved.",
+    { date: z.string().optional(), slugs: z.array(z.string()).optional(), status: z.enum([...GOAL_STATUSES, "all"] as [string, ...string[]]).optional(), ...writeBrain },
+    async ({ brain, date, slugs, status }) => {
+      const b = await targetOf({ brain });
+      const r = await goalProgress(b.vault, { date, slugs, status: status as any });
+      const reached = await settleReached(b.vault, r.goals);
+      if (r.proposal) r.proposal.todo = await fileProposal(b.vault, r.proposal);
+      return tagged(b, { ...r, reached: reached.length ? reached : undefined });
+    },
+  );
+
+  tool(
+    "goal_close",
+    "Mark a goal achieved, dropped or paused (or active again), with an optional note. Reached and dropped goals stay on the timeline.",
+    { slug: z.string(), status: z.enum(GOAL_STATUSES), note: z.string().optional(), on: z.string().optional().describe("YYYY-MM-DD (default today)"), ...writeBrain },
+    async ({ brain, slug, status, note, on }) => {
+      const b = await targetOf({ brain });
+      return tagged(b, await b.vault.goals.close(slug, status, { note, on }));
     },
   );
 

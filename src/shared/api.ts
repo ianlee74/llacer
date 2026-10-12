@@ -1020,7 +1020,12 @@ export interface HealthDayResponse {
   weigh_ins: { at: string; kg: number; entry: string }[];
   weight_kg?: number;
   trend_kg?: number;
+  /** Goals' targets that day, by nutrient id. */
+  targets?: Record<string, HealthTarget>;
 }
+
+/** A nutrient goal's target on a day (in the nutrient's unit). */
+export interface HealthTarget { min?: number; max?: number; goal: string }
 
 export interface HealthTrendDay {
   day: string;
@@ -1030,6 +1035,7 @@ export interface HealthTrendDay {
   estimated_share: number;
   items: number;
   nutrients: Record<string, number>;
+  targets?: Record<string, HealthTarget>;
 }
 
 /** GET /api/health/trends?from=&to= */
@@ -1043,6 +1049,49 @@ export interface HealthTrendsResponse {
   weight: { day: string; kg?: number; trend: number }[];
   averages: { days_logged: number; calories_in: number; exercise_kcal: number; exercise_minutes: number; nutrients: Record<string, number> };
   weight_change_kg?: number;
+  /** The active weight goal, for the target line and the projected path. */
+  weight_goal?: { slug: string; name: string; target_kg: number; by?: string; projected?: string; trend_kg?: number; pace_kg_week?: number };
+}
+
+/** A goal's progress (src/core/goals.ts GoalProgress). */
+export interface HealthGoal {
+  slug: string;
+  name: string;
+  kind: "weight" | "nutrient" | "exercise";
+  status: "active" | "paused" | "achieved" | "dropped";
+  started: string;
+  ended?: string;
+  derived_from?: string;
+  basis?: { tdee: number; source: "formula" | "measured"; deficit?: number; declined?: number };
+  weight?: {
+    target_kg: number; start_kg: number; trend_kg?: number; by?: string; progress: number; moved_kg: number; to_go_kg: number;
+    pace_kg_week?: number; needed_kg_week?: number; projected?: string; pace: "ahead" | "on-track" | "behind" | "reached" | "unknown"; reached?: string;
+    trend: { day: string; kg?: number; trend: number }[];
+  };
+  nutrient?: {
+    nutrient: string; unit: string; min?: number; max?: number;
+    today?: { value: number; left?: number; hit: boolean | null };
+    recent: { day: string; value?: number; hit: boolean | null; logged: boolean }[];
+    streak: number; hits_7: [number, number]; hits_30: [number, number]; avg_7?: number;
+  };
+  exercise?: {
+    metric: "minutes" | "sessions" | "kcal"; min?: number; week_start: string; days: { day: string; value: number }[];
+    total: number; left: number; days_left: number; weeks_met: [number, number];
+  };
+}
+
+/** GET /api/health/goals?d= */
+export interface HealthGoalsResponse {
+  date: string;
+  units: HealthUnits;
+  goals: HealthGoal[];
+  /** Reached and dropped goals, newest first. */
+  past: { slug: string; name: string; kind: HealthGoal["kind"]; status: "achieved" | "dropped"; ended?: string }[];
+  tdee: { formula?: number; bmr?: number; measured?: number; days_logged: number; reason?: string };
+  /** A measured burn far from the one a budget was set against: a question for the user. */
+  proposal?: { goal: string; current: number; proposed: number; current_tdee: number; measured_tdee: number; text: string; todo?: string };
+  /** Profile fields a burn estimate still needs. */
+  missing: string[];
 }
 
 /** GET /api/health/foods */

@@ -6,7 +6,7 @@ import { startKey, normalizeDate } from "./time.ts";
 import { atomicWrite } from "./util.ts";
 import { FoodError, parseFoodRef, type Foods } from "./foods.ts";
 import { MEALS, type ActivityItem, type EntryMeta, type IntakeItem, type Meal, type WeightRecord } from "./types.ts";
-import { addNutrients, roundAll, roundNutrient, type Nutrients } from "../shared/nutrients.ts";
+import { addNutrients, nutrient, roundAll, roundNutrient, type Nutrients } from "../shared/nutrients.ts";
 import { kgToLb, parseWeight } from "../shared/units.ts";
 import { metFor, metKcal } from "../shared/met.ts";
 import type { Vault } from "./vault.ts";
@@ -189,6 +189,8 @@ export interface DayTotals {
   items: number;
   weight_kg?: number;
   trend_kg?: number;
+  /** Goals' targets in force that day, by nutrient (see Goals.targetsOn). */
+  targets?: Record<string, { min?: number; max?: number; goal: string }>;
 }
 
 export interface HealthSummary {
@@ -276,6 +278,8 @@ export async function healthSummary(vault: Vault, q: { from: string; to: string;
   }
   for (const t of days.values()) {
     t.trend_kg = trendOf.get(t.day)?.trend;
+    const targets = vault.goals.targetsOn(t.day, t.trend_kg);
+    if (Object.keys(targets).length) t.targets = targets;
     t.net = Math.round(t.calories_in - t.exercise_kcal);
     t.estimated_share = t.calories_in ? Math.round((t.estKcal / t.calories_in) * 100) / 100 : 0;
     t.calories_in = Math.round(t.calories_in);
@@ -311,7 +315,8 @@ export async function healthSummary(vault: Vault, q: { from: string; to: string;
 
 /**
  * One line for the chat after an entry is saved: "Oct 11 so far: 1,840 kcal · 112 g protein ·
- * 31 g fiber · 520 kcal exercise · ~12% estimated (2 items waiting for a lookup)".
+ * 31 g fiber · 520 kcal exercise · ~12% estimated (2 items waiting for a lookup)". With goals, the
+ * numbers say how far along they are: "1,420 of 2,100 kcal · 98/160 g protein · sodium 1,840/2,300 mg".
  */
 export async function daySoFar(vault: Vault, day: string, units: "us" | "metric" = "us"): Promise<{ day: string; line: string; totals?: DayTotals }> {
   const s = await healthSummary(vault, { from: day, to: day });
@@ -319,8 +324,25 @@ export async function daySoFar(vault: Vault, day: string, units: "us" | "metric"
   const label = new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
   if (!t) return { day, line: `${label}: nothing logged yet.` };
   const fmt = (n: number) => roundNutrient(n).toLocaleString("en-US");
-  const parts = [`${fmt(t.calories_in)} kcal`, `${fmt(t.nutrients.protein ?? 0)} g protein`];
-  if (t.nutrients.dietary_fiber !== undefined) parts.push(`${fmt(t.nutrients.dietary_fiber)} g fiber`);
+  const goal = (id: string) => {
+    const g = t.targets?.[id];
+    return g ? (g.max ?? g.min)! : undefined;
+  };
+  const cal = goal("calories");
+  const pro = goal("protein");
+  const parts = [
+    cal !== undefined ? `${fmt(t.calories_in)} of ${fmt(cal)} kcal` : `${fmt(t.calories_in)} kcal`,
+    pro !== undefined ? `${fmt(t.nutrients.protein ?? 0)}/${fmt(pro)} g protein` : `${fmt(t.nutrients.protein ?? 0)} g protein`,
+  ];
+  if (t.nutrients.dietary_fiber !== undefined || goal("dietary_fiber") !== undefined) {
+    const f = goal("dietary_fiber");
+    parts.push(f !== undefined ? `${fmt(t.nutrients.dietary_fiber ?? 0)}/${fmt(f)} g fiber` : `${fmt(t.nutrients.dietary_fiber!)} g fiber`);
+  }
+  for (const [id, g] of Object.entries(t.targets ?? {})) {
+    if (["calories", "protein", "dietary_fiber"].includes(id)) continue;
+    const def = nutrient(id);
+    if (def) parts.push(`${def.name.toLowerCase()} ${fmt(t.nutrients[id] ?? 0)}/${fmt((g.max ?? g.min)!)} ${def.unit}`);
+  }
   if (t.exercise_kcal) parts.push(`${fmt(t.exercise_kcal)} kcal exercise`);
   if (t.weight_kg !== undefined) parts.push(units === "metric" ? `${t.weight_kg.toFixed(1)} kg` : `${kgToLb(t.weight_kg).toFixed(1)} lb`);
   if (t.estimated_share >= 0.01) parts.push(`~${Math.round(t.estimated_share * 100)}% estimated`);

@@ -4,7 +4,7 @@ import {
   type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
   type ContactPatch, type ContactUpdate,
-  type FoodDetailResponse, type FoodListItem, type FoodPatch, type HealthDayResponse, type HealthTrendsResponse,
+  type FoodDetailResponse, type FoodListItem, type FoodPatch, type HealthDayResponse, type HealthGoalsResponse, type HealthTrendsResponse,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
@@ -15,7 +15,7 @@ export type {
   MapTiles, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
 export { EXPLORE_STREAMS, PRIORITIES } from "../../src/shared/api.ts";
-export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthItem, HealthTrendsResponse } from "../../src/shared/api.ts";
+export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthTarget, HealthTrendsResponse } from "../../src/shared/api.ts";
 export type {
   Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../../src/shared/api.ts";
@@ -133,6 +133,7 @@ export const api = {
   health: {
     day: (date: string) => call<HealthDayResponse>(`/api/health/day?d=${date}`),
     trends: (from: string, to: string) => call<HealthTrendsResponse>(`/api/health/trends?from=${from}&to=${to}`),
+    goals: (date?: string) => call<HealthGoalsResponse>(`/api/health/goals${date ? `?d=${date}` : ""}`),
     foods: (q = "", filter = "") => call<{ items: FoodListItem[] }>(`/api/health/foods?q=${encodeURIComponent(q)}&filter=${filter}`),
     food: (slug: string) => call<FoodDetailResponse>(`/api/health/foods/${enc(slug)}`),
     /** A correction typed in the Health view: every entry that logged the food updates. */

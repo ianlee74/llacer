@@ -158,6 +158,8 @@ exercise and weight. Only medications and health issues are private (section 4).
    for a food → `food_upsert` on that food (a correction: every entry that logged it updates).
    A recipe that changed → `food_upsert` with `new_version` (earlier days keep the old one).
    Duplicate foods → `food_merge` (dry run first, and ask).
+9. **A goal said in passing** ("I really need to get back under 180"): log the entry as usual, then
+   offer once to make it a goal (the **tellme** skill's "Health goals"). Don't set one unasked.
 
 ## 4. Sensitivity check (before saving)
 Privacy can cover **part of an entry**. Wrap a private part of the body in
@@ -193,8 +195,9 @@ part rather than a private entry when only part of it is sensitive.
 4. Report the result:
    - the file path, and any to-dos added
    - the `day_so_far` line, when the save returned one (food, exercise or weight was logged).
-     If it mentions items waiting for a lookup, say the final numbers come with the evening
-     check-in
+     With goals it reads "1,420 of 2,100 kcal · 98/160 g protein": pass it on as it is, with no
+     advice (tips belong to the evening check-in). If it mentions items waiting for a lookup, say
+     the final numbers come with the evening check-in
    - any `warnings`, offering to create the missing topics or places they mention
    - offer to update the summaries of topics that meaningfully changed (`upsert_topic`
      with `append_summary`)
