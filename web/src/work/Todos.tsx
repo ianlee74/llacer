@@ -37,7 +37,7 @@ export function TodoRow({ t, projects, onChange, drag, onMove, showProject = tru
   const project = showProject && t.project ? projects.find((p) => p.slug === t.project)?.title ?? t.project : "";
   return (
     <div className={`todo-wrap${open ? " open" : ""}`}>
-      <div className={`todo${t.todo_type === "question" ? " q" : ""}`} draggable={!!drag && !open} onDragStart={drag?.onDragStart} onDragOver={drag?.onDragOver} onDrop={drag?.onDrop}>
+      <div className={`todo${t.todo_type === "question" ? " q" : ""}${drag ? " has-grip" : ""}`} draggable={!!drag && !open} onDragStart={drag?.onDragStart} onDragOver={drag?.onDragOver} onDrop={drag?.onDrop}>
         {drag && <button type="button" className="grip" aria-label={`Move "${t.title}" (Alt ↑ / ↓)`} title="Drag, or Alt ↑ / ↓" onKeyDown={drag.onKey}>⋮⋮</button>}
         {t.todo_type === "question"
           ? <span className="qmark" title="A question llacer has for you" aria-hidden="true">?</span>
