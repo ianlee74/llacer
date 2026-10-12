@@ -30,6 +30,30 @@ export async function encryptText(text: string, recipient: string): Promise<Uint
   return e.encrypt(text);
 }
 
+/** Encrypts to several recipients: any one of their identities opens it. */
+export async function encryptToAll(text: string, recipients: string[]): Promise<Uint8Array> {
+  const e = new Encrypter();
+  for (const r of recipients) e.addRecipient(r);
+  return e.encrypt(text);
+}
+
+/** The public key (recipient) of an identity. */
+export async function recipientOf(identity: string): Promise<string> {
+  return identityToRecipient(identity);
+}
+
+const RECOVERY_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"; // Crockford base32: no I, L, O, U
+
+/**
+ * A generated recovery passphrase: 24 random base32 characters in groups of four
+ * ("K7QM-2XDP-…", 120 bits). Typed rarely: it's for saving in a password manager or on paper.
+ */
+export function recoveryPhrase(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const chars = [...bytes].map((b) => RECOVERY_ALPHABET[b & 31]);
+  return Array.from({ length: 6 }, (_, i) => chars.slice(i * 4, i * 4 + 4).join("")).join("-");
+}
+
 export async function decryptText(data: Uint8Array, identity: string): Promise<string> {
   const d = new Decrypter();
   d.addIdentity(identity);

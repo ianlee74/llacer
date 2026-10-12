@@ -19,7 +19,11 @@ node src/cli/brain.ts setup        # or `npm link` once, then: brain setup
    the vault and writes files atomically. The default suggestion is `~/llacer`.
 2. **Private tier passphrase.** It protects the key that encrypts private entries and contacts'
    ID numbers and private notes. It's never stored and can't be recovered, so keep it in a
-   password manager. Use 12 or more characters; a few random words works well.
+   password manager. Setup offers to generate a strong one for you (a recovery passphrase, shown
+   once); or choose your own, 12 or more characters (a few random words works well). Day to day
+   you don't have to type it: in the web app's Unlock dialog, choose *Unlock with a passkey and PIN
+   instead* to set up Windows Hello (or a security key, or your phone's passkey) with a short PIN.
+   The passphrase is then for recovery, and for setting up another passkey.
 3. **Default brain.** The folder is registered as a brain and made this computer's default (see
    *What lives where*), so the `brain` commands and the MCP server find it without extra flags.
 4. **Claude Code.** If the `claude` command is available, setup offers to register the MCP server
@@ -55,7 +59,10 @@ brain init "D:\Work\llacer" --name Work
 ```
 
 That creates the vault (with its own private-tier passphrase; using the same one as another brain
-lets one unlock open both) and registers it. `brain brains add <folder>` registers an existing
+lets one unlock open both) and registers it. A generated passphrase is remembered under the default
+brain's key, and the passkeys you unlock with open the new brain too. *Manage brains → A folder on
+this one → Create a new, empty vault there* in the web app does the same, and shows the generated
+recovery passphrase once. `brain brains add <folder>` registers an existing
 vault; `brain brains default work` sends new entries there; `brain brains disable demo` leaves a
 brain out of reads unless a tab picks it. In the web app, the masthead's brain picker chooses what
 each tab reads, and **Manage brains** does the rest. See *Brains* in

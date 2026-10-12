@@ -1,6 +1,6 @@
 // A passkey in software, for the tests: it answers WebAuthn registration and sign-in options
 // the way a browser and platform authenticator would (attestation "none", EC P-256, ES256).
-import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 
 const b64url = (b: Uint8Array) => Buffer.from(b).toString("base64url");
 const sha256 = (b: Uint8Array | string) => createHash("sha256").update(b).digest();
@@ -30,6 +30,8 @@ export class SoftAuthenticator {
   readonly id = randomBytes(16);
   private key = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   private counter = 0;
+  /** The authenticator's PRF (hmac-secret) key; null: it doesn't support PRF. */
+  private prfKey: Buffer | null = randomBytes(32);
   origin: string;
   constructor(origin: string) {
     this.origin = origin;
@@ -54,6 +56,22 @@ export class SoftAuthenticator {
       id: b64url(this.id), rawId: b64url(this.id), type: "public-key", clientExtensionResults: {}, authenticatorAttachment: "platform",
       response: { clientDataJSON: b64url(clientData), attestationObject: b64url(attestation), transports: ["internal"] },
     };
+  }
+
+  /** Like an authenticator without the PRF extension. */
+  withoutPrf(): this {
+    this.prfKey = null;
+    return this;
+  }
+
+  /**
+   * The PRF extension's result for sign-in options that ask for it (evalByCredential with
+   * base64url salts, as llacer sends them): base64url, or undefined without PRF support.
+   */
+  prf(options: any): string | undefined {
+    const salt = options.extensions?.prf?.evalByCredential?.[b64url(this.id)]?.first ?? options.extensions?.prf?.eval?.first;
+    if (!this.prfKey || !salt) return undefined;
+    return b64url(createHmac("sha256", this.prfKey).update(Buffer.from(salt, "base64url")).digest());
   }
 
   /** The browser's answer to sign-in options (navigator.credentials.get). `uv: false`: no fingerprint or PIN. */

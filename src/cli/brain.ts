@@ -2,7 +2,7 @@
 // brain — llacer command line: setup, init, brains, link, doctor, tag, index-photos, passphrase,
 // serve, worker, passkey, service.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -15,7 +15,8 @@ import * as keyring from "../core/keyring.ts";
 import type { MemberVault } from "../core/union.ts";
 import { LinkClient, formatCode } from "../core/link.ts";
 import { Research, indexPhotos } from "../core/research.ts";
-import { generateKeypair, openIdentity, protectIdentity } from "../core/crypto.ts";
+import { generateKeypair, openIdentity, protectIdentity, recoveryPhrase } from "../core/crypto.ts";
+import { PasskeyUnlock } from "../core/passkey-unlock.ts";
 import { atomicWrite } from "../core/util.ts";
 import { stopRequested } from "../core/shutdown.ts";
 import { appConfigPath, readAppConfig, readRegistry, remoteIndexPath, samePath } from "../core/app-config.ts";
@@ -76,7 +77,8 @@ Usage:
   brain passkey add [--name N] [--no-qr]
                                        A one-time link (10 minutes) to add a passkey on a phone or
                                        laptop, with a QR code to scan unless --no-qr
-  brain passkey list | remove <name>   The passkeys that can sign in remotely
+  brain passkey list | remove <name>   The passkeys that can sign in remotely, and those that
+                                       unlock with a PIN (set up in the web app's Unlock dialog)
   brain service install|remove|status  Run "brain serve" at Windows sign-in (a scheduled task, as you)
 
 Brain: --brain <id> picks a registered brain for doctor, tag, index-photos and passphrase
@@ -243,31 +245,58 @@ async function init(target = sub ?? values.vault ?? brainRoot()) {
   const vault = new Vault(target);
   console.log(`Vault: ${vault.root}`);
   let recipient: string | undefined;
+  let made: { identity: string; pass: string } | undefined;
   if (existsSync(vault.identityPath)) {
     console.log("Private tier already set up (identity.age exists). Keeping it.");
   } else {
-    console.log("\nSetting up the private tier. The passphrase protects your private-entry key.");
-    console.log("It is never stored and cannot be recovered — if you lose it, private entries are unreadable.\n");
-    const pass = await newPassphrase();
+    console.log("\nSetting up the private tier. A passphrase protects your private-entry key.");
+    console.log("It is never stored and cannot be recovered — if you lose it, private entries are unreadable.");
+    console.log("Day to day you can unlock with a passkey and a PIN instead (the web app's Unlock dialog);");
+    console.log("the passphrase is then for recovery, and for setting up a new passkey.\n");
+    const generate = await confirm("Generate a strong recovery passphrase for you? (Recommended; save it in your password manager)");
+    const pass = generate ? recoveryPhrase() : await newPassphrase();
+    if (generate) {
+      console.log(`\n  Recovery passphrase:  ${pass}\n`);
+      console.log("Save it now (a password manager, or on paper somewhere safe). It isn't shown again.");
+      if (process.stdin.isTTY && !values.yes) await ask("Press Enter once it's saved", "");
+    }
     const kp = await generateKeypair();
     await atomicWrite(vault.identityPath, await protectIdentity(kp.identity, pass));
     recipient = kp.recipient;
+    made = { identity: kp.identity, pass };
   }
   const v = await Vault.init(target, { recipient });
   await new Research(v).ensureFiles();
-  await register(v.root);
+  const id = await register(v.root);
+  if (made && id) {
+    // The passkeys that unlock with a PIN open it too, and so does the default brain's passphrase.
+    const passkeys = new PasskeyUnlock();
+    await passkeys.cover(id, made.identity);
+    if (passkeys.any()) console.log("Your passkeys (with their PIN) unlock it too.");
+    const reg = readRegistry();
+    const def = reg.default_brain !== id ? reg.brains.find((b) => b.id === reg.default_brain && b.path) : undefined;
+    const defRecipient = def ? (() => { try { return JSON.parse(readFileSync(path.join(def.path!, ".brain", "config.json"), "utf8")).recipient as string | undefined; } catch { return undefined; } })() : undefined;
+    if (defRecipient) {
+      await keyring.remember(id, made.pass, defRecipient);
+      console.log(`Its passphrase is remembered under "${def!.id}"'s key: unlocking that brain unlocks this one too.`);
+    }
+  }
   console.log(`\nReady. ${v.allEntries(false).length} entries, ${v.allTopics().length} topics, ${Object.keys(v.tags.tags).length} tags.`);
   if (cmd === "init") console.log("Next: brain setup (registers llacer with Claude), or brain mcp-config. Open the vault folder in Obsidian if you like.");
 }
 
 /** Registers a freshly initialized vault as a brain (unless it already is one). */
-async function register(root: string) {
+async function register(root: string): Promise<string> {
   const reg = readRegistry();
   const known = reg.brains.find((b) => b.path && samePath(b.path, root));
-  if (known) return console.log(`Brain: "${known.id}".`);
+  if (known) {
+    console.log(`Brain: "${known.id}".`);
+    return known.id;
+  }
   const def = await addBrain({ path: root, name: values.name, color: values.color });
-  if (readRegistry().default_brain === def.id) return console.log(`Registered as the brain "${def.id}" (the default).`);
-  console.log(`Registered as the brain "${def.id}". Make it the default with: brain brains default ${def.id}`);
+  if (readRegistry().default_brain === def.id) console.log(`Registered as the brain "${def.id}" (the default).`);
+  else console.log(`Registered as the brain "${def.id}". Make it the default with: brain brains default ${def.id}`);
+  return def.id;
 }
 
 async function brainsCmd() {
@@ -520,7 +549,7 @@ async function serve() {
   await brains.open();
   const v = brains.default().vault; // the journal nudge watches the default brain
   // Toasts on the PC itself (Windows); a container has no desktop to show them on.
-  const toasts = process.platform === "win32" && !remote?.proxy ? windowsToasts(() => `${server.origin}/?journal`, log) : null;
+  const toasts = process.platform === "win32" && !remote?.proxy ? windowsToasts(() => `${server.browserOrigin}/?journal`, log) : null;
   const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier: toasts, log }) : null;
   const server = new LlacerServer(brains, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles, nudge, linkListen: lan });
   await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
@@ -590,14 +619,22 @@ async function passkey() {
   }
   if (sub === "list") {
     const all = listPasskeys();
-    if (!all.length) return console.log("No passkeys. Add one with `brain passkey add`.");
-    for (const p of all) console.log(`${p.name}  (added ${p.created.slice(0, 10)}, last used ${p.last_used?.slice(0, 10) ?? "never"}, id ${p.id.slice(0, 10)}…)`);
+    const unlocking = new PasskeyUnlock().list();
+    if (!all.length && !unlocking.length) return console.log("No passkeys. Add one with `brain passkey add`.");
+    if (all.length) console.log("Sign in from other devices:");
+    for (const p of all) console.log(`  ${p.name}  (added ${p.created.slice(0, 10)}, last used ${p.last_used?.slice(0, 10) ?? "never"}, id ${p.id.slice(0, 10)}…)${unlocking.some((u) => u.id === p.id) ? "  also unlocks with a PIN" : ""}`);
+    const own = unlocking.filter((u) => !all.some((p) => p.id === u.id));
+    if (own.length) console.log("Unlock with a PIN:");
+    for (const p of own) console.log(`  ${p.name}  (${p.rp_id === "localhost" ? "this PC" : p.rp_id}, added ${p.created.slice(0, 10)}, last used ${p.last_used?.slice(0, 10) ?? "never"}, id ${p.id.slice(0, 10)}…)`);
     return;
   }
   if (sub === "remove" && arg) {
     const gone = await removePasskeys(arg);
-    if (!gone.length) throw new Error(`No passkey named "${arg}". See \`brain passkey list\`.`);
-    console.log(`Removed ${gone.map((p) => `"${p.name}"`).join(", ")}. Browsers signed in with it are signed out.`);
+    const unlocking = await new PasskeyUnlock().remove(arg);
+    if (!gone.length && !unlocking.length) throw new Error(`No passkey named "${arg}". See \`brain passkey list\`.`);
+    if (gone.length) console.log(`Removed ${gone.map((p) => `"${p.name}"`).join(", ")}. Browsers signed in with it are signed out.`);
+    const only = unlocking.filter((u) => !gone.some((p) => p.id === u.id));
+    if (only.length) console.log(`${only.map((p) => `"${p.name}"`).join(", ")} no longer ${only.length === 1 ? "unlocks" : "unlock"} with a PIN.`);
     return;
   }
   throw new Error("Usage: brain passkey add [--name N] [--no-qr] | list | remove <name or id>");

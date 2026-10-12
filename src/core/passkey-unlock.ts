@@ -1,0 +1,368 @@
+// Passkey + PIN unlock: the everyday way to open the private tier, with the passphrase kept for
+// recovery. A passkey's PRF extension gives a secret only that authenticator can produce (after
+// its own face, fingerprint or device PIN check); with the llacer PIN it opens a key of this
+// passkey's own, and the brains' identities are kept encrypted to that key. So nothing on disk
+// opens anything without the authenticator, and the passphrase keeps working as before.
+//
+// Everything lives in the app folder, never in the vault:
+//   passkey-unlock.json        the passkeys (public keys), each with its PRF salt, its key's
+//                              recipient, that key wrapped with PRF secret + PIN, and wrong PINs
+//   passkey-unlock/<brain>.age a brain's identity, encrypted to every passkey's recipient
+//
+// The server checks the passkey's assertion (a fresh challenge, user verification) before it
+// tries the PIN, so guessing PINs needs the authenticator each time; five wrong PINs in a row
+// delete that passkey's wrapped key, and the recovery passphrase is needed to set it up again.
+//
+// A passkey belongs to a host name (its RP ID): "localhost" for the PC's web app and its unlock
+// page, the public host name for other devices (where the sign-in passkey is reused).
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, readFile, readdir, rm } from "node:fs/promises";
+import path from "node:path";
+import {
+  generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse,
+  type AuthenticationResponseJSON, type AuthenticatorTransport, type PublicKeyCredentialCreationOptionsJSON,
+  type PublicKeyCredentialRequestOptionsJSON, type RegistrationResponseJSON,
+} from "@simplewebauthn/server";
+import { appDataDir } from "./app-config.ts";
+import { decryptText, encryptToAll, generateKeypair, openIdentity, protectIdentity, recipientOf } from "./crypto.ts";
+import { atomicWrite } from "./util.ts";
+
+/** Wrong PINs in a row before a passkey's unlock is deleted. */
+export const MAX_WRONG_PINS = 5;
+const CHALLENGE_MS = 5 * 60_000;
+const PIN = /^\d{4,12}$/;
+
+export interface UnlockPasskey {
+  /** The credential ID (base64url). */
+  id: string;
+  /** The host name it belongs to: "localhost" (this PC) or the public host name. */
+  rp_id: string;
+  name: string;
+  public_key: string;
+  counter: number;
+  transports?: string[];
+  /** The PRF input (base64url). */
+  salt: string;
+  /** This passkey's own key: its recipient, and its identity wrapped with PRF secret + PIN (base64 age file). */
+  recipient: string;
+  wrapped: string;
+  wrong_pins: number;
+  created: string;
+  last_used?: string;
+}
+
+interface Store {
+  /** The WebAuthn user handle for passkeys made here (base64url). */
+  user_id: string;
+  passkeys: UnlockPasskey[];
+  /** Each brain's key file, and the recipients it was last encrypted to. */
+  brains: Record<string, string[]>;
+}
+
+/** What the web app shows: no keys or salts. */
+export interface UnlockPasskeyInfo { id: string; rp_id: string; name: string; created: string; last_used?: string }
+
+/** A passkey being set up: its credential, and the PRF salt it will use. */
+interface Candidate { rp_id: string; cred: { id: string; public_key: string; counter: number; transports?: string[] }; salt: string; expires: number }
+
+export class PasskeyUnlockError extends Error {
+  readonly status: number;
+  /** Too many wrong PINs: this passkey's unlock was deleted. */
+  readonly removed: boolean;
+  constructor(message: string, status = 403, removed = false) {
+    super(message);
+    this.status = status;
+    this.removed = removed;
+  }
+}
+
+/** Where a ceremony happens: the page's origin and the passkey's host name. */
+export interface Rp { origin: string; rpId: string }
+
+/** The PIN and PRF secret together open a passkey's key (age scrypt, as the passphrase does). */
+const secretOf = (prf: string, pin: string) => `${prf}:${pin}`;
+
+export class PasskeyUnlock {
+  private dir: string;
+  private now: () => number;
+  private challenges = new Map<string, { kind: "register" | "enroll" | "unlock"; expires: number }>();
+  private candidates = new Map<string, Candidate>();
+
+  constructor(opts: { dir?: string; now?: () => number } = {}) {
+    this.dir = opts.dir ?? appDataDir();
+    this.now = opts.now ?? Date.now;
+  }
+
+  private get file() { return path.join(this.dir, "passkey-unlock.json"); }
+  private keyFile(brain: string) { return path.join(this.dir, "passkey-unlock", `${brain}.age`); }
+
+  private read(): Store {
+    try {
+      const s = JSON.parse(readFileSync(this.file, "utf8")) as Store;
+      return { user_id: s.user_id, passkeys: s.passkeys ?? [], brains: s.brains ?? {} };
+    } catch {
+      return { user_id: randomBytes(16).toString("base64url"), passkeys: [], brains: {} };
+    }
+  }
+
+  private async write(s: Store): Promise<void> {
+    await mkdir(this.dir, { recursive: true });
+    await atomicWrite(this.file, JSON.stringify(s, null, 2) + "\n");
+  }
+
+  list(rpId?: string): UnlockPasskeyInfo[] {
+    return this.read().passkeys.filter((p) => !rpId || p.rp_id === rpId)
+      .map(({ id, rp_id, name, created, last_used }) => ({ id, rp_id, name, created, ...(last_used ? { last_used } : {}) }));
+  }
+
+  /** Whether a passkey can unlock here (`rpId`), or anywhere. */
+  any(rpId?: string): boolean {
+    return this.read().passkeys.some((p) => !rpId || p.rp_id === rpId);
+  }
+
+  // --- Setting one up -------------------------------------------------------------------------
+
+  /** A new passkey on this PC (Windows Hello, a security key): registration options for "localhost". */
+  async registrationOptions(rp: Rp, name: string): Promise<PublicKeyCredentialCreationOptionsJSON> {
+    const s = this.read();
+    const options = await generateRegistrationOptions({
+      rpName: "llacer",
+      rpID: rp.rpId,
+      userID: Buffer.from(s.user_id, "base64url"),
+      userName: "llacer unlock",
+      userDisplayName: `llacer unlock (${name})`,
+      attestationType: "none",
+      excludeCredentials: s.passkeys.filter((p) => p.rp_id === rp.rpId).map((p) => ({ id: p.id, transports: p.transports as AuthenticatorTransport[] | undefined })),
+      authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
+      extensions: { prf: {} } as any,
+    });
+    if (!existsSync(this.file)) await this.write(s); // keep the user handle the options carry
+    this.challenge(options.challenge, "register");
+    return options;
+  }
+
+  /** Checks the new passkey; then `enrollOptions` asks it for its PRF secret. */
+  async verifyRegistration(response: RegistrationResponseJSON, rp: Rp): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    let result;
+    try {
+      result = await verifyRegistrationResponse({
+        response, expectedChallenge: (c) => this.takeChallenge(c, "register"),
+        expectedOrigin: rp.origin, expectedRPID: rp.rpId, requireUserVerification: true,
+      });
+    } catch (err) {
+      throw new PasskeyUnlockError(`The passkey wasn't accepted: ${(err as Error).message}`, 400);
+    }
+    if (!result.verified) throw new PasskeyUnlockError("The passkey wasn't accepted.", 400);
+    const { credential } = result.registrationInfo;
+    return this.enrollOptions(rp, { id: credential.id, public_key: Buffer.from(credential.publicKey).toString("base64url"), counter: credential.counter, transports: credential.transports });
+  }
+
+  /**
+   * Asks a passkey for its PRF secret, to set up unlocking with it: one just made here, or (on
+   * another device) the passkey that device signs in with.
+   */
+  async enrollOptions(rp: Rp, cred: Candidate["cred"]): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    const salt = randomBytes(32).toString("base64url");
+    this.prune();
+    this.candidates.set(cred.id, { rp_id: rp.rpId, cred, salt, expires: this.now() + CHALLENGE_MS });
+    const options = await generateAuthenticationOptions({
+      rpID: rp.rpId, userVerification: "required",
+      allowCredentials: [{ id: cred.id, transports: cred.transports as AuthenticatorTransport[] | undefined }],
+      extensions: { prf: { evalByCredential: { [cred.id]: { first: salt } } } } as any,
+    });
+    this.challenge(options.challenge, "enroll");
+    return options;
+  }
+
+  /**
+   * Finishes setting up: checks the passkey's answer, makes this passkey's key, wraps it with
+   * the PRF secret and PIN, and encrypts each brain's identity (`identities`, from the recovery
+   * passphrase) to it too.
+   */
+  async enroll(opts: { response: AuthenticationResponseJSON; prf: string; pin: string; name: string; identities: Map<string, string> } & Rp): Promise<UnlockPasskeyInfo> {
+    if (!PIN.test(opts.pin ?? "")) throw new PasskeyUnlockError("The PIN is 4 to 12 digits.", 400);
+    if (!validPrf(opts.prf)) throw new PasskeyUnlockError("This passkey can't unlock llacer: its authenticator doesn't support the PRF extension. Use another passkey (a current phone, Windows Hello, or a security key), or the passphrase.", 400);
+    if (!opts.identities.size) throw new PasskeyUnlockError("That isn't the passphrase of any brain here.", 400);
+    const c = this.candidates.get(opts.response?.id);
+    this.candidates.delete(opts.response?.id);
+    if (!c || c.expires < this.now() || c.rp_id !== opts.rpId) throw new PasskeyUnlockError("That took too long. Start again.", 400);
+    const counter = await this.verify(opts.response, c.cred, opts, "enroll");
+    const key = await generateKeypair();
+    const s = this.read();
+    const at = new Date(this.now()).toISOString();
+    const passkey: UnlockPasskey = {
+      id: c.cred.id, rp_id: c.rp_id, name: opts.name.trim().slice(0, 60) || `Passkey ${at.slice(0, 10)}`,
+      public_key: c.cred.public_key, counter, transports: c.cred.transports, salt: c.salt,
+      recipient: key.recipient, wrapped: Buffer.from(await protectIdentity(key.identity, secretOf(opts.prf, opts.pin))).toString("base64"),
+      wrong_pins: 0, created: at, last_used: at,
+    };
+    s.passkeys = [...s.passkeys.filter((p) => !(p.id === passkey.id && p.rp_id === passkey.rp_id)), passkey];
+    await this.write(s);
+    for (const [brain, identity] of opts.identities) await this.cover(brain, identity);
+    return { id: passkey.id, rp_id: passkey.rp_id, name: passkey.name, created: at, last_used: at };
+  }
+
+  // --- Unlocking ------------------------------------------------------------------------------
+
+  /** Options for unlocking on `rpId`: any of its passkeys, each asked for its own PRF secret. */
+  async unlockOptions(rp: Rp): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    const mine = this.read().passkeys.filter((p) => p.rp_id === rp.rpId);
+    if (!mine.length) throw new PasskeyUnlockError("No passkey unlocks llacer here yet. Unlock with the passphrase, then set one up.", 400);
+    const options = await generateAuthenticationOptions({
+      rpID: rp.rpId, userVerification: "required",
+      allowCredentials: mine.map((p) => ({ id: p.id, transports: p.transports as AuthenticatorTransport[] | undefined })),
+      extensions: { prf: { evalByCredential: Object.fromEntries(mine.map((p) => [p.id, { first: p.salt }])) } } as any,
+    });
+    this.challenge(options.challenge, "unlock");
+    return options;
+  }
+
+  /**
+   * Checks the passkey's answer, then opens its key with PRF secret + PIN and, with it, the
+   * brains' identities. A wrong PIN counts; the fifth in a row deletes this passkey's unlock.
+   */
+  async unlock(opts: { response: AuthenticationResponseJSON; prf: string; pin: string } & Rp): Promise<{ passkey: string; identities: Map<string, string> }> {
+    const s = this.read();
+    const p = s.passkeys.find((x) => x.id === opts.response?.id && x.rp_id === opts.rpId);
+    if (!p) throw new PasskeyUnlockError("That passkey doesn't unlock llacer (any more). Use the passphrase.");
+    p.counter = await this.verify(opts.response, p, opts, "unlock");
+    p.last_used = new Date(this.now()).toISOString();
+    let key: string;
+    try {
+      if (!validPrf(opts.prf)) throw new Error("no PRF");
+      key = await openIdentity(new Uint8Array(Buffer.from(p.wrapped, "base64")), secretOf(opts.prf, opts.pin ?? ""));
+    } catch {
+      p.wrong_pins++;
+      if (p.wrong_pins >= MAX_WRONG_PINS) {
+        await this.remove(p.id, p.rp_id);
+        throw new PasskeyUnlockError(`Wrong PIN ${MAX_WRONG_PINS} times: this passkey no longer unlocks llacer. Unlock with your recovery passphrase, then set the passkey up again.`, 403, true);
+      }
+      await this.write(s);
+      const left = MAX_WRONG_PINS - p.wrong_pins;
+      throw new PasskeyUnlockError(`Wrong PIN. ${left} more ${left === 1 ? "try" : "tries"} before this passkey stops unlocking llacer.`);
+    }
+    p.wrong_pins = 0;
+    await this.write(s);
+    const identities = new Map<string, string>();
+    for (const brain of Object.keys(s.brains)) {
+      try {
+        identities.set(brain, (await decryptText(new Uint8Array(await readFile(this.keyFile(brain))), key)).trim());
+      } catch { /* not encrypted to this passkey yet (it was locked when the passkey was set up) */ }
+    }
+    return { passkey: p.name, identities };
+  }
+
+  // --- Keeping the brains' keys --------------------------------------------------------------
+
+  /**
+   * Encrypts a brain's identity to every passkey (when they changed since): after setting one up,
+   * for a new brain, and at each passphrase unlock (a brain locked when a passkey was set up).
+   */
+  async cover(brain: string, identity: string): Promise<void> {
+    const s = this.read();
+    const recipients = s.passkeys.map((p) => p.recipient).sort();
+    if (!recipients.length) return;
+    if (sameList(s.brains[brain], recipients) && existsSync(this.keyFile(brain))) return;
+    await mkdir(path.dirname(this.keyFile(brain)), { recursive: true });
+    await atomicWrite(this.keyFile(brain), await encryptToAll(identity, recipients));
+    // Read again: another process may have written meanwhile; only this brain's line changes.
+    const now = this.read();
+    now.brains[brain] = recipients;
+    await this.write(now);
+  }
+
+  /** A brain was unregistered: its key file goes. */
+  async forgetBrain(brain: string): Promise<void> {
+    const s = this.read();
+    if (!(brain in s.brains)) return;
+    delete s.brains[brain];
+    await this.write(s);
+    await rm(this.keyFile(brain), { force: true });
+  }
+
+  /**
+   * Removes a passkey's unlock (by ID, or by name). The brains' key files are encrypted again
+   * without it at their next unlock; with no passkeys left they go now.
+   */
+  async remove(match: string, rpId?: string): Promise<UnlockPasskeyInfo[]> {
+    const s = this.read();
+    const gone = s.passkeys.filter((p) => (p.id === match || (match.length >= 6 && p.id.startsWith(match)) || p.name.toLowerCase() === match.toLowerCase()) && (!rpId || p.rp_id === rpId));
+    if (!gone.length) return [];
+    s.passkeys = s.passkeys.filter((p) => !gone.includes(p));
+    if (!s.passkeys.length) {
+      s.brains = {};
+      await rm(path.join(this.dir, "passkey-unlock"), { recursive: true, force: true });
+    }
+    await this.write(s);
+    return gone.map(({ id, rp_id, name, created, last_used }) => ({ id, rp_id, name, created, last_used }));
+  }
+
+  /** The brains with a key file (tests, diagnostics). */
+  async coveredBrains(): Promise<string[]> {
+    try {
+      return (await readdir(path.join(this.dir, "passkey-unlock"))).filter((n) => n.endsWith(".age")).map((n) => n.slice(0, -4)).sort();
+    } catch {
+      return [];
+    }
+  }
+
+  // --- WebAuthn ---------------------------------------------------------------------------------
+
+  /** Checks an assertion (user verified, this challenge); returns the new signature counter. */
+  private async verify(response: AuthenticationResponseJSON, cred: Candidate["cred"], rp: Rp, kind: "enroll" | "unlock"): Promise<number> {
+    let result;
+    try {
+      // The PRF secret travels beside the response, never inside it.
+      const clean = { ...response, clientExtensionResults: {} };
+      result = await verifyAuthenticationResponse({
+        response: clean, expectedChallenge: (c) => this.takeChallenge(c, kind),
+        expectedOrigin: rp.origin, expectedRPID: rp.rpId,
+        credential: { id: cred.id, publicKey: Buffer.from(cred.public_key, "base64url"), counter: cred.counter, transports: cred.transports as AuthenticatorTransport[] | undefined },
+        requireUserVerification: true,
+      });
+    } catch (err) {
+      throw new PasskeyUnlockError(`The passkey wasn't accepted: ${(err as Error).message}`);
+    }
+    if (!result.verified || !result.authenticationInfo.userVerified) throw new PasskeyUnlockError("The passkey wasn't accepted.");
+    return result.authenticationInfo.newCounter;
+  }
+
+  private prune(): void {
+    const t = this.now();
+    for (const [k, v] of this.challenges) if (v.expires < t) this.challenges.delete(k);
+    for (const [k, v] of this.candidates) if (v.expires < t) this.candidates.delete(k);
+    while (this.challenges.size >= 100) this.challenges.delete(this.challenges.keys().next().value!);
+    while (this.candidates.size >= 20) this.candidates.delete(this.candidates.keys().next().value!);
+  }
+
+  private challenge(c: string, kind: "register" | "enroll" | "unlock"): void {
+    this.prune();
+    this.challenges.set(c, { kind, expires: this.now() + CHALLENGE_MS });
+  }
+
+  /** A challenge is good once, for its own kind, before it expires. */
+  private takeChallenge(c: string, kind: "register" | "enroll" | "unlock"): boolean {
+    const found = this.challenges.get(c);
+    this.challenges.delete(c);
+    return !!found && found.kind === kind && found.expires >= this.now();
+  }
+}
+
+/** A PRF result: 32 bytes, base64url. */
+function validPrf(prf: unknown): prf is string {
+  return typeof prf === "string" && /^[A-Za-z0-9_-]{43}$/.test(prf);
+}
+
+function sameList(a: string[] | undefined, b: string[]): boolean {
+  return !!a && a.length === b.length && [...a].sort().every((x, i) => x === b[i]);
+}
+
+/** Checks an identity belongs to a brain (its recipient) before using it. */
+export async function belongsTo(identity: string, recipient: string | undefined): Promise<boolean> {
+  try {
+    return !!recipient && (await recipientOf(identity)) === recipient;
+  } catch {
+    return false;
+  }
+}

@@ -5,6 +5,12 @@ import { generateKeypair, protectIdentity } from "../src/core/crypto.ts";
 import { UnlockPrompt, type UnlockTarget } from "../src/core/unlock.ts";
 import type { Vault } from "../src/core/vault.ts";
 import { tempVault } from "./helpers.ts";
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+// The keyring and passkey unlock live in the app folder: a throwaway one, not this PC's.
+process.env.LLACER_DATA = mkdtempSync(path.join(os.tmpdir(), "llacer-data-"));
 
 /** A brain with its own key, protected by `passphrase`, and one private entry. */
 async function privateBrain(passphrase: string): Promise<Vault> {
