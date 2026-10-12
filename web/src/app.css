@@ -449,7 +449,7 @@ button.cr-key:hover:not(:disabled) { color: var(--fg); }
 
 /* Explore (and Work) instead of Converse; on a wide screen Explore keeps a conversation in a column
    beside it (once there is one: the ask box under every view starts it). */
-.shell.explore > .views-body > .app, .shell.work > .views-body > .app, .shell.health > .views-body > .app { display: none; }
+.shell.explore > .views-body > .app, .shell.today > .views-body > .app, .shell.work > .views-body > .app, .shell.health > .views-body > .app { display: none; }
 .explore-view { flex: 1; min-width: 0; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 @media (min-width: 1180px) {
   .shell.explore.talking > .views-body > .app { display: grid; flex: 0 0 380px; border-right: 1px solid var(--line); }
@@ -812,7 +812,6 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .proj:hover { background: var(--surface); }
 .proj[aria-pressed="true"] { background: var(--surface-solid); border-color: var(--line-strong); }
 .mono-badge { grid-row: span 2; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font: 600 11px var(--f-mono); color: var(--t-projects); background: color-mix(in srgb, var(--t-projects) 15%, transparent); border: 1px solid color-mix(in srgb, var(--t-projects) 40%, transparent); }
-.today-btn .mono-badge { color: var(--live); background: color-mix(in srgb, var(--live) 14%, transparent); border-color: color-mix(in srgb, var(--live) 40%, transparent); grid-row: span 1; }
 .proj .nm { font: 600 13px/1.25 var(--f-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj .ct { font: 500 10.5px var(--f-mono); color: var(--fg-3); }
 .proj .meta { font: 400 10.5px var(--f-mono); color: var(--fg-3); grid-column: 2 / span 2; }
@@ -954,6 +953,17 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .wgrid[data-focus="panel"] { grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1.3fr); }
 .wgrid[data-focus="full"] { grid-template-columns: 220px minmax(0, 1fr); }
 .wgrid[data-focus] > .wtoday, .wgrid[data-focus="full"] > .wcenter { display: none; }
+/* Work's header: write an entry about the open project (it opens in the side panel). */
+.whead { justify-content: space-between; }
+.whead .newrow { margin: 0; padding: 0; flex-wrap: nowrap; }
+.whead .ghost { flex: 0 0 auto; padding: 7px 12px; font-size: 13px; border-radius: 10px; min-width: 200px; }
+.whead .ghost-btn { min-height: 34px; border-radius: 10px; }
+.whead .menu { bottom: auto; top: calc(100% + 6px); left: 0; right: auto; }
+/* Today: the journal and the day's to-dos (no project rail). */
+.today-view .wgrid { grid-template-columns: minmax(0, 1fr) 320px; }
+.today-view .wgrid[data-focus="panel"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
+.today-view .wgrid[data-focus="full"] { grid-template-columns: minmax(0, 1fr); }
+.today-view .wcenter { grid-template-rows: minmax(0, 1fr); }
 
 /* the project hub */
 .hub { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-height: 0; overflow: hidden !important; }
@@ -1014,12 +1024,12 @@ textarea.fin { height: auto; padding: 8px 10px; }
 .fcheck { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--fg-2); }
 .tform .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
-/* Work on narrow screens: Projects, Log and To-dos are tabs; the side panel is full screen. */
+/* Work and Today on narrow screens: their columns are tabs; the side panel is full screen. */
 @container (max-width: 900px) {
   .wtabs { display: flex; border-bottom: 1px solid var(--line); }
   .wtabs button { flex: 1; border: 0; background: none; padding: 10px; font: 600 12.5px var(--f-body); color: var(--fg-3); border-bottom: 2px solid transparent; cursor: pointer; }
   .wtabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
-  .wgrid, .wgrid[data-focus] { grid-template-columns: minmax(0, 1fr); }
+  .wgrid, .wgrid[data-focus], .today-view .wgrid, .today-view .wgrid[data-focus] { grid-template-columns: minmax(0, 1fr); }
   .wgrid > .wrail, .wgrid > .wcenter, .wgrid > .wtoday { display: none; }
   .wgrid[data-pane="projects"] > .wrail, .wgrid[data-pane="log"] > .wcenter, .wgrid[data-pane="todos"] > .wtoday { display: grid; }
   .wgrid[data-focus] > .wrail, .wgrid[data-focus] > .wcenter, .wgrid[data-focus] > .wtoday { display: none; }

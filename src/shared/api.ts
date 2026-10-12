@@ -858,16 +858,16 @@ export interface Reminder {
   brain?: string;
 }
 
-/** GET /api/work/today?date= */
+/** GET /api/work/today?date=&scope=work|all (Work: work to-dos only; Today: all of them) */
 export interface TodayResponse {
   date: string;
   /** That day's entries, oldest first, with their text. */
   entries: WorkEntry[];
   drafts: WorkDraft[];
   reminders: Reminder[];
-  /** Work to-dos that matter today: P1s, due within two days, questions, and anything added today. */
+  /** To-dos that matter today: P1s, due within two days, questions, and anything added today (scope=all: questions only when P1 or due). */
   todos: WorkTodo[];
-  /** Open work to-dos not shown above, per project ("+6 more"). */
+  /** Open to-dos in scope not shown above, per project ("+6 more"). */
   more: { project?: string; title?: string; count: number; brain?: string }[];
   /** The private tier is locked: private entries aren't shown. */
   locked: boolean;

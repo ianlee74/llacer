@@ -1,4 +1,4 @@
-// The browser API behind the Work view (/api/work/*): today's log, drafts, templates, project
+// The browser API behind the Work and Today views (/api/work/*): a day's log, drafts, templates, project
 // hubs and pages, entry edits and to-dos. A thin layer over the vault; nothing here calls the
 // model. Private entries come only from the vault, which leaves them out while locked.
 import type { Vault } from "../core/vault.ts";
@@ -92,7 +92,12 @@ function weekOf(date: string): string {
   return addDays(date.slice(0, 10), -((d.getUTCDay() + 6) % 7));
 }
 
-async function today(vault: Vault, date: string): Promise<TodayResponse> {
+/**
+ * A day: its entries, drafts, reminders and the to-dos that matter. `scope` "work" (the Work
+ * view) keeps to work to-dos; "all" (the Today view) takes every open to-do, though llacer's
+ * questions only when they're P1 or due (the rest wait for an interview).
+ */
+async function today(vault: Vault, date: string, scope: "work" | "all" = "work"): Promise<TodayResponse> {
   const refs = vault.allEntries().filter((e) => e.meta.occurred.slice(0, 10) === date)
     .sort((a, b) => a.meta.occurred.localeCompare(b.meta.occurred));
   const entries: WorkEntry[] = [];
@@ -107,14 +112,17 @@ async function today(vault: Vault, date: string): Promise<TodayResponse> {
     .filter((t) => t.meta.due?.slice(0, 10) === date)
     .map((t) => ({ todo: t.meta.id, title: t.meta.title, time: t.meta.due!.length > 10 ? t.meta.due!.slice(11, 16) : undefined, project: projectOf(vault, t.meta) }))
     .sort((a, b) => (a.time ?? "").localeCompare(b.time ?? ""));
-  const matters = (m: TodoMeta) => m.priority === "P1" || (!!m.due && m.due.slice(0, 10) <= soon) || m.todo_type === "question" || m.created.slice(0, 10) === date;
-  // Only work to-dos: personal ones and llacer's questions about your life stay off this panel.
-  const work = new Set(open.filter((t) => isWork(t.meta)).map((t) => t.meta.id));
-  const shown = (await vault.todos.list({ sort: "order", limit: 1000 })).items.filter((t) => matters(t as any) && work.has(t.id));
+  const pressing = (m: TodoMeta) => m.priority === "P1" || (!!m.due && m.due.slice(0, 10) <= soon);
+  const matters = (m: TodoMeta) => pressing(m) || m.todo_type === "question" || m.created.slice(0, 10) === date;
+  // On Work, only work to-dos: personal ones and llacer's questions about your life stay off it.
+  // On Today, everything but questions that can wait.
+  const fits = scope === "all" ? (m: TodoMeta) => m.todo_type !== "question" || pressing(m) : isWork;
+  const included = new Set(open.filter((t) => fits(t.meta)).map((t) => t.meta.id));
+  const shown = (await vault.todos.list({ sort: "order", limit: 1000 })).items.filter((t) => matters(t as any) && included.has(t.id));
   const shownIds = new Set(shown.map((t) => t.id));
   const rest = new Map<string, number>();
   for (const t of open) {
-    if (shownIds.has(t.meta.id) || !work.has(t.meta.id)) continue;
+    if (shownIds.has(t.meta.id) || !included.has(t.meta.id)) continue;
     const p = projectOf(vault, t.meta) ?? "";
     rest.set(p, (rest.get(p) ?? 0) + 1);
   }
@@ -297,7 +305,9 @@ async function route(vault: Vault, req: WorkRequest): Promise<unknown> {
   if (GET && a === "today" && !b) {
     const date = query.get("date") ? normalizeDate(query.get("date")!).slice(0, 10) : localIso().slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new WorkError(400, "date must be YYYY-MM-DD.");
-    return today(vault, date);
+    const scope = query.get("scope") ?? "work";
+    if (scope !== "work" && scope !== "all") throw new WorkError(400, "scope must be work or all.");
+    return today(vault, date, scope);
   }
 
   if (a === "projects") {

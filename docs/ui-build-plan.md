@@ -504,6 +504,12 @@ Built. Notes from building it:
   "+N more" per project. Reminders are to-dos due today (with a time when the due date has one);
   ones that have fired also show in the log as dashed markers. Calendar events and `/remind` aren't
   wired up.
+- **Today** (`Today.tsx`, `/today[/<date>]`) later moved the day's log out of Work into its own
+  view, for tasks and journaling: every entry that day (work or not), drafts written inline,
+  reminders, and every to-do that matters today (`/api/work/today?scope=all`: personal ones too,
+  llacer's questions only when P1 or due; ones added there aren't tagged work), with "Check in
+  with llacer" for the daily journal conversation. Work (`/work` opens the last project) keeps
+  projects, hubs and work to-dos; an entry started there is written in the side panel.
 - **API:** `/api/work/*` (`src/server/work.ts`): `today`, `projects[/<slug>[/entries|/pages…]]`,
   `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423
   and is left out of every list.

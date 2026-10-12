@@ -16,7 +16,9 @@
 //   /explore/date/<date>       what happened then (the river, at its year)
 //   /explore/path/<a>/<b>      the ways from one topic to another
 // `?lens=<lens>` overrides the lens a selection would pick (the timeline's own query rides along).
-//   /work                      Work: today's log
+//   /today                     Today: the day's journal, reminders and to-dos
+//   /today/<date>              another day
+//   /work                      Work: the last project's hub (or a start, with none)
 //   /work/<project>[/<tab>]    a project hub: overview (default), history, todos, or p/<page>
 //   /health                    Health: today's food, exercise and weight
 //   /health/day/<date>         another day
@@ -40,6 +42,7 @@ export const HEALTH_RANGES = [7, 30, 90, 365] as const;
 
 export type Route =
   | { view: "converse" }
+  | { view: "today"; date?: string }
   | { view: "work"; project?: string; tab?: WorkTab }
   | { view: "health"; tab?: HealthTab; date?: string; food?: string; range?: number }
   | { view: "explore"; lens?: Lens; year?: number; sel?: Selection; path?: [string, string]; zoom?: Zoom; at?: string; filter?: TimelineFilter };
@@ -54,6 +57,7 @@ export function parseRoute(pathname: string, search = ""): Route {
   const parts = pathname.split("/").filter(Boolean).map((p) => {
     try { return decodeURIComponent(p); } catch { return p; }
   });
+  if (parts[0] === "today") return { view: "today", date: /^\d{4}-\d{2}-\d{2}$/.test(parts[1] ?? "") ? parts[1] : undefined };
   if (parts[0] === "work") {
     const [, project, tab, page] = parts;
     if (!project) return { view: "work" };
@@ -105,6 +109,7 @@ export function lensOf(r: ExploreRoute): Lens {
 
 export function formatRoute(r: Route): string {
   if (r.view === "converse") return "/";
+  if (r.view === "today") return r.date ? `/today/${r.date}` : "/today";
   if (r.view === "work") {
     if (!r.project) return "/work";
     const t = r.tab;

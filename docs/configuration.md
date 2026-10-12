@@ -95,7 +95,7 @@ tags and index.
   needs `brain`. Entries keep their ids, which are unique across brains.
 - **Unlocking:** a passphrase is tried on every locked brain, so brains that share one unlock
   together; the others are asked for by name.
-- **The Work view** shows today's log, projects, drafts and to-dos from every brain read, each with
+- **The Today and Work views** show the day's journal, projects, drafts and to-dos from every brain read, each with
   its brain's dot. Something new goes to its project's brain (a new project to the brain picked
   beside its name); a draft given a project in another brain moves there. **Converse's
   suggestions** come from the default brain's agenda plus the other brains' to-dos, and **the
