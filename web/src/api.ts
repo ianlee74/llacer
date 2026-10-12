@@ -141,7 +141,9 @@ export const api = {
       send<{ dry_run: boolean; from: string; into: string; entries: number; recipes: string[]; added_aliases: string[] }>("POST", "/api/health/foods/merge", { from, into, dry_run: dryRun }),
   },
   work: {
-    today: (date?: string) => call<TodayResponse>(`/api/work/today${date ? `?date=${date}` : ""}`),
+    /** A day: `scope` "work" (the Work view) has work to-dos only; "all" (the Today view), every one. */
+    today: (date?: string, scope: "work" | "all" = "work") =>
+      call<TodayResponse>(`/api/work/today?${new URLSearchParams({ ...(date ? { date } : {}), scope })}`),
     projects: () => call<{ items: WorkProject[] }>("/api/work/projects"),
     /** `brain`: where it goes, when several are read (default: the default brain). */
     newProject: (title: string, brain?: string) => send<WorkProject>("POST", "/api/work/projects", { title, brain }),
@@ -167,7 +169,8 @@ export const api = {
     orderPages: (project: string, slugs: string[]) => send<{ pages: PageInfo[] }>("POST", `/api/work/projects/${enc(project)}/pages/order`, { slugs }),
     todos: (q: { project?: string; sort?: string; status?: string } = {}) =>
       call<{ items: WorkTodo[]; total: number }>(`/api/work/todos?${new URLSearchParams(Object.entries(q).filter(([, v]) => v).map(([k, v]) => [k, String(v)]))}`),
-    addTodo: (t: { title: string; project?: string; priority?: string; due?: string; todo_type?: string }) => send<WorkTodo>("POST", "/api/work/todos", t),
+    /** Without a project or `tags`, it's tagged work; `tags: []` keeps it personal. */
+    addTodo: (t: { title: string; project?: string; priority?: string; due?: string; todo_type?: string; tags?: string[] }) => send<WorkTodo>("POST", "/api/work/todos", t),
     todo: (id: string) => call<WorkTodo>(`/api/work/todos/${enc(id)}`),
     patchTodo: (id: string, patch: { title?: string; priority?: string; due?: string | null; status?: string; notes?: string; project?: string }) =>
       send<WorkTodo>("PATCH", `/api/work/todos/${enc(id)}`, patch),

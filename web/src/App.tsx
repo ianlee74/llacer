@@ -23,6 +23,7 @@ import { Orb, type OrbState } from "./Orb.tsx";
 import { canListen, canSpeak, Listener, listenProblem, useReadAloud } from "./speech.ts";
 import { VoiceMode } from "./VoiceMode.tsx";
 import { Explore } from "./Explore.tsx";
+import { Today } from "./Today.tsx";
 import { Work } from "./work/Work.tsx";
 import { Health } from "./Health.tsx";
 import { SearchPalette } from "./Search.tsx";
@@ -333,6 +334,7 @@ export function App() {
   const views = (
     <nav className="views seg" aria-label="View">
       <button type="button" aria-pressed={route.view === "converse"} onClick={() => go({ view: "converse" })}>Converse</button>
+      <button type="button" aria-pressed={route.view === "today"} onClick={() => go(route.view === "today" ? route : { view: "today" })}>Today</button>
       <button type="button" aria-pressed={route.view === "explore"} onClick={() => go(route.view === "explore" ? route : { view: "explore" })}>Explore</button>
       <button type="button" aria-pressed={route.view === "work"} onClick={() => go(route.view === "work" ? route : { view: "work" })}>Work</button>
       <button type="button" aria-pressed={route.view === "health"} onClick={() => go(route.view === "health" ? route : { view: "health" })}>Health</button>
@@ -525,9 +527,12 @@ export function App() {
             onBack={() => setAside(null)} onExplore={(t) => explore({ view: "explore", sel: { kind: t.kind, id: t.id } })} />
         )}
       </div>
+      {route.view === "today" && (
+        <Today date={route.date} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} onCheckIn={journalToday} checkInBusy={busy}
+          onUnlock={() => setUnlockAsk({ reason: "Today leaves private entries out while they're locked." })} />
+      )}
       {route.view === "work" && (
-        <Work project={route.project} tab={route.tab} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""}
-          onUnlock={() => setUnlockAsk({ reason: "Work leaves private entries out while they're locked." })} />
+        <Work project={route.project} tab={route.tab} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} />
       )}
       {route.view === "health" && (
         <Health tab={route.tab} date={route.date} food={route.food} range={route.range} go={go} reloadKey={reloadKey} />

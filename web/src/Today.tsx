@@ -1,0 +1,226 @@
+// Today: the day's journal and what's on your plate. The journal in the middle is every entry
+// that day, work or not; you write in it ("+ Write an entry", or N), ✎ or a double-click edits an
+// earlier entry in place, and ⤢ moves one into the side panel (or full width). Reminders and the
+// to-dos that matter today, personal ones too, are on the right; click one to change it. "Check
+// in" starts the daily journal conversation with llacer. On a phone the two columns are tabs.
+// With several brains read, everything comes from all of them, each item with its brain's dot.
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "./api.ts";
+import type { Route } from "./router.ts";
+import { DraftCard, EntryCard } from "./work/Entries.tsx";
+import { TemplateManager, TemplateMenu } from "./work/Templates.tsx";
+import { Reminders, TodoItems } from "./work/Todos.tsx";
+
+type Pane = "log" | "todos";
+export const localNow = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString();
+const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+const shift = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return localNow(d).slice(0, 10); };
+
+export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkInBusy }: {
+  date?: string; go(r: Route): void; reloadKey: string; onUnlock(): void;
+  /** Starts the daily check-in (journal-today) in Converse. */
+  onCheckIn(): void; checkInBusy?: boolean;
+}) {
+  const todayDate = localNow().slice(0, 10);
+  const date = asked && asked < todayDate ? asked : todayDate;
+  const isToday = date === todayDate;
+  const goDay = (d: string) => go({ view: "today", date: d === todayDate ? undefined : d });
+  const [day, setDay] = useState<TodayResponse | null>(null);
+  const [projects, setProjects] = useState<WorkProject[]>([]);
+  const [templates, setTemplates] = useState<TemplateInfo[]>([]);
+  const [manage, setManage] = useState(false);
+  const [pane, setPane] = useState<Pane>("log");
+  const [focusEntry, setFocusEntry] = useState<{ id: string; mode: "panel" | "full" } | null>(null);
+  const [quick, setQuick] = useState("");
+  const [fresh, setFresh] = useState<string | null>(null);
+  const [notice, setNotice] = useState("");
+  const [now, setNow] = useState(() => localNow().slice(11, 16));
+
+  const loadDay = useCallback(() => api.work.today(date, "all").then(setDay, (e) => setNotice(e.message)), [date]);
+  useEffect(() => { setDay(null); void loadDay(); }, [loadDay, reloadKey]);
+  useEffect(() => {
+    void api.work.projects().then((r) => setProjects(r.items), () => {});
+    void api.work.templates().then((r) => setTemplates(r.items), () => {});
+  }, [reloadKey]);
+  useEffect(() => {
+    const t = setInterval(() => setNow(localNow().slice(11, 16)), 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  const newDraft = useCallback(async (t?: TemplateInfo) => {
+    try {
+      const d = await api.work.newDraft({ template: t?.slug, project: t?.project });
+      setDay((cur) => cur && { ...cur, drafts: [...cur.drafts, d] });
+      setFresh(d.id);
+      setPane("log");
+      if (!isToday) go({ view: "today" }); // it's written in today's journal
+      requestAnimationFrame(() => document.getElementById(`draft-${d.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    } catch (err) {
+      setNotice((err as Error).message);
+    }
+  }, [isToday, go]);
+
+  // N starts a new entry (when you're not typing somewhere).
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (e.key.toLowerCase() !== "n" || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable) return;
+      if (document.querySelector(".scrim")) return;
+      e.preventDefault();
+      void newDraft();
+    };
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, [newDraft]);
+
+  const setEntry = (e: WorkEntry) => setDay((cur) => cur && { ...cur, entries: cur.entries.map((x) => (x.id === e.id ? e : x)) });
+  // A draft given a project in another brain moved there, with a new id (`moved_from`: its old one).
+  const setDraft = (d: WorkDraft) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.map((x) => (x.id === d.id || x.id === d.moved_from ? d : x)) });
+  const dropDraft = (id: string) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.filter((x) => x.id !== id) });
+  const appended = (draftId: string) => (e: WorkEntry, todos: number) => {
+    dropDraft(draftId);
+    setDay((cur) => cur && { ...cur, entries: [...cur.entries, e].sort((a, b) => a.occurred.localeCompare(b.occurred)) });
+    setNotice(todos ? `Appended. ${todos} to-do${todos === 1 ? "" : "s"} added from its checklist.` : "");
+    void loadDay();
+  };
+  async function viewDraft(d: WorkDraft, view: "inline" | "panel" | "full") {
+    const next = await api.work.saveDraft(d.id, { view }).catch(() => null);
+    if (next) setDraft(next);
+  }
+
+  // The side panel: a draft that asked for it, or an entry moved there.
+  const panelDraft = day?.drafts.find((d) => d.view === "panel" || d.view === "full");
+  const panelEntry = !panelDraft && focusEntry ? day?.entries.find((e) => e.id === focusEntry.id) : undefined;
+  const focusMode = panelDraft ? (panelDraft.view as "panel" | "full") : panelEntry ? focusEntry!.mode : undefined;
+  const nextReminder = day?.reminders.find((r) => r.time && r.time > now);
+
+  // The journal: entries, drafts written inline, and reminders that have fired (dashed markers).
+  const log = useMemo(() => {
+    if (!day) return [];
+    const items: { at: string; node: ReactNode }[] = [];
+    for (const e of day.entries) {
+      items.push({
+        at: e.occurred.slice(11, 16), node: (
+          <EntryCard key={e.id} entry={e} projects={projects} onChanged={setEntry}
+            focused={panelEntry?.id === e.id} onFocus={(mode) => setFocusEntry({ id: e.id, mode })} />
+        ),
+      });
+    }
+    if (isToday) {
+      for (const r of day.reminders.filter((r) => r.time && r.time <= now)) {
+        items.push({ at: r.time!, node: <div key={`rem-${r.todo}`} className="blk rem"><time>{r.time}</time><div className="body">⏰ {r.title}</div></div> });
+      }
+    }
+    items.sort((a, b) => a.at.localeCompare(b.at));
+    // Drafts are being written now, so they go at the end of today's journal (not an earlier day's).
+    if (isToday) {
+      for (const d of day.drafts.filter((d) => d !== panelDraft)) {
+        items.push({
+          at: "~", node: <DraftCard key={d.id} draft={d} projects={projects} fresh={fresh === d.id} onChanged={setDraft} onAppended={appended(d.id)} onDiscarded={() => dropDraft(d.id)} onFocus={(v) => void viewDraft(d, v)} />,
+        });
+      }
+    }
+    return items;
+  }, [day, projects, now, isToday, panelDraft, panelEntry?.id, fresh]);
+
+  async function addQuick(e: FormEvent) {
+    e.preventDefault();
+    if (!quick.trim()) return;
+    try {
+      await api.work.addTodo({ title: quick, tags: [] });
+      setQuick("");
+      void loadDay();
+    } catch (err) {
+      setNotice((err as Error).message);
+    }
+  }
+
+  const remindersLeft = day?.reminders.filter((r) => !r.time || r.time > now).length ?? 0;
+  return (
+    <div className="work-view today-view">
+      <header className="whead">
+        <div className="date">
+          <button type="button" className="iconbtn" aria-label="Previous day" onClick={() => goDay(shift(date, -1))}>‹</button>
+          <span>{dayTitle(date)}<small>{day ? `${day.entries.length} entr${day.entries.length === 1 ? "y" : "ies"}${isToday ? ` · ${remindersLeft} reminder${remindersLeft === 1 ? "" : "s"} left` : ""}` : " "}</small></span>
+          <button type="button" className="iconbtn" aria-label="Next day" onClick={() => goDay(shift(date, 1))} disabled={isToday}>›</button>
+          {!isToday && <button type="button" className="pill-btn" onClick={() => goDay(todayDate)}>Today</button>}
+        </div>
+        {isToday && (
+          <button type="button" className="pill-btn checkin" onClick={onCheckIn} disabled={checkInBusy} title="Talk through your day with llacer; it writes the entry">
+            ✎ Check in with llacer
+          </button>
+        )}
+      </header>
+      {notice && <div className="banner err w-notice" role="status">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
+      <div className="wtabs" role="tablist" aria-label="Today">
+        {(["log", "todos"] as const).map((p) => (
+          <button key={p} type="button" role="tab" aria-selected={pane === p} onClick={() => setPane(p)}>{p === "log" ? "Journal" : "To-dos"}</button>
+        ))}
+      </div>
+      <div className="wgrid" data-pane={pane} data-focus={focusMode}>
+        <div className="wcenter">
+          <div className="logwrap">
+            <div className="log" aria-live="polite">
+              {!day && <div className="skel" />}
+              {day?.locked && <div className="banner lock">◌ Private entries aren't shown while locked. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>}
+              {day && log.length === 0 && <p className="muted log-empty">{isToday ? "Nothing in the journal yet today." : "Nothing in the journal that day."}</p>}
+              {log.map((i) => i.node)}
+              {isToday && (
+                <div className="newrow">
+                  <button type="button" className="ghost" onClick={() => void newDraft()}><span>+ Write an entry</span><span className="kbd">N</span></button>
+                  <TemplateMenu templates={templates} onPick={(t) => void newDraft(t)} onManage={() => setManage(true)} />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <aside className="wtoday" aria-label="Reminders and to-dos">
+          {isToday && (
+            <section className="tsec">
+              <div className="tsec-h"><span className="section-label">Reminders</span><span className="fine">today</span></div>
+              {day && <Reminders items={day.reminders} now={now} />}
+            </section>
+          )}
+          <section className="tsec">
+            <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{day?.todos.length ?? ""}</span></div>
+            {day && <TodoItems items={day.todos} setItems={(f) => setDay((cur) => cur && { ...cur, todos: f(cur.todos) })} projects={projects} onError={setNotice} />}
+            {day && day.todos.length === 0 && <p className="muted small">Nothing urgent today.</p>}
+            {day?.more.map((m) => (
+              <button key={`${m.brain ?? ""}:${m.project ?? "none"}`} type="button" className="linkbtn more" disabled={!m.project}
+                onClick={() => m.project && go({ view: "work", project: m.project, tab: "todos" })}>
+                +{m.count} more{m.title ? ` in ${m.title}` : " (no project)"}
+              </button>
+            ))}
+            <form onSubmit={addQuick}>
+              <input className="quickadd" value={quick} onChange={(e) => setQuick(e.target.value)} aria-label="Add a to-do" placeholder="Add a to-do" />
+            </form>
+          </section>
+        </aside>
+
+        {focusMode && (
+          <section className="wfocus" aria-label="Side panel">
+            {isToday && day && (
+              <div className="fnext">Next: {nextReminder ? <b>{nextReminder.time} {nextReminder.title}</b> : "no more reminders today"}</div>
+            )}
+            {panelDraft && (
+              <DraftCard key={panelDraft.id} draft={panelDraft} projects={projects} panel={panelDraft.view as "panel" | "full"} onChanged={setDraft}
+                onAppended={appended(panelDraft.id)} onDiscarded={() => dropDraft(panelDraft.id)} onFocus={(v) => void viewDraft(panelDraft, v)} />
+            )}
+            {panelEntry && (
+              <div className="focus-entry">
+                <div className="fhead">
+                  <span className="ttl">{panelEntry.title}</span>
+                  <button type="button" className="bicon" aria-label={focusEntry!.mode === "full" ? "Side panel" : "Full width"} onClick={() => setFocusEntry({ id: panelEntry.id, mode: focusEntry!.mode === "full" ? "panel" : "full" })}>{focusEntry!.mode === "full" ? "⇥" : "⇤"}</button>
+                  <button type="button" className="bicon" aria-label="Close the side panel" onClick={() => setFocusEntry(null)}>✕</button>
+                </div>
+                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} startEditing focused /></div>
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+      {manage && <TemplateManager projects={projects} onClose={() => setManage(false)} onSaved={() => void api.work.templates().then((r) => setTemplates(r.items), () => {})} />}
+    </div>
+  );
+}

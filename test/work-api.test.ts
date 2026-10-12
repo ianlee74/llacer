@@ -165,6 +165,16 @@ test("Work API: today's to-dos are work only; one to-do opened, changed, complet
     assert.ok(!day.more.some((m: any) => !m.project && m.count), "personal to-dos aren't counted in +N more");
     assert.deepEqual(quick.tags, ["work"], "added on the Work view without a project: tagged work");
 
+    // The Today view: every to-do that matters, personal ones too, but not questions that can wait.
+    const all = (await api("/today?scope=all")).data;
+    assert.deepEqual(all.todos.map((t: any) => t.title).sort(), ["Book the bus", "Buy milk", "Call IT", "Expense report", "Send the deck"]);
+    assert.equal(all.entries.length, day.entries.length, "the same day's entries");
+    assert.equal((await api("/today?scope=nope")).status, 400);
+    const plain = (await api("/todos", "POST", { title: "Water the plants", tags: [] })).data;
+    assert.equal(plain.tags, undefined, "added on the Today view: not tagged work");
+    assert.ok(!(await api("/today")).data.todos.some((t: any) => t.id === plain.id), "a personal to-do stays off Work");
+    await api(`/todos/${plain.id}`, "DELETE");
+
     // Opened: notes, due date and time, project, then done.
     const changed = (await api(`/todos/${proj.id}`, "PATCH", { title: "Book the coach", notes: "Ask for 50 seats.", due: "2026-12-01T09:30", project: "atlas" })).data;
     assert.deepEqual([changed.title, changed.notes, changed.due.slice(0, 16), changed.project], ["Book the coach", "Ask for 50 seats.", "2026-12-01T09:30", "atlas"]);
