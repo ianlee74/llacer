@@ -84,10 +84,15 @@ const RESUME_MAX_CHARS = 40_000;
  * rail), so the message answers that question. `history`: Claude no longer holds this
  * conversation (it was idle, or the server restarted), so what was said comes first. `earlier`:
  * Claude has the conversation since it was told the transcript was locked; `history` is what
- * came before that, now unlocked.
+ * came before that, now unlocked. `interrupted`: an earlier attempt at this message was cut off.
  */
-export function userMessage(text: string, voice?: boolean, history?: EngineJob["history"], opening?: Opening, earlier?: boolean): string {
+export function userMessage(text: string, voice?: boolean, history?: EngineJob["history"], opening?: Opening, earlier?: boolean, interrupted?: boolean): string {
   let message = voice ? `${VOICE_TAG} ${text}` : text;
+  if (interrupted) {
+    message = `[You started answering this message before, but llacer stopped mid-answer (a restart or a lost connection), so the user never got the reply. Some of the tool calls from that attempt may already have run: before creating or changing anything, check whether it's already done, so nothing is saved twice.]
+
+${message}`;
+  }
   if (opening) {
     message = `[You opened this conversation by asking the user: "${opening.ask}" (${opening.context}). Their answer follows; act on it, don't ask again.]\n\n${message}`;
   }

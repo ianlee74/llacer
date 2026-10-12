@@ -24,7 +24,7 @@ import { ClaudeCodeEngine } from "../agent/claude-code.ts";
 import { ApiEngine, apiSettings } from "../agent/api.ts";
 import { foodWebSetting } from "../agent/prompts.ts";
 import { EngineRouter } from "../agent/router.ts";
-import { Worker } from "../agent/worker.ts";
+import { Worker, type WorkerOptions } from "../agent/worker.ts";
 import { linkListen, mapTiles, remoteSettings } from "../server/settings.ts";
 import { createLink, linkAddresses, listLinks, removeLinks } from "../server/links.ts";
 import { JournalNudge, journalNudgeHours, windowsToasts } from "../server/nudges.ts";
@@ -493,7 +493,7 @@ function mcpConfig() {
  * A worker running chat turns with Claude Code (the user's subscription), falling back to the
  * Claude API when ANTHROPIC_API_KEY is set, Claude Code isn't available and the user says yes.
  */
-function startWorker(info: ServerInfo, format: LogFormat): Worker {
+function startWorker(info: ServerInfo, format: LogFormat, locate?: WorkerOptions["locate"]): Worker {
   let worker: Worker | undefined = undefined;
   const out = logger("worker", format);
   const log = (msg: string) => out(format === "json" ? msg : `[worker] ${msg}`);
@@ -502,7 +502,7 @@ function startWorker(info: ServerInfo, format: LogFormat): Worker {
   const api = process.env.ANTHROPIC_API_KEY?.trim() ? new ApiEngine({ onClose, log }) : undefined;
   if (api) log(`API fallback ready (${api.model}, effort ${api.effort}); used only after you approve it in a conversation.`);
   const engine = new EngineRouter({ claudeCode, api });
-  worker = new Worker({ url: info.url, token: info.worker_token, engine, log });
+  worker = new Worker({ url: info.url, token: info.worker_token, engine, log, locate });
   void worker.run();
   return worker;
 }
@@ -557,13 +557,19 @@ async function serve() {
 async function worker() {
   apiSettings();
   foodWebSetting();
+  const read = async () => JSON.parse(await readFile(serverInfoPath(), "utf8")) as ServerInfo;
   let info: ServerInfo;
   try {
-    info = JSON.parse(await readFile(serverInfoPath(), "utf8"));
+    info = await read();
   } catch {
     throw new Error(`No running server found (${serverInfoPath()}). Start it with "brain serve --no-worker" first.`);
   }
-  const w = startWorker(info, logFormat());
+  // The server restarted: its new address and token are in the same file.
+  const locate = async () => {
+    const next = await read().catch(() => null);
+    return next ? { url: next.url, token: next.worker_token } : null;
+  };
+  const w = startWorker(info, logFormat(), locate);
   await stopRequested();
   w.stop();
 }

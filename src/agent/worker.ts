@@ -12,6 +12,11 @@ export interface WorkerOptions {
   token: string;
   engine: Engine;
   log?: (msg: string) => void;
+  /**
+   * Where the server is now, asked while it can't be reached or turns the token down: a
+   * restarted server has a new token (and maybe a new port). Null: not known yet.
+   */
+  locate?: () => Promise<{ url: string; token: string } | null>;
 }
 
 export class Worker {
@@ -37,6 +42,7 @@ export class Worker {
         if (this.stopped) break;
         this.opts.log(`Can't reach the server: ${err.message}. Retrying in 5s.`);
         await new Promise((r) => setTimeout(r, 5_000));
+        await this.relocate();
         continue;
       }
       if (job) {
@@ -44,6 +50,16 @@ export class Worker {
         await this.report();
       }
     }
+  }
+
+  /** Follows a restarted server to its new address and token. */
+  private async relocate(): Promise<void> {
+    const where = await this.opts.locate?.().catch(() => null);
+    if (!where || (where.url === this.opts.url && where.token === this.opts.token)) return;
+    this.opts.url = where.url;
+    this.opts.token = where.token;
+    this.opts.log(`Found the server again at ${where.url}.`);
+    await this.report();
   }
 
   stop(): void {
@@ -102,8 +118,15 @@ export class Worker {
     } finally {
       clearInterval(timer);
       await flush();
-      const ok = !error && !!result?.ok;
-      await this.post(`/worker/jobs/${job.id}/done`, { ok, error: error ?? result?.error });
+      // Stopping cut the turn off: it isn't a failed answer. The server starts it over (with
+      // the next worker, or after a restart the web app sends it again).
+      if (this.stopped && error) {
+        this.opts.log(`Job ${job.id.slice(0, 8)} interrupted; it starts over once a worker is back.`);
+        await this.post(`/worker/jobs/${job.id}/interrupted`, {});
+      } else {
+        const ok = !error && !!result?.ok;
+        await this.post(`/worker/jobs/${job.id}/done`, { ok, error: error ?? result?.error });
+      }
     }
   }
 }

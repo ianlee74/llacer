@@ -8,7 +8,7 @@
 // The user can talk while llacer is still answering: what they add waits (as a queued bubble)
 // and goes as the next turn once the answer is done, several additions together as one.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, follow, Locked, NotSignedIn, type ConversationTurn, type JobEvent, type Opening, type TurnUsage, type VaultRef } from "./api.ts";
+import { api, follow, Locked, NotFound, NotSignedIn, Unreachable, type ConversationTurn, type JobEvent, type Opening, type TurnUsage, type VaultRef } from "./api.ts";
 
 export interface ToolLine {
   name: string;
@@ -100,6 +100,19 @@ function storeCurrent(id: string): void {
   try { sessionStorage.setItem(CURRENT, id); } catch { /* blocked storage: not kept */ }
 }
 
+/** What a turn sent: sent again if the server loses it (a restart mid-answer). */
+interface Turn { text: string; voice?: boolean; opening?: Opening; approveApi?: boolean }
+/** The turn a reply follows: which job, when it was queued, and which attempt at it is streaming. */
+interface Followed { id: string; created: number; attempt: number }
+
+const RECONNECTING = "Lost the connection to llacer. Reconnecting…";
+/** Waits before trying the server again: a second at first, then longer, up to half a minute. */
+const pause = (tries: number) => new Promise((r) => setTimeout(r, Math.min(30_000, 1000 * 2 ** Math.min(tries, 5))));
+/** The reply before any of its turn's events: a new attempt at the turn streams from the start. */
+const restart = (r: Reply): Reply => ({
+  ...r, text: "", tools: [], changes: [], error: undefined, hidden: undefined, waiting: undefined, early: undefined, approval: undefined, usage: undefined, done: false,
+});
+
 /** llacer's opening question as a chat item: a finished reply that answers nothing. */
 const openingItem = (o: Opening): Reply => ({ role: "llacer", key: nextKey(), ask: "", opening: true, text: o.ask, tools: [], changes: [], done: true });
 
@@ -168,30 +181,107 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     void runRef.current(id, key, text, { voice });
   };
 
-  /** Streams a turn's events into the reply `key` of conversation `id`. */
-  const followTurn = useCallback((id: string, key: string, job: string) => {
-    follow(job, (e) => updateReply(id, key, (r) => apply(r, e)), () => {
+  /**
+   * Streams a turn's events into the reply `key` of conversation `id`. When the connection to the
+   * server breaks, it keeps trying until the server is back, then carries on: the same stream if
+   * the server still has the turn, the stored reply if it finished meanwhile, or (the server
+   * restarted and lost it) the message sent again.
+   */
+  const followTurn = useCallback((id: string, key: string, first: Followed, turn: Turn) => {
+    let job = first;
+    /** Events shown from the attempt streaming; a stream picked up again skips them. */
+    let seen = 0;
+    /** Something of the turn ran: if it's sent again, Claude checks what's already done. */
+    let ran = false;
+    const end = () => {
       updateReply(id, key, (r) => ({ ...r, done: true, status: undefined, waiting: false }));
       if (currentRef.current !== id) patch(id, (t) => ({ ...t, unseen: true }));
       callbacks.current.onTurnDone?.(id);
       idle(id);
-    });
+    };
+    const status = (text: string | undefined) => updateReply(id, key, (r) => ({ ...r, status: text }));
+    const watch = (next: Followed) => {
+      if (next.id !== job.id || next.attempt !== job.attempt) {
+        seen = 0;
+        updateReply(id, key, restart);
+      }
+      job = next;
+      follow(job.id, {
+        event: (e) => {
+          seen++;
+          ran = true;
+          updateReply(id, key, (r) => apply(r, e));
+        },
+        end,
+        lost: () => void reconnect(),
+      }, seen);
+    };
+    const reconnect = async () => {
+      status(RECONNECTING);
+      for (let tries = 0; ; tries++) {
+        await pause(tries);
+        if (!threadsRef.current[id]) { busyRef.current.delete(id); return; } // the conversation was deleted
+        try {
+          const state = await api.job(job.id);
+          if (state) {
+            status(state.status === "queued" ? "Queued…" : undefined);
+            return watch(state);
+          }
+          // The server doesn't have the turn: it restarted, or the turn ended over an hour ago.
+          const doc = await api.conversation(id).catch((err) => (err instanceof Locked || err instanceof NotFound ? null : Promise.reject(err)));
+          if (doc?.pending) {
+            status("Queued…");
+            return watch({ id: doc.pending.job, created: doc.pending.created, attempt: doc.pending.attempt });
+          }
+          const stored = doc?.turns.find((t) => t.at === new Date(job.created).toISOString());
+          if (stored) {
+            updateReply(id, key, (r) => stored.events.reduce(apply, restart(r)));
+            return end();
+          }
+          const again = await api.send({
+            text: turn.text, conversation: id, voice: turn.voice, opening: turn.opening, approve_api: turn.approveApi || undefined,
+            interrupted: ran || undefined, resend: true,
+          });
+          status("Queued…");
+          return watch(again);
+        } catch (err) {
+          if (err instanceof NotSignedIn) {
+            callbacks.current.onSignedOut();
+            updateReply(id, key, (r) => ({ ...r, done: true, status: undefined, error: "Signed out before the reply came in. Sign in and send it again." }));
+            return idle(id);
+          }
+          // Still out of reach, or the server isn't quite ready: keep trying.
+          status(err instanceof Unreachable ? RECONNECTING : `${RECONNECTING} (${(err as Error).message})`);
+        }
+      }
+    };
+    watch(first);
   }, []);
 
-  /** Queues the turn and streams its events into the reply `key`. */
+  /** Queues the turn and streams its events into the reply `key`. Keeps trying while the server can't be reached. */
   const run = useCallback(async (id: string, key: string, text: string, how: { voice?: boolean; approveApi?: boolean }) => {
-    try {
-      // The first answer to llacer's opening question carries the question along.
-      const opening = threadsRef.current[id]?.opening;
-      const job = await api.send({ text, conversation: id, voice: how.voice, opening, approve_api: how.approveApi || undefined });
-      patch(id, (t) => ({ ...t, state: "ready", opening: undefined }));
-      callbacks.current.onTurnDone?.(id); // it's in the history now
-      if (!job.engine.ok && !job.engine.api) updateReply(id, key, (r) => ({ ...r, status: `Waiting for Claude: ${job.engine.reason ?? "unavailable"}` }));
-      followTurn(id, key, job.id);
-    } catch (err) {
-      if (err instanceof NotSignedIn) callbacks.current.onSignedOut();
-      updateReply(id, key, (r) => ({ ...r, done: true, status: undefined, error: (err as Error).message }));
-      idle(id);
+    // The first answer to llacer's opening question carries the question along.
+    const opening = threadsRef.current[id]?.opening;
+    for (let tries = 0; ; tries++) {
+      try {
+        // Sent again, it may have arrived the last time with only the answer lost.
+        const job = await api.send({ text, conversation: id, voice: how.voice, opening, approve_api: how.approveApi || undefined, resend: tries > 0 || undefined });
+        patch(id, (t) => ({ ...t, state: "ready", opening: undefined }));
+        callbacks.current.onTurnDone?.(id); // it's in the history now
+        if (!job.engine.ok && !job.engine.api) updateReply(id, key, (r) => ({ ...r, status: `Waiting for Claude: ${job.engine.reason ?? "unavailable"}` }));
+        followTurn(id, key, job, { text, voice: how.voice, opening, approveApi: how.approveApi });
+        return;
+      } catch (err) {
+        if (err instanceof Unreachable && threadsRef.current[id]) {
+          updateReply(id, key, (r) => ({ ...r, status: "Can't reach llacer. Trying again…" }));
+          await pause(tries);
+          continue;
+        }
+        if (err instanceof NotSignedIn) callbacks.current.onSignedOut();
+        updateReply(id, key, (r) => ({ ...r, done: true, status: undefined, error: (err as Error).message }));
+        idle(id);
+        return;
+      }
     }
   }, [followTurn]);
   const runRef = useRef(run);
@@ -299,7 +389,8 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
       patch(id, (t) => ({ ...t, items, state: "ready", sealed: undefined }));
       if (doc.pending && pendingKey) {
         setBusy(id, true);
-        followTurn(id, pendingKey, doc.pending.job);
+        const p = doc.pending;
+        followTurn(id, pendingKey, { id: p.job, created: p.created, attempt: p.attempt }, { text: p.text, voice: p.voice, opening: p.opening });
       }
     } catch (err) {
       if (err instanceof NotSignedIn) callbacks.current.onSignedOut();

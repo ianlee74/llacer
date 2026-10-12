@@ -123,7 +123,7 @@ export class ApiEngine implements Engine {
     let safe = history.length;
     const tally = new UsageTally(this.model);
     try {
-      history.push({ role: "user", content: [{ type: "text", text: userMessage(job.text, job.voice, job.history, job.opening, job.history_earlier) }] });
+      history.push({ role: "user", content: [{ type: "text", text: userMessage(job.text, job.voice, job.history, job.opening, job.history_earlier, job.interrupted) }] });
       const turn: { text?: boolean; newBlock?: boolean } = {};
       for (let requests = 1; ; requests++) {
         if (requests > this.opts.maxRequests) throw new Error(`Stopped after ${this.opts.maxRequests} model requests in one turn.`);
