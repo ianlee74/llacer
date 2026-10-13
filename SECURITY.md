@@ -118,7 +118,8 @@ caches `/api`, so a lost or offline phone holds no vault data in its cache.
 
 Both chat engines send the conversation to Anthropic:
 
-- your messages;
+- your messages, and the photos you send with them (shrunk, and without their EXIF data, location
+  included, which the browser drops before uploading);
 - llacer's system prompt (built from `skills/`);
 - the results of the tools Claude calls. These can include vault content, and private entries
   only while the private tier is unlocked.

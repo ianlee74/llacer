@@ -1,7 +1,7 @@
 # Health tracking: design
 
-Status: phases 1–5 built 2026-10-11; goals (phase 6, *Goals* below) built 2026-10-12. The
-"Later" list is still to come.
+Status: phases 1–5 built 2026-10-11; goals (phase 6, *Goals* below) built 2026-10-12; food photos
+(phase 7, *Food photos* below) built 2026-10-13. The "Later" list is still to come.
 
 llacer tracks what you eat, how you move and what you weigh, from the journal entries you already
 write. There are no food forms. You write "Big Mac and a medium fries for lunch", and llacer finds
@@ -21,7 +21,7 @@ calculations, and replaces its data entry with the journal.
 | Accuracy | Label-level values where a source has them; AI estimates when nothing is found or the user is busy. Every nutrient value records where it came from. |
 | Reuse | One lookup per food. Saying the same food again reuses the library entry without another lookup. |
 | Nutrients | Everything the sources provide: the 46-nutrient catalog plus alcohol (below). |
-| Refining | Any food can be corrected later, in chat, from a label photo (later phase), or in the Health view. Corrections apply to all of history. |
+| Refining | Any food can be corrected later, in chat, from a label photo, or in the Health view. Corrections apply to all of history. |
 | Food storage | A separate `foods/` library in the vault, not a topic type, so foods stay out of Explore's people/places graph. It reuses the topic alias-matching code. |
 | Stand-alone | Lookups run in llacer's MCP server (`food_lookup`), so they work from the web app in both engine modes and from any MCP client. Before this feature the web app's agent had no web tools at all (`claude -p` ran with `--tools ""`, and the API engine exposed only MCP tools), so the databases had to be reachable without them. |
 | Web search | An optional extra tier. On by default in `claude -p` mode; off in API mode. Food lookups that need the web but can't do it now go into a queue for the research routine. |
@@ -206,6 +206,8 @@ to rebuild.
 | `food_queue(action?, slug?)` | Foods waiting for a web lookup, most used first; `drop` clears the flag. |
 | `health_summary(from, to, items?)` | Totals for each day: nutrients, calories in and out, the share that's estimated, pending items, weight and its trend, plus averages. `items` adds each day's foods and activities. |
 | `health_backfill(action, …)` | The one-time backfill (*Backfill*, below). |
+| `photo_view(photo)` | Shows Claude a photo: an upload (`p_…`), an `inbox/` photo or a kept `media/` one (*Food photos*). |
+| `photo_inbox()` | Photos dropped in the vault's `inbox/` folder, with why any can't be read. |
 
 ## Settings
 
@@ -316,8 +318,10 @@ it works while the brain is locked.
   - Clicking a day opens it.
 - **Foods:**
   - Search the library, filtered by kind, pending or estimated.
-  - A food page: serving, every nutrient with where its value came from, revisions, the entries that
-    use it, **Edit**, **Merge**, and later **Scan label**.
+  - A food page: serving, every nutrient with where its value came from, its label photos,
+    revisions, the entries that use it, **Edit**, **Merge** and **Scan label**.
+  - **Scan label** (on the list and on a food's page) opens the camera and starts a conversation
+    that reads the label (*Food photos* below).
 - **Two references for every nutrient.** Each nutrient is measured against both:
   - **FDA Daily Value** (the 2,000 kcal label reference, from the catalog). It always applies.
   - **Your target**, when you've set one.
@@ -466,9 +470,69 @@ change them.
   recap, coaching and proposals as above.
 - **`tellme`:** routes setting, changing and closing goals, and "how am I doing?".
 
+## Food photos
+
+A photo instead of typing: a **Nutrition Facts label** becomes a food in the library at label
+accuracy, and a **plate** becomes the meal on an entry, with estimated amounts to correct in the
+draft. There are still no forms: the photo goes into the conversation, and Claude does the rest.
+
+### Decisions (2026-10-13)
+
+| Topic | Decision |
+|---|---|
+| Reaching Claude | The web app sends a photo with the message, as an image in the turn (both engines), marked `[photo p_…]` in the text. In later turns, or once the conversation resumes from its text history, `photo_view` shows it again. |
+| Keeping | Meal and label photos that an entry or a food uses are kept, public like meals, in `media/YYYY/MM/<date>-<meal or food>.jpg`, linked by vault path (and embedded in the entry's Logged section, for Obsidian). Unused uploads are deleted after 7 days. Medication photos are never kept, and a private entry can't have photos. |
+| Serving | A label for a food that entries or recipes already log keeps the food's serving: the label's values are scaled to it by weight, and the label's serving becomes a portion, so every past "1 serving" means what it meant. `replace_serving` overrides this, for when the user says so. |
+| Desktop | Claude Desktop (or any MCP client) reads an attached photo directly, but can't keep it (the model can't hand its bytes to a tool). Photos dropped by hand into the vault's `inbox/` folder can be viewed and kept from any client. |
+| Plates | Every amount from a photo is `estimated`; one follow-up only when the answer changes the totals a lot. |
+
+### The path of a photo
+
+- **Web app.** The camera button by the ask box (or paste, or drop) picks up to four photos. The
+  browser shrinks each to 1568 px on its long side (what Claude reads) and re-encodes it as JPEG,
+  which drops EXIF data, location included; the file's time goes along as `x-photo-taken`.
+  `POST /api/uploads` checks the bytes (JPEG, PNG or WebP, at most 5 MB) and stages the photo in
+  the app data folder's `uploads/`, not the vault. The message names it (`photos: [id]`), the
+  worker gets the bytes with the job, and the engine puts an image block before the text. The
+  user's bubble shows it (`GET /api/uploads/<id>`) while it's staged.
+- **Inbox.** `photo_inbox` lists `inbox/`; HEIC and photos over 5 MB are listed with what to do.
+  Using an inbox photo moves it into `media/`.
+- **Keeping.** An entry's `photos: [{photo, meal?, caption?}]` (`create_entry`,
+  `update_entry_meta` with `photos` or `add_photos`) and `food_upsert`'s `source: {type: "label",
+  ref: <photo>}` take an upload's id or an inbox path, and keep the photo once everything else
+  checked out, so a refused save keeps nothing. The entry stores `photos: [{path, meal, caption}]`;
+  the food's source `ref` becomes the photo's `media/` path.
+
+### A label
+
+1. `food_find` by the product's name and brand; a barcode in the photo goes to `food_lookup` first.
+2. `food_upsert` with the label's serving and weight, its values per serving in `nutrients`, any
+   "% Daily Value"-only nutrient in `percent_dv` (converted with the catalog's FDA values), and the
+   label source with the photo.
+3. Label values replace the database's for what the label lists; vitamins it skips keep their
+   source (`nutrient_sources`). The usual checks apply, the Atwater calorie check included, so a
+   misread digit is caught.
+4. On a food already logged, the serving rule above; the result's warning says what was scaled.
+
+### A plate
+
+Each item is named and weighed by eye, resolved like any food (prefer a generic USDA match, whose
+values per gram are exact, so only the amount is a guess), logged with `estimated: true`, and the
+photo goes on the entry. The draft's Logged list shows every photo amount as `~`.
+
+### Where photos show
+
+- **Converse:** thumbnails in the user's bubble.
+- **Health, Day:** each meal's photos above its foods (`GET /api/health/day` returns `photos`);
+  a photo whose meal has nothing logged gets its own row. Thumbnails open full size and link to
+  their entry.
+- **Health, Foods:** **Scan label**; a food's label photos above its sources
+  (`FoodDetailResponse.photos`). Kept photos are served by `GET /api/health/photo?path=media/…`,
+  which reads nothing outside `media/`.
+
 ## Phases
 
-All six are built, with tests that use recorded USDA and Open Food Facts responses through a fake
+All seven are built, with tests that use recorded USDA and Open Food Facts responses through a fake
 `fetch` (tests never call Claude or the network); goals have their own (`test/goals.test.ts`).
 
 1. **Food library:** the catalog, `foods/` read and write, revisions and versions, `food_find`,
@@ -482,9 +546,12 @@ All six are built, with tests that use recorded USDA and Open Food Facts respons
 6. **Goals:** `goals/` files (`src/core/goals.ts`), the profile fields, TDEE and the adaptive estimate, the
    four goal tools, goal numbers in `health_summary` and the "day so far" line, the Goals tab and
    the targets on Day and Trends, and the skill changes.
+7. **Food photos:** uploads and the inbox (`src/core/photos.ts`), photos in both engines,
+   `photo_view` and `photo_inbox`, entries' `photos`, label sources, `percent_dv` and the serving
+   rule, the composer's camera button, photos on Day and food pages, Scan label, and the skill
+   changes. Tests use recorded 1×1 images (`test/photos.test.ts`).
 
 **Later:**
-- Label and plate photos.
 - Food-delivery receipts from Gmail.
 - Links between food and mood or energy.
 - Smart scale import.
@@ -494,5 +561,6 @@ All six are built, with tests that use recorded USDA and Open Food Facts respons
 
 ## Open questions
 
-- **Photos.** Meal photos will need an upload path and image display in the web app. Neither exists
-  today, and both belong to the photo phase.
+- **Photos from Claude Desktop** can be read but not kept, unless they're dropped in `inbox/`.
+- **Photos in a brain on another computer:** uploads are kept only in a brain on the computer they
+  were sent to.

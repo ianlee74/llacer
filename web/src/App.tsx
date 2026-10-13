@@ -29,6 +29,7 @@ import { Work } from "./work/Work.tsx";
 import { Health } from "./Health.tsx";
 import { SearchPalette } from "./Search.tsx";
 import { Omnibox } from "./Omnibox.tsx";
+import { imageFiles, MAX_PHOTOS, uploadPhoto, type Attachment } from "./photos.ts";
 import { useRoute, type Route } from "./router.ts";
 import { ConverseContext, ConverseRail } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
@@ -66,6 +67,9 @@ export function App() {
   const [offline, setOffline] = useState(false);
   const [notice, setNotice] = useState("");
   const [draft, setDraft] = useState("");
+  /** Photos picked for the next message (uploaded as soon as they're picked). */
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const photoInput = useRef<HTMLInputElement>(null);
   const [placeholder, setPlaceholder] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [unlockAsk, setUnlockAsk] = useState<UnlockAsk | null>(null);
@@ -230,7 +234,7 @@ export function App() {
   const reading = useReadAloud(voiceOpen || !aloud ? null : `${aloud.key}#${aloud.n}`, aloudReply?.text ?? "", aloudReply?.done ?? false);
 
   /** Sends a message: in the conversation showing, or (`fresh`) in a new one. */
-  const sendText = useCallback(async (text: string, opts: { voice?: boolean; fresh?: boolean } = {}) => {
+  const sendText = useCallback(async (text: string, opts: { voice?: boolean; fresh?: boolean; photos?: string[] } = {}) => {
     setPlaceholder(null);
     if (opts.fresh) setAside(null);
     const key = await chat.send(text, opts);
@@ -273,15 +277,40 @@ export function App() {
    * when there's room (where follow-ups then go on in it), else Converse.
    */
   function submit() {
-    if (!draft.trim()) return; // while llacer answers, it waits its turn (a queued bubble)
+    if (attachments.some((a) => !a.id && !a.error)) return; // a photo is still uploading
+    const photos = attachments.flatMap((a) => (a.id ? [a.id] : []));
+    if (!draft.trim() && !photos.length) return; // while llacer answers, it waits its turn (a queued bubble)
     const text = draft;
     setDraft("");
-    if (route.view === "converse") { void sendText(text); return; }
+    for (const a of attachments) URL.revokeObjectURL(a.preview);
+    setAttachments([]);
+    if (route.view === "converse") { void sendText(text, { photos }); return; }
     const sideways = route.view === "explore" && beside;
     if (!sideways) go({ view: "converse" });
-    void sendText(text, { fresh: !(sideways && besideStarted.current) });
+    void sendText(text, { fresh: !(sideways && besideStarted.current), photos });
     if (sideways) besideStarted.current = true;
   }
+
+  // --- Photos with a message: picked, pasted or dropped; shrunk and uploaded right away ------
+  function addPhotos(files: File[]) {
+    const room = MAX_PHOTOS - attachments.length;
+    if (room <= 0) return;
+    for (const file of files.slice(0, room)) {
+      const a: Attachment = { key: `${Date.now()}-${Math.random()}`, preview: URL.createObjectURL(file) };
+      setAttachments((xs) => [...xs, a]);
+      const set = (patch: Partial<Attachment>) => setAttachments((xs) => xs.map((x) => (x.key === a.key ? { ...x, ...patch } : x)));
+      uploadPhoto(file).then((r) => set({ id: r.id }), (err) => {
+        if (err instanceof NotSignedIn) setSignedIn(false);
+        set({ error: (err as Error).message });
+      });
+    }
+    input.current?.focus();
+  }
+  function dropPhoto(key: string) {
+    setAttachments((xs) => xs.filter((x) => { if (x.key === key) URL.revokeObjectURL(x.preview); return x.key !== key; }));
+  }
+  const uploading = attachments.some((a) => !a.id && !a.error);
+  const canSend = !!draft.trim() || attachments.some((a) => a.id);
 
   // --- Talking in Converse: tap the orb to talk, or hold it ---------------------------------
   function listen(hold = false) {
@@ -382,9 +411,27 @@ export function App() {
       )}
       <Omnibox value={draft} onChange={setDraft} onAsk={submit} onJump={jumped} inputRef={input}
         below={phone} placeholder={placeholder ?? (route.view === "converse" ? PLACEHOLDER : "Ask, or jump to a person, place, entry or date…")}
-        onUnlock={() => setUnlockAsk({})}>
-        {draft.trim()
-          ? <button className="send" aria-label={busy ? "Send when llacer is done" : "Send"} title={busy ? "Goes as soon as llacer finishes this answer" : undefined}>Send</button>
+        onUnlock={() => setUnlockAsk({})} onFiles={addPhotos}
+        attached={attachments.length > 0 && (
+          <ul className="attached" aria-label="Photos to send">
+            {attachments.map((a) => (
+              <li key={a.key} className={a.error ? "failed" : a.id ? "" : "uploading"} title={a.error}>
+                <img src={a.preview} alt="" />
+                {a.error && <span className="why">✗</span>}
+                <button type="button" aria-label="Remove photo" onClick={() => dropPhoto(a.key)}>×</button>
+              </li>
+            ))}
+            {attachments.some((a) => a.error) && <li className="fine">{attachments.find((a) => a.error)!.error}</li>}
+          </ul>
+        )}>
+        <input ref={photoInput} type="file" accept="image/*" multiple hidden
+          onChange={(e) => { addPhotos(imageFiles(e.target.files)); e.target.value = ""; }} />
+        <button type="button" className="attach" aria-label="Add a photo (a label or a plate)" title="Add a photo: a nutrition label or a plate of food"
+          disabled={attachments.length >= MAX_PHOTOS} onClick={() => photoInput.current?.click()}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
+        </button>
+        {canSend || uploading
+          ? <button className="send" disabled={uploading} aria-label={uploading ? "Uploading the photo" : busy ? "Send when llacer is done" : "Send"} title={uploading ? "Uploading the photo…" : busy ? "Goes as soon as llacer finishes this answer" : undefined}>Send</button>
           : <Orb state={orbState} title={canListen ? undefined : listenProblem() ?? undefined}
               onTap={tapOrb} onHoldStart={() => listen(true)} onHoldEnd={() => listener.current.stop()} />}
       </Omnibox>
@@ -556,7 +603,7 @@ export function App() {
       )}
       {route.view === "health" && (
         <Health tab={route.tab} date={route.date} food={route.food} range={route.range} go={go} reloadKey={reloadKey}
-          onAsk={(text) => { go({ view: "converse" }); void sendText(text, { fresh: true }); }} />
+          onAsk={(text, photos) => { go({ view: "converse" }); void sendText(text, { fresh: true, photos }); }} />
       )}
       {route.view === "explore" && (
         <Explore route={route} go={go} reloadKey={reloadKey}

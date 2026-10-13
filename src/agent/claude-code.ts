@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { appDataDir } from "../core/app-config.ts";
 import type { Availability, JobEvent } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
-import { foodWebFor, systemPrompt, toolPolicy, userMessage } from "./prompts.ts";
+import { foodWebFor, systemPrompt, toolPolicy, userContent } from "./prompts.ts";
 
 export interface ClaudeCodeOptions {
   /** The Claude Code command; a list adds leading arguments (tests use a fake). */
@@ -127,7 +127,7 @@ export class ClaudeCodeEngine implements Engine {
             resolve();
           }
         };
-        conv.proc.stdin!.write(JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text: userMessage(job.text, job.voice, job.history, job.opening, job.history_earlier, job.interrupted) }] } }) + "\n");
+        conv.proc.stdin!.write(JSON.stringify({ type: "user", message: { role: "user", content: userContent(job) } }) + "\n");
       });
     } finally {
       conv.onLine = conv.onExit = undefined;

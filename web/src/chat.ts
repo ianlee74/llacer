@@ -28,6 +28,8 @@ export interface Mine {
   key: string;
   text: string;
   voice?: boolean;
+  /** Photos sent with it (upload ids). */
+  photos?: string[];
   /** Said while llacer was still answering: sent once that answer is done. */
   queued?: boolean;
 }
@@ -37,6 +39,8 @@ export interface Reply {
   key: string;
   /** The message this answers (sent again once API credits are approved). Empty for an opening. */
   ask: string;
+  /** The photos that came with it. */
+  askPhotos?: string[];
   /** llacer's own question that opened the conversation (nothing ran; the user answers it). */
   opening?: boolean;
   /** The message this answers was spoken (its reply is read aloud). */
@@ -103,7 +107,7 @@ function storeCurrent(id: string): void {
 }
 
 /** What a turn sent: sent again if the server loses it (a restart mid-answer). */
-interface Turn { text: string; voice?: boolean; opening?: Opening; approveApi?: boolean }
+interface Turn { text: string; voice?: boolean; opening?: Opening; approveApi?: boolean; photos?: string[] }
 /** The turn a reply follows: which job, when it was queued, and which attempt at it is streaming. */
 interface Followed { id: string; created: number; attempt: number }
 
@@ -123,8 +127,8 @@ export function itemsFromTurns(turns: ConversationTurn[]): Item[] {
   const out: Item[] = [];
   for (const t of turns) {
     if (t.opening) out.push(openingItem(t.opening));
-    out.push({ role: "me", key: nextKey(), text: t.text, voice: t.voice });
-    const start: Reply = { role: "llacer", key: nextKey(), ask: t.text, voice: t.voice, text: "", tools: [], changes: [], done: false };
+    out.push({ role: "me", key: nextKey(), text: t.text, voice: t.voice, photos: t.photos });
+    const start: Reply = { role: "llacer", key: nextKey(), ask: t.text, askPhotos: t.photos, voice: t.voice, text: "", tools: [], changes: [], done: false };
     out.push({ ...t.events.reduce(apply, start), done: true, status: undefined, waiting: false, early: undefined, sent: t.answered });
   }
   return out;
@@ -146,7 +150,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
   /** Conversations with a turn in flight (state updates lag; this doesn't). */
   const busyRef = useRef(new Set<string>());
   /** What the user added while a turn was in flight, per conversation, and who's waiting for it to go. */
-  const queuedRef = useRef(new Map<string, { key: string; text: string; voice?: boolean; sent(reply: string | null): void }[]>());
+  const queuedRef = useRef(new Map<string, { key: string; text: string; voice?: boolean; photos?: string[]; sent(reply: string | null): void }[]>());
   const callbacks = useRef(opts);
   callbacks.current = opts;
 
@@ -172,8 +176,9 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     const waiting = queuedRef.current.get(id);
     if (!waiting?.length) return;
     queuedRef.current.delete(id);
-    const text = waiting.map((q) => q.text).join("\n\n");
+    const text = waiting.map((q) => q.text).filter(Boolean).join("\n\n");
     const voice = waiting.some((q) => q.voice) || undefined;
+    const photos = waiting.flatMap((q) => q.photos ?? []);
     const keys = new Set(waiting.map((q) => q.key));
     const key = nextKey();
     setBusy(id, true);
@@ -181,11 +186,11 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
       ...t,
       items: [
         ...t.items.map((m) => (m.role === "me" && keys.has(m.key) ? { ...m, queued: undefined } : m)),
-        { role: "llacer", key, ask: text, voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
+        { role: "llacer", key, ask: text, askPhotos: photos.length ? photos : undefined, voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
       ],
     }));
     for (const q of waiting) q.sent(key);
-    void runRef.current(id, key, text, { voice });
+    void runRef.current(id, key, text, { voice, photos: photos.length ? photos : undefined });
   };
 
   /**
@@ -246,7 +251,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
             return end();
           }
           const again = await api.send({
-            text: turn.text, conversation: id, voice: turn.voice, opening: turn.opening, approve_api: turn.approveApi || undefined,
+            text: turn.text, conversation: id, voice: turn.voice, opening: turn.opening, approve_api: turn.approveApi || undefined, photos: turn.photos,
             interrupted: ran || undefined, resend: true,
           });
           status("Queued…");
@@ -266,17 +271,17 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
   }, []);
 
   /** Queues the turn and streams its events into the reply `key`. Keeps trying while the server can't be reached. */
-  const run = useCallback(async (id: string, key: string, text: string, how: { voice?: boolean; approveApi?: boolean }) => {
+  const run = useCallback(async (id: string, key: string, text: string, how: { voice?: boolean; approveApi?: boolean; photos?: string[] }) => {
     // The first answer to llacer's opening question carries the question along.
     const opening = threadsRef.current[id]?.opening;
     for (let tries = 0; ; tries++) {
       try {
         // Sent again, it may have arrived the last time with only the answer lost.
-        const job = await api.send({ text, conversation: id, voice: how.voice, opening, approve_api: how.approveApi || undefined, resend: tries > 0 || undefined });
+        const job = await api.send({ text, conversation: id, voice: how.voice, opening, approve_api: how.approveApi || undefined, photos: how.photos, resend: tries > 0 || undefined });
         patch(id, (t) => ({ ...t, state: "ready", opening: undefined }));
         callbacks.current.onTurnDone?.(id); // it's in the history now
         if (!job.engine.ok && !job.engine.api) updateReply(id, key, (r) => ({ ...r, status: `Waiting for Claude: ${job.engine.reason ?? "unavailable"}` }));
-        followTurn(id, key, job, { text, voice: how.voice, opening, approveApi: how.approveApi });
+        followTurn(id, key, job, { text, voice: how.voice, opening, approveApi: how.approveApi, photos: how.photos });
         return;
       } catch (err) {
         if (err instanceof Unreachable && threadsRef.current[id]) {
@@ -299,9 +304,10 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
    * shows. Returns the reply's key. While llacer is still answering, the message waits its turn
    * (a queued bubble) and this resolves once it's sent, or with null if it's taken back.
    */
-  const send = useCallback(async (text: string, how: { voice?: boolean; fresh?: boolean } = {}): Promise<string | null> => {
+  const send = useCallback(async (text: string, how: { voice?: boolean; fresh?: boolean; photos?: string[] } = {}): Promise<string | null> => {
     text = text.trim();
-    if (!text) return null;
+    const photos = how.photos?.length ? how.photos : undefined;
+    if (!text && !photos) return null;
     let id = currentRef.current;
     if (how.fresh && threadsRef.current[id]?.items.length) {
       id = newId();
@@ -309,10 +315,10 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     }
     if (busyRef.current.has(id)) {
       const mine = nextKey();
-      patch(id, (t) => ({ ...t, items: [...t.items, { role: "me", key: mine, text, voice: how.voice, queued: true }] }));
+      patch(id, (t) => ({ ...t, items: [...t.items, { role: "me", key: mine, text, voice: how.voice, photos, queued: true }] }));
       return new Promise<string | null>((sent) => {
         const list = queuedRef.current.get(id) ?? [];
-        list.push({ key: mine, text, voice: how.voice, sent });
+        list.push({ key: mine, text, voice: how.voice, photos, sent });
         queuedRef.current.set(id, list);
       });
     }
@@ -322,11 +328,11 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
       ...t,
       items: [
         ...t.items,
-        { role: "me", key: nextKey(), text, voice: how.voice },
-        { role: "llacer", key, ask: text, voice: how.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
+        { role: "me", key: nextKey(), text, voice: how.voice, photos },
+        { role: "llacer", key, ask: text, askPhotos: photos, voice: how.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
       ],
     }));
-    await run(id, key, text, how);
+    await run(id, key, text, { voice: how.voice, photos });
     return key;
   }, [run]);
 
@@ -354,7 +360,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     if (busyRef.current.has(id)) return;
     setBusy(id, true);
     updateReply(id, reply.key, (r) => ({ ...r, approval: undefined, error: undefined, done: false, status: "Queued…" }));
-    await run(id, reply.key, reply.ask, { voice: reply.voice, approveApi: true });
+    await run(id, reply.key, reply.ask, { voice: reply.voice, approveApi: true, photos: reply.askPhotos });
   }, [run]);
 
   /**
@@ -389,15 +395,15 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
       if (doc.pending && pendingKey) {
         if (doc.pending.opening) items.push(openingItem(doc.pending.opening));
         items.push(
-          { role: "me", key: nextKey(), text: doc.pending.text, voice: doc.pending.voice },
-          { role: "llacer", key: pendingKey, ask: doc.pending.text, voice: doc.pending.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
+          { role: "me", key: nextKey(), text: doc.pending.text, voice: doc.pending.voice, photos: doc.pending.photos },
+          { role: "llacer", key: pendingKey, ask: doc.pending.text, askPhotos: doc.pending.photos, voice: doc.pending.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
         );
       }
       patch(id, (t) => ({ ...t, items, state: "ready", sealed: undefined }));
       if (doc.pending && pendingKey) {
         setBusy(id, true);
         const p = doc.pending;
-        followTurn(id, pendingKey, { id: p.job, created: p.created, attempt: p.attempt }, { text: p.text, voice: p.voice, opening: p.opening });
+        followTurn(id, pendingKey, { id: p.job, created: p.created, attempt: p.attempt }, { text: p.text, voice: p.voice, opening: p.opening, photos: p.photos });
       }
     } catch (err) {
       if (err instanceof NotSignedIn) callbacks.current.onSignedOut();

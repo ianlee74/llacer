@@ -4,8 +4,9 @@
 // nutrient over a range, with goal lines), Foods (the library: where each value came from,
 // corrections, merges) and Goals (how each goal is going). Nothing is typed in here except
 // corrections to a food: logging and goals happen in the conversation.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type FoodDetailResponse, type FoodListItem, type HealthDayResponse, type HealthGoal, type HealthGoalsResponse, type HealthItem, type HealthTarget, type HealthTrendsResponse } from "./api.ts";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, type FoodDetailResponse, type FoodListItem, type HealthDayResponse, type HealthGoal, type HealthGoalsResponse, type HealthItem, type HealthPhoto, type HealthTarget, type HealthTrendsResponse } from "./api.ts";
+import { keptPhotoUrl, uploadPhoto } from "./photos.ts";
 import { NUTRIENTS, nutrient, roundNutrient, type NutrientCategory, type NutrientDef } from "../../src/shared/nutrients.ts";
 import { kgToLb } from "../../src/shared/units.ts";
 import { HEALTH_RANGES, type HealthTab, type Route } from "./router.ts";
@@ -32,8 +33,8 @@ const CATEGORY_NAMES: Record<NutrientCategory, string> = {
 
 export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }: {
   tab?: HealthTab; date?: string; food?: string; range?: number; go(r: Route): void; reloadKey: string;
-  /** Starts a conversation with this message (goals are set and changed by talking). */
-  onAsk?(text: string): void;
+  /** Starts a conversation with this message (goals are set and changed by talking; a label photo is read there). */
+  onAsk?(text: string, photos?: string[]): void;
 }) {
   const today = local();
   const day = date ?? today;
@@ -68,7 +69,7 @@ export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }:
       <div className="health-body">
         {tab === "day" && <DayView day={day} go={go} reloadKey={reloadKey} />}
         {tab === "trends" && <TrendsView days={range ?? 30} go={go} reloadKey={reloadKey} />}
-        {tab === "foods" && <FoodsView open={food} go={go} reloadKey={reloadKey} />}
+        {tab === "foods" && <FoodsView open={food} go={go} reloadKey={reloadKey} onAsk={onAsk} />}
         {tab === "goals" && <GoalsView go={go} reloadKey={reloadKey} onAsk={onAsk} />}
       </div>
     </div>
@@ -93,6 +94,9 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
   const empty = !data.items.length && !data.activity.length && !data.weigh_ins.length;
   const openEntry = (id: string) => go({ view: "explore", sel: { kind: "entry", id } });
   const meals = MEAL_ORDER.map((m) => ({ meal: m, items: data.items.filter((i) => (i.meal ?? "") === m) })).filter((g) => g.items.length);
+  // Each photo shows with its meal; one whose meal has nothing logged shows on its own.
+  const photos = data.photos ?? [];
+  const loosePhotos = photos.filter((p) => !meals.some((g) => g.meal === (p.meal ?? "")));
   const cal = data.targets?.calories;
   const calGoal = cal ? cal.max ?? cal.min : undefined;
 
@@ -122,15 +126,22 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
         </div>
       )}
 
-      {meals.length > 0 && (
+      {(meals.length > 0 || loosePhotos.length > 0) && (
         <section className="h-card" aria-label="Meals">
           {meals.map((g) => (
             <div key={g.meal} className="h-meal">
               <h3>{MEAL_NAMES[g.meal]} <span className="fine">{clock(g.items[0].at)}</span>
                 <span className="fine h-meal-kcal">{kcal(g.items.reduce((s, i) => s + i.kcal, 0))} kcal</span></h3>
+              <MealPhotos photos={photos.filter((p) => (p.meal ?? "") === g.meal)} onEntry={openEntry} />
               {g.items.map((i, k) => <ItemRow key={k} item={i} onFood={() => go({ view: "health", tab: "foods", food: i.food.split("@")[0] })} onEntry={() => openEntry(i.entry)} />)}
             </div>
           ))}
+          {loosePhotos.length > 0 && (
+            <div className="h-meal">
+              <h3>Photos</h3>
+              <MealPhotos photos={loosePhotos} onEntry={openEntry} />
+            </div>
+          )}
         </section>
       )}
 
@@ -593,7 +604,51 @@ function ExerciseGoal({ g }: { g: HealthGoal }) {
 
 const FILTERS = [{ id: "", label: "All" }, { id: "composite", label: "Recipes" }, { id: "estimated", label: "Estimated" }, { id: "pending", label: "⧗ Waiting" }];
 
-function FoodsView({ open, go, reloadKey }: { open?: string; go(r: Route): void; reloadKey: string }) {
+/** A meal's photos: thumbnails that open full size, each with a link to its entry. */
+function MealPhotos({ photos, onEntry }: { photos: HealthPhoto[]; onEntry(id: string): void }) {
+  if (!photos.length) return null;
+  return (
+    <div className="h-photos">
+      {photos.map((p) => (
+        <figure key={p.path}>
+          <a href={keptPhotoUrl(p.path)} target="_blank" rel="noreferrer"><img src={keptPhotoUrl(p.path)} alt={p.caption ?? `${MEAL_NAMES[p.meal ?? ""]} photo`} loading="lazy" /></a>
+          <figcaption className="fine">{p.caption && <span>{p.caption}</span>}<button type="button" className="linkbtn" onClick={() => onEntry(p.entry)}>{p.entry_title}</button></figcaption>
+        </figure>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Scan label: the camera (on a phone) or a file, then a new conversation that reads the label into
+ * the food library. Nothing is typed here: Claude reads it and says what it saved.
+ */
+function ScanLabel({ ask, onAsk }: { ask: string; onAsk?(text: string, photos?: string[]): void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [state, setState] = useState<{ busy?: boolean; error?: string }>({});
+  if (!onAsk) return null;
+  const picked = async (file: File | undefined) => {
+    if (!file) return;
+    setState({ busy: true });
+    try {
+      const r = await uploadPhoto(file);
+      setState({});
+      onAsk(ask, [r.id]);
+    } catch (e: any) {
+      setState({ error: e.message });
+    }
+  };
+  return (
+    <>
+      <input ref={input} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { void picked(e.target.files?.[0]); e.target.value = ""; }} />
+      <button type="button" className="pill-btn" disabled={state.busy} onClick={() => input.current?.click()}
+        title="Photograph a Nutrition Facts panel: llacer reads it into the food library">{state.busy ? "Uploading…" : "Scan label"}</button>
+      {state.error && <span className="fine h-error">{state.error}</span>}
+    </>
+  );
+}
+
+function FoodsView({ open, go, reloadKey, onAsk }: { open?: string; go(r: Route): void; reloadKey: string; onAsk?(text: string, photos?: string[]): void }) {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("");
   const [items, setItems] = useState<FoodListItem[] | null>(null);
@@ -613,6 +668,7 @@ function FoodsView({ open, go, reloadKey }: { open?: string; go(r: Route): void;
           <input className="fin" type="search" placeholder={`Search ${items && !q ? `${items.length} ` : ""}foods`} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search foods" />
           <div className="h-picks">
             {FILTERS.map((f) => <button key={f.id} type="button" className="chip" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label}</button>)}
+            <ScanLabel ask="Read this nutrition label into my food library." onAsk={onAsk} />
           </div>
         </div>
         {error && <p className="fine">{error}</p>}
@@ -630,12 +686,12 @@ function FoodsView({ open, go, reloadKey }: { open?: string; go(r: Route): void;
           ))}
         </ul>
       </div>
-      {open && <FoodDetail key={open} slug={open} go={go} onChanged={reload} />}
+      {open && <FoodDetail key={open} slug={open} go={go} onChanged={reload} onAsk={onAsk} />}
     </div>
   );
 }
 
-function FoodDetail({ slug, go, onChanged }: { slug: string; go(r: Route): void; onChanged(): void }) {
+function FoodDetail({ slug, go, onChanged, onAsk }: { slug: string; go(r: Route): void; onChanged(): void; onAsk?(text: string, photos?: string[]): void }) {
   const [d, setD] = useState<FoodDetailResponse | null>(null);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<Record<string, string> | null>(null);
@@ -724,6 +780,7 @@ function FoodDetail({ slug, go, onChanged }: { slug: string; go(r: Route): void;
         {!composite && !editing && <button type="button" className="pill-btn" onClick={startEdit}>Edit values</button>}
         {editing && <><button type="button" className="btn-primary" disabled={saving} onClick={save}>Save correction</button><button type="button" className="btn-ghost" onClick={() => setEditing(null)}>Cancel</button></>}
         {!editing && <button type="button" className="pill-btn" onClick={() => setMerge(merge ? null : { q: "", hits: [] })}>Merge into…</button>}
+        {!editing && !composite && <ScanLabel ask={`Read this nutrition label into ${f.name} (food ${f.slug}).`} onAsk={onAsk} />}
       </div>
       {editing && <p className="fine">Per {f.serving.label}. Saving updates every entry that logged this food{d.uses.length ? ` (${d.uses.length})` : ""}. Empty removes a value.</p>}
       {merge && (
@@ -767,12 +824,23 @@ function FoodDetail({ slug, go, onChanged }: { slug: string; go(r: Route): void;
         </table>
       </section>
 
+      {d.photos?.length ? (
+        <section>
+          <div className="eyebrow">Label photo{d.photos.length > 1 ? "s" : ""}</div>
+          <div className="h-photos">
+            {d.photos.map((p) => (
+              <figure key={p}><a href={keptPhotoUrl(p)} target="_blank" rel="noreferrer"><img src={keptPhotoUrl(p)} alt={`${f.name} label`} loading="lazy" /></a></figure>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       {f.sources?.length ? (
         <section>
           <div className="eyebrow">Sources</div>
           <ul className="h-sources fine">
             {f.sources.map((s) => (
-              <li key={s.key}><b>{sourceLabel(s.type, s.key)}</b> {s.title ?? s.note ?? ""}{s.ref && /^https?:/.test(s.ref) ? <> · <a href={s.ref} target="_blank" rel="noreferrer">page</a></> : s.ref ? ` · ${s.ref}` : ""}{s.retrieved ? ` · ${s.retrieved}` : ""}</li>
+              <li key={s.key}><b>{sourceLabel(s.type, s.key)}</b> {s.title ?? s.note ?? ""}{s.ref && /^https?:/.test(s.ref) ? <> · <a href={s.ref} target="_blank" rel="noreferrer">page</a></> : s.ref?.startsWith("media/") ? <> · <a href={keptPhotoUrl(s.ref)} target="_blank" rel="noreferrer">photo</a></> : s.ref ? ` · ${s.ref}` : ""}{s.retrieved ? ` · ${s.retrieved}` : ""}</li>
             ))}
           </ul>
         </section>

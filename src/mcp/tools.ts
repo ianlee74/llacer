@@ -27,6 +27,15 @@ import { healthBackfill, healthSummary, healthUnits } from "../core/health.ts";
 import { EXERCISE_METRICS, GOAL_KINDS, GOAL_STATUSES, fileProposal, goalProgress, settleReached } from "../core/goals.ts";
 import { MEALS } from "../core/types.ts";
 import { NUTRIENT_IDS } from "../shared/nutrients.ts";
+import { PHOTO_ID } from "../core/photos.ts";
+
+/** A tool result that isn't JSON: an image (photo_view) with a line of text. */
+class ToolContent {
+  readonly content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
+  constructor(content: ToolContent["content"]) {
+    this.content = content;
+  }
+}
 
 /**
  * What every MCP server on the same brains shares: the vaults themselves (so unlock state, caches
@@ -174,6 +183,7 @@ function instructions(root: string, brains?: { list: string; default: string; re
 - Connections: topics carry \`relations\` [{kind, with}] (spouse, parent, member-of, works-at...). \`connections\` answers how people relate and when they were together; \`family\` names a person's relatives a few generations out.
 - Never copy source files into the vault; link them in \`sources\`.
 - Food, exercise and weight go on the entry that mentions them: \`intake\` (foods from the food library), \`activity\`, \`weight\`. Each food is looked up once and reused: food_find first; if it's new, food_lookup (USDA, Open Food Facts) and save the best match with food_upsert, estimating only what no source has. Results then include \`day_so_far\`: pass that line on.
+- Food photos: a nutrition label is read into the food library (food_upsert, source type label with the photo as ref; % Daily Values go in percent_dv); a plate becomes estimated intake on an entry, with the photo in its \`photos\`. Photos come from the chat (an attachment you can see; one sent from llacer's web app is marked [photo p_…]) or the vault's inbox/ folder (photo_inbox, photo_view). Only photos given as p_… or inbox/… can be kept.
 - Goals (weight, a daily nutrient, weekly exercise) are set by saying them: goal_set, then confirm any suggested calorie/protein goals before saving them. "How am I doing?": goal_progress. Coaching tips only in the evening check-in.
 - To Do list (add_todo / list_todos / resolve_todo): questions llacer needs the user to answer, tasks for the user, and gaps in the journal story. When unsure during research, file a question linked to what it's about and keep going instead of waiting or guessing. interview_agenda gathers everything worth asking the user.
 - Current local time: call get_context.`;
@@ -269,7 +279,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
         return { isError: true, content: [{ type: "text" as const, text: `Error: ${err.message}` }] };
       }
       opts.onResult?.(name, args, { ok: true, result });
-      return json(result);
+      return result instanceof ToolContent ? { content: result.content } : json(result);
     }) as any);
   }
 
@@ -323,6 +333,11 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   });
   const weightField = z.union([z.string(), z.number(), z.object({ value: z.number().optional(), unit: z.string().optional(), kg: z.number().optional(), at: z.string().optional() })])
     .describe(`A weigh-in: "182.4 lb", "82.7 kg", or {value, unit}. A bare number is in ${healthUnits() === "metric" ? "kg" : "lb"}.`);
+  const photoItem = z.object({
+    photo: z.string().describe("An upload's id from the chat ([photo p_…]), a path from photo_inbox (inbox/…), or a kept media/… path"),
+    meal: z.enum(MEALS).optional(),
+    caption: z.string().optional(),
+  });
   const portion = z.object({ label: z.string().describe('"1 sandwich", "1 cup", "medium"'), g: z.number().optional(), ml: z.number().optional(), servings: z.number().optional().describe("Servings in this portion, when it has no weight") });
   const relation = z.object({
     kind: z.string().describe("spouse | parent | child | sibling | friend | manager | member-of | works-at | pet-of | lives-at | ..."),
@@ -356,6 +371,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     intake: z.array(intakeItem).optional().describe("What was eaten or drunk (replaces the list on update_entry_meta; [] clears it)"),
     activity: z.array(activityItem).optional().describe("Exercise (replaces the list on update_entry_meta)"),
     weight: weightField.nullable().optional(),
+    photos: z.array(photoItem).optional().describe("Photos of the meal, kept public in the vault's media/ folder (replaces the list on update_entry_meta). Never on a private entry, and never a photo of medication."),
   };
 
   // --- Context ------------------------------------------------------------------
@@ -427,7 +443,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   tool(
     "update_entry_meta",
     "Change an entry's metadata (tags, review status, itinerary, events, people...). Does not change the body.",
-    { id: z.string(), ...Object.fromEntries(Object.entries(entryFields).filter(([k]) => k !== "body").map(([k, s]) => [k, (s as any).optional()])), add_tags: z.array(z.string()).optional(), remove_tags: z.array(z.string()).optional(), add_intake: z.array(intakeItem).optional().describe("Foods to add to the entry's intake"), add_activity: z.array(activityItem).optional() },
+    { id: z.string(), ...Object.fromEntries(Object.entries(entryFields).filter(([k]) => k !== "body").map(([k, s]) => [k, (s as any).optional()])), add_tags: z.array(z.string()).optional(), remove_tags: z.array(z.string()).optional(), add_intake: z.array(intakeItem).optional().describe("Foods to add to the entry's intake"), add_activity: z.array(activityItem).optional(), add_photos: z.array(photoItem).optional().describe("Meal photos to add") },
     async ({ id, ...patch }: any) => (await targetOf({ entryId: id })).vault.updateEntryMeta(id, patch),
   );
 
@@ -820,7 +836,9 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
       serving: portion.optional().describe("What the nutrients are per, with its weight (g) or volume (ml) when known"),
       portions: z.array(portion).optional().describe("Other amounts (sizes, scoops, slices); added to or replacing ones with the same label"),
       nutrients: z.record(z.string(), z.number().nullable()).optional().describe("Per serving; merged into what the food has (null removes one)"),
-      source: z.object({ type: z.enum(SOURCE_TYPES), ref: z.string().optional().describe("fdc:<id>, off:<barcode>, a URL…"), title: z.string().optional(), note: z.string().optional() }).optional(),
+      percent_dv: z.record(z.string(), z.number()).optional().describe("Per serving, as a label's % Daily Value (e.g. {calcium: 10} for \"Calcium 10%\"); converted with the FDA Daily Values. Use it instead of working out amounts yourself."),
+      replace_serving: z.boolean().optional().describe("Only when the user says every past serving of this food meant the new serving. Default: a food already logged keeps its serving, and values for a new serving are scaled to it by weight"),
+      source: z.object({ type: z.enum(SOURCE_TYPES), ref: z.string().optional().describe("fdc:<id>, off:<barcode>, a URL… For a label read from a photo: the photo (p_… or inbox/…), which is then kept in media/"), title: z.string().optional(), note: z.string().optional() }).optional(),
       estimated: z.array(z.string()).optional().describe("Ids among `nutrients` that are your estimates"),
       components: z.array(z.object({ food: z.string(), qty: z.number(), unit: z.string().optional() })).optional(),
       notes: z.string().optional(), append_notes: z.boolean().optional(),
@@ -835,6 +853,28 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
       const res = await b.vault.foods.upsert(input as any);
       return tagged(b, { ...res, food: brief(res.food, { revision: res.food.revision }), uses: b.vault.foods.usesOf(res.food.slug).length });
     },
+  );
+
+  tool(
+    "photo_view",
+    "Look at a food photo: an upload's id from the chat ([photo p_…], kept 7 days), a photo in the vault's inbox (photo_inbox), or a kept one (media/…, from an entry's photos or a food's label source). Returns the image.",
+    { photo: z.string(), ...oneBrain },
+    async ({ photo, brain }) => {
+      const v = PHOTO_ID.test(photo) ? defaultVault : (await targetOf({ brain })).vault;
+      const p = await v.photos.read(photo);
+      const when = p.taken ? `, taken ${localIso(new Date(p.taken)).slice(0, 16).replace("T", " ")}` : "";
+      return new ToolContent([
+        { type: "text", text: `Photo ${p.ref}${when}.` },
+        { type: "image", data: p.data.toString("base64"), mimeType: p.type },
+      ]);
+    },
+  );
+
+  tool(
+    "photo_inbox",
+    "Photos the user dropped in the vault's inbox/ folder (newest first), to read a nutrition label or log a meal from: photo_view one, then use its path as a photo (entries' photos, or food_upsert's label source), which moves it into media/. Photos the user doesn't want kept stay in the inbox.",
+    { ...oneBrain },
+    async ({ brain }) => ({ photos: await (await targetOf({ brain })).vault.photos.inbox() }),
   );
 
   tool(

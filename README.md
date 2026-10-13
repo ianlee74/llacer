@@ -25,6 +25,8 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   todos/YYYY/MM/<created-stamp>_<slug>.md          To Do items: questions, tasks, journal gaps
   foods/<slug>.md                                  the food library: nutrition per serving, and where each value came from
   goals/<slug>.md                                  health goals: weight, a daily nutrient, weekly exercise
+  media/YYYY/MM/<date>-<name>.jpg                  kept food photos: meal photos and nutrition labels (public)
+  inbox/                                           drop food photos here for any chat app to read (photo_inbox)
   .brain/config.json                               settings + age public key
   .brain/identity.age                              private key, passphrase-encrypted
   .brain/tags.yaml                                 tag registry (hierarchy, aliases, event date ranges)
@@ -84,6 +86,12 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   nutrient against its Daily Value, trends (weight with a smoothed trend line, calories, any
   nutrient), and the food library. Meals, nutrients and weight are public; medications and
   health issues stay private.
+- **Food photos.** Send a photo instead of typing: a Nutrition Facts label goes into the food
+  library at label accuracy (the Foods tab's **Scan label** does the same), and a plate of food
+  is logged as estimated amounts you can correct in the draft. The web app's camera button
+  shrinks a photo and strips its location before it leaves the phone; kept photos live in the
+  vault's `media/` folder and show with the day's meals and on the food's page. Other chat apps
+  can read photos you drop in the vault's `inbox/` folder.
 - **Health goals.** Say a goal ("lose 15 lb by March", "160 g of protein a day", "150 active
   minutes a week") and llacer tracks it: weight against the smoothed trend with a projected date,
   each day's nutrients against their targets (with streaks), and each week's exercise. A weight

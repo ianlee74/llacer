@@ -29,7 +29,7 @@ import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
 import { appDataDir } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { CSRF_HEADER, type AuthState, type BrainStatus, type BrainsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PasskeyUnlockState, type UnlockResponse } from "../shared/api.ts";
+import { CSRF_HEADER, type AuthState, type BrainStatus, type BrainsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse } from "../shared/api.ts";
 import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from "./links.ts";
 import { JobQueue, type Job } from "./jobs.ts";
 import { ConversationLocked, ConversationStore, compactEvents } from "./conversations.ts";
@@ -48,6 +48,8 @@ import { certProblems, readTls, watchTls } from "./tls.ts";
 import { logger, type Log } from "./log.ts";
 import type { JournalNudge } from "./nudges.ts";
 import type { EngineJob } from "../agent/engine.ts";
+import { withPhotos } from "../agent/prompts.ts";
+import { MAX_PHOTO_BYTES, MEDIA_DIR, PhotoError, photoTypeOf, vaultPhotoPath } from "../core/photos.ts";
 import type { MemberSession } from "../core/union.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -100,6 +102,23 @@ async function body(req: IncomingMessage): Promise<any> {
   } catch {
     throw new HttpError(400, "Expected JSON.");
   }
+}
+
+/** A request's raw bytes (a photo upload), up to `max`. */
+async function rawBody(req: IncomingMessage, max: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > max) throw new HttpError(413, "The photo is over 5 MB. Send a smaller one.");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** A photo's bytes, private to the signed-in browser. */
+function sendPhoto(res: ServerResponse, data: Buffer, type: string): void {
+  res.writeHead(200, { "Content-Type": type, "Cache-Control": "private, max-age=86400", "Content-Length": data.length }).end(data);
 }
 
 function send(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}): void {
@@ -256,7 +275,7 @@ export class LlacerServer {
   private async recordTurn(job: Job): Promise<void> {
     if (job.events.some((e) => e.t === "approval_needed")) return;
     await this.conversations.append(job.conversation, {
-      at: new Date(job.created).toISOString(), answered: new Date(job.finished ?? Date.now()).toISOString(), text: job.text, voice: job.voice, opening: job.opening, events: compactEvents(job.events),
+      at: new Date(job.created).toISOString(), answered: new Date(job.finished ?? Date.now()).toISOString(), text: job.text, voice: job.voice, opening: job.opening, photos: job.photos, events: compactEvents(job.events),
     });
   }
 
@@ -765,6 +784,16 @@ export class LlacerServer {
       const b = picked.find((x) => x.def.id === this.brains.defaultId) ?? picked[0];
       if (!b) throw new HttpError(409, "The Health view reads a brain on this computer; select one.");
       await b.vault.refresh();
+      // A kept photo (an entry's meal photo, a food's label), by its vault path under media/.
+      if (GET && p === "/api/health/photo") {
+        const rel = url.searchParams.get("path") ?? "";
+        const file = rel.startsWith(`${MEDIA_DIR}/`) ? vaultPhotoPath(b.vault.root, rel) : undefined;
+        const type = file && photoTypeOf(file);
+        if (!file || !type) throw new HttpError(400, "Not a kept photo.");
+        const data = await readFile(file).catch(() => null);
+        if (!data) throw new HttpError(404, "No such photo.");
+        return sendPhoto(res, data, type);
+      }
       const r = await handleHealth(b.vault, { method: req.method ?? "GET", path: p.slice("/api/health".length), query: url.searchParams, body: () => body(req) });
       return send(res, r.status, r.data);
     }
@@ -788,6 +817,24 @@ export class LlacerServer {
       return send(res, 200, { ok: true });
     }
 
+    // Photos to send with a message: uploaded first, then named in the job's `photos`.
+    if (POST && p === "/api/uploads") {
+      const taken = typeof req.headers["x-photo-taken"] === "string" ? req.headers["x-photo-taken"] : undefined;
+      const data = await rawBody(req, MAX_PHOTO_BYTES);
+      try {
+        const photo = await v.photos.stage.add(data, { taken });
+        const uploaded: PhotoUploaded = { id: photo.id, type: photo.type, bytes: photo.bytes };
+        return send(res, 200, uploaded);
+      } catch (err: any) {
+        throw err instanceof PhotoError ? new HttpError(400, err.message) : err;
+      }
+    }
+    if (GET && (m = /^\/api\/uploads\/(p_[0-9a-f]{12})$/.exec(p))) {
+      const photo = await v.photos.stage.read(m[1]);
+      if (!photo) throw new HttpError(404, "That photo is no longer kept.");
+      return sendPhoto(res, photo.data, photo.meta.type);
+    }
+
     // Chat: queue a turn for the worker.
     if (POST && p === "/api/jobs") {
       this.lastActivity = Date.now();
@@ -802,12 +849,15 @@ export class LlacerServer {
         // running in the conversation is the one it was waiting for.
         const pending = b.resend === true && typeof b.conversation === "string" ? this.jobs.pending(b.conversation) : undefined;
         const already = pending?.text === String(b.text ?? "").trim() ? pending : undefined;
+        if (Array.isArray(b.photos)) {
+          for (const id of b.photos) if (typeof id !== "string" || !(await v.photos.stage.info(id))) throw new HttpError(400, "A photo with the message is no longer here. Attach it again.");
+        }
         if (already) return send(res, 200, { id: already.id, conversation: already.conversation, engine: this.jobs.engine, created: already.created, attempt: already.attempt } satisfies JobCreated);
         job = this.jobs.add({ ...b, brains: b.brains ?? selection });
       } catch (err: any) {
         throw err instanceof HttpError ? err : new HttpError(400, err.message);
       }
-      await this.conversations.begin(job.conversation, job.opening?.ask ?? job.text);
+      await this.conversations.begin(job.conversation, job.opening?.ask ?? (job.text || "Photo"));
       const created: JobCreated = { id: job.id, conversation: job.conversation, engine: this.jobs.engine, created: job.created, attempt: job.attempt };
       return send(res, 200, created);
     }
@@ -838,7 +888,7 @@ export class LlacerServer {
           throw err;
         }
         const job = this.jobs.pending(id);
-        const doc: ConversationDoc = { info: job ? { ...info, running: true } : info, turns, pending: job ? { job: job.id, text: job.text, voice: job.voice, opening: job.opening, created: job.created, attempt: job.attempt } : undefined };
+        const doc: ConversationDoc = { info: job ? { ...info, running: true } : info, turns, pending: job ? { job: job.id, text: job.text, voice: job.voice, opening: job.opening, photos: job.photos, created: job.created, attempt: job.attempt } : undefined };
         return send(res, 200, doc);
       }
       if (req.method === "PATCH") {
@@ -1206,13 +1256,19 @@ export class LlacerServer {
           }
         } else {
           const shown = before === undefined ? turns : turns.slice(0, before);
-          history = shown.length ? shown.map((t) => ({ opening: t.opening?.ask, text: t.text, reply: replyText(t.events) })) : undefined;
+          history = shown.length ? shown.map((t) => ({ opening: t.opening?.ask, text: withPhotos(t.text, t.photos), reply: replyText(t.events) })) : undefined;
           if (before !== undefined && history) earlier = true;
           this.missing.delete(c);
         }
         this.live.add(c);
       }
-      return send(res, 200, { id: job.id, conversation: c, text: job.text, voice: job.voice, opening: job.opening, api_approved: job.api_approved, interrupted: job.interrupted, history, history_earlier: earlier, mcp });
+      // The photos themselves go along (the worker may be on another process); one that's gone is left out.
+      const photos: EngineJob["photos"] = [];
+      for (const id of job.photos ?? []) {
+        const photo = await this.vault.photos.stage.read(id);
+        if (photo) photos.push({ id, type: photo.meta.type, data: photo.data.toString("base64") });
+      }
+      return send(res, 200, { id: job.id, conversation: c, text: job.text, voice: job.voice, photos: job.photos ? photos : undefined, opening: job.opening, api_approved: job.api_approved, interrupted: job.interrupted, history, history_earlier: earlier, mcp });
     }
     if (req.method === "POST" && p === "/worker/status") {
       const b = await body(req);

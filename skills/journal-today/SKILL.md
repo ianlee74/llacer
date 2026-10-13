@@ -105,6 +105,9 @@ for structure, tags, people and topics, and its sensitivity check (but not its o
   each food in `intake` (with its `meal`), each vitamin or supplement as a supplement food, each
   activity in `activity`, a weigh-in in `weight`. When appending to today's check-in, add them
   with `update_entry_meta` (`add_intake`, `add_activity`, `weight`).
+- **A photo answers a meal** too: a plate photo logs that meal as the journal skill's "Photos"
+  section says (estimated amounts, the photo in the check-in's `photos`, or `add_photos` when
+  appending). A label photo goes into the food library, and doesn't answer a meal by itself.
 - **Private by default**: the user's health (how they felt, symptoms, illness, appointments)
   and any medications go in `<private>…</private>` parts (as the journal skill says for their
   own health). Meals, vitamins, exercise, weight and pets stay public unless they ask otherwise;

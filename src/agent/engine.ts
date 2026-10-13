@@ -13,6 +13,8 @@ export interface EngineJob {
   voice?: boolean;
   /** llacer asked first (an idea from the rail): the question, and what it's about. This message answers it. */
   opening?: Opening;
+  /** Photos sent with the message: the upload's id (its [photo …] mark in the text) and its bytes, base64. */
+  photos?: { id: string; type: string; data: string }[];
   /** The MCP endpoint and this conversation's bearer token. */
   mcp: { url: string; token: string };
   /** The user agreed to use API credits for this conversation. */
