@@ -21,8 +21,9 @@ node src/cli/brain.ts setup        # or `npm link` once, then: brain setup
    ID numbers and private notes. It's never stored and can't be recovered, so keep it in a
    password manager. Setup offers to generate a strong one for you (a recovery passphrase, shown
    once); or choose your own, 12 or more characters (a few random words works well). Day to day
-   you don't have to type it: in the web app's Unlock dialog, choose *Unlock with a passkey and PIN
-   instead* to set up Windows Hello (or a security key, or your phone's passkey) with a short PIN.
+   you don't have to type it: in the web app's Unlock dialog, choose *Unlock with a passkey
+   instead* to set up Windows Hello (or a security key, or your phone's passkey), optionally with a
+   short llacer PIN on top (you can add or remove it later, under *Manage passkeys*).
    The passphrase is then for recovery, and for setting up another passkey.
 3. **Default brain.** The folder is registered as a brain and made this computer's default (see
    *What lives where*), so the `brain` commands and the MCP server find it without extra flags.

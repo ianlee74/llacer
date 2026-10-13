@@ -225,9 +225,9 @@ From the phone on cellular, with the VPN on:
 
 1. Open `https://llacer.example.com` (or the installed app) and sign in with the passkey.
 2. Chat, and use voice (the microphone works because the page is HTTPS).
-3. Unlock private data: with your passkey and llacer PIN, once you've set that up (the Unlock
-   dialog → *Unlock with a passkey and PIN instead*; it uses the passkey this device signs in
-   with, and needs the vault passphrase once). Or with the passphrase: llacer asks for the
+3. Unlock private data: with your passkey (and its llacer PIN, if you gave it one), once you've
+   set that up (the Unlock dialog → *Unlock with a passkey instead*; it uses the passkey this
+   device signs in with, and needs the vault passphrase once). Or with the passphrase: llacer asks for the
    passkey first (it must be from the last minute), then the vault passphrase. A remote unlock lasts 5 minutes (`LLACER_REMOTE_UNLOCK_MINUTES`),
    and *Lock now* is always in the header. Every unlock and lock is written, with where it came
    from, to `%USERPROFILE%\.llacer\unlock.log` and to the server's output.

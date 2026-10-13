@@ -31,7 +31,7 @@ send to Anthropic (below).
 |---|---|
 | Private entries (`private/**/*.md.age`), contacts' private notes (`*.private.md.age`), and the edit history of private entries | [age](https://age-encryption.org), to the vault's X25519 key. Encrypted before they're written. |
 | The vault's key (`.brain/identity.age`) | age with your passphrase (scrypt). The passphrase is never stored, and a lost passphrase can't be recovered. A new vault's passphrase can be generated for you (a recovery passphrase, 120 bits, shown once). |
-| Passkey + PIN unlock (app folder: `passkey-unlock.json`, `passkey-unlock/<brain>.age`) | Each passkey set up to unlock gets its own X25519 key, wrapped (age, scrypt) with the passkey's [PRF](https://w3c.github.io/webauthn/#prf-extension) secret plus your llacer PIN; each brain's key is encrypted to those passkeys' keys. The PRF secret comes only from the authenticator, after its own user verification, so these files open nothing without it. The PIN isn't stored. |
+| Passkey unlock (app folder: `passkey-unlock.json`, `passkey-unlock/<brain>.age`) | Each passkey set up to unlock gets its own X25519 key, wrapped (age, scrypt) with the passkey's [PRF](https://w3c.github.io/webauthn/#prf-extension) secret, plus your llacer PIN if you gave that passkey one; each brain's key is encrypted to those passkeys' keys. The PRF secret comes only from the authenticator, after its own user verification, so these files open nothing without it. The PIN isn't stored. |
 | Remote traffic | TLS: llacer's own certificate, or the reverse proxy's when `LLACER_BEHIND_PROXY` is set. The reference setup also keeps it inside a VPN. |
 
 Not encrypted, by design:
@@ -57,11 +57,15 @@ Not encrypted, by design:
   any private conversation it's showing until you unlock. A remote unlock also needs a passkey check
   with user verification from the last 60 seconds. Five wrong passphrases lock unlocking for a
   minute.
-- Unlocking with a passkey and PIN: the server checks the passkey's answer (a fresh challenge, user
-  verification) before it tries the PIN, so guessing PINs takes the authenticator every time, and
-  five wrong PINs in a row delete that passkey's wrapped key (the recovery passphrase sets it up
-  again). From another device that check is the passkey check a remote unlock needs. The PRF secret
-  and PIN pass through the server's memory like the passphrase, and are never written or logged.
+- Unlocking with a passkey: the server checks the passkey's answer (a fresh challenge, user
+  verification: the device's own PIN, face or fingerprint) before anything else. The llacer PIN is
+  optional, per passkey, and can be added, changed or removed later with the passkey and the current
+  PIN. Without one, anyone who can pass the device's check can unlock (on a PC, Windows Hello's PIN
+  is the Windows sign-in PIN); with one, they also need it. Guessing PINs takes the authenticator
+  every time, and five wrong PINs in a row delete that passkey's wrapped key (the recovery
+  passphrase sets it up again). From another device the passkey's answer is the passkey check a
+  remote unlock needs. The PRF secret and PIN pass through the server's memory like the passphrase,
+  and are never written or logged.
   Setting up a passkey needs the recovery passphrase, even while unlocked. On the PC, passkeys need
   a host name, so the web app opens at `localhost` (the same 127.0.0.1 listener).
 - Your passphrase passes through its memory during an unlock. From another device it arrives
@@ -78,7 +82,7 @@ Not encrypted, by design:
   Deleting a conversation removes its files.
 - The app folder (`LLACER_DATA`), never the vault, holds:
   - the passkeys' public keys;
-  - passkey + PIN unlock's wrapped keys (above);
+  - passkey unlock's wrapped keys (above);
   - sign-ins, stored as hashes of their cookies;
   - the pending enrollment link, as a hash;
   - `unlock.log`;

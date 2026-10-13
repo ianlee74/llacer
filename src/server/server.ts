@@ -1079,8 +1079,10 @@ export class LlacerServer {
    * Passkey + PIN unlock (src/core/passkey-unlock.ts). GET /api/unlock/passkeys lists them.
    * Setting one up: POST …/passkeys/new {name} (on the PC: options to make a passkey, then
    * …/passkeys/created {response}; elsewhere: the passkey this device signed in with), then
-   * …/passkeys/enroll {response, prf, pin, passphrase, name}: the recovery passphrase is needed
-   * to set one up, even while unlocked. DELETE …/passkeys/<id> (this PC only). Unlocking:
+   * …/passkeys/enroll {response, prf, pin?, passphrase, name}: the recovery passphrase is needed
+   * to set one up, even while unlocked; the llacer PIN is optional. A passkey's PIN is added,
+   * changed or removed with POST …/passkeys/pin/options {id}, then …/passkeys/pin {response, prf,
+   * pin (current, if any), new_pin ("" removes it)}, on the passkey's own device. DELETE …/passkeys/<id> (this PC only). Unlocking:
    * POST /api/unlock/passkey/options, then /api/unlock/passkey {response, prf, pin}; from another
    * device that passkey check is the fresh one a remote unlock needs.
    */
@@ -1142,6 +1144,15 @@ export class LlacerServer {
       const added = await store.enroll({ ...r, response: b.response, prf: b.prf, pin: String(b.pin ?? ""), name, identities });
       this.audit.record({ event: "unlock-passkey-added", ...by, unlock_passkey: added.name });
       return send(res, 200, { ok: true, name: added.name, brains: [...identities.keys()] });
+    }
+    if (p === "/api/unlock/passkeys/pin/options") {
+      if (typeof b.id !== "string") throw new HttpError(400, "Which passkey?");
+      return send(res, 200, await store.pinOptions(needRp(), b.id));
+    }
+    if (p === "/api/unlock/passkeys/pin") {
+      const changed = await store.changePin({ ...needRp(), response: b.response, prf: b.prf, pin: String(b.pin ?? ""), newPin: String(b.new_pin ?? "") });
+      this.audit.record({ event: "unlock-passkey-pin", ...by, unlock_passkey: changed.name, reason: changed.pin ? "PIN set" : "PIN removed" });
+      return send(res, 200, { ok: true, name: changed.name, pin: changed.pin });
     }
     if (p === "/api/unlock/passkey/options") return send(res, 200, await store.unlockOptions(needRp()));
     if (p === "/api/unlock/passkey") {
