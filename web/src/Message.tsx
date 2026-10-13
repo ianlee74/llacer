@@ -4,6 +4,7 @@
 import { FIX_CLAUDE_CODE, type TurnUsage } from "./api.ts";
 import { toolWords, type Change, type Item, type Reply } from "./chat.ts";
 import { Chip, Markdown } from "./Markdown.tsx";
+import { uploadUrl } from "./photos.ts";
 
 const CHANGE_WORDS: Record<string, Record<Change["change"], string>> = {
   entry: { created: "Saved entry", updated: "Updated entry", resolved: "Updated entry" },
@@ -20,12 +21,21 @@ export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onCh
   if (item.role === "me") {
     return (
       <div className={`msg-me${item.queued ? " queued" : ""}`}>
+        {item.photos?.length ? (
+          <span className="msg-photos">
+            {item.photos.map((id) => (
+              <a key={id} href={uploadUrl(id)} target="_blank" rel="noreferrer">
+                <img src={uploadUrl(id)} alt="Photo sent" loading="lazy" onError={(e) => { e.currentTarget.parentElement!.classList.add("gone"); }} />
+              </a>
+            ))}
+          </span>
+        ) : null}
         {item.text}
         <span className="via">
           {item.voice && <>🎙 spoken · </>}
           {item.queued
             ? <>sends when llacer is done · <button type="button" className="linkbtn" onClick={() => onUnqueue(item.key)}>Take back</button></>
-            : onJournal && <button type="button" className="linkbtn" onClick={() => onJournal(item.text)}>Journal this</button>}
+            : onJournal && item.text && <button type="button" className="linkbtn" onClick={() => onJournal(item.text)}>Journal this</button>}
         </span>
       </div>
     );

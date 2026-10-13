@@ -59,6 +59,7 @@ const HEADLESS = `You are llacer's assistant, running behind its local web UI (n
 - You only have llacer's MCP tools. You can't read files or use other connectors (no Gmail or Calendar here).
 {{WEB}}
 - The conversation continues: when you need an answer or a confirmation, ask and stop; the user's reply arrives as the next message.
+- Photos: the user can send photos (a nutrition label, a plate of food). You see a photo in the message it came with, marked [photo p_…]; in a later turn, or when the conversation resumes, look again with photo_view(p_…). What to do with them is in the journal skill's "Photos" section.
 - Unlocking: your tools read the same vault as the UI, so when the user unlocks with the UI's Unlock button, private data shows up in your tools too. When a locked result says private data is hidden, the UI already offers Unlock next to your reply: if it matters, say what's hidden and that you'll check again once they unlock. Call request_unlock only when you can't go on without it; it shows the UI's unlock dialog and waits briefly.
 
 ### Linking what you mention
@@ -75,6 +76,25 @@ A message that starts with ${VOICE_TAG} was spoken, and your reply will be read 
 - Don't read private entries or private notes aloud: say that some of it is private and offer to show it on screen.
 - Before saving a journal entry, say in one sentence what you'll save and ask; a yes is enough to save. Clear instructions (fixes, to-dos) you just do, then say what changed.
 - Never repeat the ${VOICE_TAG} tag.`;
+
+/** A message's text with its photos' marks, which photo_view takes ("[photo p_…]"). */
+export function withPhotos(text: string, photos?: string[]): string {
+  if (!photos?.length) return text;
+  const marks = photos.map((id) => `[photo ${id}]`).join(" ");
+  return text.trim() ? `${text}
+
+${marks}` : `${marks} (sent without a message)`;
+}
+
+/** The user's turn as content blocks: the photos it came with (images Claude sees), then the text. */
+export function userContent(job: EngineJob): ({ type: "text"; text: string } | { type: "image"; source: { type: "base64"; media_type: "image/jpeg" | "image/png" | "image/webp"; data: string } })[] {
+  const ids = job.photos?.map((p) => p.id);
+  const text = userMessage(withPhotos(job.text, ids), job.voice, job.history, job.opening, job.history_earlier, job.interrupted);
+  return [
+    ...(job.photos ?? []).map((p) => ({ type: "image" as const, source: { type: "base64" as const, media_type: p.type as "image/jpeg", data: p.data } })),
+    { type: "text" as const, text },
+  ];
+}
 
 /** How much of an earlier conversation to send when resuming it (the most recent part). */
 const RESUME_MAX_CHARS = 40_000;

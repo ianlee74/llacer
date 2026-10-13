@@ -12,13 +12,15 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type {
   BetaContentBlock, BetaContentBlockParam, BetaMessage, BetaMessageParam, BetaMessageStreamParams,
-  BetaRawMessageStreamEvent, BetaTextBlockParam, BetaTool, BetaToolResultBlockParam, BetaToolUnion, BetaToolUseBlock,
+  BetaImageBlockParam, BetaRawMessageStreamEvent, BetaTextBlockParam, BetaTool, BetaToolResultBlockParam, BetaToolUnion, BetaToolUseBlock,
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Availability, JobEvent } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
-import { foodWebFor, systemPrompt, userMessage } from "./prompts.ts";
+import { foodWebFor, systemPrompt, userContent } from "./prompts.ts";
+
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 import { UsageTally } from "./usage.ts";
 
 export const DEFAULT_API_MODEL = "claude-sonnet-5-5";
@@ -123,7 +125,7 @@ export class ApiEngine implements Engine {
     let safe = history.length;
     const tally = new UsageTally(this.model);
     try {
-      history.push({ role: "user", content: [{ type: "text", text: userMessage(job.text, job.voice, job.history, job.opening, job.history_earlier, job.interrupted) }] });
+      history.push({ role: "user", content: userContent(job) });
       const turn: { text?: boolean; newBlock?: boolean } = {};
       for (let requests = 1; ; requests++) {
         if (requests > this.opts.maxRequests) throw new Error(`Stopped after ${this.opts.maxRequests} model requests in one turn.`);
@@ -198,8 +200,11 @@ export class ApiEngine implements Engine {
     try {
       // The MCP server validates the input against the tool's schema and reports errors as results.
       const res = await conv.mcp.callTool({ name: call.name, arguments: (call.input ?? {}) as Record<string, unknown> }, undefined, { signal, timeout: 90_000 });
-      const content = (res.content as any[] ?? []).map((c): BetaTextBlockParam =>
-        ({ type: "text", text: c.type === "text" ? String(c.text) : JSON.stringify(c) }));
+      // Text, and images (photo_view) as images Claude sees; anything else as its JSON.
+      const content = (res.content as any[] ?? []).map((c): BetaTextBlockParam | BetaImageBlockParam =>
+        c.type === "image" && typeof c.data === "string" && IMAGE_TYPES.includes(c.mimeType)
+          ? { type: "image", source: { type: "base64", media_type: c.mimeType, data: c.data } }
+          : { type: "text", text: c.type === "text" ? String(c.text) : JSON.stringify(c) });
       return { type: "tool_result", tool_use_id: call.id, content: content.length ? content : "(no output)", ...(res.isError ? { is_error: true } : {}) };
     } catch (err: any) {
       if (signal.aborted) throw err;

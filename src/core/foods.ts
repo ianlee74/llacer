@@ -17,6 +17,7 @@ import { atomicWrite, normName, similarity, slugify, toPosix, uniq, walk } from 
 import { History } from "./work.ts";
 import { LABEL_NUTRIENTS, NUTRIENT_IDS, addNutrients, convertNutrientUnit, nutrient, roundAll, type Nutrients } from "../shared/nutrients.ts";
 import { normalizeUnit, toGrams, toMl, unitKind } from "../shared/units.ts";
+import { INBOX_DIR, PHOTO_ID } from "./photos.ts";
 import type { Vault } from "./vault.ts";
 
 export const FOODS_DIR = "foods";
@@ -94,6 +95,14 @@ export interface FoodInput {
   portions?: Portion[];
   /** Per serving. Merged into what the food already has; null removes one. */
   nutrients?: Record<string, number | null>;
+  /** Per serving, as a label's "% Daily Value" (older labels list vitamins and minerals only so): converted with the FDA Daily Values. */
+  percent_dv?: Record<string, number>;
+  /**
+   * The new `serving` replaces the old one even though entries or recipes log the food by
+   * servings (each then means the new serving). Without it, the old serving is kept and values
+   * given per the new one are scaled to it by weight.
+   */
+  replace_serving?: boolean;
   /** Where this call's nutrients came from. Default: user. */
   source?: Omit<FoodSource, "key">;
   /** Ids among `nutrients` that are AI estimates (recorded under an ai-estimate source). */
@@ -271,7 +280,28 @@ export class Foods {
     if (input.name?.trim()) meta.name = input.name.trim();
     if (input.kind) meta.kind = input.kind;
     if (input.brand !== undefined) meta.brand = input.brand || undefined;
-    if (input.serving) meta.serving = cleanPortion(input.serving);
+    // A food logged by servings keeps its serving: a different one (a label's "2/3 cup (55 g)" for
+    // a food logged per 100 g) would change what every past "1 serving" meant. Values given per
+    // the new serving are scaled to the old one by weight instead, and the new one becomes a portion.
+    let scale = 1;
+    if (input.serving) {
+      const next = cleanPortion(input.serving);
+      const old = existing?.meta.serving;
+      const uses = old && normName(old.label) !== normName(next.label) && !input.replace_serving ? await this.servingUses(meta.slug) : 0;
+      if (old && uses) {
+        const ratio = old.g && next.g ? old.g / next.g : old.ml && next.ml ? old.ml / next.ml : undefined;
+        if (!ratio) {
+          throw new FoodError(`${meta.name} is logged ${uses} time(s) by its serving ("${old.label}"), which has no ${next.g ? "weight" : "volume"} to compare with "${next.label}". Give that serving's ${next.g ? "grams" : "ml"} first (serving: {label: "${old.label}", ${next.g ? "g" : "ml"}: …}), or pass replace_serving: true if every past serving should now mean "${next.label}".`);
+        }
+        scale = ratio;
+        meta.portions = mergePortions(meta.portions ?? [], [next]);
+        if (input.nutrients || input.percent_dv) {
+          warnings.push(`Kept the serving "${old.label}" that ${uses} entr${uses === 1 ? "y logs" : "ies or recipes log"}: the values per "${next.label}" were scaled to it (×${Math.round(ratio * 1000) / 1000}), and "${next.label}" is now a portion.`);
+        }
+      } else {
+        meta.serving = next;
+      }
+    }
     if (input.portions) meta.portions = mergePortions(meta.portions ?? [], input.portions.map(cleanPortion));
     if (input.aliases || input.remove_aliases) {
       const drop = new Set((input.remove_aliases ?? []).map(normName));
@@ -295,9 +325,21 @@ export class Foods {
       for (const c of meta.components) await this.amount(c.food, c.qty, c.unit);
     }
 
-    if (input.nutrients && Object.keys(input.nutrients).length) {
+    const incoming: Record<string, number | null> = { ...(input.nutrients ?? {}) };
+    for (const [id, pct] of Object.entries(input.percent_dv ?? {})) {
+      const def = nutrient(id);
+      if (!def) throw new FoodError(`Unknown nutrient in percent_dv: ${id}.`);
+      if (!def.dv) throw new FoodError(`${def.name} has no FDA Daily Value; give its amount in nutrients instead.`);
+      if (id in incoming) throw new FoodError(`${def.name} is in both nutrients and percent_dv; give one.`);
+      incoming[id] = (pct / 100) * def.dv;
+    }
+    if (scale !== 1) for (const [id, v] of Object.entries(incoming)) if (v !== null) incoming[id] = v * scale;
+    // A label photo (an upload's id or an inbox/ photo) is kept once the values pass the checks.
+    const photoRef = input.source?.type === "label" && input.source.ref && (PHOTO_ID.test(input.source.ref) || input.source.ref.startsWith(`${INBOX_DIR}/`)) ? input.source.ref : undefined;
+
+    if (Object.keys(incoming).length) {
       if (meta.kind === "composite") throw new FoodError("A composite food's nutrients come from its components; correct the component instead.");
-      const unknown = Object.keys(input.nutrients).filter((k) => !nutrient(k));
+      const unknown = Object.keys(incoming).filter((k) => !nutrient(k));
       if (unknown.length) throw new FoodError(`Unknown nutrients: ${unknown.join(", ")}. Use these ids: ${NUTRIENT_IDS.join(", ")}.`);
       meta.sources ??= [];
       meta.nutrient_sources ??= {};
@@ -305,7 +347,7 @@ export class Foods {
       const estimated = new Set(input.estimated ?? []);
       const est = estimated.size ? addSource(meta.sources, { type: "ai-estimate", note: "Estimated by the AI where no source had a value" }, true) : undefined;
       meta.nutrients ??= {};
-      for (const [id, v] of Object.entries(input.nutrients)) {
+      for (const [id, v] of Object.entries(incoming)) {
         if (v === null) {
           delete meta.nutrients[id];
           delete meta.nutrient_sources[id];
@@ -329,6 +371,11 @@ export class Foods {
       }
       if (problems.length) warnings.push(`Saved despite: ${problems.join(" ")}`);
       if (!meta.nutrients || meta.nutrients.calories === undefined) warnings.push("No calories yet: the food counts as an estimate until it has them.");
+    }
+
+    if (photoRef && meta.sources?.some((src) => src.ref === photoRef)) {
+      const kept = await this.vault.photos.keep(photoRef, { date: now.slice(0, 10), name: `${meta.slug}-label` });
+      for (const src of meta.sources ?? []) if (src.ref === photoRef) src.ref = kept;
     }
 
     if (input.pending !== undefined) meta.pending = input.pending ?? undefined;
@@ -398,6 +445,12 @@ export class Foods {
   }
 
   /** Every entry that logs a food (any version), newest first. */
+  /** How many entries and recipes log a food by its serving (so changing the serving would change them). */
+  private async servingUses(slug: string): Promise<number> {
+    const recipes = (await this.all()).filter((f) => (f.meta.components ?? []).some((c) => parseFoodRef(c.food).slug === slug));
+    return this.usesOf(slug).length + recipes.length;
+  }
+
   usesOf(slug: string): { id: string; occurred: string; title: string }[] {
     return this.vault.allEntries().filter((e) => (e.meta.intake ?? []).some((i: any) => parseFoodRef(String(i.food)).slug === slug))
       .map((e) => ({ id: e.meta.id, occurred: e.meta.occurred, title: e.meta.title }))

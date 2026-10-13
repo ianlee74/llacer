@@ -4,15 +4,16 @@
 // it's a prompt being written, so the list goes away. The list rises above the box (or drops below
 // it at the top of a phone) with the best match nearest the box: the arrow key pointing at the
 // list walks into it, the other walks back out, Enter on a row jumps, Esc puts the list away until
-// the next keystroke.
+// the next keystroke. Photos pasted or dropped on the box go with the next message (onFiles).
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { api, type SearchHit, type SearchResponse } from "./api.ts";
 import { HitButton } from "./Search.tsx";
+import { imageFiles } from "./photos.ts";
 
 /** Past this many words the text is a prompt, not something to jump to. */
 const JUMP_WORDS = 10;
 
-export function Omnibox({ value, onChange, onAsk, onJump, below, placeholder, inputRef, onUnlock, children }: {
+export function Omnibox({ value, onChange, onAsk, onJump, below, placeholder, inputRef, onUnlock, onFiles, attached, children }: {
   value: string; onChange(v: string): void;
   /** Enter with no row picked. */
   onAsk(): void;
@@ -22,6 +23,10 @@ export function Omnibox({ value, onChange, onAsk, onJump, below, placeholder, in
   placeholder: string;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   onUnlock?: () => void;
+  /** Photos pasted or dropped into the box. */
+  onFiles?: (files: File[]) => void;
+  /** Photos waiting to go with the message, shown above the box. */
+  attached?: ReactNode;
   /** The send button or the orb. */
   children?: ReactNode;
 }) {
@@ -93,8 +98,12 @@ export function Omnibox({ value, onChange, onAsk, onJump, below, placeholder, in
           )}
         </div>
       )}
-      <form className="compose" onSubmit={(e) => { e.preventDefault(); onAsk(); }}>
+      {attached}
+      <form className="compose" onSubmit={(e) => { e.preventDefault(); onAsk(); }}
+        onDragOver={onFiles ? (e) => { if ([...e.dataTransfer.items].some((i) => i.kind === "file")) e.preventDefault(); } : undefined}
+        onDrop={onFiles ? (e) => { const f = imageFiles(e.dataTransfer.files); if (f.length) { e.preventDefault(); onFiles(f); } } : undefined}>
         <textarea ref={inputRef} value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={key} rows={1}
+          onPaste={onFiles ? (e) => { const f = imageFiles(e.clipboardData.files); if (f.length) { e.preventDefault(); onFiles(f); } } : undefined}
           placeholder={placeholder} aria-label="Ask, or jump to something" role="combobox" aria-autocomplete="list"
           aria-expanded={open} aria-controls="omni-list" aria-activedescendant={open && active >= 0 ? `omni-${active}` : undefined} />
         {children}

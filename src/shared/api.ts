@@ -272,6 +272,15 @@ export interface JobRequest {
   interrupted?: boolean;
   /** Sent again after losing the server: if the conversation has a turn queued or running, that's the answer. */
   resend?: boolean;
+  /** Photos sent with the message (ids from POST /api/uploads), at most 4. */
+  photos?: string[];
+}
+
+/** POST /api/uploads (the photo's bytes as the body): a photo waiting to be sent with a message. */
+export interface PhotoUploaded {
+  id: string;
+  type: string;
+  bytes: number;
 }
 
 /** GET /api/jobs/:id: a turn the server still knows. */
@@ -362,6 +371,8 @@ export interface ConversationTurn {
   voice?: boolean;
   /** llacer's question that opened the conversation (the first turn only). */
   opening?: Opening;
+  /** Photos sent with it (upload ids; GET /api/uploads/<id> while they're kept). */
+  photos?: string[];
   events: JobEvent[];
 }
 
@@ -369,7 +380,7 @@ export interface ConversationDoc {
   info: ConversationInfo;
   turns: ConversationTurn[];
   /** The turn in progress, to follow (GET /api/jobs/:id/stream). */
-  pending?: { job: string; text: string; voice?: boolean; opening?: Opening; created: number; attempt: number };
+  pending?: { job: string; text: string; voice?: boolean; opening?: Opening; photos?: string[]; created: number; attempt: number };
 }
 
 /** What to do when Claude Code isn't available (the router's error, and the chat after a "no" to API credits). */
@@ -1078,6 +1089,18 @@ export interface HealthDayResponse {
   trend_kg?: number;
   /** Goals' targets that day, by nutrient id. */
   targets?: Record<string, HealthTarget>;
+  /** Meal photos on the day's entries (shown with GET /api/health/photo?path=). */
+  photos?: HealthPhoto[];
+}
+
+export interface HealthPhoto {
+  /** Vault path, under media/. */
+  path: string;
+  meal?: "breakfast" | "lunch" | "dinner" | "snack" | "drink";
+  caption?: string;
+  entry: string;
+  entry_title: string;
+  at: string;
 }
 
 /** A nutrient goal's target on a day (in the nutrient's unit). */
@@ -1186,6 +1209,8 @@ export interface FoodDetailResponse {
   nutrient_sources: Record<string, string>;
   revisions: { at: string; file: string }[];
   uses: { id: string; occurred: string; title: string }[];
+  /** Label photos the values were read from (vault paths under media/), newest first. */
+  photos?: string[];
 }
 
 /** PUT /api/health/foods/<slug>: a correction typed in the Health view (its values count as the user's). */

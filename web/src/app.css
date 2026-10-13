@@ -1420,3 +1420,35 @@ button.linkish:hover { color: var(--accent); }
   .health-foods.has-detail { grid-template-columns: minmax(0, 1fr); }
   .health-foods.has-detail .h-foodlist { display: none; }
 }
+
+/* photos with a message: the camera button, the ones waiting to go, and the sent ones in the bubble */
+.attach {
+  flex: none; width: 44px; height: 48px; border: 1px solid var(--line-strong); border-radius: 24px; background: var(--surface);
+  color: var(--fg-2); cursor: pointer; display: grid; place-items: center; padding: 0;
+}
+.attach svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.attach:hover:not(:disabled) { color: var(--fg); border-color: var(--accent); }
+.attach:disabled { opacity: .45; cursor: default; }
+.attached { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.attached li { position: relative; width: 64px; height: 64px; border-radius: var(--r-sm); overflow: hidden; border: 1px solid var(--line-strong); }
+.attached li.fine { width: auto; height: auto; border: 0; color: var(--danger); font-size: 12px; }
+.attached img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attached li.uploading img { opacity: .45; }
+.attached li.failed img { opacity: .3; }
+.attached .why { position: absolute; inset: 0; display: grid; place-items: center; color: var(--danger); font-weight: 700; }
+.attached button {
+  position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border-radius: 50%; border: 0; padding: 0;
+  background: rgba(0, 0, 0, .6); color: #fff; font: 600 14px/22px var(--f-body); cursor: pointer;
+}
+.msg-photos { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.msg-photos a { display: block; width: 120px; height: 120px; border-radius: 10px; overflow: hidden; background: var(--surface); }
+.msg-photos img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.msg-photos a.gone { width: auto; height: auto; background: none; }
+.msg-photos a.gone img { display: none; }
+.msg-photos a.gone::after { content: "▣ photo (no longer kept)"; font: 400 11px var(--f-mono); color: var(--fg-3); }
+.h-photos { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0 10px; }
+.h-photos figure { margin: 0; width: 132px; }
+.h-photos a { display: block; width: 132px; height: 132px; border-radius: var(--r-sm); overflow: hidden; background: var(--surface); border: 1px solid var(--line); }
+.h-photos img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.h-photos figcaption { margin-top: 3px; }
+.h-photos figcaption > * { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }

@@ -4,6 +4,10 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import type { EngineStatus, JobEvent, Opening } from "../shared/api.ts";
+import { PHOTO_ID } from "../core/photos.ts";
+
+/** Photos with one message. */
+export const MAX_PHOTOS = 4;
 
 export type { JobEvent };
 
@@ -19,6 +23,8 @@ export interface Job {
   api_approved?: boolean;
   /** The brains the turn's tools read (the web app's selection). */
   brains?: string[];
+  /** Photos sent with the message (upload ids, src/core/photos.ts). */
+  photos?: string[];
   /** An earlier attempt at this turn was cut off (the worker or the server stopped mid-turn). */
   interrupted?: boolean;
   /** How many times it was cut off and started over; each new attempt streams from scratch. */
@@ -75,13 +81,18 @@ export class JobQueue {
    * Queues a message. `approve_api` records the
    * user's yes to API credits for this conversation (and only this one).
    */
-  add(input: { conversation?: string; text: string; voice?: boolean; opening?: unknown; approve_api?: boolean; brains?: unknown; interrupted?: unknown }): Job {
-    if (!input.text?.trim()) throw new Error("text is required");
+  add(input: { conversation?: string; text?: string; voice?: boolean; opening?: unknown; approve_api?: boolean; brains?: unknown; interrupted?: unknown; photos?: unknown }): Job {
+    const photos = input.photos === undefined || input.photos === null ? undefined : input.photos;
+    if (photos !== undefined && (!Array.isArray(photos) || photos.length > MAX_PHOTOS || photos.some((p) => typeof p !== "string" || !PHOTO_ID.test(p)))) {
+      throw new Error(`photos: at most ${MAX_PHOTOS} upload ids.`);
+    }
+    if (!input.text?.trim() && !(photos as string[] | undefined)?.length) throw new Error("text is required");
     if (input.conversation && !/^[\w-]{1,100}$/.test(input.conversation)) throw new Error("Bad conversation id.");
     const conversation = input.conversation || randomUUID();
     if (input.approve_api === true) this.apiApproved.add(conversation);
     const job: Job = {
-      id: randomUUID(), conversation, text: input.text.trim(), voice: input.voice === true || undefined,
+      id: randomUUID(), conversation, text: (input.text ?? "").trim(), voice: input.voice === true || undefined,
+      photos: (photos as string[] | undefined)?.length ? [...new Set(photos as string[])] : undefined,
       opening: opening(input.opening),
       api_approved: this.apiApproved.has(conversation) || undefined, interrupted: input.interrupted === true || undefined,
       attempt: 0, status: "queued", created: Date.now(), events: [],

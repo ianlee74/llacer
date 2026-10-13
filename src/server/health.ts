@@ -9,7 +9,7 @@ import { dayOf, healthSummary, healthUnits, loggedPreview, weightTrend } from ".
 import { parseLogged } from "../shared/logged.ts";
 import { fileProposal, goalProgress, settleReached } from "../core/goals.ts";
 import { localIso, normalizeDate } from "../core/time.ts";
-import type { FoodDetailResponse, FoodListItem, FoodPatch, HealthDayResponse, HealthGoalsResponse, HealthTrendsResponse } from "../shared/api.ts";
+import type { FoodDetailResponse, FoodListItem, FoodPatch, HealthDayResponse, HealthPhoto, HealthGoalsResponse, HealthTrendsResponse } from "../shared/api.ts";
 
 export interface HealthRequest {
   method: string;
@@ -107,7 +107,18 @@ async function dayView(vault: Vault, d: string): Promise<HealthDayResponse> {
     weight_kg: t?.weight_kg,
     trend_kg: weightTrend(vault, d).find((x) => x.day === d)?.trend,
     targets: t?.targets ?? nonEmpty(vault.goals.targetsOn(d, weightTrend(vault, d).find((x) => x.day === d)?.trend)),
+    photos: nonEmpty(dayPhotos(vault, d)) as HealthPhoto[] | undefined,
   };
+}
+
+/** Meal photos on the entries of a day (an entry's photos belong to the day it happened). */
+function dayPhotos(vault: Vault, d: string): HealthPhoto[] {
+  const out: HealthPhoto[] = [];
+  for (const e of vault.allEntries()) {
+    if (!e.meta.photos?.length || dayOf(e.meta.occurred) !== d) continue;
+    for (const p of e.meta.photos) out.push({ path: p.path, meal: p.meal, caption: p.caption, entry: e.meta.id, entry_title: e.meta.title, at: e.meta.occurred });
+  }
+  return out.sort((x, y) => x.at.localeCompare(y.at));
 }
 
 /**
@@ -211,6 +222,7 @@ async function foodDetail(vault: Vault, slug: string): Promise<FoodDetailRespons
     },
     notes: r.notes, basis: r.basis, nutrients: r.nutrients, nutrient_sources: r.nutrient_sources,
     revisions: r.revisions.map(({ at, file }) => ({ at, file })), uses: r.uses,
+    photos: nonEmpty([...new Set((food.sources ?? []).filter((s) => s.type === "label" && s.ref?.startsWith("media/")).map((s) => s.ref!))].reverse()),
   };
 }
 
@@ -226,6 +238,8 @@ async function correctFood(vault: Vault, slug: string, patch: FoodPatch): Promis
   await vault.foods.upsert({
     slug,
     name: patch.name, brand: patch.brand, aliases: patch.aliases, serving: patch.serving, notes: patch.notes,
+    // Typed in the form, the serving is the one the values are per (no scaling to the old one).
+    replace_serving: patch.serving ? true : undefined,
     nutrients, source: nutrients ? { type: "user", note: "Corrected in the Health view" } : undefined,
     pending: patch.pending === null ? null : undefined,
   });

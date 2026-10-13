@@ -21,11 +21,12 @@ import { readRegistry } from "./app-config.ts";
 import { CONTACT_TYPES } from "./types.ts";
 import type { Relation } from "./connections.ts";
 import type {
-  ContactId, ContactPrivate, ContactPrivatePatch, Entry, EntryEvent, EntryMeta, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
+  ContactId, ContactPrivate, ContactPrivatePatch, Entry, EntryEvent, EntryMeta, EntryPhoto, Meal, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
 } from "./types.ts";
 import { applyPrivatePatch, dateKind, emptyPrivate, normalizeGender, privateSearchText } from "./contact-record.ts";
 import { isBlock, parseParts, placeholder, replaceParts, revealed } from "../shared/private-parts.ts";
 import { Foods, parseFoodRef } from "./foods.ts";
+import { Photos, PhotoStage } from "./photos.ts";
 import { Goals } from "./goals.ts";
 import { daySoFar, dayOf, healthUnits, normalizeActivity, normalizeIntake, normalizeWeight, type ActivityInput, type IntakeInput, type WeightInput } from "./health.ts";
 import { entryRefs, mergeBodies, type MergeConflict, mergeTopicMeta, redirectEntry, redirectTopic, resolveRedirect } from "./topic-merge.ts";
@@ -81,6 +82,14 @@ export interface EntryInput {
   activity?: ActivityInput[];
   /** A weigh-in ("182.4 lb", {value, unit}); null clears it. */
   weight?: WeightInput | null;
+  /** Photos of the meal: an upload's id (p_…), an inbox/ photo or a kept media/ one. Kept in media/; public only. */
+  photos?: PhotoInput[];
+}
+
+export interface PhotoInput {
+  photo: string;
+  meal?: Meal;
+  caption?: string;
 }
 
 export interface WriteResult {
@@ -180,6 +189,8 @@ export interface TopicDeleteResult extends TopicReferences {
 export interface VaultOptions {
   /** Where the persisted search/metadata index lives (default: the cache folder, see cacheDir). */
   indexPath?: string;
+  /** Where the web app's photo uploads wait (default: the app data folder's uploads/). */
+  photoStage?: string;
 }
 
 export class Vault {
@@ -199,6 +210,8 @@ export class Vault {
   readonly foods: Foods = new Foods(this);
   /** Health goals (goals/). */
   readonly goals: Goals = new Goals(this);
+  /** Food photos: the inbox, kept ones in media/, and (shared) the web app's uploads. */
+  readonly photos: Photos;
 
   private privateEntries = new Map<string, Entry>(); // by id; only while unlocked
   private contactPrivate = new Map<string, ContactPrivate>(); // by topic slug; only while unlocked
@@ -208,6 +221,7 @@ export class Vault {
 
   constructor(root = defaultVaultPath(), opts: VaultOptions = {}) {
     this.root = path.resolve(root);
+    this.photos = new Photos(this, new PhotoStage(opts.photoStage));
     this.store = new Store(this.root, opts.indexPath ?? defaultIndexPath(this.root), {
       entry: (rel, text) => this.parseEntry(rel, text),
       topic: (rel, text) => this.parseTopic(rel, text),
@@ -442,7 +456,7 @@ export class Vault {
   }
 
   /** Checks and fills in an entry's intake, activity and weight (only the fields `input` has). */
-  private async applyHealth(meta: EntryMeta, input: Partial<EntryInput> & { add_intake?: IntakeInput[]; add_activity?: ActivityInput[] }): Promise<void> {
+  private async applyHealth(meta: EntryMeta, input: Partial<EntryInput> & { add_intake?: IntakeInput[]; add_activity?: ActivityInput[]; add_photos?: PhotoInput[] }): Promise<void> {
     if (input.intake !== undefined || input.add_intake?.length) {
       const items = [...(input.intake ?? meta.intake ?? []), ...(input.add_intake ?? [])];
       meta.intake = items.length ? await normalizeIntake(this.foods, items) : undefined;
@@ -451,6 +465,19 @@ export class Vault {
     if (input.activity !== undefined || input.add_activity?.length) {
       const items = [...(input.activity ?? meta.activity ?? []), ...(input.add_activity ?? [])];
       meta.activity = items.length ? normalizeActivity(this, items, meta.occurred, meta.weight?.kg) : undefined;
+    }
+    // Last, so a photo is only kept once everything else checked out.
+    if (input.photos !== undefined || input.add_photos?.length) {
+      const adding = [...(input.photos ?? []), ...(input.add_photos ?? [])];
+      if (meta.private && adding.length) throw new Error("Photos are kept public (in media/), so a private entry can't have them. Log the meal on a public entry, or leave the photo out.");
+      const kept: EntryPhoto[] = input.photos !== undefined ? [] : [...(meta.photos ?? [])];
+      for (const p of adding) {
+        if (!p?.photo) throw new Error("Each photo needs `photo`: an upload's id (p_…), or a path under inbox/ or media/.");
+        const date = dayOf(meta.occurred);
+        const rel = await this.photos.keep(p.photo, { date, name: p.meal ?? (slugify(meta.title, 30) || "meal") });
+        if (!kept.some((k) => k.path === rel)) kept.push({ path: rel, meal: p.meal, caption: p.caption?.trim() || undefined });
+      }
+      meta.photos = kept.length ? kept : undefined;
     }
   }
 
@@ -1792,8 +1819,8 @@ export class Vault {
   }
 
   // --- Init ----------------------------------------------------------------------
-  static async init(root: string, opts: { recipient?: string; seedTags?: boolean; indexPath?: string } = {}): Promise<Vault> {
-    const v = new Vault(root, { indexPath: opts.indexPath });
+  static async init(root: string, opts: { recipient?: string; seedTags?: boolean; indexPath?: string; photoStage?: string } = {}): Promise<Vault> {
+    const v = new Vault(root, { indexPath: opts.indexPath, photoStage: opts.photoStage });
     for (const d of ["journal", "private", "topics", "todos", ".brain", ".brain/research/ledger", ".brain/research/runs"]) {
       await mkdir(v.p(d), { recursive: true });
     }
@@ -1948,6 +1975,7 @@ function renderLogged(m: EntryMeta, vault: Vault): string[] {
   for (const [meal, items] of meals) out.push(`- ${meal}: ${items.join(", ")}`);
   for (const a of m.activity ?? []) out.push(`- Exercise: ${a.name}${a.minutes ? `, ${a.minutes} min` : ""}${a.kcal ? `, ${a.kcal} kcal` : ""}`);
   if (m.weight) out.push(`- Weight: ${m.weight.entered ?? `${m.weight.kg} kg`}`);
+  for (const p of m.photos ?? []) out.push(`- Photo${p.meal ? ` (${p.meal})` : ""}: ![[${p.path}]]${p.caption ? ` ${p.caption}` : ""}`);
   return out;
 }
 

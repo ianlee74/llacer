@@ -79,6 +79,8 @@ export interface EntryMeta {
   activity?: ActivityItem[];
   /** A weigh-in. */
   weight?: WeightRecord;
+  /** Photos of what was eaten, kept in the vault's media/ folder (src/core/photos.ts). */
+  photos?: EntryPhoto[];
   [key: string]: any;
 }
 
@@ -95,6 +97,13 @@ export interface IntakeItem {
   at?: string;
   /** The amount is a guess ("about 6 oz"). */
   estimated?: boolean;
+}
+
+/** A kept photo of a meal: its vault path (media/…), and which meal it shows. */
+export interface EntryPhoto {
+  path: string;
+  meal?: Meal;
+  caption?: string;
 }
 
 export interface ActivityItem {

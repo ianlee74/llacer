@@ -163,6 +163,46 @@ exercise and weight. Only medications and health issues are private (section 4).
 9. **A goal said in passing** ("I really need to get back under 180"): log the entry as usual, then
    offer once to make it a goal (the **tellme** skill's "Health goals"). Don't set one unasked.
 
+### Photos: a nutrition label or a plate
+The user can send a photo instead of typing. In llacer's web app it arrives with the message,
+marked `[photo p_…]` (look again later with `photo_view`). In another chat app you see the
+attachment itself. Photos dropped in the vault's `inbox/` folder are listed by `photo_inbox`
+(`photo_view` shows one). A photo given as `p_…` or `inbox/…` can be kept; one you only see as an
+attachment can't, so say the values came from a photo that isn't kept (`source.note`). Never keep a
+photo of a medication or anything else private: photos are public, and a private entry can't have one.
+1. **A Nutrition Facts label** ("Scan label", or a photo of a wrapper or box) → a food in the library,
+   not an entry (unless they also say they ate it).
+   - Read the product's name and brand from the photo or the message; `food_find` first. Found → a
+     correction of that food (`slug`); new → create it (`kind: "branded"`).
+   - `serving` is the label's serving with its weight: "Serving size 2/3 cup (55g)" →
+     `{label: "2/3 cup", g: 55}`. Values per serving go in `nutrients` as printed (calories, the fats,
+     cholesterol, sodium, carbohydrate, fiber, sugars, added sugars, protein, and vitamin D, calcium,
+     iron, potassium). A nutrient given only as a % Daily Value goes in `percent_dv` (`{calcium: 10}`),
+     never worked out by hand.
+   - `source: {type: "label", ref: <the photo: p_… or inbox/…>}`: the photo is kept in `media/` and
+     shown on the food's page. Label values replace the database's for the nutrients the label lists;
+     the rest (vitamins the label skips) keep their source.
+   - A food already logged keeps its serving: llacer scales the label's values to it by weight and adds
+     the label's serving as a portion (the result's warning says so; pass it on in one line). Pass
+     `replace_serving` only if the user says every past serving meant the new one.
+   - The checks apply: labels round, but calories must match the macros. A refusal usually means a
+     misread digit; look again before passing `accept_check_failures`.
+   - A barcode in the photo: `food_lookup` with it first, then save the label's values over the match.
+   - Then say in one line what was saved (the food, its serving, calories and protein per serving)
+     and that every entry that logged it updated.
+2. **A plate of food** → the meal on an entry, like a meal they described.
+   - Name each item you can see and estimate its amount in grams or a portion ("about 170 g of
+     salmon", "1 cup of rice"). Every amount from a photo is `estimated: true`.
+   - Each item resolves like any food: `food_find`, then `food_lookup` (prefer a generic USDA match:
+     its values per gram are exact, only the amount is a guess), else your estimate
+     (`source: {type: "ai-estimate"}`). Use the user's words over what you see ("that's turkey, not
+     chicken").
+   - Keep the photo with the entry: `photos: [{photo: <p_… or inbox/…>, meal}]`. The meal comes from the
+     message, the photo's time, or the time now.
+   - Show the draft with its **Logged** list, every photo amount marked `~`. Ask one short, skippable
+     question only when the answer changes the totals a lot (a big main whose size you can't judge);
+     otherwise the user corrects the draft in words.
+
 ## 4. Sensitivity check (before saving)
 Privacy can cover **part of an entry**. Wrap a private part of the body in
 `<private>…</private>`: words inside a sentence, or whole paragraphs (tags on their own

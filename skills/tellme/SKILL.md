@@ -19,6 +19,7 @@ field shows what's open.
 | "journal today", daily check-in, "what haven't I answered today" | **journal-today** skill |
 | record something private (including any entry that starts with "private"), or their own health issues/finances | **journal-private** skill |
 | log what they ate, drank, exercise or a weigh-in | **journal** skill (section 3a): it goes on an entry |
+| a photo of a nutrition label or a plate of food; "scan this label"; "check my inbox photos" | **journal** skill (section 3a, "Photos"): a label goes into the food library, a plate onto an entry |
 | backfill old meals, exercise and weight from past entries | "Health backfill" below |
 | set, change or drop a health goal; "how am I doing?", "am I on track?" | "Health goals" below |
 | scan, research, backfill, catch up from email/calendar/photos/repos | **research** skill |

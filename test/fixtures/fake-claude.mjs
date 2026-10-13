@@ -11,6 +11,7 @@
 //   "crash"              exits with code 3
 //   "hang"               says it's working, then never finishes (until it's stopped)
 //   "authfail"           fails the way an expired claude.ai login does
+//   "photos …"           says which images came with the message (media type and size) and echoes the text
 //   anything else        calls get_context and echoes the message and some of its flags
 // Spoken messages ("[voice] …") run the same commands.
 // `--version` and `auth status` answer too (FAKE_CLAUDE_SIGNED_OUT=1: signed out).
@@ -54,10 +55,14 @@ async function call(name, input) {
 }
 
 let turns = 0;
+/** The images that came with the message being answered. */
+let images = [];
 let queue = Promise.resolve();
 out({ type: "system", subtype: "init", session_id: "fake" });
 createInterface({ input: process.stdin }).on("line", (line) => {
-  queue = queue.then(() => turn(JSON.parse(line).message.content[0].text));
+  const content = JSON.parse(line).message.content;
+  images = content.filter((c) => c.type === "image");
+  queue = queue.then(() => turn(content.find((c) => c.type === "text").text));
 });
 
 async function turn(message) {
@@ -74,7 +79,9 @@ async function turn(message) {
     return;
   }
   try {
-    if (text === "tools") {
+    if (text.startsWith("photos")) {
+      say(`saw ${images.length} image(s): ${images.map((i) => `${i.source.media_type} ${Buffer.from(i.source.data, "base64").length} bytes`).join(", ")} | ${text}`);
+    } else if (text === "tools") {
       say(((await (await mcp()).listTools()).tools.map((t) => t.name)).join(","));
     } else if (text === "blocks") {
       block(0, "I'll look that up.");
