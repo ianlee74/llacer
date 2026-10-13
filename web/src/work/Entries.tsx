@@ -2,13 +2,15 @@
 // edits it in place, saving as you type (the vault keeps the earlier text), and 🗑 (where the view
 // allows it) deletes it to the vault's trash, after a second click to be sure. A draft is always
 // being written until it's appended (or, on Today, reviewed with llacer first: see Review.tsx).
-// Both can move to the side panel (⤢) or full width.
+// Both can move to the side panel (⤢) or full width. A draft's "Template ▾" copies a template into
+// its text, after anything already written.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, Conflict, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
+import { api, Conflict, type TemplateInfo, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MdEditor, SaveBadge, useAutosave, type EditMode } from "./Editor.tsx";
 import { BrainDot } from "../Brains.tsx";
 import { DraftReview, reviewMessage } from "./Review.tsx";
+import { fillTemplate, TemplatePick, withTemplate } from "./Templates.tsx";
 
 export const hm = (iso?: string) => (iso && iso.length > 10 ? iso.slice(11, 16) : "");
 export const TYPES = ["meeting", "1:1", "standup", "decision", "idea", "learning", "reflection"];
@@ -139,12 +141,14 @@ export interface ReviewOptions {
   onSaved(entry: VaultRef): void;
 }
 
-export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded, onFocus, panel, fresh, review, children }: {
+export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded, onFocus, panel, fresh, review, templates, onManageTemplates, children }: {
   draft: WorkDraft; projects: WorkProject[]; onChanged(d: WorkDraft): void; onAppended(e: WorkEntry, todos: number): void; onDiscarded(): void;
   /** Just started: put the cursor in it. */ fresh?: boolean;
   onFocus?: (mode: "panel" | "full" | "inline") => void; panel?: "panel" | "full";
   /** "Review with llacer" becomes the way to save it ("Append as written" stays). */
   review?: ReviewOptions;
+  /** Offers "Template ▾", which copies one into the text. */
+  templates?: TemplateInfo[]; onManageTemplates?: () => void;
   children?: ReactNode;
 }) {
   const [text, setText] = useState(draft.body);
@@ -168,6 +172,14 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
     const next = await api.work.saveDraft(draft.id, { ...patch, expected_rev: rev.current });
     rev.current = next.rev;
     onChanged(next);
+  }
+  /** Copies a template in (after what's written); its type and project fill in if the draft has none. */
+  function addTemplate(t: TemplateInfo) {
+    const project = draft.project || t.project;
+    setText((cur) => withTemplate(cur, fillTemplate(t.body, project, projects)));
+    if (!title.trim() && !text.trim()) setTitle(t.name);
+    const patch = { ...(!draft.type && t.type ? { type: t.type } : {}), ...(!draft.project && t.project ? { project: t.project } : {}) };
+    if (Object.keys(patch).length) void details(patch).catch((e) => setError((e as Error).message));
   }
   async function append() {
     if (busy) return;
@@ -263,6 +275,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
           <span className="draftbadge">Draft</span>
           <ProjectPill value={draft.project} projects={projects} onChange={(p) => void details({ project: p })} />
           <TypePick value={draft.type} onChange={(t) => void details({ type: t })} />
+          {templates && templates.length > 0 && <TemplatePick templates={templates} onPick={addTemplate} onManage={onManageTemplates} />}
           <span className="spacer" />
           <SaveBadge s={auto.state} />
           {onFocus && (panel
