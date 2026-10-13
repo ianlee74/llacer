@@ -838,7 +838,7 @@ export interface SearchResponse {
 export const PRIORITIES = ["P1", "P2", "P3"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
-/** An entry as the Work view shows and edits it. */
+/** An entry as the Projects view shows and edits it. */
 export interface WorkEntry {
   id: string;
   title: string;
@@ -857,7 +857,7 @@ export interface WorkEntry {
   updated: string;
   /** The content fingerprint to send back as `expected_rev` when saving. */
   rev?: string;
-  /** The brain it's in (when the Work view reads several). */
+  /** The brain it's in (when the Projects view reads several). */
   brain?: string;
 }
 

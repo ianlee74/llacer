@@ -1,4 +1,4 @@
-// The Work view across several brains: each /api/work/* request goes to the brains it concerns
+// The Projects view across several brains: each /api/work/* request goes to the brains it concerns
 // and their answers are combined. Lists (today's log, projects, drafts, templates, to-dos) come
 // from every selected brain, each item saying which brain it's in; a project, entry, draft or
 // to-do is opened and changed in the brain that has it; something new goes to the brain of its

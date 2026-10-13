@@ -18,8 +18,8 @@
 // `?lens=<lens>` overrides the lens a selection would pick (the timeline's own query rides along).
 //   /today                     Today: the day's journal, reminders and to-dos
 //   /today/<date>              another day
-//   /work                      Work: the last project's hub (or a start, with none)
-//   /work/<project>[/<tab>]    a project hub: overview (default), history, todos, or p/<page>
+//   /projects                  Projects: the last project's hub (or a start, with none); /work too
+//   /projects/<project>[/<tab>]  a project hub: overview (default), history, todos, or p/<page>
 //   /health                    Health: today's food, exercise and weight
 //   /health/day/<date>         another day
 //   /health/trends[?range=N]   trends over the last N days (7, 30, 90 or 365)
@@ -43,7 +43,7 @@ export const HEALTH_RANGES = [7, 30, 90, 365] as const;
 export type Route =
   | { view: "converse" }
   | { view: "today"; date?: string }
-  | { view: "work"; project?: string; tab?: WorkTab }
+  | { view: "projects"; project?: string; tab?: WorkTab }
   | { view: "health"; tab?: HealthTab; date?: string; food?: string; range?: number }
   | { view: "explore"; lens?: Lens; year?: number; sel?: Selection; path?: [string, string]; zoom?: Zoom; at?: string; filter?: TimelineFilter };
 
@@ -58,11 +58,11 @@ export function parseRoute(pathname: string, search = ""): Route {
     try { return decodeURIComponent(p); } catch { return p; }
   });
   if (parts[0] === "today") return { view: "today", date: /^\d{4}-\d{2}-\d{2}$/.test(parts[1] ?? "") ? parts[1] : undefined };
-  if (parts[0] === "work") {
+  if (parts[0] === "projects" || parts[0] === "work") { // /work: its old name
     const [, project, tab, page] = parts;
-    if (!project) return { view: "work" };
+    if (!project) return { view: "projects" };
     const t: WorkTab | undefined = tab === "history" || tab === "todos" ? tab : tab === "p" && page ? { page } : undefined;
-    return { view: "work", project, tab: t };
+    return { view: "projects", project, tab: t };
   }
   if (parts[0] === "health") {
     const [, tab, x] = parts;
@@ -110,10 +110,10 @@ export function lensOf(r: ExploreRoute): Lens {
 export function formatRoute(r: Route): string {
   if (r.view === "converse") return "/";
   if (r.view === "today") return r.date ? `/today/${r.date}` : "/today";
-  if (r.view === "work") {
-    if (!r.project) return "/work";
+  if (r.view === "projects") {
+    if (!r.project) return "/projects";
     const t = r.tab;
-    return `/work/${encodeURIComponent(r.project)}${!t || t === "overview" ? "" : typeof t === "string" ? `/${t}` : `/p/${encodeURIComponent(t.page)}`}`;
+    return `/projects/${encodeURIComponent(r.project)}${!t || t === "overview" ? "" : typeof t === "string" ? `/${t}` : `/p/${encodeURIComponent(t.page)}`}`;
   }
   if (r.view === "health") {
     if (r.tab === "trends") return `/health/trends${r.range ? `?range=${r.range}` : ""}`;

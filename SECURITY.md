@@ -125,7 +125,7 @@ Both chat engines send the conversation to Anthropic:
 
 With Claude Code that's under your Claude subscription's terms; with `ANTHROPIC_API_KEY`, under
 the API's. The API key is used only after you approve it for a conversation, and it's never
-passed to Claude Code. Explore, Work and the rest of the app don't send anything to Anthropic.
+passed to Claude Code. Explore, Projects and the rest of the app don't send anything to Anthropic.
 
 ### Others who can see things
 

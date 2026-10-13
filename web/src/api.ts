@@ -156,7 +156,7 @@ export const api = {
       send<{ dry_run: boolean; from: string; into: string; entries: number; recipes: string[]; added_aliases: string[] }>("POST", "/api/health/foods/merge", { from, into, dry_run: dryRun }),
   },
   work: {
-    /** A day: `scope` "work" (the Work view) has work to-dos only; "all" (the Today view), every one. */
+    /** A day: `scope` "work" (the Projects view) has work to-dos only; "all" (the Today view), every one. */
     today: (date?: string, scope: "work" | "all" = "work") =>
       call<TodayResponse>(`/api/work/today?${new URLSearchParams({ ...(date ? { date } : {}), scope })}`),
     projects: () => call<{ items: WorkProject[] }>("/api/work/projects"),

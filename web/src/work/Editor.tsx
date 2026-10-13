@@ -1,4 +1,4 @@
-// The one editor the Work view uses everywhere (log entries, drafts, project pages): Markdown
+// The one editor the Projects view uses everywhere (log entries, drafts, project pages): Markdown
 // in a textarea that grows as you type, a small toolbar, and Edit / Split / View. Ctrl E flips
 // between writing and reading. Saving is the caller's: useAutosave saves a moment after typing
 // stops and every 30 seconds regardless.

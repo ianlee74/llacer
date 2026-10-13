@@ -42,7 +42,7 @@ no known relationship, use **interview-me**.
 
 ## Show the list
 - `list_todos` returns open items: due ones first, then by priority, then oldest. With
-  `sort: "order"` it follows the user's own order (they drag items in the Work view;
+  `sort: "order"` it follows the user's own order (they drag items in the Projects view;
   `reorder_todos` sets it). A project's to-dos are the ones about it (`about: <project slug>`).
   - Filter with `todo_type`, `about`, `due_before` and `author`.
   - `status: "all"` includes finished items.

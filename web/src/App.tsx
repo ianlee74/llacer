@@ -346,7 +346,7 @@ export function App() {
       <button type="button" aria-pressed={route.view === "converse"} onClick={() => go({ view: "converse" })}>Converse</button>
       <button type="button" aria-pressed={route.view === "today"} onClick={() => go(route.view === "today" ? route : { view: "today" })}>Today</button>
       <button type="button" aria-pressed={route.view === "explore"} onClick={() => go(route.view === "explore" ? route : { view: "explore" })}>Explore</button>
-      <button type="button" aria-pressed={route.view === "work"} onClick={() => go(route.view === "work" ? route : { view: "work" })}>Work</button>
+      <button type="button" aria-pressed={route.view === "projects"} onClick={() => go(route.view === "projects" ? route : { view: "projects" })}>Projects</button>
       <button type="button" aria-pressed={route.view === "health"} onClick={() => go(route.view === "health" ? route : { view: "health" })}>Health</button>
     </nav>
   );
@@ -551,7 +551,7 @@ export function App() {
           unlocked={isUnlocked} onSignedOut={() => setSignedIn(false)} dock={phone ? undefined : dock}
           onUnlock={() => setUnlockAsk({ reason: "Today leaves private entries out while they're locked." })} />
       )}
-      {route.view === "work" && (
+      {route.view === "projects" && (
         <Work project={route.project} tab={route.tab} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} />
       )}
       {route.view === "health" && (

@@ -43,7 +43,7 @@ export interface TodoMeta {
   updated: string;
   due?: string;
   priority?: Priority;
-  /** The user's own order (lower first), set by dragging in the Work view. */
+  /** The user's own order (lower first), set by dragging in the Projects view. */
   order?: number;
   author: "me" | "agent";
   origin?: string; // research | journal | manual | ...
@@ -354,7 +354,7 @@ export class Todos {
     return { removed: id, trashed };
   }
 
-  /** Puts these items first, in this order (the Work view's drag to reorder). Others keep theirs, after them. */
+  /** Puts these items first, in this order (the Projects view's drag to reorder). Others keep theirs, after them. */
   async reorder(ids: string[]): Promise<{ ids: string[] }> {
     const all = await this.all();
     const byId = new Map(all.map((t) => [t.meta.id, t]));

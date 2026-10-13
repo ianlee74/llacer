@@ -1,4 +1,4 @@
-// To-dos in the Work view: today's panel (reminders with a NOW line, and the work to-dos that
+// To-dos in the Projects view: today's panel (reminders with a NOW line, and the work to-dos that
 // matter today) and a project's full list. Click a to-do to open it: change its title, notes, due
 // date and time, priority or project, mark it done, delete it, or move it. Click a priority to
 // cycle P1, P2, P3 or none; drag ⋮⋮ or press Alt ↑/↓ to set your own order.

@@ -172,7 +172,7 @@ keeps the audit events too.
   [configuration.md](configuration.md#chat-engines). Pass the key from your host's secret store
   (`-e ANTHROPIC_API_KEY` reads it from your shell; on Azure, a secret reference). Never put it
   in the image.
-- **Without a key** chat turns end with how to fix Claude Code. Explore, Work, unlocking and
+- **Without a key** chat turns end with how to fix Claude Code. Explore, Projects, unlocking and
   everything else still work.
 - **The worker stays inside the container.** `/worker/*` and `/mcp` only listen on the
   container's 127.0.0.1, so a `brain worker` on another machine can't reach them. There's no

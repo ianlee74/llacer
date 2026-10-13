@@ -524,8 +524,8 @@ export class LlacerServer {
     if (!file.startsWith(path.resolve(this.webRoot) + path.sep)) file = path.join(this.webRoot, "index.html");
     const isFile = await stat(file).then((s) => s.isFile(), () => false);
     if (!isFile) {
-      // A missing file is a 404, but Explore's and Work's routes are the app's even with a dot in them (/explore/st.-louis).
-      if (path.extname(p) && !/^\/(explore|work)\//.test(p)) throw new HttpError(404, "Not found.");
+      // A missing file is a 404, but Explore's and Projects' routes are the app's even with a dot in them (/explore/st.-louis).
+      if (path.extname(p) && !/^\/(explore|projects|work)\//.test(p)) throw new HttpError(404, "Not found.");
       file = path.join(this.webRoot, "index.html");
     }
     const immutable = /[\\/]assets[\\/]/.test(file.slice(this.webRoot.length));

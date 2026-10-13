@@ -1,4 +1,4 @@
-// What the Work view adds to the vault: version history for edited text, drafts that become
+// What the Projects view adds to the vault: version history for edited text, drafts that become
 // entries when appended, Markdown templates, and a project's own ordered pages.
 //
 //   .brain/history/entries/<id>/<stamp>.md[.age]       an entry before an edit (encrypted if private)
@@ -127,7 +127,7 @@ export interface DraftMeta {
   /** When writing began: the entry's start time once appended. */
   started: string;
   saved: string;
-  /** Where the Work view shows it: in the log, the side panel, or full width. */
+  /** Where the Projects view shows it: in the log, the side panel, or full width. */
   view?: "inline" | "panel" | "full";
   /** The conversation reviewing it with llacer (Today): it becomes an entry when llacer saves the reviewed draft. */
   conversation?: string;

@@ -4,7 +4,7 @@
 // reviewed with llacer before it's saved: it asks about what's unclear, shows a draft to approve,
 // and saves it with its dated facts on the timeline; then the review leaves the page. Reminders and the
 // to-dos that matter today, personal ones too, are on the right; click one to change it. The list
-// scrolls while "Add a to-do" stays at the panel's foot; "+N more" opens a project's list in Work,
+// scrolls while "Add a to-do" stays at the panel's foot; "+N more" opens a project's list in Projects,
 // or shows the rest that have no project right there. "Check
 // in" starts the daily journal conversation with llacer. On a phone the two columns are tabs.
 // With several brains read, everything comes from all of them, each item with its brain's dot.
@@ -60,7 +60,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
 
   const newDraft = useCallback(async (t?: TemplateInfo) => {
     try {
-      // Written here, at the end of the journal, whatever the template (Work writes in the side panel).
+      // Written here, at the end of the journal, whatever the template (Projects writes in the side panel).
       const d = await api.work.newDraft({ template: t?.slug, project: t?.project, view: "inline" });
       setDay((cur) => cur && { ...cur, drafts: [...cur.drafts, d] });
       setFresh(d.id);
@@ -219,8 +219,8 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
                 const brain = m.brain ?? "";
                 if (m.project) {
                   return (
-                    <button key={`${brain}:${m.project}`} type="button" className="linkbtn more" title="Open this project's to-dos in Work"
-                      onClick={() => go({ view: "work", project: m.project, tab: "todos" })}>
+                    <button key={`${brain}:${m.project}`} type="button" className="linkbtn more" title="Open this project's to-dos in Projects"
+                      onClick={() => go({ view: "projects", project: m.project, tab: "todos" })}>
                       +{m.count} more in {m.title ?? m.project}
                     </button>
                   );

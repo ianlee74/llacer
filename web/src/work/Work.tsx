@@ -1,4 +1,4 @@
-// Work: a workday cockpit. Projects on the left (each opens its hub in the middle; /work opens the
+// Projects: a workday cockpit. Projects on the left (each opens its hub in the middle; /projects opens the
 // last one), today's reminders and work to-dos on the right. "+ Write an entry" (or N) starts a
 // draft about the open project in the side panel (or full width) for a long meeting; the day's
 // journal itself is on the Today view. On a phone the three columns are tabs, and the side panel
@@ -49,11 +49,11 @@ export function Work({ project, tab, go, reloadKey }: {
     setPane("log");
     try { localStorage.setItem(LAST, project); } catch { /* not remembered */ }
   }, [project]);
-  // /work opens the last project (or the first, active ones first), once the list is in.
+  // /projects opens the last project (or the first, active ones first), once the list is in.
   useEffect(() => {
     if (project || !loaded || !projects.length) return;
     const next = projects.find((p) => p.slug === lastProject) ?? projects[0];
-    go({ view: "work", project: next.slug }, { replace: true });
+    go({ view: "projects", project: next.slug }, { replace: true });
   }, [project, loaded, projects, lastProject, go]);
   useEffect(() => {
     const t = setInterval(() => setNow(local().slice(11, 16)), 30_000);
@@ -122,14 +122,14 @@ export function Work({ project, tab, go, reloadKey }: {
       const p = await api.work.newProject(newProject.trim(), brains.mixed ? projectBrain || undefined : undefined);
       setNewProject(null);
       await loadProjects();
-      go({ view: "work", project: p.slug });
+      go({ view: "projects", project: p.slug });
       setPane("log");
     } catch (err) {
       setNotice((err as Error).message);
     }
   }
 
-  const goTab = (t: WorkTab) => project && go({ view: "work", project, tab: t });
+  const goTab = (t: WorkTab) => project && go({ view: "projects", project, tab: t });
   const center = project
     ? <Hub slug={project} tab={tab} projects={projects} reloadKey={reloadKey} go={goTab} onChanged={() => { void loadProjects(); void loadDay(); }} />
     : loaded && !projects.length
@@ -146,7 +146,7 @@ export function Work({ project, tab, go, reloadKey }: {
         <button type="button" className="pill-btn" onClick={() => go({ view: "today" })}>Today's journal →</button>
       </header>
       {notice && <div className="banner err w-notice" role="status">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
-      <div className="wtabs" role="tablist" aria-label="Work">
+      <div className="wtabs" role="tablist" aria-label="Projects view">
         {(["projects", "log", "todos"] as const).map((p) => (
           <button key={p} type="button" role="tab" aria-selected={pane === p} onClick={() => setPane(p)}>{p === "projects" ? "Projects" : p === "log" ? "Project" : "To-dos"}</button>
         ))}
@@ -171,7 +171,7 @@ export function Work({ project, tab, go, reloadKey }: {
             </form>
           )}
           {projects.map((p) => (
-            <button key={`${p.brain ?? ""}:${p.slug}`} type="button" className="proj" aria-pressed={project === p.slug} onClick={() => { go({ view: "work", project: p.slug }); setPane("log"); }}>
+            <button key={`${p.brain ?? ""}:${p.slug}`} type="button" className="proj" aria-pressed={project === p.slug} onClick={() => { go({ view: "projects", project: p.slug }); setPane("log"); }}>
               <span className="mono-badge" aria-hidden="true">{p.title.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()}</span>
               <span className="nm"><BrainDot id={p.brain} />{p.title}</span><span className="ct">{p.open_todos || ""}</span>
               <span className="meta">{[p.status, `${p.entries} entr${p.entries === 1 ? "y" : "ies"}`].filter(Boolean).join(" · ")}</span>
@@ -195,7 +195,7 @@ export function Work({ project, tab, go, reloadKey }: {
             {day && day.todos.length === 0 && <p className="muted small">Nothing urgent today.</p>}
             {day?.more.map((m) => (
               <button key={`${m.brain ?? ""}:${m.project ?? "none"}`} type="button" className="linkbtn more" disabled={!m.project}
-                onClick={() => m.project && go({ view: "work", project: m.project, tab: "todos" })}>
+                onClick={() => m.project && go({ view: "projects", project: m.project, tab: "todos" })}>
                 +{m.count} more{m.title ? ` in ${m.title}` : " (no project)"}
               </button>
             ))}
