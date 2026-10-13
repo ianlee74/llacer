@@ -974,7 +974,30 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .today-view .wgrid { grid-template-columns: minmax(0, 1fr) 320px; }
 .today-view .wgrid[data-focus="panel"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
 .today-view .wgrid[data-focus="full"] { grid-template-columns: minmax(0, 1fr); }
-.today-view .wcenter { grid-template-rows: minmax(0, 1fr); }
+.today-view .wcenter { grid-template-rows: minmax(0, 1fr) auto; }
+.today-view .wcenter > .logwrap { overflow-y: auto; min-height: 0; }
+/* the ask box at the foot of the journal (or of the full-width side panel), so the right panel runs to the bottom */
+.today-view .wcenter > .dock, .today-view .wfocus > .dock { overflow: visible; width: 100%; max-width: 860px; margin: 0 auto; padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 0; }
+.today-view .wfocus { grid-template-rows: auto minmax(0, 1fr) auto; }
+
+/* a draft reviewed with llacer (Today) */
+.blk.reviewing .rv-title { font-weight: 600; font-size: 13.5px; min-width: 0; overflow-wrap: anywhere; }
+.review { display: grid; gap: 10px; min-width: 0; }
+.rv-log { display: grid; align-content: start; gap: 14px; max-height: min(65vh, 620px); overflow-y: auto; padding: 2px 2px 4px; }
+.rv-log .msg-me { justify-self: end; font-size: 14px; }
+.rv-log .msg-me .via:empty { display: none; }
+.rv-log .answer .md { font-size: 14px; }
+.rv-notes { border: 1px dashed var(--line-strong); border-radius: 10px; padding: 6px 12px; }
+.rv-notes > summary { cursor: pointer; font: 500 11px var(--f-mono); color: var(--fg-3); letter-spacing: .06em; text-transform: uppercase; }
+.rv-notes[open] > summary { margin-bottom: 6px; }
+.rv-notes .md { font-size: 13.5px; color: var(--fg-2); }
+.rv-ask { display: flex; gap: 8px; align-items: flex-end; }
+.rv-ask textarea { flex: 1; min-width: 0; resize: vertical; min-height: 42px; max-height: 200px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); padding: 9px 12px; font: 400 14px/1.4 var(--f-body); }
+.rv-ask textarea:focus { outline: none; border-color: var(--accent); }
+.rv-ask .btn-primary { flex: none; }
+.wfocus > .blk.reviewing .body { grid-template-rows: auto minmax(0, 1fr) auto; }
+.in-panel .review { grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+.in-panel .rv-log { max-height: none; min-height: 0; }
 
 /* the project hub */
 .hub { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-height: 0; overflow: hidden !important; }

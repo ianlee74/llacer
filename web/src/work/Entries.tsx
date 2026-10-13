@@ -1,12 +1,14 @@
 // Entries and drafts as the Work log shows them. An entry reads as Markdown; ✎ or a double-click
 // edits it in place, saving as you type (the vault keeps the earlier text), and 🗑 (where the view
 // allows it) deletes it to the vault's trash, after a second click to be sure. A draft is always
-// being written until it's appended. Both can move to the side panel (⤢) or full width.
+// being written until it's appended (or, on Today, reviewed with llacer first: see Review.tsx).
+// Both can move to the side panel (⤢) or full width.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, Conflict, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
+import { api, Conflict, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MdEditor, SaveBadge, useAutosave, type EditMode } from "./Editor.tsx";
 import { BrainDot } from "../Brains.tsx";
+import { DraftReview, reviewMessage } from "./Review.tsx";
 
 export const hm = (iso?: string) => (iso && iso.length > 10 ? iso.slice(11, 16) : "");
 export const TYPES = ["meeting", "1:1", "standup", "decision", "idea", "learning", "reflection"];
@@ -127,10 +129,23 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onFocus, focu
 }
 
 /** A draft: written here (or in the side panel) until it's appended to the log. */
-export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded, onFocus, panel, fresh, children }: {
+/** A draft's first line of text, without Markdown's marks (what it's called when it has no title). */
+const firstLine = (body: string) => body.split("\n").map((l) => l.replace(/^[#>*\-\s]+/, "").trim()).find(Boolean);
+
+/** Reviewing a draft with llacer before it's saved (Today), instead of appending it as written. */
+export interface ReviewOptions {
+  unlockedNow: boolean; onUnlock(): void; onSignedOut?: () => void;
+  /** llacer saved the reviewed entry; the draft is gone. */
+  onSaved(entry: VaultRef): void;
+}
+
+export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded, onFocus, panel, fresh, review, children }: {
   draft: WorkDraft; projects: WorkProject[]; onChanged(d: WorkDraft): void; onAppended(e: WorkEntry, todos: number): void; onDiscarded(): void;
   /** Just started: put the cursor in it. */ fresh?: boolean;
-  onFocus?: (mode: "panel" | "full" | "inline") => void; panel?: "panel" | "full"; children?: ReactNode;
+  onFocus?: (mode: "panel" | "full" | "inline") => void; panel?: "panel" | "full";
+  /** "Review with llacer" becomes the way to save it ("Append as written" stays). */
+  review?: ReviewOptions;
+  children?: ReactNode;
 }) {
   const [text, setText] = useState(draft.body);
   const [title, setTitle] = useState(draft.title);
@@ -138,6 +153,8 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
+  /** The review's first message, when it was started here (not read back from the server). */
+  const [seed, setSeed] = useState<string>();
   const rev = useRef(draft.rev);
   const doc = JSON.stringify([title, text]);
   const auto = useAutosave(doc, async () => {
@@ -167,8 +184,74 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
   }
   async function discard() {
     if (!confirm) { setConfirm(true); return; }
+    if (draft.conversation) await api.archiveConversation(draft.conversation, true).catch(() => {});
     await api.work.discardDraft(draft.id).catch(() => {});
     onDiscarded();
+  }
+  /** Starts the review: the draft remembers its conversation, and the notes go to llacer. */
+  async function startReview() {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (!(await auto.flush())) throw new Error("Save the draft first.");
+      if (!text.trim() && !title.trim()) throw new Error("Write something first.");
+      const conversation = globalThis.crypto?.randomUUID?.() ?? `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+      const next = await api.work.saveDraft(draft.id, { conversation, expected_rev: rev.current });
+      rev.current = next.rev;
+      setSeed(reviewMessage(next, projects));
+      onChanged(next);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  /** Back to writing: the review's conversation is archived (still in Converse's history). */
+  async function stopReview() {
+    const was = draft.conversation;
+    try {
+      const next = await api.work.saveDraft(draft.id, { conversation: "" });
+      rev.current = next.rev;
+      setSeed(undefined);
+      onChanged(next);
+      if (was) await api.archiveConversation(was, true).catch(() => {});
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+  const submit = () => void (review ? startReview() : append());
+
+  if (review && draft.conversation) {
+    return (
+      <div className={`blk draft reviewing${panel ? " in-panel" : ""}`} id={`draft-${draft.id}`}>
+        {!panel && <time dateTime={draft.started}>{hm(draft.started)}<small>review</small></time>}
+        <div className="body">
+          <div className="bhead">
+            <BrainDot id={draft.brain} />
+            <span className="draftbadge">Reviewing with llacer</span>
+            <span className="rv-title">{draft.title || firstLine(draft.body) || "Untitled"}</span>
+            <span className="spacer" />
+            {onFocus && (panel
+              ? <>
+                  <button type="button" className="bicon" title={panel === "full" ? "Side panel" : "Full width"} aria-label={panel === "full" ? "Side panel" : "Full width"} onClick={() => onFocus(panel === "full" ? "panel" : "full")}>{panel === "full" ? "⇥" : "⇤"}</button>
+                  <button type="button" className="bicon" title="Back into the log" aria-label="Back into the log" onClick={() => onFocus("inline")}>✕</button>
+                </>
+              : <button type="button" className="bicon" title="Open in the side panel" aria-label="Open in the side panel" onClick={() => onFocus("panel")}>⤢</button>)}
+          </div>
+          <DraftReview key={draft.conversation} draft={{ ...draft, conversation: draft.conversation }} seed={seed}
+            unlockedNow={review.unlockedNow} onUnlock={review.onUnlock} onSignedOut={review.onSignedOut}
+            onSaved={review.onSaved} onBack={() => void stopReview()} />
+          {error && <p className="error">{error}</p>}
+          <div className="bfoot">
+            <span className="fine">llacer saves the entry once you approve its draft</span>
+            <span className="spacer" />
+            <button type="button" className={`btn-ghost${confirm ? " warn" : ""}`} onClick={() => void discard()} onBlur={() => setConfirm(false)}>{confirm ? "Discard for good?" : "Discard"}</button>
+            <button type="button" className="btn-ghost" onClick={() => void stopReview()}>Back to editing</button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -195,13 +278,18 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
           <div className="banner err">This draft changed in another tab. <button type="button" className="linkbtn" onClick={() => { void api.work.drafts().then((r) => { const d = r.items.find((x) => x.id === draft.id); if (d) { rev.current = d.rev; setText(d.body); setTitle(d.title); auto.reset(JSON.stringify([d.title, d.body])); onChanged(d); } }); }}>Load theirs</button></div>
         )}
         <MdEditor value={text} onChange={setText} mode={mode} onMode={setMode} label="Draft text" autoFocus={fresh || !!panel} fill={!!panel} minHeight={150}
-          onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); void append(); } }} />
+          onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); submit(); } }} />
         {error && <p className="error">{error}</p>}
         <div className="bfoot">
-          <span className="fine">Started {hm(draft.started)} · autosaves · Ctrl Enter appends</span>
+          <span className="fine">Started {hm(draft.started)} · autosaves · Ctrl Enter {review ? "reviews" : "appends"}</span>
           <span className="spacer" />
           <button type="button" className={`btn-ghost${confirm ? " warn" : ""}`} onClick={() => void discard()} onBlur={() => setConfirm(false)}>{confirm ? "Discard for good?" : "Discard"}</button>
-          <button type="button" className="btn-primary" disabled={busy} onClick={() => void append()}>{busy ? "Appending…" : "Append to log"}</button>
+          {review
+            ? <>
+                <button type="button" className="btn-ghost" disabled={busy} onClick={() => void append()} title="Save it to the journal exactly as written, without a review">Append as written</button>
+                <button type="button" className="btn-primary" disabled={busy} onClick={() => void startReview()} title="llacer asks about anything unclear, then drafts the entry for you to approve">{busy ? "Starting…" : "Review with llacer"}</button>
+              </>
+            : <button type="button" className="btn-primary" disabled={busy} onClick={() => void append()}>{busy ? "Appending…" : "Append to log"}</button>}
         </div>
       </div>
     </div>

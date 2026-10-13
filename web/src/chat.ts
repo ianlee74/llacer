@@ -130,9 +130,13 @@ export function itemsFromTurns(turns: ConversationTurn[]): Item[] {
   return out;
 }
 
-export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversation: string) => void }) {
+/**
+ * `id`: the conversation to start with (a draft reviewed on Today has its own). `remember`: keep
+ * the conversation showing across a reload (Converse does; a review is found from its draft).
+ */
+export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversation: string) => void; id?: string; remember?: boolean }) {
   const [threads, setThreads] = useState<Record<string, Thread>>(() => {
-    const id = newId();
+    const id = opts.id ?? newId();
     return { [id]: blank(id) };
   });
   const threadsRef = useRef(threads);
@@ -155,10 +159,11 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     else busyRef.current.delete(id);
     patch(id, (t) => ({ ...t, busy }));
   };
+  const remember = opts.remember ?? true;
   const show = (id: string) => {
     currentRef.current = id;
     setCurrentId(id);
-    storeCurrent(id);
+    if (remember) storeCurrent(id);
   };
 
   /** The turn is over: what the user added meanwhile goes next, as one message. */
@@ -450,9 +455,12 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
 
   // After a reload, show the conversation this tab had open.
   useEffect(() => {
-    const id = storedCurrent();
+    const id = remember ? storedCurrent() : null;
     if (id) open(id);
-  }, [open]);
+  }, [open, remember]);
+
+  /** Reads the conversation showing back from the server (one that was started elsewhere). */
+  const reload = useCallback(() => load(currentRef.current), [load]);
 
   const current = threads[currentId] ?? blank(currentId);
   const all = Object.values(threads);
@@ -462,6 +470,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     busyIds: all.filter((t) => t.busy).map((t) => t.id),
     unseenIds: all.filter((t) => t.unseen).map((t) => t.id),
     send, unqueue, answerApproval, open, seal, unseal, openWith, newConversation, forget,
+    reload,
   };
 }
 

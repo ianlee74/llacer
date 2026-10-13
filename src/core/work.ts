@@ -129,11 +129,13 @@ export interface DraftMeta {
   saved: string;
   /** Where the Work view shows it: in the log, the side panel, or full width. */
   view?: "inline" | "panel" | "full";
+  /** The conversation reviewing it with llacer (Today): it becomes an entry when llacer saves the reviewed draft. */
+  conversation?: string;
 }
 
 export interface Draft { meta: DraftMeta; body: string; rev: string }
 
-export type DraftPatch = Partial<Pick<DraftMeta, "title" | "type" | "project" | "view">> & { body?: string; expected_rev?: string };
+export type DraftPatch = Partial<Pick<DraftMeta, "title" | "type" | "project" | "view" | "conversation">> & { body?: string; expected_rev?: string };
 
 /** Drafts autosave into the vault and become an entry on Append. Public entries only. */
 export class Drafts {
@@ -202,7 +204,8 @@ export class Drafts {
       throw new ConflictError(`This draft was changed somewhere else (saved ${d.meta.saved}).`, d.rev);
     }
     if (patch.project) this.checkProject(patch.project);
-    for (const k of ["title", "type", "project", "view"] as const) if (patch[k] !== undefined) (d.meta as any)[k] = patch[k] || undefined;
+    if (patch.conversation && !/^[\w-]{1,100}$/.test(patch.conversation)) throw new Error("Not a conversation id.");
+    for (const k of ["title", "type", "project", "view", "conversation"] as const) if (patch[k] !== undefined) (d.meta as any)[k] = patch[k] || undefined;
     d.meta.title ??= "";
     if (patch.body !== undefined) d.body = patch.body;
     d.meta.saved = localIso();
