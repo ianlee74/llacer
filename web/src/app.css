@@ -979,6 +979,17 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 /* the ask box at the foot of the journal (or of the full-width side panel), so the right panel runs to the bottom */
 .today-view .wcenter > .dock, .today-view .wfocus > .dock { overflow: visible; width: 100%; max-width: 860px; margin: 0 auto; padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); border-top: 0; }
 .today-view .wfocus { grid-template-rows: auto minmax(0, 1fr) auto; }
+.today-view .wgrid { grid-template-rows: minmax(0, 1fr); }
+/* today's panel fits the page: reminders take what they need (up to about a third), the to-do list
+   scrolls in the rest, and "Add a to-do" stays at the foot */
+.today-view .wtoday { display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
+.today-view .wtoday > .rems { flex: 0 1 auto; max-height: 36%; min-height: 0; overflow-y: auto; }
+.today-view .wtoday > .rems .tsec-h { position: sticky; top: 0; z-index: 1; background: inherit; }
+.today-view .wtoday > .todos { flex: 1 1 0; min-height: 120px; display: flex; flex-direction: column; gap: 6px; }
+.today-view .tlist { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 0; margin-right: -6px; padding-right: 6px; }
+.today-view .todos > form { flex: none; }
+.later { display: grid; }
+.later .more { margin: 2px 0; }
 
 /* a draft reviewed with llacer (Today) */
 .blk.reviewing .rv-title { font-weight: 600; font-size: 13.5px; min-width: 0; overflow-wrap: anywhere; }
@@ -1066,6 +1077,7 @@ textarea.fin { height: auto; padding: 8px 10px; }
   .wgrid, .wgrid[data-focus], .today-view .wgrid, .today-view .wgrid[data-focus] { grid-template-columns: minmax(0, 1fr); }
   .wgrid > .wrail, .wgrid > .wcenter, .wgrid > .wtoday { display: none; }
   .wgrid[data-pane="projects"] > .wrail, .wgrid[data-pane="log"] > .wcenter, .wgrid[data-pane="todos"] > .wtoday { display: grid; }
+  .today-view .wgrid[data-pane="todos"] > .wtoday { display: flex; } /* the panel's own layout, see "today's panel fits the page" */
   .wgrid[data-focus] > .wrail, .wgrid[data-focus] > .wcenter, .wgrid[data-focus] > .wtoday { display: none; }
   .wrail, .wtoday { border: 0; }
   .wfocus { border: 0; }

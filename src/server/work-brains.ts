@@ -215,7 +215,7 @@ class Across {
     const good = days.filter((d) => d.reply.status === 200);
     if (!good.length) return days[0].reply;
     const first = good[0].reply.data as TodayResponse;
-    const merged: TodayResponse = { date: first.date, entries: [], drafts: [], reminders: [], todos: [], more: [], locked: false };
+    const merged: TodayResponse = { date: first.date, entries: [], drafts: [], reminders: [], todos: [], more: [], later: [], locked: false };
     for (const { brain, reply } of good) {
       const d = reply.data as TodayResponse;
       merged.entries.push(...d.entries.map((e) => this.tag(brain, e)));
@@ -223,6 +223,7 @@ class Across {
       merged.reminders.push(...d.reminders.map((r) => this.tag(brain, r)));
       merged.todos.push(...d.todos.map((t) => this.tag(brain, t)));
       merged.more.push(...d.more.map((m) => this.tag(brain, m)));
+      merged.later.push(...(d.later ?? []).map((t) => this.tag(brain, t)));
       merged.locked ||= d.locked;
     }
     merged.entries.sort((x: WorkEntry, y: WorkEntry) => x.occurred.localeCompare(y.occurred));

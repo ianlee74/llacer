@@ -923,6 +923,8 @@ export interface TodayResponse {
   todos: WorkTodo[];
   /** Open to-dos in scope not shown above, per project ("+6 more"). */
   more: { project?: string; title?: string; count: number; brain?: string }[];
+  /** The open to-dos with no project that aren't shown above (the "+N more (no project)" list), in your order. */
+  later: WorkTodo[];
   /** The private tier is locked: private entries aren't shown. */
   locked: boolean;
 }

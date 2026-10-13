@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { tempVault } from "./helpers.ts";
@@ -202,6 +202,17 @@ test("Work API: today's to-dos are work only; one to-do opened, changed, complet
     const workRem = (await api("/today")).data.reminders.map((r: any) => r.title);
     assert.deepEqual(workRem.sort(), ["Dentist", "Where did you live in 2009?"], "Work: what's due that day, as before");
     for (const t of [late, now, tomorrow]) await v.todos.remove(t.id);
+
+    // "+N more (no project)": personal to-dos that can wait come along, for Today to show on request.
+    const someday = await v.todos.add({ todo_type: "task", title: "Clean the garage" });
+    const file = v.p(someday.path);
+    await writeFile(file, (await readFile(file, "utf8")).replace(/^created: .*$/m, `created: ${addDays(today, -9)}T08:00:00`));
+    const waits = (await api("/today?scope=all")).data;
+    assert.ok(!waits.todos.some((t: any) => t.id === someday.id), "not pressing and not new: not in today's list");
+    assert.ok(waits.more.some((m: any) => !m.project && m.count >= 1));
+    assert.ok(waits.later.some((t: any) => t.id === someday.id && !t.project));
+    assert.ok(!waits.later.some((t: any) => waits.todos.some((s: any) => s.id === t.id)), "only the ones not shown");
+    await v.todos.remove(someday.id);
 
     // Opened: notes, due date and time, project, then done.
     const changed = (await api(`/todos/${proj.id}`, "PATCH", { title: "Book the coach", notes: "Ask for 50 seats.", due: "2026-12-01T09:30", project: "atlas" })).data;
