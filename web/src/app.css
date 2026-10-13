@@ -454,7 +454,7 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
 button.cr-key { cursor: pointer; }
 button.cr-key:hover:not(:disabled) { color: var(--fg); }
 
-/* Explore (and Work) instead of Converse; on a wide screen Explore keeps a conversation in a column
+/* Explore (and Projects) instead of Converse; on a wide screen Explore keeps a conversation in a column
    beside it (once there is one: the ask box under every view starts it). */
 .shell.explore > .views-body > .app, .shell.today > .views-body > .app, .shell.work > .views-body > .app, .shell.health > .views-body > .app { display: none; }
 .explore-view { flex: 1; min-width: 0; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
@@ -796,7 +796,7 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .hit-kind { font: 400 10.5px var(--f-mono); color: var(--fg-3); white-space: nowrap; }
 .palette-note { margin: 0; padding: 10px 16px 14px; }
 
-/* --- Work -------------------------------------------------------------------------------- */
+/* --- Projects -------------------------------------------------------------------------------- */
 .work-view { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; container-type: inline-size; }
 .work-view > .wgrid { flex: 1; }
 .whead { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
@@ -964,7 +964,7 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .wgrid[data-focus="panel"] { grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1.3fr); }
 .wgrid[data-focus="full"] { grid-template-columns: 220px minmax(0, 1fr); }
 .wgrid[data-focus] > .wtoday, .wgrid[data-focus="full"] > .wcenter { display: none; }
-/* Work's header: write an entry about the open project (it opens in the side panel). */
+/* Projects' header: write an entry about the open project (it opens in the side panel). */
 .whead { justify-content: space-between; }
 .whead .newrow { margin: 0; padding: 0; flex-wrap: nowrap; }
 .whead .ghost { flex: 0 0 auto; padding: 7px 12px; font-size: 13px; border-radius: 10px; min-width: 200px; }
@@ -1069,7 +1069,7 @@ textarea.fin { height: auto; padding: 8px 10px; }
 .fcheck { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--fg-2); }
 .tform .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
-/* Work and Today on narrow screens: their columns are tabs; the side panel is full screen. */
+/* Projects and Today on narrow screens: their columns are tabs; the side panel is full screen. */
 @container (max-width: 900px) {
   .wtabs { display: flex; border-bottom: 1px solid var(--line); }
   .wtabs button { flex: 1; border: 0; background: none; padding: 10px; font: 600 12.5px var(--f-body); color: var(--fg-3); border-bottom: 2px solid transparent; cursor: pointer; }

@@ -1,4 +1,4 @@
-// The browser API behind the Work and Today views (/api/work/*): a day's log, drafts, templates, project
+// The browser API behind the Projects and Today views (/api/work/*): a day's log, drafts, templates, project
 // hubs and pages, entry edits and to-dos. A thin layer over the vault; nothing here calls the
 // model. Private entries come only from the vault, which leaves them out while locked.
 import type { Vault } from "../core/vault.ts";
@@ -71,7 +71,7 @@ function workTodo(vault: Vault, m: Partial<TodoMeta> & { id: string }): WorkTodo
 }
 
 /**
- * Whether a to-do belongs on the Work view: it's about a project, tagged work (or a tag under
+ * Whether a to-do belongs on the Projects view: it's about a project, tagged work (or a tag under
  * it, like acme), or about a work entry (one with a project, or tagged work).
  */
 function workFilter(vault: Vault): (m: Pick<TodoMeta, "about_topics" | "about_entries" | "tags">) => boolean {
@@ -260,7 +260,7 @@ async function addTodo(vault: Vault, b: any): Promise<WorkTodo> {
   const r = await vault.todos.add({
     todo_type: b.todo_type ?? "task", title: String(b.title ?? ""), due: str(b.due), priority: b.priority, origin: "manual", author: "me",
     about_topics: b.project ? [String(b.project)] : undefined, about_entries: Array.isArray(b.about_entries) ? b.about_entries.map(String) : undefined,
-    // Added on the Work view without a project: still a work to-do.
+    // Added on the Projects view without a project: still a work to-do.
     tags: Array.isArray(b.tags) ? b.tags.map(String) : b.project ? undefined : ["work"], details: str(b.notes),
   });
   return todoView(vault, r.todo);

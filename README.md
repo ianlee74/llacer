@@ -47,7 +47,7 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   *roles* with date ranges, resolved at the entry's date, so "home" in 2023 and "home"
   in 2026 can be different houses.
 - **Edits keep history.** New information is appended to an entry; when its text is
-  rewritten (the Work view, or `edit_entry`), the earlier version is kept under
+  rewritten (the Projects view, or `edit_entry`), the earlier version is kept under
   `.brain/history/`, encrypted for a private entry. A work entry belongs to one `project`.
 - **Tags.** Tags are data, with a hierarchy: filtering by `work` includes `acme`.
   New tags register themselves the first time they're used. Near-duplicates are flagged

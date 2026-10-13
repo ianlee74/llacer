@@ -27,7 +27,7 @@ calculations, and replaces its data entry with the journal.
 | Web search | An optional extra tier. On by default in `claude -p` mode; off in API mode. Food lookups that need the web but can't do it now go into a queue for the research routine. |
 | Units | US for display (lb, oz, fl oz, cups); metric in storage (g, ml, kg). |
 | Version 1 scope | Track all nutrients, exercise and weight; Health view; backfill of past check-ins. Goals come later. |
-| Health view | A fourth top-level view next to Converse, Explore and Work. Nutrients are measured against both the FDA Daily Value and your own targets. |
+| Health view | A fourth top-level view next to Converse, Explore and Projects. Nutrients are measured against both the FDA Daily Value and your own targets. |
 | Feedback | A "day so far" line after every entry that logs something, when every food is already resolved. Otherwise a partial line, and the full numbers in the evening check-in. |
 | Goals | Weight, daily nutrient and weekly exercise goals, set in conversation. Targets can be worked out from a profile on your own person record (public, like weight). Coaching suggestions only in the evening check-in. A changed calorie budget is proposed and waits for your yes. |
 
@@ -293,7 +293,7 @@ The extraction needs the AI, so the backfill is a tool the chat drives, not a CL
 
 ## Health view
 
-A fourth top-level view, next to Converse, Explore and Work, with three tabs. It's all public, so
+A fourth top-level view, next to Converse, Explore and Projects, with three tabs. It's all public, so
 it works while the brain is locked.
 
 - **Day:**

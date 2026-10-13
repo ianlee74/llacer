@@ -511,7 +511,7 @@ Built. Notes from building it:
   with llacer" for the daily journal conversation. Its reminders are tasks only (never questions
   or gaps): overdue, due that day, or due within two days, grouped as Overdue / today / Coming up.
   An entry can be deleted there (🗑, then "Delete it?"): `DELETE /api/work/entries/<id>` moves it to
-  `.brain/trash` (`trashEntry`), so it can be recovered. Work (`/work` opens the last project) keeps
+  `.brain/trash` (`trashEntry`), so it can be recovered. Work, since renamed Projects (`/projects` opens the last project), keeps
   projects, hubs and work to-dos; an entry started there is written in the side panel.
 - **API:** `/api/work/*` (`src/server/work.ts`): `today`, `projects[/<slug>[/entries|/pages…]]`,
   `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423

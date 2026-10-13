@@ -7,7 +7,7 @@
 //
 // What a link can do, all on its one brain: fetch the brain's catalogue (remote.ts: the index
 // material, never the documents) and read one thing at a time (an entry's text, a topic's record,
-// a search), run llacer's tools (the same as Claude's), make the Family and Work views' changes,
+// a search), run llacer's tools (the same as Claude's), make the Family and Projects views' changes,
 // and unlock or lock the private tier with the passphrase typed on the other computer. It can't
 // manage brains, passkeys or other links. Every change's answer carries the catalogue version
 // afterwards, so the other computer fetches it before showing the result.
