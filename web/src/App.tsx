@@ -413,6 +413,9 @@ export function App() {
   }
   const current = chat.current;
   const title = conversations?.find((c) => c.id === chat.currentId);
+  /** The latest reply's time: from this thread, or the history's (older turns didn't keep one). */
+  const lastSent = items.reduce<string | undefined>((at, m) => (m.role === "llacer" && m.sent && (!at || m.sent > at) ? m.sent : at), undefined)
+    ?? (title && title.turns > 0 && !busy ? title.updated : undefined);
   const currentPrivate = !!title?.private || madePrivate.has(chat.currentId);
   const recordActions: RecordActions = {
     open: (s) => setAside(s),
@@ -473,6 +476,12 @@ export function App() {
             <button type="button" className="pill-btn" onClick={newConversation} title="New conversation">+ <span className="wide-only">New conversation</span></button>
           )}
         </div>
+        {title && (
+          <div className="conv-times">
+            Started <time dateTime={title.created}>{when(title.created)}</time>
+            {lastSent && <> · Last reply <time dateTime={lastSent}>{when(lastSent)}</time></>}
+          </div>
+        )}
 
         {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is the PC on and <code>brain serve</code> running? Away from home, check the VPN is connected.</div>}
         {notice && <div className="banner err" role="alert">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
@@ -655,12 +664,16 @@ function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, o
       {r.status && <div className="status">{r.status}</div>}
       {r.error && <div className="error">{r.error}</div>}
       {r.usage && <UsageLine usage={r.usage} />}
+      {r.done && r.sent && <time className="sent" dateTime={r.sent}>{when(r.sent)}</time>}
       {r.done && r.text && onReadAloud && (
         <div className="answer-actions"><button type="button" className="linkbtn" onClick={() => onReadAloud(r)}>▶ Read aloud</button></div>
       )}
     </div>
   );
 }
+
+/** "Oct 13, 2026, 3:42 PM": when a conversation started, or a reply was sent. */
+const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 /** "5h", "2d": how long since a time, for the journal nudge's indicator. */
 function ago(iso: string): string {

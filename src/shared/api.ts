@@ -352,7 +352,10 @@ export interface ConversationInfo {
 
 /** One stored turn: what the user said and the events of llacer's reply (text merged). */
 export interface ConversationTurn {
+  /** When the message was sent. */
   at: string;
+  /** When llacer's reply finished (turns stored before this was kept don't have it). */
+  answered?: string;
   text: string;
   voice?: boolean;
   /** llacer's question that opened the conversation (the first turn only). */

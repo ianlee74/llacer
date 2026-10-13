@@ -256,7 +256,7 @@ export class LlacerServer {
   private async recordTurn(job: Job): Promise<void> {
     if (job.events.some((e) => e.t === "approval_needed")) return;
     await this.conversations.append(job.conversation, {
-      at: new Date(job.created).toISOString(), text: job.text, voice: job.voice, opening: job.opening, events: compactEvents(job.events),
+      at: new Date(job.created).toISOString(), answered: new Date(job.finished ?? Date.now()).toISOString(), text: job.text, voice: job.voice, opening: job.opening, events: compactEvents(job.events),
     });
   }
 
