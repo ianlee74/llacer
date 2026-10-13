@@ -1,12 +1,14 @@
 // Replies render as Markdown, safely: raw HTML is never rendered, images aren't loaded, and
 // only llacer: and http(s) links work. llacer: links become citation chips colored by topic
-// type, a ```draft block becomes a journal draft card, and a ```mermaid block a diagram.
+// type, a ```draft block becomes a journal draft card (its ~~~logged block, the Logged strip:
+// Logged.tsx), and a ```mermaid block a diagram.
 // <private>…</private> marks a private part of an entry (src/shared/private-parts.ts): it shows
 // tinted, a placeholder shows as a redaction, and in a draft card each part can be toggled.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "./api.ts";
+import { LoggedBlock, LoggedContext, type LoggedHost } from "./Logged.tsx";
 import { Mermaid } from "./Mermaid.tsx";
 import { normalizeParts, parseParts, type PrivatePart } from "../../src/shared/private-parts.ts";
 
@@ -235,9 +237,10 @@ const markWord = (kind: MarkKind) => MARK_KINDS.find((k) => k.kind === kind)!.wo
 /**
  * "save", plus what the user changed on the card: parts made public and text marked private
  * (under "Privacy changes:"), and words marked as a person, org, place or tag (under
- * "Link these:"). The agent's prompt (src/agent/prompts.ts) reads both lists.
+ * "Link these:"), and changes made on the Logged strip ("Logged changes:", Logged.tsx). The
+ * agent's prompt (src/agent/prompts.ts) reads all three.
  */
-export function saveMessage(parts: PrivatePart[], made: Set<number>, marks: Mark[]): string {
+export function saveMessage(parts: PrivatePart[], made: Set<number>, marks: Mark[], logged = ""): string {
   const privacy = [
     ...[...made].sort((a, b) => a - b).map((i) => `- Make part ${i + 1} public: ${quote(parts[i]?.text ?? "", 80)}`),
     ...marks.filter((m) => m.kind === "private").map((m) => `- Keep private: ${quote(m.text, 400)}`),
@@ -246,6 +249,7 @@ export function saveMessage(parts: PrivatePart[], made: Set<number>, marks: Mark
   const sections = [
     ...(privacy.length ? [`Privacy changes:\n${privacy.join("\n")}`] : []),
     ...(links.length ? [`Link these:\n${links.join("\n")}`] : []),
+    ...(logged ? [logged] : []),
   ];
   return sections.length ? `save\n\n${sections.join("\n\n")}` : "save";
 }
@@ -318,6 +322,8 @@ function DraftCard({ text }: { text: string }) {
   const [marks, setMarks] = useState<Mark[]>([]);
   const [hint, setHint] = useState("");
   const active = !!actions?.active;
+  const logged = useRef("");
+  const loggedHost: LoggedHost = { active, report: (changes) => { logged.current = changes; } };
   // Marks show inline where the text contains their words; the rest are listed under the text.
   // The plugin fills `matched` while the Markdown below renders, so the list catches up after.
   const inText = useRef<MarksInText>({ list: marks, matched: new Set() });
@@ -365,7 +371,9 @@ function DraftCard({ text }: { text: string }) {
     <div className="draft-card" ref={card}>
       <span className="draftbadge">Draft entry</span>
       <PartsContext.Provider value={choices}>
-        <MarksContext.Provider value={markChoices}><Markdown text={text} marks={inText.current} /></MarksContext.Provider>
+        <MarksContext.Provider value={markChoices}>
+          <LoggedContext.Provider value={loggedHost}><Markdown text={text} marks={inText.current} /></LoggedContext.Provider>
+        </MarksContext.Provider>
       </PartsContext.Provider>
       {unmatched.length > 0 && (
         <div className="pv-marked" aria-label="Marked words not found in the text as written">
@@ -380,7 +388,7 @@ function DraftCard({ text }: { text: string }) {
       {active && (
         <>
           <div className="draft-actions">
-            <button type="button" className="btn-primary" onClick={() => actions!.save(saveMessage(parts, madePublic, marks))}>Save</button>
+            <button type="button" className="btn-primary" onClick={() => actions!.save(saveMessage(parts, madePublic, marks, logged.current))}>Save</button>
             <button type="button" className="btn-ghost" onClick={actions!.change}>Change…</button>
           </div>
           <div className="draft-mark" role="group" aria-label="Mark the selected words as">
@@ -426,6 +434,7 @@ const components: Components = {
     const cls: string[] = code?.properties?.className ?? [];
     if (code?.tagName === "code" && cls.includes("language-draft")) return <DraftCard text={textOf(code)} />;
     if (code?.tagName === "code" && cls.includes("language-mermaid")) return <Mermaid code={textOf(code)} />;
+    if (code?.tagName === "code" && cls.includes("language-logged")) return <LoggedBlock text={textOf(code)} />;
     return <pre>{children}</pre>;
   },
 };

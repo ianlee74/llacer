@@ -2,13 +2,14 @@
 // fields: checking what an entry logs, and adding it up by day for the Health view and the
 // "day so far" line. The files stay the source of truth; nothing here is stored.
 import { readFile } from "node:fs/promises";
-import { startKey, normalizeDate } from "./time.ts";
+import { localIso, startKey, normalizeDate } from "./time.ts";
 import { atomicWrite } from "./util.ts";
 import { FoodError, parseFoodRef, type Foods } from "./foods.ts";
 import { MEALS, type ActivityItem, type EntryMeta, type IntakeItem, type Meal, type WeightRecord } from "./types.ts";
 import { addNutrients, nutrient, roundAll, roundNutrient, type Nutrients } from "../shared/nutrients.ts";
 import { kgToLb, parseWeight } from "../shared/units.ts";
 import { metFor, metKcal } from "../shared/met.ts";
+import type { AmountUnit, LoggedDraft, LoggedPreview, LoggedPreviewItem } from "../shared/logged.ts";
 import type { Vault } from "./vault.ts";
 
 /** The weight assumed for exercise calories before the first weigh-in. */
@@ -205,8 +206,14 @@ export interface HealthSummary {
   detail?: Record<string, { items: DayItem[]; activity: (ActivityItem & { entry: string; entry_title: string; at: string })[]; weigh_ins: WeighIn[] }>;
 }
 
+/**
+ * What a draft would add before it's saved (the Logged strip's preview): counted like an entry,
+ * in place of `replaces` when the draft changes one.
+ */
+export interface DraftLog { occurred: string; intake: IntakeItem[]; activity: ActivityItem[]; weight?: WeightRecord; replaces?: string }
+
 /** Totals by day between two dates (inclusive), from public entries and, while unlocked, private ones. */
-export async function healthSummary(vault: Vault, q: { from: string; to: string; items?: boolean }): Promise<HealthSummary> {
+export async function healthSummary(vault: Vault, q: { from: string; to: string; items?: boolean; draft?: DraftLog }): Promise<HealthSummary> {
   const from = q.from.slice(0, 10);
   const to = q.to.slice(0, 10);
   if (from > to) throw new FoodError("from must not be after to");
@@ -221,8 +228,9 @@ export async function healthSummary(vault: Vault, q: { from: string; to: string;
   const det = (d: string) => (detail[d] ??= { items: [], activity: [], weigh_ins: [] });
   const resolved = new Map<string, Awaited<ReturnType<Foods["nutrientsOf"]>> | Error>();
 
-  for (const e of vault.allEntries()) {
-    const m = e.meta as EntryMeta;
+  const metas = vault.allEntries().map((e) => e.meta as EntryMeta).filter((m) => m.id !== q.draft?.replaces);
+  if (q.draft) metas.push({ id: "draft", title: "This draft", occurred: q.draft.occurred, intake: q.draft.intake, activity: q.draft.activity } as EntryMeta);
+  for (const m of metas) {
     for (const item of m.intake ?? []) {
       const at = item.at ?? m.occurred;
       const d = dayOf(at);
@@ -270,7 +278,12 @@ export async function healthSummary(vault: Vault, q: { from: string; to: string;
 
   const trend = weightTrend(vault, to);
   const trendOf = new Map(trend.map((x) => [x.day, x]));
-  for (const w of weighIns(vault)) {
+  const draftWeight = q.draft?.weight && { at: q.draft.weight.at ?? q.draft.occurred, kg: q.draft.weight.kg, entry: "draft" };
+  const weights = [
+    ...weighIns(vault).filter((w) => w.entry !== q.draft?.replaces),
+    ...(draftWeight ? [{ ...draftWeight, day: dayOf(draftWeight.at) }] : []),
+  ].sort((a, b) => startKey(a.at).localeCompare(startKey(b.at)));
+  for (const w of weights) {
     if (w.day < from || w.day > to) continue;
     const t = day(w.day);
     t.weight_kg ??= w.kg;
@@ -318,11 +331,12 @@ export async function healthSummary(vault: Vault, q: { from: string; to: string;
  * 31 g fiber · 520 kcal exercise · ~12% estimated (2 items waiting for a lookup)". With goals, the
  * numbers say how far along they are: "1,420 of 2,100 kcal · 98/160 g protein · sodium 1,840/2,300 mg".
  */
-export async function daySoFar(vault: Vault, day: string, units: "us" | "metric" = "us"): Promise<{ day: string; line: string; totals?: DayTotals }> {
-  const s = await healthSummary(vault, { from: day, to: day });
+export async function daySoFar(vault: Vault, day: string, units: "us" | "metric" = "us", draft?: DraftLog): Promise<{ day: string; line: string; totals?: DayTotals }> {
+  const s = await healthSummary(vault, { from: day, to: day, draft });
   const t = s.days[0];
   const label = new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
   if (!t) return { day, line: `${label}: nothing logged yet.` };
+  const sofar = draft ? "with this entry" : "so far";
   const fmt = (n: number) => roundNutrient(n).toLocaleString("en-US");
   const goal = (id: string) => {
     const g = t.targets?.[id];
@@ -347,7 +361,97 @@ export async function daySoFar(vault: Vault, day: string, units: "us" | "metric"
   if (t.weight_kg !== undefined) parts.push(units === "metric" ? `${t.weight_kg.toFixed(1)} kg` : `${kgToLb(t.weight_kg).toFixed(1)} lb`);
   if (t.estimated_share >= 0.01) parts.push(`~${Math.round(t.estimated_share * 100)}% estimated`);
   const pending = t.pending ? ` (${t.pending} item${t.pending === 1 ? "" : "s"} waiting for a lookup)` : "";
-  return { day, line: `${label} so far: ${parts.join(" · ")}${pending}`, totals: t };
+  return { day, line: `${label} ${sofar}: ${parts.join(" · ")}${pending}`, totals: t };
+}
+
+// --- The Logged strip's preview ------------------------------------------------------------
+
+/**
+ * A draft's ~~~logged block priced from the food library: each food's name, calories and the
+ * amounts it can be measured in, and the day's line with the draft counted. Saves nothing; items
+ * that can't be counted (unknown food, a new one to look up, an amount that doesn't fit) say why
+ * and are left out of the line.
+ */
+export async function loggedPreview(vault: Vault, draft: LoggedDraft): Promise<LoggedPreview> {
+  const units = healthUnits();
+  const now = localIso();
+  const day = draft.day ?? now.slice(0, 10);
+  const occurred = day === now.slice(0, 10) ? now : `${day}T12:00:00`;
+  const counted: IntakeItem[] = [];
+  const intake: LoggedPreviewItem[] = [];
+  for (const raw of draft.intake) {
+    if (!raw.food) {
+      intake.push({ food: "", name: raw.lookup, problem: "A new food: looked up when you save.", units: [] });
+      continue;
+    }
+    const food = await vault.foods.get(parseFoodRef(raw.food).slug);
+    if (!food) {
+      intake.push({ food: raw.food, problem: `Unknown food "${raw.food}".`, units: [] });
+      continue;
+    }
+    const item: LoggedPreviewItem = { food: raw.food, name: food.meta.name, brand: food.meta.brand, units: await amountUnits(vault, raw.food, raw.unit, units) };
+    try {
+      const [norm] = await normalizeIntake(vault.foods, [{ ...raw, meal: raw.meal }]);
+      const r = await vault.foods.nutrientsOf(norm.food, norm.qty ?? 1, norm.unit);
+      item.kcal = Math.round(r.nutrients.calories ?? 0);
+      item.estimated = r.estimated || !!raw.estimated || undefined;
+      item.pending = r.pending || undefined;
+      counted.push(norm);
+    } catch (err: any) {
+      item.problem = err?.message ?? String(err);
+    }
+    intake.push(item);
+  }
+  let weight: WeightRecord | undefined;
+  try {
+    if (draft.weight !== undefined) weight = normalizeWeight(draft.weight, units === "metric" ? "kg" : "lb");
+  } catch { /* not a weight: left out */ }
+  let activity: ActivityItem[] = [];
+  try {
+    activity = normalizeActivity(vault, draft.activity ?? [], occurred, weight?.kg);
+  } catch { /* an activity without a name: left out */ }
+  const log: DraftLog = { occurred, intake: counted, activity, weight, replaces: draft.entry };
+  const { line } = await daySoFar(vault, day, units, log);
+  return {
+    day, units, intake,
+    activity: activity.map((a) => prune({ name: a.name, minutes: a.minutes, kcal: a.kcal })),
+    weight: weight && { kg: weight.kg, label: units === "metric" ? `${weight.kg.toFixed(1)} kg` : `${kgToLb(weight.kg).toFixed(1)} lb` },
+    line,
+  };
+}
+
+/**
+ * What a food can be measured in, for the card's unit picker: its serving, its portions, and a
+ * weight or volume unit when the serving has one (oz and cups in US units, g and ml in metric).
+ * The unit an item already uses comes first when it's none of those.
+ */
+async function amountUnits(vault: Vault, ref: string, current: string | undefined, units: "us" | "metric"): Promise<AmountUnit[]> {
+  const food = await vault.foods.require(parseFoodRef(ref).slug);
+  const s = food.meta.serving;
+  const out: AmountUnit[] = [{ unit: "", label: s.label, servings: 1 }];
+  const add = async (unit: string, label = unit) => {
+    if (out.some((u) => u.unit.toLowerCase() === unit.toLowerCase())) return;
+    try {
+      const { servings } = await vault.foods.amount(ref, 1, unit);
+      if (servings > 0) out.push({ unit, label, servings });
+    } catch { /* can't be measured that way */ }
+  };
+  for (const p of food.meta.portions ?? []) await add(p.label);
+  if (s.g) await add(units === "metric" ? "g" : "oz");
+  if (s.ml) for (const u of units === "metric" ? ["ml"] : ["cup", "fl oz"]) await add(u);
+  if (current && !out.some((u) => u.unit.toLowerCase() === current.toLowerCase())) {
+    const before = out.length;
+    await add(current);
+    if (out.length > before) {
+      // "sandwich" for a serving of "1 sandwich (219 g)", or "large" for a "1 large" portion, is
+      // that amount said another way: it takes the item's word. Anything else comes right after the serving.
+      const own = out.pop()!;
+      const same = out.findIndex((u) => Math.abs(u.servings - own.servings) < 1e-9);
+      if (same >= 0) out[same] = { ...out[same], unit: own.unit };
+      else out.splice(1, 0, own);
+    }
+  }
+  return out;
 }
 
 function nextDay(d: string): string {

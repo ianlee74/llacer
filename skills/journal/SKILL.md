@@ -152,7 +152,9 @@ exercise and weight. Only medications and health issues are private (section 4).
 6. **A weigh-in** becomes `weight` ("182.4 lb").
 7. **In the draft**, end with a **Logged** list: one line per meal with each food, its amount and
    its calories (from `food_find` / `food_upsert`), then exercise and weight, so the user can
-   catch a wrong match before saving.
+   catch a wrong match before saving. (The web app's draft card builds this list itself from a
+   `~~~logged` block, and lets the user change an amount or swap a food by tapping; its
+   instructions say how.)
 8. **Later corrections**: the wrong food or amount on an entry → `update_entry_meta` with the
    corrected `intake` (the whole list), or `add_intake` for something they forgot. Wrong nutrition
    for a food → `food_upsert` on that food (a correction: every entry that logged it updates).

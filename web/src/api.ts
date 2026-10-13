@@ -6,6 +6,7 @@ import {
   type ContactPatch, type ContactUpdate, type PasskeySetupStep, type PasskeyUnlockState,
   type FoodDetailResponse, type FoodListItem, type FoodPatch, type HealthDayResponse, type HealthGoalsResponse, type HealthTrendsResponse,
 } from "../../src/shared/api.ts";
+import type { LoggedDraft, LoggedPreview } from "../../src/shared/logged.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 
 export type { ContactAddress, ContactCard, ContactDate, ContactIdNumber, ContactPatch, ContactRelation, ContactUpdate, ContactValue, Employment } from "../../src/shared/api.ts";
@@ -152,6 +153,8 @@ export const api = {
     food: (slug: string) => call<FoodDetailResponse>(`/api/health/foods/${enc(slug)}`),
     /** A correction typed in the Health view: every entry that logged the food updates. */
     saveFood: (slug: string, patch: FoodPatch) => send<FoodDetailResponse>("PUT", `/api/health/foods/${enc(slug)}`, patch),
+    /** A draft card's Logged block, priced from the library, with the day it lands on. */
+    preview: (draft: LoggedDraft) => send<LoggedPreview>("POST", "/api/health/preview", draft),
     mergeFoods: (from: string, into: string, dryRun: boolean) =>
       send<{ dry_run: boolean; from: string; into: string; entries: number; recipes: string[]; added_aliases: string[] }>("POST", "/api/health/foods/merge", { from, into, dry_run: dryRun }),
   },
