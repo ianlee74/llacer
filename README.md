@@ -82,9 +82,11 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   Central, Open Food Facts, or the brand's own page) and kept in a food library under
   `foods/`, so the next Big Mac needs no lookup; every value says where it came from, and a
   correction updates every day that logged it. Exercise calories come from how hard the
-  activity is and your weight. The web app's **Health** view shows each day's meals and every
-  nutrient against its Daily Value, trends (weight with a smoothed trend line, calories, any
-  nutrient), and the food library. Meals, nutrients and weight are public; medications and
+  activity is and your weight. In the web app's chat, the draft's **Logged** list is tappable:
+  change a food's amount or swap it for another before saving, with the day's totals updating
+  as you go. The web app's **Health** view shows each day's meals and every nutrient against
+  its Daily Value, trends (weight with a smoothed trend line, calories, any nutrient), and the
+  food library. Meals, nutrients and weight are public; medications and
   health issues stay private.
 - **Food photos.** Send a photo instead of typing: a Nutrition Facts label goes into the food
   library at label accuracy (the Foods tab's **Scan label** does the same), and a plate of food

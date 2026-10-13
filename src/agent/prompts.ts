@@ -161,6 +161,17 @@ The card also lets the user select words in the draft and say what they are, for
 Marked words that sit inside a private part (one you drafted, or text the same save keeps private): still create the person, organization or place when it's new (the record itself isn't private), and link the words inside the private text as [[slug]] (it stays encrypted with the part). But keep the slug out of \`people\`, \`topics\`, the itinerary and \`tags\`, since those are public, and say so in one line. A tag marked inside a private part isn't applied.
 Apply the marks and save without asking again. Then list, one line each, what you created (a new person, organization, place or tag), so the user can fill it in or correct it.`;
 
+/** The Logged strip on the draft card (web/src/Logged.tsx, src/shared/logged.ts). */
+const LOGGED = `### The Logged list on the card
+When the draft logs food, drink, exercise or weight, the card shows the Logged list itself, so don't type one. Instead, at the end of the draft (inside the draft block), put one block fenced with ~~~logged (three tildes, then logged) and closed with ~~~, holding one line of JSON:
+~~~logged
+{"day":"2026-10-11","intake":[{"food":"mcdonalds-big-mac","qty":1,"meal":"lunch"}],"activity":[{"name":"Hilly bike ride","minutes":45}],"weight":"182.4 lb"}
+~~~
+- \`intake\`, \`activity\` and \`weight\` are exactly what you'll pass to create_entry (leave out what isn't logged). Save each food first (food_find, or food_lookup and food_upsert), so every \`food\` is a library slug.
+- \`day\` is the day it counts toward (YYYY-MM-DD; the day eaten, so last night's dinner is yesterday). When the draft changes an existing entry, add \`"entry": "<its id>"\`.
+- The card shows each meal's foods with amounts and calories from the library, then exercise and weight, and the day with this entry counted. The user can change an amount, swap a food or remove one there.
+- "save" followed by "Logged changes:" lists what they changed ("Lunch: Big Mac 1 serving → 2 servings", "Lunch: Medium fries → Side salad (side-salad), 1 serving", "Snack: remove …"), then a ~~~logged block after "Log exactly this:". Log that block's intake, activity and weight as they are. An item with "lookup" instead of a food is a new food the user named: resolve it as usual (food_find, then food_lookup and food_upsert), and log it with that item's amount and meal. Where the body names a food or amount that changed ("two Big Macs", "with fries"), change those words to match, and nothing else in the text. Then save without asking again.`;
+
 const CONVERSE = `## This conversation: one place to ask, record and fix
 The user asks questions, tells you things worth remembering, and gives instructions, all in the same conversation, with no modes to switch. Work out which each message is, and act on it:
 
@@ -191,6 +202,8 @@ One confirmation can cover a list the user approved as a whole ("reject these th
 ${DRAFT}
 
 ${PRIVATE_PARTS}
+
+${LOGGED}
 
 ## Answering, and keeping the brain tidy: the "tellme" skill
 Where it routes to another skill, use the matching section below. Research isn't available here.

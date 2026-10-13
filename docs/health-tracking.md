@@ -1,7 +1,7 @@
 # Health tracking: design
 
-Status: phases 1–5 built 2026-10-11; goals (phase 6, *Goals* below) built 2026-10-12; food photos
-(phase 7, *Food photos* below) built 2026-10-13. The "Later" list is still to come.
+Status: phases 1–5 built 2026-10-11; goals (phase 6, *Goals* below) built 2026-10-12; the Logged strip (phase 7) and food photos
+(phase 8, *Food photos* below) built 2026-10-13. The "Later" list is still to come.
 
 llacer tracks what you eat, how you move and what you weigh, from the journal entries you already
 write. There are no food forms. You write "Big Mac and a medium fries for lunch", and llacer finds
@@ -270,10 +270,46 @@ New settings go into `docs/configuration.md`, as `CONTRIBUTING.md` requires.
   - After saving, pass on the `day_so_far` line the save returned. If anything is pending, say the
     final numbers come with the evening check-in.
 - **The draft** ends with a **Logged** list (each meal's foods with amounts and calories, then
-  exercise and weight), so a wrong match is caught before saving. Corrections are said in words,
-  like any other change to the draft.
+  exercise and weight), so a wrong match is caught before saving. Corrections can be said in
+  words, like any other change to the draft, or made on the web app's Logged strip (below).
 - **`research`:** works through the food queue first (above).
 - **`tellme`:** answers nutrition questions with `health_summary`, and runs the backfill.
+
+## The Logged strip
+
+On the web app's draft card the Logged list is tappable, a light shortcut on top of chat rather
+than a form: change a food's amount or swap one food for another without typing a correction.
+
+- **Where it comes from.** In the web chat the agent doesn't type the list. Inside the draft it
+  writes a `~~~logged` block with one line of JSON: `day` (the day it counts toward), `entry` (only
+  when the draft changes an existing entry), and the `intake`, `activity` and `weight` it will pass
+  to `create_entry`. The foods are saved first, so each is a library slug. A block that doesn't
+  parse (still streaming, or malformed) shows folded as text. Parsing and the change list are in
+  `src/shared/logged.ts`, the strip in `web/src/Logged.tsx`. The CLI journal skill keeps its
+  typed list.
+- **Priced by the server.** `POST /api/health/preview` takes the block and returns each food's
+  name, calories (from the library, so every number traces to a sourced food), the amounts it can
+  be measured in, and the day's line with the draft counted ("Oct 13 with this entry: 1,352 kcal ·
+  …", `daySoFar` with the draft added in place of the entry it changes). It saves nothing.
+- **Amounts.** Tap a food: a − / + stepper (quarters below 1, halves from 1, 10 g or ml steps for
+  grams and millilitres) and a unit picker with the food's serving, its portions, and oz or cups
+  (g or ml in metric). Changing the unit keeps the amount of food the same.
+- **Swaps.** The same editor lists recently logged foods (`/api/health/foods?filter=recent`);
+  typing searches the library (the same ranking as `food_find`). "Look up "…" as a new food"
+  marks the item for the agent to resolve at save (`food_lookup`, `food_upsert`); its calories
+  show as "?" until then. A food can also be removed, and each change reset.
+- **Totals.** Each row's calories and the day line under the strip update as you change things
+  (the preview, debounced). The saved `day_so_far` line still comes from the save.
+- **Saving.** Nothing changes until Save, which sends `save` plus `Logged changes:` (one readable
+  line per change) and the edited block after "Log exactly this:". The agent logs that block as it
+  is, and changes the body only where it names a changed food or amount ("two Big Macs"), since
+  the text stays the record.
+- **Reach.** Foods only. Exercise and weight show on the strip but are corrected in words.
+- **Phones and keyboards.** Chips and every control are at least 44 px tall; the editor opens
+  inline under its meal, full width. Chips are buttons with `aria-expanded`; the stepper's
+  buttons say what they change; the swap search is a combobox (↑/↓ move, Enter picks); Esc closes
+  the editor and puts focus back on its chip; the day line is a polite live region. Only the
+  latest finished draft can be edited, like Save.
 
 ## Backfill
 
@@ -532,8 +568,10 @@ photo goes on the entry. The draft's Logged list shows every photo amount as `~`
 
 ## Phases
 
-All seven are built, with tests that use recorded USDA and Open Food Facts responses through a fake
-`fetch` (tests never call Claude or the network); goals have their own (`test/goals.test.ts`).
+All eight are built, with tests that use recorded USDA and Open Food Facts responses through a fake
+`fetch` (tests never call Claude or the network); goals, the Logged strip and food photos have
+their own (`test/goals.test.ts`, `test/logged.test.ts` with fixture foods only, and
+`test/photos.test.ts` with recorded 1×1 images).
 
 1. **Food library:** the catalog, `foods/` read and write, revisions and versions, `food_find`,
    `food_lookup` (USDA, Open Food Facts), `food_upsert`, `food_read`, `food_merge`, and the checks.
@@ -546,17 +584,19 @@ All seven are built, with tests that use recorded USDA and Open Food Facts respo
 6. **Goals:** `goals/` files (`src/core/goals.ts`), the profile fields, TDEE and the adaptive estimate, the
    four goal tools, goal numbers in `health_summary` and the "day so far" line, the Goals tab and
    the targets on Day and Trends, and the skill changes.
-7. **Food photos:** uploads and the inbox (`src/core/photos.ts`), photos in both engines,
+7. **The Logged strip:** the draft's `~~~logged` block, `POST /api/health/preview`, the recent-foods
+   list, the strip on the draft card (amounts, swaps, removes, the live day line) and the
+   "Logged changes:" save (*The Logged strip*, above).
+8. **Food photos:** uploads and the inbox (`src/core/photos.ts`), photos in both engines,
    `photo_view` and `photo_inbox`, entries' `photos`, label sources, `percent_dv` and the serving
    rule, the composer's camera button, photos on Day and food pages, Scan label, and the skill
-   changes. Tests use recorded 1×1 images (`test/photos.test.ts`).
+   changes.
 
 **Later:**
 - Food-delivery receipts from Gmail.
 - Links between food and mood or energy.
 - Smart scale import.
 - A weekly review entry.
-- A tappable Logged strip on the draft card (change an amount or swap a food without typing).
 - The Health view for a brain on another computer.
 
 ## Open questions

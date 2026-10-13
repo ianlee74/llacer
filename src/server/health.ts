@@ -1,10 +1,12 @@
 // The browser API behind the Health view (/api/health/*): a day's food, exercise and weight,
-// trends over a range, goals and how they're going, and the food library (list, read, correct, merge). A thin layer over
-// src/core/health.ts and src/core/foods.ts; nothing here calls the model. All of it is public
-// data (private entries count only while unlocked, like everywhere else).
+// trends over a range, goals and how they're going, the food library (list, read, correct, merge),
+// and the draft card's Logged preview. A thin layer over src/core/health.ts and src/core/foods.ts;
+// nothing here calls the model. All of it is public data (private entries count only while
+// unlocked, like everywhere else).
 import type { Vault } from "../core/vault.ts";
-import { FoodError } from "../core/foods.ts";
-import { dayOf, healthSummary, healthUnits, weightTrend } from "../core/health.ts";
+import { FoodError, parseFoodRef } from "../core/foods.ts";
+import { dayOf, healthSummary, healthUnits, loggedPreview, weightTrend } from "../core/health.ts";
+import { parseLogged } from "../shared/logged.ts";
 import { fileProposal, goalProgress, settleReached } from "../core/goals.ts";
 import { localIso, normalizeDate } from "../core/time.ts";
 import type { FoodDetailResponse, FoodListItem, FoodPatch, HealthDayResponse, HealthPhoto, HealthGoalsResponse, HealthTrendsResponse } from "../shared/api.ts";
@@ -63,6 +65,11 @@ async function route(vault: Vault, req: HealthRequest): Promise<unknown> {
     return trends(vault, from, to);
   }
   if (GET && a === "goals" && !b) return goals(vault, day(query.get("d"), localIso().slice(0, 10)));
+  if (POST && a === "preview" && !b) {
+    const draft = parseLogged(JSON.stringify(await req.body()));
+    if (!draft) throw new HealthError(400, "That isn't a Logged block (intake, activity and weight as JSON).");
+    return loggedPreview(vault, draft);
+  }
   if (a === "foods") {
     if (GET && !b) return { items: await foodList(vault, query.get("q") ?? "", query.get("filter") ?? "") };
     if (POST && b === "merge" && !c) {
@@ -165,9 +172,12 @@ async function weightGoal(vault: Vault, to: string): Promise<HealthTrendsRespons
 async function foodList(vault: Vault, q: string, filter: string): Promise<FoodListItem[]> {
   const counts = vault.foods.useCounts();
   const foods = q.trim() ? (await vault.foods.find(q, 200)).map((x) => x.food) : await vault.foods.all();
+  // "recent": the foods logged lately, latest first (the draft card's swap list).
+  const last = filter === "recent" ? lastLogged(vault) : undefined;
   const out: FoodListItem[] = [];
   for (const f of foods) {
     const m = f.meta;
+    if (last && !last.has(m.slug)) continue;
     const basis = await vault.foods.basis(m);
     if (filter === "pending" && !m.pending) continue;
     if (filter === "estimated" && basis !== "estimated") continue;
@@ -180,8 +190,25 @@ async function foodList(vault: Vault, q: string, filter: string): Promise<FoodLi
       protein: per?.nutrients.protein, updated: m.updated,
     });
   }
+  if (last) return out.sort((x, y) => last.get(y.slug)!.localeCompare(last.get(x.slug)!) || y.uses - x.uses).slice(0, RECENT);
   // A search keeps its ranking; the whole library is most used first.
   return q.trim() ? out : out.sort((x, y) => y.uses - x.uses || x.name.localeCompare(y.name));
+}
+
+/** How many foods the "recent" list holds. */
+const RECENT = 12;
+
+/** The day each food was last logged (slug → YYYY-MM-DD). */
+function lastLogged(vault: Vault): Map<string, string> {
+  const last = new Map<string, string>();
+  for (const e of vault.allEntries()) {
+    for (const i of e.meta.intake ?? []) {
+      const slug = parseFoodRef(String(i.food)).slug;
+      const d = dayOf(i.at ?? e.meta.occurred);
+      if ((last.get(slug) ?? "") < d) last.set(slug, d);
+    }
+  }
+  return last;
 }
 
 async function foodDetail(vault: Vault, slug: string): Promise<FoodDetailResponse> {
