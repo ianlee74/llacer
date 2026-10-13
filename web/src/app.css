@@ -456,7 +456,7 @@ button.cr-key:hover:not(:disabled) { color: var(--fg); }
 
 /* Explore (and Projects) instead of Converse; on a wide screen Explore keeps a conversation in a column
    beside it (once there is one: the ask box under every view starts it). */
-.shell.explore > .views-body > .app, .shell.today > .views-body > .app, .shell.work > .views-body > .app, .shell.health > .views-body > .app { display: none; }
+.shell.explore > .views-body > .app, .shell.today > .views-body > .app, .shell.projects > .views-body > .app, .shell.health > .views-body > .app { display: none; }
 .explore-view { flex: 1; min-width: 0; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 @media (min-width: 1180px) {
   .shell.explore.talking > .views-body > .app { display: grid; flex: 0 0 380px; border-right: 1px solid var(--line); }
