@@ -1,8 +1,8 @@
-// The unlock dialog (a passkey check when away from the PC, then the vault passphrase), the
+// The unlock dialog (passkey + PIN, or the vault passphrase after a passkey check when away), the
 // peek sheet a chip opens, (on the PC) the QR code that adds a passkey on another device, and the
 // brains manager.
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, passkeys, PasskeyNeeded, type Access, type BrainStatus, type Peek } from "./api.ts";
+import { api, passkeys, passkeyUnlock, PasskeyNeeded, type Access, type BrainStatus, type PasskeyUnlockState, type Peek, type UnlockResponse } from "./api.ts";
 import { ManageBrains } from "./Brains.tsx";
 import { encodeQr, qrToSvgPath } from "../../src/shared/qr.ts";
 import type { LinkTarget } from "./Markdown.tsx";
@@ -24,9 +24,11 @@ export function Modal({ label, onClose, children, className = "" }: { label: str
 }
 
 /**
- * Asks for the vault passphrase (not the sign-in code). On the PC it goes straight to llacer.
- * From another device, a passkey check comes first (it counts for a minute), and the unlock
- * lasts the shorter remote window.
+ * Unlocks private data. With a passkey set up to unlock here: the passkey and the llacer PIN
+ * (from another device that's also the passkey check). Otherwise, or as recovery, the vault
+ * passphrase: on the PC it goes straight to llacer; from another device a passkey check comes
+ * first (it counts for a minute), and the unlock lasts the shorter remote window. Setting up a
+ * passkey happens here too: it needs the recovery passphrase once.
  */
 export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked, onProgress }: {
   reason?: string; access?: Access;
@@ -41,6 +43,7 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
   const elsewhere = brains.filter((b) => b.remote && b.private_tier === "locked" && b.open).map((b) => b.name);
   const [passphrase, setPassphrase] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   /** The brain still to unlock after the first passphrase opened others, and what happened so far. */
   const [next, setNext] = useState<{ brain: string; done: string; canRemember: boolean } | null>(null);
   const [remember, setRemember] = useState(true);
@@ -50,21 +53,38 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
   const [options, setOptions] = useState<Awaited<ReturnType<typeof passkeys.prepareSignIn>> | null>(null);
   const [now, setNow] = useState(Date.now());
   const input = useRef<HTMLInputElement>(null);
+  /** Passkey + PIN unlock here, and which way the dialog asks (null: still finding out). */
+  const [pk, setPk] = useState<PasskeyUnlockState | null>(null);
+  const [mode, setMode] = useState<"passkey" | "passphrase" | "setup" | null>(null);
+  const [pin, setPin] = useState("");
+  const [pin2, setPin2] = useState("");
+  const [deviceName, setDeviceName] = useState("This PC");
+  const usable = (s: PasskeyUnlockState | null) => !!s && s.available && passkeys.supported() && s.passkeys.some((p) => p.here);
   // Leave a few seconds to type: a check about to run out is asked for again.
-  const needPasskey = !!remote && freshUntil - now < 10_000;
+  const needPasskey = mode === "passphrase" && !!remote && freshUntil - now < 10_000;
 
+  const loadPk = (then?: (s: PasskeyUnlockState | null) => void) =>
+    passkeyUnlock.state().then((s) => { setPk(s); then?.(s); }, () => { setPk(null); then?.(null); });
+  useEffect(() => { loadPk((s) => setMode(usable(s) ? "passkey" : "passphrase")); }, []);
   useEffect(() => {
     if (!remote) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [!!remote]);
   useEffect(() => {
+    if (!mode) return;
     if (!needPasskey) { input.current?.focus(); return; }
     let live = true;
     setOptions(null);
     passkeys.prepareSignIn().then((o) => live && setOptions(o), (err) => live && setError(err.message));
     return () => { live = false; };
-  }, [needPasskey]);
+  }, [needPasskey, mode]);
+
+  function switchTo(m: "passkey" | "passphrase" | "setup") {
+    setMode(m);
+    setError("");
+    setNotice("");
+  }
 
   async function confirm() {
     if (!options || busy) return;
@@ -82,6 +102,26 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
     }
   }
 
+  /** After an unlock: done, or ask for the brains that use another passphrase. */
+  function unlockedSome(r: UnlockResponse) {
+    if (r.still_locked?.length) {
+      const notes = [
+        `${(r.unlocked ?? []).map(nameOf).join(", ")} unlocked.`,
+        r.forgotten?.length ? `The remembered passphrase of ${r.forgotten.map(nameOf).join(", ")} no longer works.` : "",
+        r.unreachable?.length ? `${r.unreachable.map(nameOf).join(", ")} can't be reached right now.` : "",
+      ].filter(Boolean).join(" ");
+      const ask = r.still_locked.find((id) => !r.unreachable?.includes(id));
+      if (!ask) { onUnlocked(); return; }
+      setNext({ brain: ask, done: notes, canRemember: !!r.can_remember });
+      setMode("passphrase");
+      setBusy(false);
+      onProgress?.();
+      input.current?.focus();
+      return;
+    }
+    onUnlocked();
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!passphrase || busy) return;
@@ -90,21 +130,7 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
     try {
       const r = await api.unlock(passphrase, next?.brain, next ? remember : undefined);
       setPassphrase("");
-      if (r.still_locked?.length) {
-        const notes = [
-          `${(r.unlocked ?? []).map(nameOf).join(", ")} unlocked.`,
-          r.forgotten?.length ? `The remembered passphrase of ${r.forgotten.map(nameOf).join(", ")} no longer works.` : "",
-          r.unreachable?.length ? `${r.unreachable.map(nameOf).join(", ")} can't be reached right now.` : "",
-        ].filter(Boolean).join(" ");
-        const ask = r.still_locked.find((id) => !r.unreachable?.includes(id));
-        if (!ask) { onUnlocked(); return; }
-        setNext({ brain: ask, done: notes, canRemember: !!r.can_remember });
-        setBusy(false);
-        onProgress?.();
-        input.current?.focus();
-        return;
-      }
-      onUnlocked();
+      unlockedSome(r);
     } catch (err) {
       if (err instanceof PasskeyNeeded) setFreshUntil(0);
       setError((err as Error).message);
@@ -113,13 +139,132 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
     }
   }
 
+  async function submitPin(e: FormEvent) {
+    e.preventDefault();
+    if (!pin || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const r = await passkeyUnlock.unlock(pin);
+      setPin("");
+      unlockedSome(r);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+      // Five wrong PINs remove the passkey's unlock: then it's the passphrase.
+      loadPk((s) => { if (!usable(s)) setMode("passphrase"); });
+      input.current?.select();
+    }
+  }
+
+  async function setUp(e: FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    if (!/^\d{4,12}$/.test(pin)) { setError("Choose a PIN of 4 to 12 digits."); return; }
+    if (pin !== pin2) { setError("The PINs don't match."); return; }
+    setBusy(true);
+    setError("");
+    try {
+      const r = await passkeyUnlock.setUp({ name: remote ? undefined : deviceName.trim() || undefined, pin, passphrase });
+      setPassphrase("");
+      setPin("");
+      setPin2("");
+      await loadPk();
+      setMode("passkey");
+      setNotice(`✓ "${r.name}" is set up. Unlock with it and your PIN now, and from now on.`);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(id: string) {
+    setError("");
+    try {
+      await passkeyUnlock.remove(id);
+      await loadPk();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   const left = Math.max(0, Math.round((freshUntil - now) / 1000));
+  const canSetUp = !!pk?.available && passkeys.supported() && !next;
+  const elsewhereNote = elsewhere.length > 0 && ` ${elsewhere.join(" and ")} ${elsewhere.length === 1 ? "is" : "are"} on another computer: the passphrase goes to it over the encrypted link, and it unlocks there.`;
   return (
     <Modal label="Unlock private data" onClose={onClose}>
-      <form className="unlock" onSubmit={submit}>
-        <h2>Unlock private data</h2>
-        {reason && <p className="reason">{reason}</p>}
-        {needPasskey ? (
+      <div className="unlock">
+        <h2>{mode === "setup" ? "Unlock with a passkey" : "Unlock private data"}</h2>
+        {reason && mode !== "setup" && <p className="reason">{reason}</p>}
+        {mode === null ? null : mode === "passkey" ? (
+          <form onSubmit={submitPin}>
+            {notice && <p className="fine">{notice}</p>}
+            <p>Use your passkey{pk && pk.passkeys.filter((p) => p.here).length === 1 ? <> (<b>{pk.passkeys.find((p) => p.here)!.name}</b>)</> : null} and your <b>llacer PIN</b>.</p>
+            <label className="field">
+              <span>llacer PIN</span>
+              <input ref={input} type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="off" value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} required aria-invalid={!!error} autoFocus />
+            </label>
+            {error && <p className="error" role="alert">{error}</p>}
+            <p className="fine">
+              {remote
+                ? `Private data locks again after ${remote.unlock_minutes} minute${remote.unlock_minutes === 1 ? "" : "s"}, or when you lock it. `
+                : "Private data locks again after a while, or when you lock it. "}
+              Neither the PIN nor your keys are sent to Claude.{" "}
+              <button type="button" className="linkbtn" onClick={() => switchTo("passphrase")}>Use the recovery passphrase instead</button>
+            </p>
+            <div className="row">
+              <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
+              <button className="btn-primary" disabled={busy || !pin}>{busy ? "Unlocking…" : "Unlock with passkey"}</button>
+            </div>
+          </form>
+        ) : mode === "setup" ? (
+          <form onSubmit={setUp}>
+            <p>
+              {remote
+                ? <>Unlock from this device with the passkey it signs in with (<b>{remote.passkey}</b>) and a PIN you choose, instead of typing the passphrase.</>
+                : <>Unlock on this PC with a passkey (Windows Hello, or a security key) and a PIN you choose, instead of typing the passphrase.</>}
+              {" "}Your passphrase stays the way to recover: keep it somewhere safe.
+            </p>
+            {pk && pk.passkeys.length > 0 && (
+              <ul className="passkey-list">
+                {pk.passkeys.map((p) => (
+                  <li key={`${p.rp_id}:${p.id}`}>
+                    <b>{p.name}</b> <span className="fine">{p.rp_id === "localhost" ? "this PC" : p.rp_id} · last used {p.last_used?.slice(0, 10) ?? "never"}</span>
+                    {!remote && <button type="button" className="linkbtn" onClick={() => remove(p.id)}>Remove</button>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {!remote && (
+              <label className="field">
+                <span>Name it</span>
+                <input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} maxLength={60} />
+              </label>
+            )}
+            <label className="field">
+              <span>New llacer PIN (4–12 digits)</span>
+              <input ref={input} type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} required />
+            </label>
+            <label className="field">
+              <span>Repeat the PIN</span>
+              <input type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" value={pin2}
+                onChange={(e) => setPin2(e.target.value.replace(/\D/g, ""))} required />
+            </label>
+            <label className="field">
+              <span>Recovery passphrase (once, to set it up)</span>
+              <input type="password" autoComplete="current-password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} required />
+            </label>
+            {error && <p className="error" role="alert">{error}</p>}
+            <p className="fine">Five wrong PINs in a row and the passkey stops unlocking; the passphrase sets it up again.</p>
+            <div className="row">
+              <button type="button" className="btn-ghost" onClick={() => switchTo(usable(pk) ? "passkey" : "passphrase")}>Back</button>
+              <button className="btn-primary" disabled={busy || !pin || !pin2 || !passphrase}>{busy ? "Setting up…" : "Set up with passkey"}</button>
+            </div>
+          </form>
+        ) : needPasskey ? (
           <>
             <p><b>Step 1 of 2:</b> confirm it's you with your passkey. You're away from the PC, so llacer checks each time.</p>
             {error && <p className="error" role="alert">{error}</p>}
@@ -129,7 +274,7 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
             </div>
           </>
         ) : (
-          <>
+          <form onSubmit={submit}>
             {remote && <p className="fine">✓ Passkey confirmed. <b>Step 2 of 2</b>, within {left} s.</p>}
             {next ? (
               <p>✓ {next.done} <b>{nameOf(next.brain)}</b> uses a different passphrase: enter it to unlock that brain too, or skip it.</p>
@@ -149,15 +294,25 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
               {remote
                 ? `It goes to llacer on your PC over HTTPS and is never sent to Claude. Private data locks again after ${remote.unlock_minutes} minute${remote.unlock_minutes === 1 ? "" : "s"}, or when you lock it.`
                 : "It stays on this PC and is never sent to Claude. Private data locks again after a while, or when you lock it."}
-              {elsewhere.length > 0 && ` ${elsewhere.join(" and ")} ${elsewhere.length === 1 ? "is" : "are"} on another computer: the passphrase goes to it over the encrypted link, and it unlocks there.`}
+              {elsewhereNote}
             </p>
+            {!next && (usable(pk)
+              ? <p className="fine"><button type="button" className="linkbtn" onClick={() => switchTo("passkey")}>Unlock with your passkey and PIN instead</button></p>
+              : canSetUp
+                ? <p className="fine">Tired of typing it? <button type="button" className="linkbtn" onClick={() => switchTo("setup")}>Unlock with a passkey and PIN instead</button></p>
+                : pk?.localhost_url && passkeys.supported()
+                  ? <p className="fine">To unlock with a passkey and PIN, <a href={pk.localhost_url}>open llacer at localhost</a> (passkeys need a host name).</p>
+                  : null)}
             <div className="row">
               <button type="button" className="btn-ghost" onClick={next ? onUnlocked : onClose}>{next ? "Skip" : "Cancel"}</button>
               <button className="btn-primary" disabled={busy || !passphrase}>{busy ? "Unlocking…" : next ? `Unlock ${nameOf(next.brain)}` : "Unlock"}</button>
             </div>
-          </>
+          </form>
         )}
-      </form>
+        {mode === "passkey" && canSetUp && (
+          <p className="fine"><button type="button" className="linkbtn" onClick={() => switchTo("setup")}>Manage passkeys</button></p>
+        )}
+      </div>
     </Modal>
   );
 }

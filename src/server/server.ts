@@ -21,14 +21,15 @@ import { fileURLToPath } from "node:url";
 import { Vault } from "../core/vault.ts";
 import { BrainSet, addBrain, addRemoteBrain, removeBrain, setDefaultBrain, updateBrain, type BrainDef } from "../core/brains.ts";
 import * as keyring from "../core/keyring.ts";
-import { openIdentity } from "../core/crypto.ts";
+import { generateKeypair, openIdentity, protectIdentity, recoveryPhrase } from "../core/crypto.ts";
+import { PasskeyUnlockError, type Rp } from "../core/passkey-unlock.ts";
 import { LinkError, formatCode } from "../core/link.ts";
 import { UnlockPrompt } from "../core/unlock.ts";
 import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
 import { appDataDir } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { CSRF_HEADER, type AuthState, type BrainStatus, type BrainsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type UnlockResponse } from "../shared/api.ts";
+import { CSRF_HEADER, type AuthState, type BrainStatus, type BrainsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PasskeyUnlockState, type UnlockResponse } from "../shared/api.ts";
 import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from "./links.ts";
 import { JobQueue, type Job } from "./jobs.ts";
 import { ConversationLocked, ConversationStore, compactEvents } from "./conversations.ts";
@@ -40,7 +41,7 @@ import { handleWorkAcross } from "./work-brains.ts";
 import { handleHealth } from "./health.ts";
 import { FamilyError, addFamilyLink, familyTree, removeFamilyLink, selfSlug, setGender } from "./family.ts";
 import { ContactError, updateContact } from "./contact.ts";
-import { AuthError, ENROLL_MINUTES, FRESH_MS, RemoteAuth, SESSION_COOKIE, createEnrollment, type Session } from "./auth.ts";
+import { AuthError, ENROLL_MINUTES, FRESH_MS, RemoteAuth, SESSION_COOKIE, createEnrollment, listPasskeys, type Session } from "./auth.ts";
 import { AuditLog, type AuditEvent } from "./audit.ts";
 import type { RemoteSettings } from "./settings.ts";
 import { certProblems, readTls, watchTls } from "./tls.ts";
@@ -260,8 +261,13 @@ export class LlacerServer {
   }
 
   get origin(): string { return `http://${this.host}:${this.port}`; }
+  /**
+   * Where the PC's browser opens the web app: localhost (the same listener as 127.0.0.1), since
+   * passkeys need a host name, not an address (passkey + PIN unlock, src/core/passkey-unlock.ts).
+   */
+  get browserOrigin(): string { return `http://localhost:${this.port}`; }
   /** Opening this sets the session cookie; the code never appears in later URLs. */
-  get launchUrl(): string { return `${this.origin}/signin?t=${this.browserToken}`; }
+  get launchUrl(): string { return `${this.browserOrigin}/signin?t=${this.browserToken}`; }
   get mcpUrl(): string { return `${this.origin}/mcp`; }
 
   /**
@@ -273,7 +279,7 @@ export class LlacerServer {
       this.handle(req, res, via).catch((err) => {
         if (res.headersSent) { res.end(); return; }
         // A LinkError says why a brain on another computer couldn't answer (503 while it's off).
-        send(res, err instanceof HttpError ? err.status : err instanceof AuthError ? 400 : err instanceof LinkError && err.offline ? 503 : 500, { error: err.message });
+        send(res, err instanceof HttpError || err instanceof PasskeyUnlockError ? err.status : err instanceof AuthError ? 400 : err instanceof LinkError && err.offline ? 503 : 500, { error: err.message });
       });
     };
     const behindProxy = this.remote?.proxy;
@@ -304,8 +310,8 @@ export class LlacerServer {
     }
     for (const b of this.brains.openBrains()) this.watch(b);
     this.brains.onOpen = (b) => this.watch(b);
-    this.context.unlock.onUnlock = (via, minutes) => {
-      if (via === "page") this.audit.record({ event: "unlock", origin: "unlock page", minutes });
+    this.context.unlock.onUnlock = (via, minutes, _brains, passkey) => {
+      if (via === "page") this.audit.record({ event: "unlock", origin: "unlock page", minutes, ...(passkey ? { method: "passkey" as const, unlock_passkey: passkey } : {}) });
     };
     const info: ServerInfo = { url: this.origin, worker_token: this.workerToken, pid: process.pid };
     await mkdir(path.dirname(serverInfoPath()), { recursive: true });
@@ -590,6 +596,7 @@ export class LlacerServer {
     // window. On this PC, without a passphrase, it opens the passphrase page instead. Either way
     // it unlocks the one Vault, which the chat's tools (/mcp) read too, and a request_unlock
     // waiting in a conversation carries on.
+    if (p === "/api/unlock/passkey" || p.startsWith("/api/unlock/passkey")) return this.handlePasskeyUnlock(req, res, p, who);
     if (POST && p === "/api/unlock") {
       await this.brains.open(this.brains.select(selection));
       if (!this.brains.openBrains().some((b) => (b.remote ? !!b.reader.config.recipient : existsSync(b.vault.identityPath)))) throw new HttpError(400, "Private tier not set up. Run `brain init`.");
@@ -967,7 +974,7 @@ export class LlacerServer {
     if (req.method === "GET" && p === "/api/brains") return send(res, 200, list());
     if (who.where !== "local") throw new HttpError(404, "Not found.");
     if (this.brains.ephemeral) throw new HttpError(409, "llacer was started with --vault (or LLACER_VAULT), so it uses that one folder. Restart it without to manage brains.");
-    const change = async (f: () => Promise<unknown>, after?: () => Promise<unknown>) => {
+    const change = async (f: () => Promise<unknown>, after?: () => Promise<unknown>, extra: object = {}) => {
       try {
         await f();
       } catch (err: any) {
@@ -976,7 +983,7 @@ export class LlacerServer {
       this.brains.reload();
       await this.brains.open();
       await after?.();
-      return send(res, 200, list());
+      return send(res, 200, { ...list(), ...extra });
     };
     const b = req.method === "GET" || req.method === "DELETE" ? {} : await body(req);
     const str = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : undefined);
@@ -997,13 +1004,32 @@ export class LlacerServer {
     if (req.method === "POST" && p === "/api/brains") {
       const folder = str(b.path);
       if (!folder || !path.isAbsolute(folder)) throw new HttpError(400, "Give the vault's full folder path.");
+      // A new vault gets a private tier with a generated recovery passphrase (shown once): the
+      // passkeys set up to unlock open it too, and so does the default brain's passphrase.
+      let made: { identity: string; phrase: string } | undefined;
+      let def: BrainDef | undefined;
+      const extra: { recovery_phrase?: string; passkey_unlock?: boolean; remembered?: boolean } = {};
       return change(async () => {
         if (!existsSync(path.join(folder, ".brain", "config.json"))) {
           if (b.create !== true) throw new HttpError(400, `No llacer vault in ${folder}. Ask to create one, or run \`brain init "${folder}"\`.`);
-          (await Vault.init(folder)).close();
+          let recipient: string | undefined;
+          if (b.private !== false) {
+            const kp = await generateKeypair();
+            made = { identity: kp.identity, phrase: recoveryPhrase() };
+            await mkdir(path.join(folder, ".brain"), { recursive: true });
+            await atomicWrite(new Vault(folder).identityPath, await protectIdentity(kp.identity, made.phrase));
+            recipient = kp.recipient;
+          }
+          (await Vault.init(folder, { recipient })).close();
         }
-        await addBrain({ path: folder, name: str(b.name), color: str(b.color) });
-      });
+        def = await addBrain({ path: folder, name: str(b.name), color: str(b.color) });
+      }, async () => {
+        if (!made || !def) return;
+        extra.recovery_phrase = made.phrase;
+        await this.context.unlock.passkeys.cover(def.id, made.identity);
+        extra.passkey_unlock = this.context.unlock.passkeys.any();
+        extra.remembered = await this.context.unlock.remember(def.id, made.phrase).catch(() => false);
+      }, extra);
     }
     const m = /^\/api\/brains\/([^/]+)(\/default|\/passphrase)?$/.exec(p);
     if (!m || !this.brains.has(decodeURIComponent(m[1]))) throw new HttpError(404, "No such brain.");
@@ -1038,8 +1064,99 @@ export class LlacerServer {
     if (req.method === "PATCH" && !m[2]) {
       return change(() => updateBrain(id, { name: str(b.name), color: str(b.color), enabled: typeof b.enabled === "boolean" ? b.enabled : undefined }));
     }
-    if (req.method === "DELETE" && !m[2]) return change(() => removeBrain(id));
+    if (req.method === "DELETE" && !m[2]) return change(async () => { await removeBrain(id); await this.context.unlock.passkeys.forgetBrain(id); });
     throw new HttpError(405, "Not allowed.");
+  }
+
+  /** Where a passkey ceremony happens: the PC's web app at localhost, or the public host name. */
+  private passkeyRp(req: IncomingMessage, who: Caller): Rp | null {
+    if (who.where === "remote") return { origin: this.remote!.origin, rpId: this.remote!.hostname };
+    const port = /^localhost:(\d+)$/.exec((req.headers.host ?? "").toLowerCase())?.[1];
+    return port ? { origin: `http://localhost:${port}`, rpId: "localhost" } : null;
+  }
+
+  /**
+   * Passkey + PIN unlock (src/core/passkey-unlock.ts). GET /api/unlock/passkeys lists them.
+   * Setting one up: POST …/passkeys/new {name} (on the PC: options to make a passkey, then
+   * …/passkeys/created {response}; elsewhere: the passkey this device signed in with), then
+   * …/passkeys/enroll {response, prf, pin, passphrase, name}: the recovery passphrase is needed
+   * to set one up, even while unlocked. DELETE …/passkeys/<id> (this PC only). Unlocking:
+   * POST /api/unlock/passkey/options, then /api/unlock/passkey {response, prf, pin}; from another
+   * device that passkey check is the fresh one a remote unlock needs.
+   */
+  private async handlePasskeyUnlock(req: IncomingMessage, res: ServerResponse, p: string, who: Caller): Promise<void> {
+    const unlock = this.context.unlock;
+    const store = unlock.passkeys;
+    const rp = this.passkeyRp(req, who);
+    const by: Omit<AuditEvent, "event"> = who.where === "local" ? { origin: "local" } : { origin: "remote", ip: who.ip, passkey: who.session!.passkeyName };
+    const needRp = (): Rp => {
+      if (!rp) throw new HttpError(400, `Passkeys need llacer opened at localhost: ${this.browserOrigin}/`);
+      return rp;
+    };
+    if (req.method === "GET" && p === "/api/unlock/passkeys") {
+      const out: PasskeyUnlockState = {
+        passkeys: store.list().filter((x) => who.where === "local" || x.rp_id === rp?.rpId).map((x) => ({ ...x, here: x.rp_id === rp?.rpId })),
+        available: !!rp,
+        ...(rp ? {} : { localhost_url: this.launchUrl }),
+      };
+      return send(res, 200, out);
+    }
+    if (req.method !== "POST" && req.method !== "DELETE") throw new HttpError(405, "Not allowed.");
+    const b = req.method === "POST" ? await body(req) : {};
+    if (req.method === "DELETE") {
+      const m = /^\/api\/unlock\/passkeys\/([^/]+)$/.exec(p);
+      if (!m) throw new HttpError(404, "Not found.");
+      if (who.where !== "local") throw new HttpError(403, "Remove passkeys on the PC.");
+      const gone = await store.remove(decodeURIComponent(m[1]));
+      if (!gone.length) throw new HttpError(404, "No such passkey.");
+      for (const g of gone) this.audit.record({ event: "unlock-passkey-removed", ...by, unlock_passkey: g.name });
+      return send(res, 200, { removed: gone.map((g) => g.name) });
+    }
+    if (p === "/api/unlock/passkeys/new") {
+      const r = needRp();
+      if (who.where === "local") {
+        const step: PasskeySetupStep = { create: await store.registrationOptions(r, typeof b.name === "string" && b.name.trim() ? b.name.trim().slice(0, 60) : "this PC") };
+        return send(res, 200, step);
+      }
+      // Another device: the passkey it signed in with.
+      const cred = listPasskeys(this.opts.authDir).find((x) => x.id === who.session!.passkey);
+      if (!cred) throw new HttpError(400, "Sign in again with your passkey first.");
+      const step: PasskeySetupStep = { get: await store.enrollOptions(r, { id: cred.id, public_key: cred.public_key, counter: cred.counter, transports: cred.transports }) };
+      return send(res, 200, step);
+    }
+    if (p === "/api/unlock/passkeys/created") {
+      if (who.where !== "local") throw new HttpError(404, "Not found.");
+      const step: PasskeySetupStep = { get: await store.verifyRegistration(b.response, needRp()) };
+      return send(res, 200, step);
+    }
+    if (p === "/api/unlock/passkeys/enroll") {
+      const r = needRp();
+      await this.brains.open(this.brains.select());
+      if (typeof b.passphrase !== "string" || !b.passphrase) throw new HttpError(400, "Type your recovery passphrase: it's needed once to set up a passkey.");
+      const identities = await unlock.identitiesFor(b.passphrase);
+      if (!identities.size) {
+        this.audit.record({ event: "unlock-refused", ...by, reason: "wrong passphrase setting up a passkey" });
+        throw new HttpError(403, "That isn't the passphrase of any brain on this PC.");
+      }
+      const name = typeof b.name === "string" && b.name.trim() ? b.name : who.where === "remote" ? who.session!.passkeyName : "This PC";
+      const added = await store.enroll({ ...r, response: b.response, prf: b.prf, pin: String(b.pin ?? ""), name, identities });
+      this.audit.record({ event: "unlock-passkey-added", ...by, unlock_passkey: added.name });
+      return send(res, 200, { ok: true, name: added.name, brains: [...identities.keys()] });
+    }
+    if (p === "/api/unlock/passkey/options") return send(res, 200, await store.unlockOptions(needRp()));
+    if (p === "/api/unlock/passkey") {
+      const r = needRp();
+      await this.brains.open(this.brains.select());
+      const out = await unlock.submitPasskey({ ...r, response: b.response, prf: b.prf, pin: String(b.pin ?? ""), ...(who.where === "remote" ? { ttlMinutes: this.remote!.unlockMinutes } : {}) });
+      if (!out.ok) {
+        this.audit.record({ event: "unlock-refused", ...by, method: "passkey", reason: out.error });
+        throw new HttpError(403, out.error);
+      }
+      this.audit.record({ event: "unlock", ...by, method: "passkey", unlock_passkey: out.passkey, minutes: out.ttl_minutes });
+      const resp: UnlockResponse = { status: "unlocked", private_entries: out.private_entries, ttl_minutes: out.ttl_minutes, unlocked: out.unlocked, still_locked: out.still_locked, unreachable: out.unreachable, forgotten: out.forgotten, can_remember: unlock.canRemember };
+      return send(res, 200, resp);
+    }
+    throw new HttpError(404, "Not found.");
   }
 
   // --- Worker API: the worker long-polls for jobs and posts back what Claude does ----

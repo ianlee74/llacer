@@ -3,7 +3,7 @@
 // entries go to; badges say which brain something is from when more than one is read. A brain is a
 // folder on this computer or one another computer's llacer serves (connected by a code).
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { api, getBrainSelection, setBrainSelection, type BrainStatus, type ContextResponse, type LinkCreated, type LinksResponse } from "./api.ts";
+import { api, getBrainSelection, setBrainSelection, type BrainStatus, type BrainsResponse, type ContextResponse, type LinkCreated, type LinksResponse } from "./api.ts";
 
 /** Colors for brains that don't choose one: distinct in light and dark themes. */
 const PALETTE = ["#4c6ef5", "#e8590c", "#2f9e44", "#ae3ec9", "#1098ad", "#d6336c"];
@@ -159,17 +159,28 @@ export function ManageBrains({ onChanged }: { onChanged(): void }) {
   const [create, setCreate] = useState(false);
   const [passphrase, setPassphrase] = useState("");
   const [remember, setRemember] = useState(true);
+  /** A vault just created: its generated recovery passphrase, shown once until dismissed. */
+  const [recovery, setRecovery] = useState<{ name: string; phrase: string; passkeys: boolean; remembered: boolean } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const recoveryBox = useRef<HTMLDivElement>(null);
+  // Shown above the list: bring it into view (the form that made it is further down).
+  useEffect(() => { if (recovery) recoveryBox.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [recovery]);
   /** The brain whose passphrase is being typed to remember (Manage brains → Remember). */
   const [asking, setAsking] = useState<string | null>(null);
 
   const load = () => api.brains.list().then((r) => { setList(r.brains); setPinned(r.pinned); }, (err) => setError(err.message));
   useEffect(() => { void load(); }, []);
 
-  async function run(f: () => Promise<{ brains: BrainStatus[] }>) {
+  async function run(f: () => Promise<BrainsResponse | { brains: BrainStatus[] }>) {
     setBusy(true);
     setError("");
     try {
-      setList((await f()).brains);
+      const r = await f();
+      setList(r.brains);
+      if ("recovery_phrase" in r && r.recovery_phrase) {
+        setRecovery({ name: name.trim() || folder.trim(), phrase: r.recovery_phrase, passkeys: !!r.passkey_unlock, remembered: !!r.remembered });
+        setCopied(false);
+      }
       onChanged();
       return true;
     } catch (err) {
@@ -211,6 +222,21 @@ export function ManageBrains({ onChanged }: { onChanged(): void }) {
   if (pinned) return <p>llacer was started with <code>--vault</code>, so it uses that one folder. Start it without to manage brains.</p>;
   return (
     <div className="manage-brains">
+      {recovery && (
+        <div className="recovery" role="status" ref={recoveryBox}>
+          <p><b>Save the recovery passphrase for {recovery.name}.</b> It's shown only now. Keep it in your password manager, or on paper somewhere safe: without it (and without a passkey that unlocks), its private entries can't be read.</p>
+          <div className="recovery-phrase">{recovery.phrase}</div>
+          <p className="fine">
+            {recovery.passkeys ? "Your passkeys (with your PIN) unlock it. " : ""}
+            {recovery.remembered ? "Unlocking the default brain unlocks it too. " : ""}
+            {!recovery.passkeys && !recovery.remembered ? "Unlock it with this passphrase, then set up a passkey and PIN in the Unlock dialog. " : ""}
+          </p>
+          <div className="row">
+            <button type="button" className="btn-ghost" onClick={() => navigator.clipboard?.writeText(recovery.phrase).then(() => setCopied(true), () => {})}>{copied ? "Copied" : "Copy"}</button>
+            <button type="button" className="btn-primary" onClick={() => setRecovery(null)}>I've saved it</button>
+          </div>
+        </div>
+      )}
       <ul className="plain">
         {list.map((b, i) => (
           <li key={b.id} className="brain-row">
@@ -265,7 +291,7 @@ export function ManageBrains({ onChanged }: { onChanged(): void }) {
         )}
         <label className="field"><span>Name</span>
           <input value={name} onChange={(e) => setName(e.target.value)} placeholder={mode === "code" ? "Its name there" : "Work"} /></label>
-        {mode === "folder" && <label className="fine"><input type="checkbox" checked={create} onChange={(e) => setCreate(e.target.checked)} /> Create a new, empty vault there (add a private tier later with <code>brain init</code>)</label>}
+        {mode === "folder" && <label className="fine"><input type="checkbox" checked={create} onChange={(e) => setCreate(e.target.checked)} /> Create a new, empty vault there, with private entries (llacer generates its recovery passphrase)</label>}
         {mode === "code" && canRemember && (
           <>
             <label className="field"><span>Its passphrase (optional)</span>

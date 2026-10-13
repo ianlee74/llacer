@@ -7,7 +7,7 @@ import { localIso } from "../core/time.ts";
 import type { Log } from "./log.ts";
 
 export interface AuditEvent {
-  event: "unlock" | "lock" | "auto-lock" | "unlock-refused" | "signin" | "enroll" | "signout";
+  event: "unlock" | "lock" | "auto-lock" | "unlock-refused" | "signin" | "enroll" | "signout" | "unlock-passkey-added" | "unlock-passkey-removed";
   /** "local" (this PC), "remote" (signed in with a passkey), "unlock page" (the PC's passphrase page) or "link" (another computer's llacer). */
   origin: "local" | "remote" | "unlock page" | "timer" | "link";
   /** The remote address. */
@@ -16,6 +16,10 @@ export interface AuditEvent {
   passkey?: string;
   minutes?: number;
   reason?: string;
+  /** How it was unlocked, when not with the passphrase: "passkey" (passkey + PIN, src/core/passkey-unlock.ts). */
+  method?: "passkey";
+  /** The passkey that unlocked (or was set up to). */
+  unlock_passkey?: string;
 }
 
 export class AuditLog {

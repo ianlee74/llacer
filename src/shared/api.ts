@@ -152,6 +152,12 @@ export interface BrainsResponse {
   default_brain: string;
   /** Started with --vault (or LLACER_VAULT): one brain, and the registry can't be changed here. */
   pinned: boolean;
+  /** Creating a vault: its generated recovery passphrase, shown once. */
+  recovery_phrase?: string;
+  /** …and passkey + PIN unlock opens it too. */
+  passkey_unlock?: boolean;
+  /** …and its passphrase was remembered under the default brain's key. */
+  remembered?: boolean;
 }
 
 export interface ContextResponse {
@@ -197,6 +203,24 @@ export type Access =
     /** Seconds left in which the last passkey check still counts for unlocking (0: check again first). */
     passkey_fresh_seconds: number;
   };
+
+/** GET /api/unlock/passkeys: passkey + PIN unlock (src/core/passkey-unlock.ts). */
+export interface PasskeyUnlockState {
+  /** Every passkey set up to unlock; `here`: it can be used on this page's host name. */
+  passkeys: { id: string; name: string; rp_id: string; created: string; last_used?: string; here: boolean }[];
+  /** Passkeys work on this page: the PC's web app at localhost, or the public host name. */
+  available: boolean;
+  /** On the PC at 127.0.0.1: the same web app at localhost, where passkeys work. */
+  localhost_url?: string;
+}
+
+/** POST /api/unlock/passkeys/new and …/created: the next WebAuthn ceremony of setting one up. */
+export interface PasskeySetupStep {
+  /** Make a new passkey (on the PC): registration options. */
+  create?: unknown;
+  /** Ask the passkey for its PRF secret: sign-in options with the PRF extension (salts base64url). */
+  get?: unknown;
+}
 
 /** GET /api/auth, which answers without signing in. */
 export interface AuthState {

@@ -416,6 +416,46 @@ test("remote unlock: a fresh passkey check, then the passphrase; a shorter windo
   }
 });
 
+test("remote passkey unlock: the passkey the phone signs in with, plus a PIN; the remote window; logged", async () => {
+  const t = await setup();
+  try {
+    const { cookie } = await t.enroll();
+    // Set it up: the passkey this phone signed in with is asked for its PRF secret, and the recovery passphrase once.
+    const { get } = (await t.remote("/api/unlock/passkeys/new", { body: {}, cookie })).data;
+    assert.deepEqual(get.allowCredentials.map((c: any) => c.id), [t.passkey.id.toString("base64url")]);
+    const set = await t.remote("/api/unlock/passkeys/enroll", { body: { response: t.passkey.assert(get), prf: t.passkey.prf(get), pin: "2468", passphrase: PASSPHRASE }, cookie });
+    assert.equal(set.status, 200, JSON.stringify(set.data));
+    assert.equal(set.data.name, "Maya's phone");
+    assert.equal(t.v.session.unlocked, false, "setting up doesn't unlock");
+    assert.equal((await t.remote(`/api/unlock/passkeys/${t.passkey.id.toString("base64url")}`, { method: "DELETE", cookie })).status, 403, "removed on the PC only");
+
+    // An hour later (no fresh sign-in): the passkey + PIN is the check, and it unlocks for the remote window.
+    t.clock.offset = 3_600_000;
+    const o = (await t.remote("/api/unlock/passkey/options", { body: {}, cookie })).data;
+    const ok = await t.remote("/api/unlock/passkey", { body: { response: t.passkey.assert(o), prf: t.passkey.prf(o), pin: "2468" }, cookie });
+    assert.equal(ok.status, 200, JSON.stringify(ok.data));
+    assert.equal(ok.data.ttl_minutes, t.settings.unlockMinutes);
+    assert.equal(t.v.session.unlocked, true);
+    assert.equal(t.v.allEntries(true).length, 1);
+    t.v.session.lock();
+
+    // Without user verification it isn't accepted, whatever the PIN.
+    const o2 = (await t.remote("/api/unlock/passkey/options", { body: {}, cookie })).data;
+    assert.equal((await t.remote("/api/unlock/passkey", { body: { response: t.passkey.assert(o2, { uv: false }), prf: t.passkey.prf(o2), pin: "2468" }, cookie })).status, 403);
+
+    const log = (await t.auditLog()).map((e) => [e.event, e.origin, e.method ?? "", e.unlock_passkey ?? ""].join(" ").trim());
+    assert.deepEqual(log, [
+      "enroll remote",
+      "unlock-passkey-added remote  Maya's phone",
+      "unlock remote passkey Maya's phone",
+      "lock local",
+      "unlock-refused remote passkey",
+    ]);
+  } finally {
+    await t.close();
+  }
+});
+
 test("Explore over HTTPS: behind the passkey session, and nothing private while locked", async () => {
   const { v, remote, enroll, close } = await setup();
   try {

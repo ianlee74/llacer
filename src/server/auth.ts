@@ -81,7 +81,10 @@ export function listPasskeys(dir?: string): StoredPasskey[] {
   return readJson<PasskeyFile | null>(file("passkeys.json", dir), null)?.passkeys ?? [];
 }
 
-/** Removes passkeys by name or ID (prefix). Browsers signed in with them are signed out on their next request. */
+/**
+ * Removes passkeys by name or ID (prefix). Browsers signed in with them are signed out on their
+ * next request. (Their PIN unlock, if any, is passkey-unlock.ts's: `brain passkey remove` removes both.)
+ */
 export async function removePasskeys(match: string, dir?: string): Promise<StoredPasskey[]> {
   const f = file("passkeys.json", dir);
   const data = readJson<PasskeyFile | null>(f, null);

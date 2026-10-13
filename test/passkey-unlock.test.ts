@@ -1,0 +1,270 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync } from "node:fs";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { generateKeypair, openIdentity, protectIdentity, recoveryPhrase } from "../src/core/crypto.ts";
+import { MAX_WRONG_PINS, PasskeyUnlock } from "../src/core/passkey-unlock.ts";
+import { UnlockPrompt, type UnlockTarget } from "../src/core/unlock.ts";
+import { writeRegistry } from "../src/core/app-config.ts";
+import { BrainSet } from "../src/core/brains.ts";
+import { LlacerServer } from "../src/server/server.ts";
+import type { Vault } from "../src/core/vault.ts";
+import { tempVault } from "./helpers.ts";
+import { SoftAuthenticator } from "./fixtures/soft-authenticator.ts";
+
+process.env.LLACER_DATA = mkdtempSync(path.join(os.tmpdir(), "llacer-data-"));
+
+const RP = { origin: "http://localhost:4823", rpId: "localhost" };
+
+async function privateBrain(passphrase: string): Promise<Vault> {
+  const { identity, recipient } = await generateKeypair();
+  const v = await tempVault({ recipient });
+  await writeFile(v.identityPath, await protectIdentity(identity, passphrase));
+  await v.createEntry({ title: `Secret ${passphrase}`, body: "hidden", occurred: "2024-01-01" }, { private: true });
+  return v;
+}
+
+/** Makes a passkey on "this PC" and sets it up to unlock `identities` with `pin`. */
+async function setUp(store: PasskeyUnlock, identities: Map<string, string>, pin = "2468", key = new SoftAuthenticator(RP.origin)) {
+  const create = await store.registrationOptions(RP, "this PC");
+  assert.ok((create as any).extensions?.prf, "asks whether the passkey supports PRF");
+  const get = await store.verifyRegistration(key.register(create), RP);
+  await store.enroll({ ...RP, response: key.assert(get), prf: key.prf(get)!, pin, name: "Windows Hello", identities });
+  return key;
+}
+
+/** One passkey + PIN unlock attempt. */
+async function attempt(store: PasskeyUnlock, key: SoftAuthenticator, pin: string) {
+  const o = await store.unlockOptions(RP);
+  return store.unlock({ ...RP, response: key.assert(o), prf: key.prf(o) ?? "", pin });
+}
+
+test("recovery phrase: 24 base32 characters in six groups, different each time", () => {
+  const a = recoveryPhrase(), b = recoveryPhrase();
+  assert.match(a, /^([0-9A-HJKMNP-TV-Z]{4}-){5}[0-9A-HJKMNP-TV-Z]{4}$/);
+  assert.notEqual(a, b);
+});
+
+test("passkey unlock: a passkey and PIN open the brains' identities; nothing on disk does alone", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-pk-"));
+  const store = new PasskeyUnlock({ dir });
+  const a = await generateKeypair(), b = await generateKeypair();
+  const key = await setUp(store, new Map([["a", a.identity]]));
+  assert.deepEqual(store.list().map((p) => [p.name, p.rp_id]), [["Windows Hello", "localhost"]]);
+  assert.ok(store.any("localhost") && !store.any("llacer.example.com"));
+
+  const stored = await readFile(path.join(dir, "passkey-unlock.json"), "utf8");
+  assert.ok(!stored.includes(a.identity) && !stored.includes("2468"), "neither the identity nor the PIN is stored");
+  assert.ok(!(await readFile(path.join(dir, "passkey-unlock", "a.age"), "latin1")).includes("AGE-SECRET-KEY"), "the brain's key file is encrypted");
+
+  const opened = await attempt(store, key, "2468");
+  assert.equal(opened.passkey, "Windows Hello");
+  assert.equal(opened.identities.get("a"), a.identity);
+
+  // A brain made later is encrypted to the passkey too, with nothing but the public key.
+  await store.cover("b", b.identity);
+  assert.deepEqual([...(await attempt(store, key, "2468")).identities.keys()].sort(), ["a", "b"]);
+
+  // Another authenticator can't answer for this one, even with the right PIN.
+  const other = new SoftAuthenticator(RP.origin);
+  const o = await store.unlockOptions(RP);
+  const forged = { ...key.assert(o), response: other.assert(o).response };
+  await assert.rejects(store.unlock({ ...RP, response: forged, prf: key.prf(o)!, pin: "2468" }), /wasn't accepted/);
+  // A replayed answer doesn't work either: each challenge is good once.
+  const o2 = await store.unlockOptions(RP);
+  const once = key.assert(o2);
+  await store.unlock({ ...RP, response: once, prf: key.prf(o2)!, pin: "2468" });
+  await assert.rejects(store.unlock({ ...RP, response: once, prf: key.prf(o2)!, pin: "2468" }), /wasn't accepted/);
+});
+
+test("passkey unlock: wrong PINs count, a right one resets them, and the fifth in a row removes the passkey", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-pk-"));
+  const store = new PasskeyUnlock({ dir });
+  const a = await generateKeypair();
+  const key = await setUp(store, new Map([["a", a.identity]]), "13579");
+  await assert.rejects(attempt(store, key, "0000"), /Wrong PIN\. 4 more tries/);
+  await assert.rejects(attempt(store, key, "1111"), /Wrong PIN\. 3 more tries/);
+  assert.equal((await attempt(store, key, "13579")).identities.get("a"), a.identity);
+  for (let i = 1; i < MAX_WRONG_PINS; i++) await assert.rejects(attempt(store, key, "9999"), /Wrong PIN/);
+  await assert.rejects(attempt(store, key, "9999"), (err: any) => err.removed === true && /no longer unlocks/.test(err.message));
+  assert.equal(store.any(), false);
+  assert.equal(existsSync(path.join(dir, "passkey-unlock")), false, "with no passkeys left, the brains' key files go");
+  await assert.rejects(attempt(store, key, "13579"), /No passkey unlocks llacer here/);
+});
+
+test("passkey unlock: set-up needs a PRF-capable passkey and a 4–12 digit PIN", async () => {
+  const store = new PasskeyUnlock({ dir: await mkdtemp(path.join(os.tmpdir(), "llacer-pk-")) });
+  const ids = new Map([["a", (await generateKeypair()).identity]]);
+  const key = new SoftAuthenticator(RP.origin).withoutPrf();
+  const create = await store.registrationOptions(RP, "x");
+  const get = await store.verifyRegistration(key.register(create), RP);
+  await assert.rejects(store.enroll({ ...RP, response: key.assert(get), prf: key.prf(get) ?? "", pin: "1234", name: "x", identities: ids }), /doesn't support the PRF extension/);
+  await assert.rejects(store.enroll({ ...RP, response: key.assert(get), prf: "x".repeat(43), pin: "12", name: "x", identities: ids }), /4 to 12 digits/);
+  assert.equal(store.any(), false);
+});
+
+test("unlock: a passkey opens its brains, remembered passphrases the rest, and a passphrase unlock keeps new passkeys current", async () => {
+  const personal = await privateBrain("personal words");
+  const work = await privateBrain("work words");
+  const targets: UnlockTarget[] = [
+    { id: "personal", name: "Personal", kind: "folder", vault: personal },
+    { id: "work", name: "Work", kind: "folder", vault: work },
+  ];
+  const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-pk-"));
+  const prompt = new UnlockPrompt(() => targets, { open: () => {}, keyringDir: dir, defaultId: () => "personal" });
+  const via: string[] = [];
+  prompt.onUnlock = (v, _t, brains, passkey) => via.push(`${v}:${brains.join(",")}:${passkey ?? "passphrase"}`);
+
+  assert.equal((await prompt.identitiesFor("wrong words")).size, 0);
+  const ids = await prompt.identitiesFor("personal words");
+  assert.deepEqual([...ids.keys()], ["personal"], "only the brains this passphrase opens");
+  const key = await setUp(prompt.passkeys, ids);
+
+  // Work's passphrase is remembered under Personal's key: the passkey opens Personal, Personal opens Work.
+  assert.ok(await prompt.remember("work", "work words"));
+  let o = await prompt.passkeys.unlockOptions(RP);
+  const r = await prompt.submitPasskey({ ...RP, response: key.assert(o), prf: key.prf(o)!, pin: "2468" });
+  assert.ok(r.ok);
+  assert.deepEqual(r.ok && [r.unlocked, r.still_locked, r.passkey, r.private_entries], [["personal", "work"], [], "Windows Hello", 2]);
+  assert.ok(personal.session.unlocked && work.session.unlocked);
+
+  // Unlocking Work with its passphrase encrypts its key to the passkey too.
+  personal.session.lock();
+  work.session.lock();
+  assert.ok((await prompt.submit("work words")).ok);
+  assert.deepEqual(await prompt.passkeys.coveredBrains(), ["personal", "work"]);
+  work.session.lock();
+  o = await prompt.passkeys.unlockOptions(RP);
+  const wrong = await prompt.submitPasskey({ ...RP, response: key.assert(o), prf: key.prf(o)!, pin: "1111" });
+  assert.deepEqual(wrong.ok === false && wrong.error, `Wrong PIN. ${MAX_WRONG_PINS - 1} more tries before this passkey stops unlocking llacer.`);
+  assert.ok(!personal.session.unlocked);
+  assert.deepEqual(via, ["dialog:personal,work:Windows Hello", "dialog:work:passphrase"]);
+});
+
+test("unlock page: with a passkey set up on this PC it opens at localhost and offers passkey + PIN", async () => {
+  const v = await privateBrain("page words");
+  const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-pk-"));
+  let url = "";
+  const prompt = new UnlockPrompt(() => [{ id: "me", name: "Me", kind: "folder", vault: v }], { open: (u) => { url = u; }, keyringDir: dir });
+  /** Opens the page (as request_unlock does); `waiting` is the agent's request. */
+  const openPage = async () => {
+    url = "";
+    const waiting = prompt.request(5_000);
+    while (!url) await new Promise((r) => setTimeout(r, 10));
+    return { waiting };
+  };
+  // No passkey: the page is as before, at 127.0.0.1.
+  let { waiting } = await openPage();
+  assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\//);
+  assert.doesNotMatch(await (await fetch(url)).text(), /Unlock with passkey/);
+  await fetch(url, { method: "POST", body: new URLSearchParams({ passphrase: "page words" }) });
+  await waiting;
+  v.session.lock();
+
+  // Set up in the web app on the PC (any localhost port: the same RP ID).
+  const key = await setUp(prompt.passkeys, await prompt.identitiesFor("page words"), "8642");
+
+  ({ waiting } = await openPage());
+  assert.match(url, /^http:\/\/localhost:\d+\//, "passkeys need a host name");
+  const page = await (await fetch(url)).text();
+  assert.match(page, /Unlock with passkey/);
+  assert.match(page, /or the recovery passphrase/);
+  const pageKey = Object.assign(key, { origin: new URL(url).origin }); // the page's own port
+  const o = await (await fetch(`${url}/passkey-options`, { method: "POST" })).json();
+  const res = await (await fetch(`${url}/passkey`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ response: pageKey.assert(o), prf: pageKey.prf(o), pin: "8642" }) })).json();
+  assert.deepEqual(res, { message: "Unlocked for 15 minutes. You can close this tab and return to Claude.", done: true });
+  assert.equal((await waiting).status, "unlocked");
+  assert.ok(v.session.unlocked);
+});
+
+/** One brain with a private tier behind a running server; the PC's browser at localhost. */
+async function serverSetup() {
+  process.env.LLACER_DATA = await mkdtemp(path.join(os.tmpdir(), "llacer-data-"));
+  delete process.env.LLACER_VAULT;
+  const personal = await privateBrain("recovery words here");
+  personal.close();
+  await writeRegistry({ brains: [{ id: "personal", name: "Personal", path: personal.root, enabled: true }], default_brain: "personal" });
+  const brains = BrainSet.resolve({ indexPath: (d) => path.join(path.dirname(d.path!), `${d.id}-pk.sqlite`) });
+  await brains.open();
+  const server = new LlacerServer(brains, { webRoot: path.join(process.env.LLACER_DATA, "no-web") });
+  await server.start(0);
+  const local = `http://localhost:${new URL(server.origin).port}`;
+  const cookie = (await fetch(server.launchUrl, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
+  const api = async (p: string, body?: unknown, opts: { base?: string; method?: string } = {}) => {
+    const res = await fetch(`${opts.base ?? local}${p}`, {
+      method: opts.method ?? (body === undefined ? "GET" : "POST"),
+      headers: { cookie, "Content-Type": "application/json", "x-llacer": "1" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, data: await res.json() as any };
+  };
+  return { server, brains, api, local, close: async () => { await server.stop(); brains.close(); } };
+}
+
+test("server: set up passkey unlock on the PC (needs the recovery passphrase), unlock with it, remove it", async () => {
+  const { server, brains, api, local, close } = await serverSetup();
+  try {
+    // At 127.0.0.1 passkeys can't work: the answer says where to go instead.
+    const at127 = await api("/api/unlock/passkeys", undefined, { base: server.origin });
+    assert.equal(at127.data.available, false);
+    assert.match(at127.data.localhost_url, /^http:\/\/localhost:\d+\/signin\?t=/);
+    assert.equal((await api("/api/unlock/passkeys/new", {}, { base: server.origin })).status, 400);
+
+    assert.deepEqual((await api("/api/unlock/passkeys")).data, { passkeys: [], available: true });
+    const key = new SoftAuthenticator(local);
+    const { create } = (await api("/api/unlock/passkeys/new", { name: "Hello" })).data;
+    const { get } = (await api("/api/unlock/passkeys/created", { response: key.register(create) })).data;
+    const wrongPass = await api("/api/unlock/passkeys/enroll", { response: key.assert(get), prf: key.prf(get), pin: "2468", passphrase: "nope", name: "Hello" });
+    assert.equal(wrongPass.status, 403);
+    // The passphrase is checked before the passkey's answer: the same answer still works.
+    const ok = await api("/api/unlock/passkeys/enroll", { response: key.assert(get), prf: key.prf(get), pin: "2468", passphrase: "recovery words here", name: "Hello" });
+    assert.equal(ok.status, 200, JSON.stringify(ok.data));
+    assert.deepEqual(ok.data, { ok: true, name: "Hello", brains: ["personal"] });
+
+    const o = (await api("/api/unlock/passkey/options", {})).data;
+    const bad = await api("/api/unlock/passkey", { response: key.assert(o), prf: key.prf(o), pin: "0000" });
+    assert.equal(bad.status, 403);
+    assert.match(bad.data.error, /Wrong PIN/);
+    const o2 = (await api("/api/unlock/passkey/options", {})).data;
+    const unlocked = await api("/api/unlock/passkey", { response: key.assert(o2), prf: key.prf(o2), pin: "2468" });
+    assert.equal(unlocked.status, 200, JSON.stringify(unlocked.data));
+    assert.equal(unlocked.data.status, "unlocked");
+    assert.ok(brains.vault("personal").session.unlocked);
+
+    const list = (await api("/api/unlock/passkeys")).data;
+    assert.deepEqual(list.passkeys.map((p: any) => [p.name, p.rp_id, p.here]), [["Hello", "localhost", true]]);
+    const removed = await api(`/api/unlock/passkeys/${encodeURIComponent(list.passkeys[0].id)}`, undefined, { method: "DELETE" });
+    assert.deepEqual(removed.data, { removed: ["Hello"] });
+    assert.equal((await api("/api/unlock/passkey/options", {})).status, 400);
+  } finally {
+    await close();
+  }
+});
+
+test("server: a new vault gets a generated recovery passphrase, the passkeys open it, and the default brain remembers it", async () => {
+  const { brains, api, local, close } = await serverSetup();
+  try {
+    const key = new SoftAuthenticator(local);
+    const { create } = (await api("/api/unlock/passkeys/new", {})).data;
+    const { get } = (await api("/api/unlock/passkeys/created", { response: key.register(create) })).data;
+    assert.equal((await api("/api/unlock/passkeys/enroll", { response: key.assert(get), prf: key.prf(get), pin: "2468", passphrase: "recovery words here" })).status, 200);
+
+    const folder = path.join(await mkdtemp(path.join(os.tmpdir(), "llacer-new-")), "journal");
+    const made = await api("/api/brains", { path: folder, name: "Journal", create: true });
+    assert.equal(made.status, 200, JSON.stringify(made.data));
+    assert.match(made.data.recovery_phrase, /^([0-9A-Z]{4}-){5}[0-9A-Z]{4}$/);
+    assert.equal(made.data.passkey_unlock, true);
+    assert.equal(made.data.remembered, true);
+    const id = made.data.brains.find((b: any) => b.name === "Journal").id;
+    const identity = await openIdentity(new Uint8Array(await readFile(brains.vault(id).identityPath)), made.data.recovery_phrase);
+    assert.match(identity, /^AGE-SECRET-KEY-/);
+
+    const o = (await api("/api/unlock/passkey/options", {})).data;
+    const r = await api("/api/unlock/passkey", { response: key.assert(o), prf: key.prf(o), pin: "2468" });
+    assert.deepEqual(r.data.unlocked?.sort(), [id, "personal"].sort());
+  } finally {
+    await close();
+  }
+});

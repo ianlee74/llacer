@@ -3,7 +3,7 @@ import {
   CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type BrainsResponse, type LinkCreated, type LinksResponse, type UnlockResponse, type ContextResponse, type ConversationDoc, type ConversationInfo, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent, type JobState,
   type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
-  type ContactPatch, type ContactUpdate,
+  type ContactPatch, type ContactUpdate, type PasskeySetupStep, type PasskeyUnlockState,
   type FoodDetailResponse, type FoodListItem, type FoodPatch, type HealthDayResponse, type HealthGoalsResponse, type HealthTrendsResponse,
 } from "../../src/shared/api.ts";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
@@ -12,7 +12,7 @@ export type { ContactAddress, ContactCard, ContactDate, ContactIdNumber, Contact
 export type {
   Access, AuthState, BrainStatus, BrainsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
   Opening, Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
-  MapTiles, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
+  MapTiles, PasskeyUnlockState, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
 export { EXPLORE_STREAMS, PRIORITIES } from "../../src/shared/api.ts";
 export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthTarget, HealthTrendsResponse } from "../../src/shared/api.ts";
@@ -109,7 +109,7 @@ export const api = {
   brains: {
     list: () => call<BrainsResponse>("/api/brains"),
     /** Registers a vault folder (create: a new, empty vault there), or another computer's brain by its connection code (its passphrase, checked there, is remembered). This PC only. */
-    add: (b: { path: string; name?: string; color?: string; create?: boolean } | { code: string; name?: string; color?: string; passphrase?: string }) => send<BrainsResponse>("POST", "/api/brains", b),
+    add: (b: { path: string; name?: string; color?: string; create?: boolean; private?: boolean } | { code: string; name?: string; color?: string; passphrase?: string }) => send<BrainsResponse>("POST", "/api/brains", b),
     /** Remembers a brain's passphrase (checked first) under the default brain's key, or forgets it. This PC only. */
     rememberPassphrase: (id: string, passphrase: string) => send<BrainsResponse>("POST", `/api/brains/${enc(id)}/passphrase`, { passphrase }),
     forgetPassphrase: (id: string) => send<BrainsResponse>("DELETE", `/api/brains/${enc(id)}/passphrase`),
@@ -270,6 +270,56 @@ export const passkeys = {
     }
     await post("/api/auth/enroll/verify", { token, response, name });
   },
+};
+
+const fromB64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
+const toB64url = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+/**
+ * A passkey check that also asks for the passkey's PRF secret (the salts come base64url, per
+ * credential). The secret is taken out of the answer and sent beside it.
+ */
+async function prfAssert(optionsJSON: any): Promise<{ response: unknown; prf: string }> {
+  const salts: Record<string, { first: string }> = optionsJSON?.extensions?.prf?.evalByCredential ?? {};
+  const evalByCredential = Object.fromEntries(Object.entries(salts).map(([id, v]) => [id, { first: fromB64url(v.first) }]));
+  let response;
+  try {
+    response = await startAuthentication({ optionsJSON: { ...optionsJSON, extensions: { ...optionsJSON.extensions, prf: { evalByCredential } } } });
+  } catch (err) {
+    throw passkeyError(err);
+  }
+  const first = (response.clientExtensionResults as any)?.prf?.results?.first as ArrayBuffer | undefined;
+  if (!first) throw new Error("This passkey can't unlock llacer: its authenticator doesn't support the PRF extension. Use another one (a current phone, Windows Hello, or a security key), or the passphrase.");
+  return { response: { ...response, clientExtensionResults: {} }, prf: toB64url(first) };
+}
+
+/** Passkey + PIN unlock (src/core/passkey-unlock.ts). */
+export const passkeyUnlock = {
+  state: () => call<PasskeyUnlockState>("/api/unlock/passkeys"),
+  /**
+   * Sets one up: on the PC a new passkey is made (Windows Hello, a security key); elsewhere the
+   * passkey this device signs in with is used. The recovery passphrase is needed once.
+   */
+  async setUp(o: { name?: string; pin: string; passphrase: string }): Promise<{ name: string; brains: string[] }> {
+    let step = await post<PasskeySetupStep>("/api/unlock/passkeys/new", { name: o.name });
+    if (step.create) {
+      let response;
+      try {
+        response = await startRegistration({ optionsJSON: step.create as Parameters<typeof startRegistration>[0]["optionsJSON"] });
+      } catch (err) {
+        const e = err as Error;
+        throw e.name === "InvalidStateError" ? new Error("This PC already has a passkey that unlocks llacer. Remove it below to set up a new one.") : passkeyError(err);
+      }
+      step = await post<PasskeySetupStep>("/api/unlock/passkeys/created", { response });
+    }
+    const { response, prf } = await prfAssert(step.get);
+    return post("/api/unlock/passkeys/enroll", { response, prf, pin: o.pin, passphrase: o.passphrase, name: o.name });
+  },
+  async unlock(pin: string): Promise<UnlockResponse> {
+    const { response, prf } = await prfAssert(await post("/api/unlock/passkey/options"));
+    return post<UnlockResponse>("/api/unlock/passkey", { response, prf, pin });
+  },
+  remove: (id: string) => send<{ removed: string[] }>("DELETE", `/api/unlock/passkeys/${enc(id)}`),
 };
 
 /**
