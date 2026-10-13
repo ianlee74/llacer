@@ -134,10 +134,14 @@ async function today(vault: Vault, date: string, scope: "work" | "all" = "work")
     const p = projectOf(vault, t.meta) ?? "";
     rest.set(p, (rest.get(p) ?? 0) + 1);
   }
+  // The ones with no project have no project page to list them, so they come along (Today shows them on request).
+  const later = (await vault.todos.list({ sort: "order", limit: 1000 })).items
+    .filter((t) => !shownIds.has(t.id) && included.has(t.id) && !projectOf(vault, t as any)).slice(0, 200);
   return {
     date, entries, drafts: (await vault.drafts.list()).map(draftView), reminders,
     todos: shown.slice(0, 30).map((t) => workTodo(vault, t as any)),
     more: [...rest].map(([p, count]) => ({ project: p || undefined, title: p ? vault.getTopic(p)?.meta.title : undefined, count })).sort((a, b) => b.count - a.count),
+    later: later.map((t) => workTodo(vault, t as any)),
     locked: lockedNow(vault),
   };
 }

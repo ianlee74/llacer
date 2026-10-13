@@ -3,7 +3,9 @@
 // earlier entry in place, and ⤢ moves one into the side panel (or full width). A new entry is
 // reviewed with llacer before it's saved: it asks about what's unclear, shows a draft to approve,
 // and saves it with its dated facts on the timeline; then the review leaves the page. Reminders and the
-// to-dos that matter today, personal ones too, are on the right; click one to change it. "Check
+// to-dos that matter today, personal ones too, are on the right; click one to change it. The list
+// scrolls while "Add a to-do" stays at the panel's foot; "+N more" opens a project's list in Work,
+// or shows the rest that have no project right there. "Check
 // in" starts the daily journal conversation with llacer. On a phone the two columns are tabs.
 // With several brains read, everything comes from all of them, each item with its brain's dot.
 // The ask box sits at the foot of the journal's column, so the right panel runs the full height.
@@ -39,6 +41,8 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const [pane, setPane] = useState<Pane>("log");
   const [focusEntry, setFocusEntry] = useState<{ id: string; mode: "panel" | "full" } | null>(null);
   const [quick, setQuick] = useState("");
+  /** The brains whose "+N more (no project)" list is showing ("" for a single brain). */
+  const [showLater, setShowLater] = useState<Set<string>>(new Set());
   const [fresh, setFresh] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [now, setNow] = useState(() => localNow().slice(11, 16));
@@ -201,21 +205,46 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
 
         <aside className="wtoday" aria-label="Reminders and to-dos">
           {isToday && (
-            <section className="tsec">
+            <section className="tsec rems">
               <div className="tsec-h"><span className="section-label">Reminders</span><span className="fine">today</span></div>
               {day && <Reminders items={day.reminders} now={now} date={day.date} />}
             </section>
           )}
-          <section className="tsec">
+          <section className="tsec todos">
             <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{day?.todos.length ?? ""}</span></div>
-            {day && <TodoItems items={day.todos} setItems={(f) => setDay((cur) => cur && { ...cur, todos: f(cur.todos) })} projects={projects} onError={setNotice} />}
-            {day && day.todos.length === 0 && <p className="muted small">Nothing urgent today.</p>}
-            {day?.more.map((m) => (
-              <button key={`${m.brain ?? ""}:${m.project ?? "none"}`} type="button" className="linkbtn more" disabled={!m.project}
-                onClick={() => m.project && go({ view: "work", project: m.project, tab: "todos" })}>
-                +{m.count} more{m.title ? ` in ${m.title}` : " (no project)"}
-              </button>
-            ))}
+            <div className="tlist">
+              {day && <TodoItems items={day.todos} setItems={(f) => setDay((cur) => cur && { ...cur, todos: f(cur.todos) })} projects={projects} onError={setNotice} />}
+              {day && day.todos.length === 0 && <p className="muted small">Nothing urgent today.</p>}
+              {day?.more.map((m) => {
+                const brain = m.brain ?? "";
+                if (m.project) {
+                  return (
+                    <button key={`${brain}:${m.project}`} type="button" className="linkbtn more" title="Open this project's to-dos in Work"
+                      onClick={() => go({ view: "work", project: m.project, tab: "todos" })}>
+                      +{m.count} more in {m.title ?? m.project}
+                    </button>
+                  );
+                }
+                // No project, so no page to open: they show here, below today's.
+                const open = showLater.has(brain);
+                const items = day.later.filter((t) => (t.brain ?? "") === brain);
+                return (
+                  <div key={`${brain}:none`} className="later">
+                    <button type="button" className="linkbtn more" aria-expanded={open}
+                      onClick={() => setShowLater((cur) => { const next = new Set(cur); if (!next.delete(brain)) next.add(brain); return next; })}>
+                      {open ? `Hide the ${m.count} with no project` : `+${m.count} more (no project)`}
+                    </button>
+                    {open && (
+                      <TodoItems items={items} projects={projects} onError={setNotice} reorder={false}
+                        setItems={(f) => {
+                          setDay((cur) => cur && { ...cur, later: [...cur.later.filter((t) => (t.brain ?? "") !== brain), ...f(items)] });
+                          void loadDay(); // the count, and a to-do made P1 or due soon moves up to today's
+                        }} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
             <form onSubmit={addQuick}>
               <input className="quickadd" value={quick} onChange={(e) => setQuick(e.target.value)} aria-label="Add a to-do" placeholder="Add a to-do" />
             </form>
