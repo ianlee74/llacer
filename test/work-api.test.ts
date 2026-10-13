@@ -59,6 +59,12 @@ test("Work API: today's log, drafts appended with start and end, edits with conf
     const saved = (await api(`/drafts/${draft.id}`, "PUT", { body: "Venue call.\n- [ ] Book the bus", title: "Venue call", expected_rev: draft.rev })).data;
     assert.equal((await api(`/drafts/${draft.id}`, "PUT", { body: "stale", expected_rev: draft.rev })).status, 409);
     assert.equal((await api("/today")).data.drafts.length, 1);
+    // Reviewed with llacer (Today): the draft remembers its conversation, until it's cleared.
+    const reviewing = (await api(`/drafts/${draft.id}`, "PUT", { conversation: "3f2a9c1e-review" })).data;
+    assert.equal(reviewing.conversation, "3f2a9c1e-review");
+    assert.equal((await api("/today")).data.drafts[0].conversation, "3f2a9c1e-review");
+    assert.equal((await api(`/drafts/${draft.id}`, "PUT", { conversation: "../etc" })).status, 400, "only conversation ids");
+    assert.equal((await api(`/drafts/${draft.id}`, "PUT", { conversation: "" })).data.conversation, undefined, "back to editing");
     const appended = (await api(`/drafts/${saved.id}/append`, "POST", {})).data;
     assert.equal(appended.entry.title, "Venue call");
     assert.equal(appended.entry.occurred, draft.started);

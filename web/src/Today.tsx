@@ -1,13 +1,16 @@
 // Today: the day's journal and what's on your plate. The journal in the middle is every entry
 // that day, work or not; you write in it ("+ Write an entry", or N), ✎ or a double-click edits an
-// earlier entry in place, and ⤢ moves one into the side panel (or full width). Reminders and the
+// earlier entry in place, and ⤢ moves one into the side panel (or full width). A new entry is
+// reviewed with llacer before it's saved: it asks about what's unclear, shows a draft to approve,
+// and saves it with its dated facts on the timeline; then the review leaves the page. Reminders and the
 // to-dos that matter today, personal ones too, are on the right; click one to change it. "Check
 // in" starts the daily journal conversation with llacer. On a phone the two columns are tabs.
 // With several brains read, everything comes from all of them, each item with its brain's dot.
+// The ask box sits at the foot of the journal's column, so the right panel runs the full height.
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "./api.ts";
 import type { Route } from "./router.ts";
-import { DraftCard, EntryCard } from "./work/Entries.tsx";
+import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager, TemplateMenu } from "./work/Templates.tsx";
 import { Reminders, TodoItems } from "./work/Todos.tsx";
 
@@ -16,10 +19,14 @@ export const localNow = (d = new Date()) => new Date(d.getTime() - d.getTimezone
 const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 const shift = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return localNow(d).slice(0, 10); };
 
-export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkInBusy }: {
+export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSignedOut, onCheckIn, checkInBusy, dock }: {
   date?: string; go(r: Route): void; reloadKey: string; onUnlock(): void;
+  /** The private tier is unlocked (a review's private data shows). */
+  unlocked: boolean; onSignedOut(): void;
   /** Starts the daily check-in (journal-today) in Converse. */
   onCheckIn(): void; checkInBusy?: boolean;
+  /** The ask box, at the foot of the journal (or of the side panel when it's full width). */
+  dock?: ReactNode;
 }) {
   const todayDate = localNow().slice(0, 10);
   const date = asked && asked < todayDate ? asked : todayDate;
@@ -88,6 +95,15 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
     setNotice(todos ? `Appended. ${todos} to-do${todos === 1 ? "" : "s"} added from its checklist.` : "");
     void loadDay();
   };
+  // A reviewed draft became an entry: the review leaves, and the day shows what was saved.
+  const review = (draftId: string): ReviewOptions => ({
+    unlockedNow: unlocked, onUnlock, onSignedOut,
+    onSaved: (entry) => {
+      dropDraft(draftId);
+      setNotice(`Saved “${entry.title ?? "the entry"}” to the journal.`);
+      void loadDay();
+    },
+  });
   async function viewDraft(d: WorkDraft, view: "inline" | "panel" | "full") {
     const next = await api.work.saveDraft(d.id, { view }).catch(() => null);
     if (next) setDraft(next);
@@ -123,12 +139,12 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
     if (isToday) {
       for (const d of day.drafts.filter((d) => d !== panelDraft)) {
         items.push({
-          at: "~", node: <DraftCard key={d.id} draft={d} projects={projects} fresh={fresh === d.id} onChanged={setDraft} onAppended={appended(d.id)} onDiscarded={() => dropDraft(d.id)} onFocus={(v) => void viewDraft(d, v)} />,
+          at: "~", node: <DraftCard key={d.id} draft={d} projects={projects} fresh={fresh === d.id} review={review(d.id)} onChanged={setDraft} onAppended={appended(d.id)} onDiscarded={() => dropDraft(d.id)} onFocus={(v) => void viewDraft(d, v)} />,
         });
       }
     }
     return items;
-  }, [day, dueToday, projects, now, isToday, panelDraft, panelEntry?.id, fresh]);
+  }, [day, dueToday, projects, now, isToday, panelDraft, panelEntry?.id, fresh, unlocked]);
 
   async function addQuick(e: FormEvent) {
     e.preventDefault();
@@ -180,6 +196,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
               )}
             </div>
           </div>
+          {focusMode !== "full" && dock}
         </div>
 
         <aside className="wtoday" aria-label="Reminders and to-dos">
@@ -211,7 +228,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
               <div className="fnext">Next: {nextReminder ? <b>{nextReminder.time} {nextReminder.title}</b> : "no more reminders today"}</div>
             )}
             {panelDraft && (
-              <DraftCard key={panelDraft.id} draft={panelDraft} projects={projects} panel={panelDraft.view as "panel" | "full"} onChanged={setDraft}
+              <DraftCard key={panelDraft.id} draft={panelDraft} projects={projects} panel={panelDraft.view as "panel" | "full"} review={review(panelDraft.id)} onChanged={setDraft}
                 onAppended={appended(panelDraft.id)} onDiscarded={() => dropDraft(panelDraft.id)} onFocus={(v) => void viewDraft(panelDraft, v)} />
             )}
             {panelEntry && (
@@ -224,6 +241,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, onCheckIn, checkIn
                 <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} onDeleted={() => dropEntry(panelEntry.id)} startEditing focused /></div>
               </div>
             )}
+            {focusMode === "full" && dock}
           </section>
         )}
       </div>

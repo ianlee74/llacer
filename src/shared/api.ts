@@ -870,6 +870,8 @@ export interface WorkDraft {
   started: string;
   saved: string;
   view?: "inline" | "panel" | "full";
+  /** The conversation reviewing it with llacer (Today). */
+  conversation?: string;
   body: string;
   rev: string;
   brain?: string;
