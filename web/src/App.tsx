@@ -263,14 +263,23 @@ export function App() {
     journalToday();
   }, [ctx, journalToday]);
 
-  /** Enter in the ask box. Outside Converse the conversation opens: beside Explore when there's room, else Converse. */
+  /** Beside Explore: a conversation was started from the ask box on this visit, so follow-ups go on in it. */
+  const besideStarted = useRef(false);
+  useEffect(() => { besideStarted.current = false; }, [route.view]);
+
+  /**
+   * Enter in the ask box. Outside Converse a new conversation starts and opens: beside Explore
+   * when there's room (where follow-ups then go on in it), else Converse.
+   */
   function submit() {
     if (!draft.trim()) return; // while llacer answers, it waits its turn (a queued bubble)
     const text = draft;
     setDraft("");
-    const away = route.view !== "converse";
-    if (away && !(route.view === "explore" && beside)) go({ view: "converse" });
-    void sendText(text);
+    if (route.view === "converse") { void sendText(text); return; }
+    const sideways = route.view === "explore" && beside;
+    if (!sideways) go({ view: "converse" });
+    void sendText(text, { fresh: !(sideways && besideStarted.current) });
+    if (sideways) besideStarted.current = true;
   }
 
   // --- Talking in Converse: tap the orb to talk, or hold it ---------------------------------
