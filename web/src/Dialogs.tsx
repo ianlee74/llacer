@@ -53,12 +53,17 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
   const [options, setOptions] = useState<Awaited<ReturnType<typeof passkeys.prepareSignIn>> | null>(null);
   const [now, setNow] = useState(Date.now());
   const input = useRef<HTMLInputElement>(null);
-  /** Passkey + PIN unlock here, and which way the dialog asks (null: still finding out). */
+  /** Passkey unlock here, and which way the dialog asks (null: still finding out). */
   const [pk, setPk] = useState<PasskeyUnlockState | null>(null);
   const [mode, setMode] = useState<"passkey" | "passphrase" | "setup" | null>(null);
   const [pin, setPin] = useState("");
   const [pin2, setPin2] = useState("");
   const [deviceName, setDeviceName] = useState("This PC");
+  /** Setting up: also require a llacer PIN (off: the device's own check is enough). */
+  const [withPin, setWithPin] = useState(false);
+  /** A passkey whose PIN is being added, changed or removed, and the PINs typed for it. */
+  const [pinFor, setPinFor] = useState<{ id: string; name: string; has: boolean; remove: boolean } | null>(null);
+  const [curPin, setCurPin] = useState("");
   const usable = (s: PasskeyUnlockState | null) => !!s && s.available && passkeys.supported() && s.passkeys.some((p) => p.here);
   // Leave a few seconds to type: a check about to run out is asked for again.
   const needPasskey = mode === "passphrase" && !!remote && freshUntil - now < 10_000;
@@ -141,7 +146,7 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
 
   async function submitPin(e: FormEvent) {
     e.preventDefault();
-    if (!pin || busy) return;
+    if ((pinNeeded === "always" && !pin) || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -160,23 +165,56 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
   async function setUp(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
-    if (!/^\d{4,12}$/.test(pin)) { setError("Choose a PIN of 4 to 12 digits."); return; }
-    if (pin !== pin2) { setError("The PINs don't match."); return; }
+    if (withPin && !/^\d{4,12}$/.test(pin)) { setError("Choose a PIN of 4 to 12 digits."); return; }
+    if (withPin && pin !== pin2) { setError("The PINs don't match."); return; }
     setBusy(true);
     setError("");
     try {
-      const r = await passkeyUnlock.setUp({ name: remote ? undefined : deviceName.trim() || undefined, pin, passphrase });
+      const r = await passkeyUnlock.setUp({ name: remote ? undefined : deviceName.trim() || undefined, pin: withPin ? pin : "", passphrase });
       setPassphrase("");
       setPin("");
       setPin2("");
       await loadPk();
       setMode("passkey");
-      setNotice(`✓ "${r.name}" is set up. Unlock with it and your PIN now, and from now on.`);
+      setNotice(`✓ "${r.name}" is set up. Unlock with it${withPin ? " and your PIN" : ""} now, and from now on.`);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setBusy(false);
     }
+  }
+
+  async function savePin(e: FormEvent) {
+    e.preventDefault();
+    if (!pinFor || busy) return;
+    if (!pinFor.remove && !/^\d{4,12}$/.test(pin)) { setError("Choose a PIN of 4 to 12 digits."); return; }
+    if (!pinFor.remove && pin !== pin2) { setError("The PINs don't match."); return; }
+    setBusy(true);
+    setError("");
+    try {
+      const r = await passkeyUnlock.changePin(pinFor.id, curPin, pinFor.remove ? "" : pin);
+      setNotice(r.pin ? `✓ "${r.name}" now asks for its llacer PIN.` : `✓ "${r.name}" no longer asks for a llacer PIN.`);
+      setPinFor(null);
+      setCurPin("");
+      setPin("");
+      setPin2("");
+      await loadPk();
+    } catch (err) {
+      setError((err as Error).message);
+      // Five wrong PINs remove the passkey's unlock.
+      await loadPk();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function editPin(p: { id: string; name: string; pin: boolean }, remove: boolean) {
+    setPinFor({ id: p.id, name: p.name, has: p.pin, remove });
+    setCurPin("");
+    setPin("");
+    setPin2("");
+    setError("");
+    setNotice("");
   }
 
   async function remove(id: string) {
@@ -191,77 +229,134 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
 
   const left = Math.max(0, Math.round((freshUntil - now) / 1000));
   const canSetUp = !!pk?.available && passkeys.supported() && !next;
+  const here = pk?.passkeys.filter((p) => p.here) ?? [];
+  /** Whether unlocking asks for a llacer PIN: every passkey here has one, some do, or none. */
+  const pinNeeded = here.every((p) => p.pin) ? "always" : here.some((p) => p.pin) ? "some" : "never";
   const elsewhereNote = elsewhere.length > 0 && ` ${elsewhere.join(" and ")} ${elsewhere.length === 1 ? "is" : "are"} on another computer: the passphrase goes to it over the encrypted link, and it unlocks there.`;
   return (
     <Modal label="Unlock private data" onClose={onClose}>
       <div className="unlock">
-        <h2>{mode === "setup" ? "Unlock with a passkey" : "Unlock private data"}</h2>
+        <h2>{mode === "setup" ? (here.length ? "Passkeys" : "Unlock with a passkey") : "Unlock private data"}</h2>
         {reason && mode !== "setup" && <p className="reason">{reason}</p>}
         {mode === null ? null : mode === "passkey" ? (
           <form onSubmit={submitPin}>
             {notice && <p className="fine">{notice}</p>}
-            <p>Use your passkey{pk && pk.passkeys.filter((p) => p.here).length === 1 ? <> (<b>{pk.passkeys.find((p) => p.here)!.name}</b>)</> : null} and your <b>llacer PIN</b>.</p>
-            <label className="field">
-              <span>llacer PIN</span>
-              <input ref={input} type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="off" value={pin}
-                onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} required aria-invalid={!!error} autoFocus />
-            </label>
+            <p>
+              {pinNeeded === "never" ? "Confirm with your passkey" : pinNeeded === "always" ? <>Type your <b>llacer PIN</b>, then confirm with your passkey</> : <>Type the passkey's <b>llacer PIN</b> if it has one, then confirm with it</>}
+              {here.length === 1 ? <> (<b>{here[0].name}</b>)</> : null} when your device asks.
+            </p>
+            {pinNeeded !== "never" && (
+              <label className="field">
+                <span>llacer PIN{pinNeeded === "some" ? " (if this passkey has one)" : ""}</span>
+                <input ref={input} type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="off" value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} required={pinNeeded === "always"} aria-invalid={!!error} autoFocus />
+              </label>
+            )}
             {error && <p className="error" role="alert">{error}</p>}
             <p className="fine">
               {remote
                 ? `Private data locks again after ${remote.unlock_minutes} minute${remote.unlock_minutes === 1 ? "" : "s"}, or when you lock it. `
                 : "Private data locks again after a while, or when you lock it. "}
-              Neither the PIN nor your keys are sent to Claude.{" "}
+              {pinNeeded === "never" ? "Your keys are never sent to Claude." : "Neither the PIN nor your keys are sent to Claude."}{" "}
               <button type="button" className="linkbtn" onClick={() => switchTo("passphrase")}>Use the recovery passphrase instead</button>
             </p>
             <div className="row">
               <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
-              <button className="btn-primary" disabled={busy || !pin}>{busy ? "Unlocking…" : "Unlock with passkey"}</button>
+              <button className="btn-primary" autoFocus={pinNeeded === "never"} disabled={busy || (pinNeeded === "always" && !pin)}>{busy ? "Unlocking…" : "Unlock with passkey"}</button>
+            </div>
+          </form>
+        ) : mode === "setup" && pinFor ? (
+          <form onSubmit={savePin}>
+            <p>{pinFor.remove ? <>Stop asking for a llacer PIN with <b>{pinFor.name}</b>? Unlocking then takes only the passkey and your device's own check.</>
+              : <>{pinFor.has ? "Change" : "Add"} the llacer PIN of <b>{pinFor.name}</b>. It's llacer's own, typed here, besides your device's PIN, face or fingerprint.</>}</p>
+            {pinFor.has && (
+              <label className="field">
+                <span>Current llacer PIN</span>
+                <input ref={input} type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="off" value={curPin}
+                  onChange={(e) => setCurPin(e.target.value.replace(/\D/g, ""))} required autoFocus />
+              </label>
+            )}
+            {!pinFor.remove && (
+              <>
+                <label className="field">
+                  <span>New llacer PIN (4–12 digits)</span>
+                  <input type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" value={pin}
+                    onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} required autoFocus={!pinFor.has} />
+                </label>
+                <label className="field">
+                  <span>Repeat the PIN</span>
+                  <input type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" value={pin2}
+                    onChange={(e) => setPin2(e.target.value.replace(/\D/g, ""))} required />
+                </label>
+              </>
+            )}
+            {error && <p className="error" role="alert">{error}</p>}
+            <p className="fine">Then confirm with the passkey when your device asks.</p>
+            <div className="row">
+              <button type="button" className="btn-ghost" onClick={() => { setPinFor(null); setError(""); }}>Back</button>
+              <button className="btn-primary" disabled={busy || (pinFor.has && !curPin) || (!pinFor.remove && (!pin || !pin2))}>
+                {busy ? "Saving…" : pinFor.remove ? "Remove the PIN" : "Save the PIN"}
+              </button>
             </div>
           </form>
         ) : mode === "setup" ? (
           <form onSubmit={setUp}>
-            <p>
-              {remote
-                ? <>Unlock from this device with the passkey it signs in with (<b>{remote.passkey}</b>) and a PIN you choose, instead of typing the passphrase.</>
-                : <>Unlock on this PC with a passkey (Windows Hello, or a security key) and a PIN you choose, instead of typing the passphrase.</>}
-              {" "}Your passphrase stays the way to recover: keep it somewhere safe.
-            </p>
+            {notice && <p className="fine">{notice}</p>}
             {pk && pk.passkeys.length > 0 && (
               <ul className="passkey-list">
                 {pk.passkeys.map((p) => (
                   <li key={`${p.rp_id}:${p.id}`}>
-                    <b>{p.name}</b> <span className="fine">{p.rp_id === "localhost" ? "this PC" : p.rp_id} · last used {p.last_used?.slice(0, 10) ?? "never"}</span>
-                    {!remote && <button type="button" className="linkbtn" onClick={() => remove(p.id)}>Remove</button>}
+                    <b>{p.name}</b> <span className="fine">{p.rp_id === "localhost" ? "this PC" : p.rp_id} · {p.pin ? "llacer PIN" : "no PIN"} · last used {p.last_used?.slice(0, 10) ?? "never"}</span>
+                    <span className="passkey-actions">
+                      {p.here && <button type="button" className="linkbtn" onClick={() => editPin(p, false)}>{p.pin ? "Change PIN" : "Add PIN"}</button>}
+                      {p.here && p.pin && <button type="button" className="linkbtn" onClick={() => editPin(p, true)}>Remove PIN</button>}
+                      {!remote && <button type="button" className="linkbtn" onClick={() => remove(p.id)}>Remove</button>}
+                    </span>
                   </li>
                 ))}
               </ul>
             )}
+            {here.length > 0 && <h3 className="fine">Set up another passkey</h3>}
+            <p>
+              {remote
+                ? <>Unlock from this device with the passkey it signs in with (<b>{remote.passkey}</b>), instead of typing the passphrase.</>
+                : <>Unlock on this PC with a passkey (Windows Hello, or a security key), instead of typing the passphrase.</>}
+              {" "}Your passphrase stays the way to recover: keep it somewhere safe.
+            </p>
             {!remote && (
               <label className="field">
                 <span>Name it</span>
                 <input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} maxLength={60} />
               </label>
             )}
-            <label className="field">
-              <span>New llacer PIN (4–12 digits)</span>
-              <input ref={input} type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" value={pin}
-                onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} required />
+            <label className="fine">
+              <input type="checkbox" checked={withPin} onChange={(e) => setWithPin(e.target.checked)} /> Also ask for a llacer PIN. Your device
+              already checks its own PIN, face or fingerprint; a llacer PIN also stops someone who knows that one
+              {remote ? "" : " (on a PC, Windows Hello's PIN is your Windows sign-in PIN)"}. You can add or remove it later.
             </label>
-            <label className="field">
-              <span>Repeat the PIN</span>
-              <input type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" value={pin2}
-                onChange={(e) => setPin2(e.target.value.replace(/\D/g, ""))} required />
-            </label>
+            {withPin && (
+              <>
+                <label className="field">
+                  <span>New llacer PIN (4–12 digits, not your device's PIN)</span>
+                  <input ref={input} type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" value={pin}
+                    onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} required />
+                </label>
+                <label className="field">
+                  <span>Repeat the PIN</span>
+                  <input type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" value={pin2}
+                    onChange={(e) => setPin2(e.target.value.replace(/\D/g, ""))} required />
+                </label>
+              </>
+            )}
             <label className="field">
               <span>Recovery passphrase (once, to set it up)</span>
               <input type="password" autoComplete="current-password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} required />
             </label>
             {error && <p className="error" role="alert">{error}</p>}
-            <p className="fine">Five wrong PINs in a row and the passkey stops unlocking; the passphrase sets it up again.</p>
+            {withPin && <p className="fine">Five wrong PINs in a row and the passkey stops unlocking; the passphrase sets it up again.</p>}
             <div className="row">
               <button type="button" className="btn-ghost" onClick={() => switchTo(usable(pk) ? "passkey" : "passphrase")}>Back</button>
-              <button className="btn-primary" disabled={busy || !pin || !pin2 || !passphrase}>{busy ? "Setting up…" : "Set up with passkey"}</button>
+              <button className="btn-primary" disabled={busy || (withPin && (!pin || !pin2)) || !passphrase}>{busy ? "Setting up…" : "Set up with passkey"}</button>
             </div>
           </form>
         ) : needPasskey ? (
@@ -297,11 +392,11 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
               {elsewhereNote}
             </p>
             {!next && (usable(pk)
-              ? <p className="fine"><button type="button" className="linkbtn" onClick={() => switchTo("passkey")}>Unlock with your passkey and PIN instead</button></p>
+              ? <p className="fine"><button type="button" className="linkbtn" onClick={() => switchTo("passkey")}>Unlock with your passkey instead</button></p>
               : canSetUp
-                ? <p className="fine">Tired of typing it? <button type="button" className="linkbtn" onClick={() => switchTo("setup")}>Unlock with a passkey and PIN instead</button></p>
+                ? <p className="fine">Tired of typing it? <button type="button" className="linkbtn" onClick={() => switchTo("setup")}>Unlock with a passkey instead</button></p>
                 : pk?.localhost_url && passkeys.supported()
-                  ? <p className="fine">To unlock with a passkey and PIN, <a href={pk.localhost_url}>open llacer at localhost</a> (passkeys need a host name).</p>
+                  ? <p className="fine">To unlock with a passkey, <a href={pk.localhost_url}>open llacer at localhost</a> (passkeys need a host name).</p>
                   : null)}
             <div className="row">
               <button type="button" className="btn-ghost" onClick={next ? onUnlocked : onClose}>{next ? "Skip" : "Cancel"}</button>

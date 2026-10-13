@@ -300,7 +300,7 @@ export const passkeyUnlock = {
    * Sets one up: on the PC a new passkey is made (Windows Hello, a security key); elsewhere the
    * passkey this device signs in with is used. The recovery passphrase is needed once.
    */
-  async setUp(o: { name?: string; pin: string; passphrase: string }): Promise<{ name: string; brains: string[] }> {
+  async setUp(o: { name?: string; pin?: string; passphrase: string }): Promise<{ name: string; brains: string[] }> {
     let step = await post<PasskeySetupStep>("/api/unlock/passkeys/new", { name: o.name });
     if (step.create) {
       let response;
@@ -315,11 +315,17 @@ export const passkeyUnlock = {
     const { response, prf } = await prfAssert(step.get);
     return post("/api/unlock/passkeys/enroll", { response, prf, pin: o.pin, passphrase: o.passphrase, name: o.name });
   },
+  /** `pin`: the llacer PIN, "" for a passkey without one. */
   async unlock(pin: string): Promise<UnlockResponse> {
     const { response, prf } = await prfAssert(await post("/api/unlock/passkey/options"));
     return post<UnlockResponse>("/api/unlock/passkey", { response, prf, pin });
   },
   remove: (id: string) => send<{ removed: string[] }>("DELETE", `/api/unlock/passkeys/${enc(id)}`),
+  /** Adds, changes or removes (`newPin` "") a passkey's llacer PIN: a check with that passkey, and its current PIN. */
+  async changePin(id: string, pin: string, newPin: string): Promise<{ name: string; pin: boolean }> {
+    const { response, prf } = await prfAssert(await post("/api/unlock/passkeys/pin/options", { id }));
+    return post("/api/unlock/passkeys/pin", { response, prf, pin, new_pin: newPin });
+  },
 };
 
 /**

@@ -105,6 +105,45 @@ test("passkey unlock: set-up needs a PRF-capable passkey and a 4–12 digit PIN"
   assert.equal(store.any(), false);
 });
 
+test("passkey unlock: the llacer PIN is optional, and can be added, changed and removed later", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-pk-"));
+  const store = new PasskeyUnlock({ dir });
+  const a = await generateKeypair();
+  const key = await setUp(store, new Map([["a", a.identity]]), "");
+  assert.deepEqual(store.list().map((p) => p.pin), [false]);
+  assert.equal((await attempt(store, key, "")).identities.get("a"), a.identity, "the passkey alone opens it");
+  assert.equal((await attempt(store, key, "9999")).identities.get("a"), a.identity, "a PIN typed for a passkey without one is ignored");
+
+  const change = async (pin: string, newPin: string) => {
+    const o = await store.pinOptions(RP, key.id.toString("base64url"));
+    assert.deepEqual((o.allowCredentials ?? []).map((c) => c.id), [key.id.toString("base64url")], "only that passkey");
+    return store.changePin({ ...RP, response: key.assert(o), prf: key.prf(o)!, pin, newPin });
+  };
+  await assert.rejects(change("", "12"), /4 to 12 digits/);
+  assert.equal((await change("", "1357")).pin, true, "PIN added");
+  await assert.rejects(attempt(store, key, ""), /Type the llacer PIN of "Windows Hello"/);
+  await assert.rejects(attempt(store, key, "0000"), /Wrong PIN\. 4 more tries/);
+  assert.equal((await attempt(store, key, "1357")).identities.get("a"), a.identity, "a right PIN resets the count");
+
+  await assert.rejects(change("0000", "2468"), /Wrong PIN\. 4 more tries/, "changing needs the current PIN, and wrong ones count");
+  assert.equal((await change("1357", "2468")).pin, true, "PIN changed");
+  await assert.rejects(attempt(store, key, "1357"), /Wrong PIN/);
+  assert.equal((await attempt(store, key, "2468")).identities.get("a"), a.identity);
+
+  assert.equal((await change("2468", "")).pin, false, "PIN removed");
+  assert.equal((await attempt(store, key, "")).identities.get("a"), a.identity);
+  // Another rp's passkey can't be changed from here.
+  await assert.rejects(store.pinOptions({ origin: "https://llacer.example.com", rpId: "llacer.example.com" }, key.id.toString("base64url")), /on its own device/);
+});
+
+test("passkey unlock: an empty PIN for a passkey that has one is asked for, not counted", async () => {
+  const store = new PasskeyUnlock({ dir: await mkdtemp(path.join(os.tmpdir(), "llacer-pk-")) });
+  const key = await setUp(store, new Map([["a", (await generateKeypair()).identity]]));
+  for (let i = 0; i < MAX_WRONG_PINS + 1; i++) await assert.rejects(attempt(store, key, ""), /Type the llacer PIN/);
+  assert.ok(store.any(), "still set up");
+  assert.ok((await attempt(store, key, "2468")).identities.size);
+});
+
 test("unlock: a passkey opens its brains, remembered passphrases the rest, and a passphrase unlock keeps new passkeys current", async () => {
   const personal = await privateBrain("personal words");
   const work = await privateBrain("work words");
@@ -171,6 +210,7 @@ test("unlock page: with a passkey set up on this PC it opens at localhost and of
   const page = await (await fetch(url)).text();
   assert.match(page, /Unlock with passkey/);
   assert.match(page, /or the recovery passphrase/);
+  assert.match(page, /id="pin"/, "this passkey has a llacer PIN");
   const pageKey = Object.assign(key, { origin: new URL(url).origin }); // the page's own port
   const o = await (await fetch(`${url}/passkey-options`, { method: "POST" })).json();
   const res = await (await fetch(`${url}/passkey`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ response: pageKey.assert(o), prf: pageKey.prf(o), pin: "8642" }) })).json();
@@ -238,6 +278,35 @@ test("server: set up passkey unlock on the PC (needs the recovery passphrase), u
     const removed = await api(`/api/unlock/passkeys/${encodeURIComponent(list.passkeys[0].id)}`, undefined, { method: "DELETE" });
     assert.deepEqual(removed.data, { removed: ["Hello"] });
     assert.equal((await api("/api/unlock/passkey/options", {})).status, 400);
+  } finally {
+    await close();
+  }
+});
+
+test("server: set up without a PIN, unlock with the passkey alone, then add a PIN", async () => {
+  const { brains, api, local, close } = await serverSetup();
+  try {
+    const key = new SoftAuthenticator(local);
+    const { create } = (await api("/api/unlock/passkeys/new", {})).data;
+    const { get } = (await api("/api/unlock/passkeys/created", { response: key.register(create) })).data;
+    const set = await api("/api/unlock/passkeys/enroll", { response: key.assert(get), prf: key.prf(get), passphrase: "recovery words here" });
+    assert.equal(set.status, 200, JSON.stringify(set.data));
+    assert.deepEqual((await api("/api/unlock/passkeys")).data.passkeys.map((p: any) => p.pin), [false]);
+
+    let o = (await api("/api/unlock/passkey/options", {})).data;
+    assert.equal((await api("/api/unlock/passkey", { response: key.assert(o), prf: key.prf(o) })).status, 200);
+    assert.ok(brains.vault("personal").session.unlocked);
+    brains.vault("personal").session.lock();
+
+    const id = key.id.toString("base64url");
+    const po = (await api("/api/unlock/passkeys/pin/options", { id })).data;
+    const added = await api("/api/unlock/passkeys/pin", { response: key.assert(po), prf: key.prf(po), new_pin: "8642" });
+    assert.deepEqual(added.data, { ok: true, name: "This PC", pin: true });
+    o = (await api("/api/unlock/passkey/options", {})).data;
+    const asked = await api("/api/unlock/passkey", { response: key.assert(o), prf: key.prf(o) });
+    assert.match(asked.data.error, /Type the llacer PIN of "This PC"/, "now the PIN is asked for");
+    o = (await api("/api/unlock/passkey/options", {})).data;
+    assert.equal((await api("/api/unlock/passkey", { response: key.assert(o), prf: key.prf(o), pin: "8642" })).status, 200);
   } finally {
     await close();
   }

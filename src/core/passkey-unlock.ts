@@ -1,12 +1,16 @@
-// Passkey + PIN unlock: the everyday way to open the private tier, with the passphrase kept for
+// Passkey unlock: the everyday way to open the private tier, with the passphrase kept for
 // recovery. A passkey's PRF extension gives a secret only that authenticator can produce (after
-// its own face, fingerprint or device PIN check); with the llacer PIN it opens a key of this
-// passkey's own, and the brains' identities are kept encrypted to that key. So nothing on disk
-// opens anything without the authenticator, and the passphrase keeps working as before.
+// its own face, fingerprint or device PIN check); with the llacer PIN, if this passkey has one,
+// it opens a key of this passkey's own, and the brains' identities are kept encrypted to that key.
+// So nothing on disk opens anything without the authenticator, and the passphrase keeps working.
+//
+// The llacer PIN is optional, per passkey, and can be added, changed or removed later (with the
+// passkey, and the current PIN): it guards against someone who can pass the device's own check
+// (they know its PIN), since a Windows Hello PIN is also the Windows sign-in PIN.
 //
 // Everything lives in the app folder, never in the vault:
 //   passkey-unlock.json        the passkeys (public keys), each with its PRF salt, its key's
-//                              recipient, that key wrapped with PRF secret + PIN, and wrong PINs
+//                              recipient, that key wrapped with PRF secret (+ PIN), and wrong PINs
 //   passkey-unlock/<brain>.age a brain's identity, encrypted to every passkey's recipient
 //
 // The server checks the passkey's assertion (a fresh challenge, user verification) before it
@@ -47,6 +51,8 @@ export interface UnlockPasskey {
   /** This passkey's own key: its recipient, and its identity wrapped with PRF secret + PIN (base64 age file). */
   recipient: string;
   wrapped: string;
+  /** Whether a llacer PIN is part of the wrapping (missing: yes, as every passkey had one at first). */
+  pin?: boolean;
   wrong_pins: number;
   created: string;
   last_used?: string;
@@ -61,7 +67,11 @@ interface Store {
 }
 
 /** What the web app shows: no keys or salts. */
-export interface UnlockPasskeyInfo { id: string; rp_id: string; name: string; created: string; last_used?: string }
+export interface UnlockPasskeyInfo { id: string; rp_id: string; name: string; pin: boolean; created: string; last_used?: string }
+
+const hasPin = (p: UnlockPasskey) => p.pin !== false;
+const info = (p: UnlockPasskey): UnlockPasskeyInfo =>
+  ({ id: p.id, rp_id: p.rp_id, name: p.name, pin: hasPin(p), created: p.created, ...(p.last_used ? { last_used: p.last_used } : {}) });
 
 /** A passkey being set up: its credential, and the PRF salt it will use. */
 interface Candidate { rp_id: string; cred: { id: string; public_key: string; counter: number; transports?: string[] }; salt: string; expires: number }
@@ -80,13 +90,15 @@ export class PasskeyUnlockError extends Error {
 /** Where a ceremony happens: the page's origin and the passkey's host name. */
 export interface Rp { origin: string; rpId: string }
 
-/** The PIN and PRF secret together open a passkey's key (age scrypt, as the passphrase does). */
+/** The PRF secret and PIN ("" without one) together open a passkey's key (age scrypt, as the passphrase does). */
 const secretOf = (prf: string, pin: string) => `${prf}:${pin}`;
+
+type Kind = "register" | "enroll" | "unlock" | "pin";
 
 export class PasskeyUnlock {
   private dir: string;
   private now: () => number;
-  private challenges = new Map<string, { kind: "register" | "enroll" | "unlock"; expires: number }>();
+  private challenges = new Map<string, { kind: Kind; expires: number }>();
   private candidates = new Map<string, Candidate>();
 
   constructor(opts: { dir?: string; now?: () => number } = {}) {
@@ -112,8 +124,7 @@ export class PasskeyUnlock {
   }
 
   list(rpId?: string): UnlockPasskeyInfo[] {
-    return this.read().passkeys.filter((p) => !rpId || p.rp_id === rpId)
-      .map(({ id, rp_id, name, created, last_used }) => ({ id, rp_id, name, created, ...(last_used ? { last_used } : {}) }));
+    return this.read().passkeys.filter((p) => !rpId || p.rp_id === rpId).map(info);
   }
 
   /** Whether a passkey can unlock here (`rpId`), or anywhere. */
@@ -177,11 +188,12 @@ export class PasskeyUnlock {
 
   /**
    * Finishes setting up: checks the passkey's answer, makes this passkey's key, wraps it with
-   * the PRF secret and PIN, and encrypts each brain's identity (`identities`, from the recovery
-   * passphrase) to it too.
+   * the PRF secret and the PIN (if one is given: "" for none), and encrypts each brain's identity
+   * (`identities`, from the recovery passphrase) to it too.
    */
-  async enroll(opts: { response: AuthenticationResponseJSON; prf: string; pin: string; name: string; identities: Map<string, string> } & Rp): Promise<UnlockPasskeyInfo> {
-    if (!PIN.test(opts.pin ?? "")) throw new PasskeyUnlockError("The PIN is 4 to 12 digits.", 400);
+  async enroll(opts: { response: AuthenticationResponseJSON; prf: string; pin?: string; name: string; identities: Map<string, string> } & Rp): Promise<UnlockPasskeyInfo> {
+    const pin = opts.pin ?? "";
+    if (pin && !PIN.test(pin)) throw new PasskeyUnlockError("The PIN is 4 to 12 digits.", 400);
     if (!validPrf(opts.prf)) throw new PasskeyUnlockError("This passkey can't unlock llacer: its authenticator doesn't support the PRF extension. Use another passkey (a current phone, Windows Hello, or a security key), or the passphrase.", 400);
     if (!opts.identities.size) throw new PasskeyUnlockError("That isn't the passphrase of any brain here.", 400);
     const c = this.candidates.get(opts.response?.id);
@@ -194,13 +206,13 @@ export class PasskeyUnlock {
     const passkey: UnlockPasskey = {
       id: c.cred.id, rp_id: c.rp_id, name: opts.name.trim().slice(0, 60) || `Passkey ${at.slice(0, 10)}`,
       public_key: c.cred.public_key, counter, transports: c.cred.transports, salt: c.salt,
-      recipient: key.recipient, wrapped: Buffer.from(await protectIdentity(key.identity, secretOf(opts.prf, opts.pin))).toString("base64"),
-      wrong_pins: 0, created: at, last_used: at,
+      recipient: key.recipient, wrapped: Buffer.from(await protectIdentity(key.identity, secretOf(opts.prf, pin))).toString("base64"),
+      pin: !!pin, wrong_pins: 0, created: at, last_used: at,
     };
     s.passkeys = [...s.passkeys.filter((p) => !(p.id === passkey.id && p.rp_id === passkey.rp_id)), passkey];
     await this.write(s);
     for (const [brain, identity] of opts.identities) await this.cover(brain, identity);
-    return { id: passkey.id, rp_id: passkey.rp_id, name: passkey.name, created: at, last_used: at };
+    return info(passkey);
   }
 
   // --- Unlocking ------------------------------------------------------------------------------
@@ -222,27 +234,13 @@ export class PasskeyUnlock {
    * Checks the passkey's answer, then opens its key with PRF secret + PIN and, with it, the
    * brains' identities. A wrong PIN counts; the fifth in a row deletes this passkey's unlock.
    */
-  async unlock(opts: { response: AuthenticationResponseJSON; prf: string; pin: string } & Rp): Promise<{ passkey: string; identities: Map<string, string> }> {
+  async unlock(opts: { response: AuthenticationResponseJSON; prf: string; pin?: string } & Rp): Promise<{ passkey: string; identities: Map<string, string> }> {
     const s = this.read();
     const p = s.passkeys.find((x) => x.id === opts.response?.id && x.rp_id === opts.rpId);
     if (!p) throw new PasskeyUnlockError("That passkey doesn't unlock llacer (any more). Use the passphrase.");
     p.counter = await this.verify(opts.response, p, opts, "unlock");
     p.last_used = new Date(this.now()).toISOString();
-    let key: string;
-    try {
-      if (!validPrf(opts.prf)) throw new Error("no PRF");
-      key = await openIdentity(new Uint8Array(Buffer.from(p.wrapped, "base64")), secretOf(opts.prf, opts.pin ?? ""));
-    } catch {
-      p.wrong_pins++;
-      if (p.wrong_pins >= MAX_WRONG_PINS) {
-        await this.remove(p.id, p.rp_id);
-        throw new PasskeyUnlockError(`Wrong PIN ${MAX_WRONG_PINS} times: this passkey no longer unlocks llacer. Unlock with your recovery passphrase, then set the passkey up again.`, 403, true);
-      }
-      await this.write(s);
-      const left = MAX_WRONG_PINS - p.wrong_pins;
-      throw new PasskeyUnlockError(`Wrong PIN. ${left} more ${left === 1 ? "try" : "tries"} before this passkey stops unlocking llacer.`);
-    }
-    p.wrong_pins = 0;
+    const key = await this.openKey(s, p, opts.prf, opts.pin ?? "");
     await this.write(s);
     const identities = new Map<string, string>();
     for (const brain of Object.keys(s.brains)) {
@@ -251,6 +249,64 @@ export class PasskeyUnlock {
       } catch { /* not encrypted to this passkey yet (it was locked when the passkey was set up) */ }
     }
     return { passkey: p.name, identities };
+  }
+
+  /**
+   * Opens a passkey's key with its PRF secret and PIN. A wrong PIN counts (an empty one for a
+   * passkey that has a PIN doesn't: it's asked for); the fifth in a row deletes this passkey's
+   * unlock. The caller writes the store.
+   */
+  private async openKey(s: Store, p: UnlockPasskey, prf: string, pin: string): Promise<string> {
+    if (hasPin(p) && !pin) throw new PasskeyUnlockError(`Type the llacer PIN of "${p.name}".`, 400);
+    try {
+      if (!validPrf(prf)) throw new Error("no PRF");
+      const key = await openIdentity(new Uint8Array(Buffer.from(p.wrapped, "base64")), secretOf(prf, hasPin(p) ? pin : ""));
+      p.wrong_pins = 0;
+      return key;
+    } catch {
+      p.wrong_pins++;
+      const what = hasPin(p) ? "Wrong PIN" : "The passkey's answer didn't open llacer's key";
+      if (p.wrong_pins >= MAX_WRONG_PINS) {
+        await this.remove(p.id, p.rp_id);
+        throw new PasskeyUnlockError(`${what} ${MAX_WRONG_PINS} times: this passkey no longer unlocks llacer. Unlock with your recovery passphrase, then set the passkey up again.`, 403, true);
+      }
+      await this.write(s);
+      const left = MAX_WRONG_PINS - p.wrong_pins;
+      throw new PasskeyUnlockError(`${what}. ${left} more ${left === 1 ? "try" : "tries"} before this passkey stops unlocking llacer.`);
+    }
+  }
+
+  // --- The llacer PIN, later ------------------------------------------------------------------
+
+  /** Options to change one passkey's PIN: that passkey, asked for its PRF secret. */
+  async pinOptions(rp: Rp, id: string): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    const p = this.read().passkeys.find((x) => x.id === id && x.rp_id === rp.rpId);
+    if (!p) throw new PasskeyUnlockError("That passkey can't be changed here: use it on its own device.", 404);
+    const options = await generateAuthenticationOptions({
+      rpID: rp.rpId, userVerification: "required",
+      allowCredentials: [{ id: p.id, transports: p.transports as AuthenticatorTransport[] | undefined }],
+      extensions: { prf: { evalByCredential: { [p.id]: { first: p.salt } } } } as any,
+    });
+    this.challenge(options.challenge, "pin");
+    return options;
+  }
+
+  /**
+   * Adds, changes or removes a passkey's llacer PIN (`newPin` "" removes it): checks the passkey's
+   * answer, opens its key with the current PIN (wrong ones count, as when unlocking), and wraps it
+   * again with the new one. The brains' key files don't change.
+   */
+  async changePin(opts: { response: AuthenticationResponseJSON; prf: string; pin?: string; newPin: string } & Rp): Promise<UnlockPasskeyInfo> {
+    if (opts.newPin && !PIN.test(opts.newPin)) throw new PasskeyUnlockError("The PIN is 4 to 12 digits.", 400);
+    const s = this.read();
+    const p = s.passkeys.find((x) => x.id === opts.response?.id && x.rp_id === opts.rpId);
+    if (!p) throw new PasskeyUnlockError("That passkey doesn't unlock llacer (any more).");
+    p.counter = await this.verify(opts.response, p, opts, "pin");
+    const key = await this.openKey(s, p, opts.prf, opts.pin ?? "");
+    p.wrapped = Buffer.from(await protectIdentity(key, secretOf(opts.prf, opts.newPin))).toString("base64");
+    p.pin = !!opts.newPin;
+    await this.write(s);
+    return info(p);
   }
 
   // --- Keeping the brains' keys --------------------------------------------------------------
@@ -295,7 +351,7 @@ export class PasskeyUnlock {
       await rm(path.join(this.dir, "passkey-unlock"), { recursive: true, force: true });
     }
     await this.write(s);
-    return gone.map(({ id, rp_id, name, created, last_used }) => ({ id, rp_id, name, created, last_used }));
+    return gone.map(info);
   }
 
   /** The brains with a key file (tests, diagnostics). */
@@ -310,7 +366,7 @@ export class PasskeyUnlock {
   // --- WebAuthn ---------------------------------------------------------------------------------
 
   /** Checks an assertion (user verified, this challenge); returns the new signature counter. */
-  private async verify(response: AuthenticationResponseJSON, cred: Candidate["cred"], rp: Rp, kind: "enroll" | "unlock"): Promise<number> {
+  private async verify(response: AuthenticationResponseJSON, cred: Candidate["cred"], rp: Rp, kind: Kind): Promise<number> {
     let result;
     try {
       // The PRF secret travels beside the response, never inside it.
@@ -336,13 +392,13 @@ export class PasskeyUnlock {
     while (this.candidates.size >= 20) this.candidates.delete(this.candidates.keys().next().value!);
   }
 
-  private challenge(c: string, kind: "register" | "enroll" | "unlock"): void {
+  private challenge(c: string, kind: Kind): void {
     this.prune();
     this.challenges.set(c, { kind, expires: this.now() + CHALLENGE_MS });
   }
 
   /** A challenge is good once, for its own kind, before it expires. */
-  private takeChallenge(c: string, kind: "register" | "enroll" | "unlock"): boolean {
+  private takeChallenge(c: string, kind: Kind): boolean {
     const found = this.challenges.get(c);
     this.challenges.delete(c);
     return !!found && found.kind === kind && found.expires >= this.now();

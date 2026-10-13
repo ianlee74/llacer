@@ -78,7 +78,7 @@ Usage:
                                        A one-time link (10 minutes) to add a passkey on a phone or
                                        laptop, with a QR code to scan unless --no-qr
   brain passkey list | remove <name>   The passkeys that can sign in remotely, and those that
-                                       unlock with a PIN (set up in the web app's Unlock dialog)
+                                       unlock private data (set up in the web app's Unlock dialog)
   brain service install|remove|status  Run "brain serve" at Windows sign-in (a scheduled task, as you)
 
 Brain: --brain <id> picks a registered brain for doctor, tag, index-photos and passphrase
@@ -622,10 +622,10 @@ async function passkey() {
     const unlocking = new PasskeyUnlock().list();
     if (!all.length && !unlocking.length) return console.log("No passkeys. Add one with `brain passkey add`.");
     if (all.length) console.log("Sign in from other devices:");
-    for (const p of all) console.log(`  ${p.name}  (added ${p.created.slice(0, 10)}, last used ${p.last_used?.slice(0, 10) ?? "never"}, id ${p.id.slice(0, 10)}…)${unlocking.some((u) => u.id === p.id) ? "  also unlocks with a PIN" : ""}`);
+    for (const p of all) console.log(`  ${p.name}  (added ${p.created.slice(0, 10)}, last used ${p.last_used?.slice(0, 10) ?? "never"}, id ${p.id.slice(0, 10)}…)${unlocking.some((u) => u.id === p.id) ? `  also unlocks${unlocking.find((u) => u.id === p.id)!.pin ? " (with a llacer PIN)" : ""}` : ""}`);
     const own = unlocking.filter((u) => !all.some((p) => p.id === u.id));
-    if (own.length) console.log("Unlock with a PIN:");
-    for (const p of own) console.log(`  ${p.name}  (${p.rp_id === "localhost" ? "this PC" : p.rp_id}, added ${p.created.slice(0, 10)}, last used ${p.last_used?.slice(0, 10) ?? "never"}, id ${p.id.slice(0, 10)}…)`);
+    if (own.length) console.log("Unlock private data:");
+    for (const p of own) console.log(`  ${p.name}  (${p.rp_id === "localhost" ? "this PC" : p.rp_id}, ${p.pin ? "with a llacer PIN" : "no PIN"}, added ${p.created.slice(0, 10)}, last used ${p.last_used?.slice(0, 10) ?? "never"}, id ${p.id.slice(0, 10)}…)`);
     return;
   }
   if (sub === "remove" && arg) {
@@ -634,7 +634,7 @@ async function passkey() {
     if (!gone.length && !unlocking.length) throw new Error(`No passkey named "${arg}". See \`brain passkey list\`.`);
     if (gone.length) console.log(`Removed ${gone.map((p) => `"${p.name}"`).join(", ")}. Browsers signed in with it are signed out.`);
     const only = unlocking.filter((u) => !gone.some((p) => p.id === u.id));
-    if (only.length) console.log(`${only.map((p) => `"${p.name}"`).join(", ")} no longer ${only.length === 1 ? "unlocks" : "unlock"} with a PIN.`);
+    if (only.length) console.log(`${only.map((p) => `"${p.name}"`).join(", ")} no longer ${only.length === 1 ? "unlocks" : "unlock"} private data.`);
     return;
   }
   throw new Error("Usage: brain passkey add [--name N] [--no-qr] | list | remove <name or id>");

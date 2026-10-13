@@ -202,7 +202,7 @@ export class UnlockPrompt {
    * give the brains' identities; the others then open with their remembered passphrases. A wrong
    * PIN is counted there (five delete this passkey's unlock), not here.
    */
-  async submitPasskey(opts: { response: any; prf: string; pin: string; ttlMinutes?: number; via?: "page" | "dialog" } & Rp): Promise<
+  async submitPasskey(opts: { response: any; prf: string; pin?: string; ttlMinutes?: number; via?: "page" | "dialog" } & Rp): Promise<
     ({ ok: true; private_entries: number; ttl_minutes: number; passkey: string } & Partial<UnlockOutcome>) | { ok: false; error: string; removed?: boolean }
   > {
     let opened: Awaited<ReturnType<PasskeyUnlock["unlock"]>>;
@@ -325,7 +325,9 @@ export class UnlockPrompt {
     const token = randomBytes(16).toString("hex");
     let failures = 0;
     // With a passkey set up on this PC the page opens at localhost: passkeys need a host name.
-    const withPasskey = this.passkeys.any("localhost");
+    // The PIN field shows when one of them has a llacer PIN.
+    const here = this.passkeys.list("localhost");
+    const withPasskey = here.length ? { pin: here.some((p) => p.pin) } : false;
     let port = 0;
     const html = (res: import("node:http").ServerResponse, status: number, body: string) =>
       res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }).end(body);
@@ -417,7 +419,7 @@ function openBrowser(url: string): void {
   spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true }).on("error", () => {}).unref();
 }
 
-function page(brains?: string, message?: string, done = false, passkey = false): string {
+function page(brains?: string, message?: string, done = false, passkey: false | { pin: boolean } = false): string {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Unlock llacer</title>
 <style>
@@ -433,7 +435,7 @@ button{margin-top:12px;width:100%;padding:10px;border:0;border-radius:8px;backgr
 </style></head><body><main>
 <h1>Unlock private entries</h1>
 <p>An AI agent asked to read your private llacer entries${brains ? ` (${escapeHtml(brains)})` : ""}. Your passphrase stays on this computer${brains ? ", except that a brain on another computer is unlocked there over the encrypted link" : ""}.</p>
-${done || !passkey ? "" : `<form id="pk"><input type="password" id="pin" inputmode="numeric" pattern="[0-9]{4,12}" autocomplete="off" placeholder="llacer PIN" autofocus required><button type="submit">Unlock with passkey</button></form>
+${done || !passkey ? "" : `<form id="pk">${passkey.pin ? `<input type="password" id="pin" inputmode="numeric" pattern="[0-9]{4,12}" autocomplete="off" placeholder="llacer PIN (if this passkey has one)" autofocus>` : ""}<button type="submit"${passkey.pin ? "" : " autofocus"}>Unlock with passkey</button></form>
 <p class="msg" id="pkmsg" role="alert"></p><p class="or">or the recovery passphrase</p>`}
 ${done ? "" : `<form method="post"><input type="password" name="passphrase" ${passkey ? "" : "autofocus "}autocomplete="current-password" placeholder="Passphrase" required><button type="submit"${passkey ? ' class="alt"' : ""}>Unlock</button></form>`}
 ${message ? `<p class="msg">${escapeHtml(message)}</p>` : ""}
@@ -465,13 +467,13 @@ document.getElementById("pk").addEventListener("submit", async (e) => {
     const response = { id: cred.id, rawId: u2b(cred.rawId), type: cred.type, clientExtensionResults: {}, response: {
       authenticatorData: u2b(r.authenticatorData), clientDataJSON: u2b(r.clientDataJSON), signature: u2b(r.signature),
       userHandle: r.userHandle ? u2b(r.userHandle) : undefined } };
-    const res = await (await fetch(base + "/passkey", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ response, prf: u2b(prf), pin: pin.value }) })).json();
+    const res = await (await fetch(base + "/passkey", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ response, prf: u2b(prf), pin: pin ? pin.value : "" }) })).json();
     if (res.error) throw new Error(res.error);
     msg.textContent = res.message;
     if (res.done) document.querySelectorAll("form, .or").forEach((f) => f.remove());
   } catch (err) {
     msg.textContent = err.name === "NotAllowedError" ? "The passkey check was cancelled." : err.message;
-    pin.select();
+    pin?.select();
   }
 });`;
 

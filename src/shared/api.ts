@@ -207,7 +207,9 @@ export type Access =
 /** GET /api/unlock/passkeys: passkey + PIN unlock (src/core/passkey-unlock.ts). */
 export interface PasskeyUnlockState {
   /** Every passkey set up to unlock; `here`: it can be used on this page's host name. */
-  passkeys: { id: string; name: string; rp_id: string; created: string; last_used?: string; here: boolean }[];
+  passkeys: { id: string; name: string; rp_id: string; created: string; last_used?: string; here: boolean;
+    /** It has a llacer PIN (typed with it), besides the device's own check. */
+    pin: boolean }[];
   /** Passkeys work on this page: the PC's web app at localhost, or the public host name. */
   available: boolean;
   /** On the PC at 127.0.0.1: the same web app at localhost, where passkeys work. */
