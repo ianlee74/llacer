@@ -510,6 +510,12 @@ Built. Notes from building it:
   llacer's questions only when P1 or due; ones added there aren't tagged work), with "Check in
   with llacer" for the daily journal conversation. Its reminders are tasks only (never questions
   or gaps): overdue, due that day, or due within two days, grouped as Overdue / today / Coming up.
+  Today later trimmed its panel to a single "Reminder" (the next one coming up: later today, then
+  today's all-day ones, then the days ahead), since the to-do list below already has the rest; ✎
+  on it or on any to-do starts a draft about it in the journal (its title and project). Templates
+  moved from a "From template" button beside "+ Write an entry" into the draft's editor: "Template ▾"
+  copies one in, after anything already written, filling {{date}}, {{time}} and {{project}} and
+  setting the draft's type and project when it has none (Projects' side-panel drafts too).
   An entry can be deleted there (🗑, then "Delete it?"): `DELETE /api/work/entries/<id>` moves it to
   `.brain/trash` (`trashEntry`), so it can be recovered. Work, since renamed Projects (`/projects` opens the last project), keeps
   projects, hubs and work to-dos; an entry started there is written in the side panel.
