@@ -59,6 +59,8 @@ export interface Reply {
   declined?: boolean;
   /** Answered through the API key: tokens and estimated cost. */
   usage?: TurnUsage;
+  /** When the reply finished (ISO). */
+  sent?: string;
 }
 
 export type Item = Mine | Reply;
@@ -110,7 +112,7 @@ const RECONNECTING = "Lost the connection to llacer. Reconnecting…";
 const pause = (tries: number) => new Promise((r) => setTimeout(r, Math.min(30_000, 1000 * 2 ** Math.min(tries, 5))));
 /** The reply before any of its turn's events: a new attempt at the turn streams from the start. */
 const restart = (r: Reply): Reply => ({
-  ...r, text: "", tools: [], changes: [], error: undefined, hidden: undefined, waiting: undefined, early: undefined, approval: undefined, usage: undefined, done: false,
+  ...r, text: "", tools: [], changes: [], error: undefined, hidden: undefined, waiting: undefined, early: undefined, approval: undefined, usage: undefined, sent: undefined, done: false,
 });
 
 /** llacer's opening question as a chat item: a finished reply that answers nothing. */
@@ -123,7 +125,7 @@ export function itemsFromTurns(turns: ConversationTurn[]): Item[] {
     if (t.opening) out.push(openingItem(t.opening));
     out.push({ role: "me", key: nextKey(), text: t.text, voice: t.voice });
     const start: Reply = { role: "llacer", key: nextKey(), ask: t.text, voice: t.voice, text: "", tools: [], changes: [], done: false };
-    out.push({ ...t.events.reduce(apply, start), done: true, status: undefined, waiting: false, early: undefined });
+    out.push({ ...t.events.reduce(apply, start), done: true, status: undefined, waiting: false, early: undefined, sent: t.answered });
   }
   return out;
 }
@@ -194,7 +196,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     /** Something of the turn ran: if it's sent again, Claude checks what's already done. */
     let ran = false;
     const end = () => {
-      updateReply(id, key, (r) => ({ ...r, done: true, status: undefined, waiting: false }));
+      updateReply(id, key, (r) => ({ ...r, done: true, status: undefined, waiting: false, sent: r.sent ?? new Date().toISOString() }));
       if (currentRef.current !== id) patch(id, (t) => ({ ...t, unseen: true }));
       callbacks.current.onTurnDone?.(id);
       idle(id);
@@ -235,7 +237,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
           }
           const stored = doc?.turns.find((t) => t.at === new Date(job.created).toISOString());
           if (stored) {
-            updateReply(id, key, (r) => stored.events.reduce(apply, restart(r)));
+            updateReply(id, key, (r) => ({ ...stored.events.reduce(apply, restart(r)), sent: stored.answered }));
             return end();
           }
           const again = await api.send({

@@ -241,6 +241,7 @@ test("a worker stopped mid-turn hands the turn back: it starts over, and the web
     const doc = await stored(job.conversation, 1);
     assert.equal(doc.turns.length, 1, "one turn, not a failed one and a retry");
     assert.equal(doc.turns[0].at, new Date(job.created).toISOString(), "stored at the time the web app knows it by");
+    assert.ok(doc.turns[0].answered && doc.turns[0].answered >= doc.turns[0].at, "and when the reply finished");
     assert.ok(doc.turns[0].events.some((e: any) => e.t === "result" && e.ok));
   } finally {
     second?.stop();

@@ -370,6 +370,8 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
 .conv-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .conv-bar .pill-btn { color: var(--fg-2); }
 .conv-bar-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--fg-3); }
+.conv-times { flex: none; padding: 6px 0 0; font-size: 12px; color: var(--fg-3); }
+.answer .sent { display: block; margin-top: 6px; font-size: 11px; color: var(--fg-3); }
 .conv-history-btn { display: inline-flex; align-items: center; gap: 5px; }
 @media (min-width: 1440px) { .shell.converse .conv-history-btn { display: none; } } /* the rail has the list */
 .conv-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
