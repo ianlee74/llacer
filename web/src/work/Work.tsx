@@ -1,6 +1,7 @@
 // Projects: a workday cockpit. Projects on the left (each opens its hub in the middle; /projects opens the
 // last one), today's reminders and work to-dos on the right. "+ Write an entry" (or N) starts a
-// draft about the open project in the side panel (or full width) for a long meeting; the day's
+// draft about the open project in the side panel (or full width) for a long meeting ("Template ▾"
+// in it copies a template in); the day's
 // journal itself is on the Today view. On a phone the three columns are tabs, and the side panel
 // is full screen. The To do panel shows work to-dos only (about a project, tagged work, or about
 // a work entry); click one to change it. With several brains read, everything comes from all of
@@ -13,7 +14,7 @@ import type { Route, WorkTab } from "../router.ts";
 import { localNow as local } from "../Today.tsx";
 import { DraftCard } from "./Entries.tsx";
 import { Hub } from "./Hub.tsx";
-import { TemplateManager, TemplateMenu } from "./Templates.tsx";
+import { TemplateManager } from "./Templates.tsx";
 import { Reminders, TodoItems } from "./Todos.tsx";
 
 type Pane = "projects" | "log" | "todos";
@@ -60,10 +61,10 @@ export function Work({ project, tab, go, reloadKey }: {
     return () => clearInterval(t);
   }, []);
 
-  const newDraft = useCallback(async (t?: TemplateInfo) => {
+  const newDraft = useCallback(async () => {
     try {
       // Written in the side panel, beside the project; appended, it joins the day's journal (Today).
-      const d = await api.work.newDraft({ template: t?.slug, project: t?.project ?? project ?? lastProject, view: "panel" });
+      const d = await api.work.newDraft({ project: project ?? lastProject, view: "panel" });
       setDay((cur) => cur && { ...cur, drafts: [...cur.drafts, d] });
     } catch (err) {
       setNotice((err as Error).message);
@@ -141,7 +142,6 @@ export function Work({ project, tab, go, reloadKey }: {
       <header className="whead">
         <div className="newrow whead-new">
           <button type="button" className="ghost" onClick={() => void newDraft()}><span>+ Write an entry</span><span className="kbd">N</span></button>
-          <TemplateMenu templates={templates} onPick={(t) => void newDraft(t)} onManage={() => setManage(true)} />
         </div>
         <button type="button" className="pill-btn" onClick={() => go({ view: "today" })}>Today's journal →</button>
       </header>
@@ -211,6 +211,7 @@ export function Work({ project, tab, go, reloadKey }: {
             {day && <div className="fnext">Next: {nextReminder ? <b>{nextReminder.time} {nextReminder.title}</b> : "no more reminders today"}</div>}
             {panelDraft && (
               <DraftCard key={panelDraft.id} draft={panelDraft} projects={projects} panel={panelDraft.view as "panel" | "full"} onChanged={setDraft}
+                templates={templates} onManageTemplates={() => setManage(true)}
                 onAppended={appended(panelDraft.id)} onDiscarded={() => dropDraft(panelDraft.id)} onFocus={(v) => void viewDraft(panelDraft, v)} />
             )}
           </section>

@@ -1,7 +1,8 @@
 // To-dos in the Projects view: today's panel (reminders with a NOW line, and the work to-dos that
 // matter today) and a project's full list. Click a to-do to open it: change its title, notes, due
 // date and time, priority or project, mark it done, delete it, or move it. Click a priority to
-// cycle P1, P2, P3 or none; drag ⋮⋮ or press Alt ↑/↓ to set your own order.
+// cycle P1, P2, P3 or none; drag ⋮⋮ or press Alt ↑/↓ to set your own order. Where the view
+// offers it (Today), ✎ on a to-do starts a journal entry about it.
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api, PRIORITIES, type Priority, type Reminder, type WorkProject, type WorkTodo } from "../api.ts";
 import { BrainDot } from "../Brains.tsx";
@@ -17,9 +18,11 @@ const dueLabel = (due?: string) => {
 type Drag = { onDragStart(e: DragEvent): void; onDragOver(e: DragEvent): void; onDrop(e: DragEvent): void; onKey(e: KeyboardEvent): void };
 type Patch = Parameters<typeof api.work.patchTodo>[1];
 
-export function TodoRow({ t, projects, onChange, drag, onMove, showProject = true }: {
+export function TodoRow({ t, projects, onChange, drag, onMove, onJournal, showProject = true }: {
   t: WorkTodo; projects: WorkProject[]; onChange(next: WorkTodo | null): void; showProject?: boolean;
   drag?: Drag;
+  /** Offers ✎: starts a journal entry about it. */
+  onJournal?(t: WorkTodo): void;
   /** Moves it up (-1) or down (1) in the list; absent when the list can't be reordered. */
   onMove?(dir: -1 | 1): void;
 }) {
@@ -46,8 +49,11 @@ export function TodoRow({ t, projects, onChange, drag, onMove, showProject = tru
           <span><BrainDot id={t.brain} />{t.title}</span>
           {(project || t.due) && <span className="src">{[project, dueLabel(t.due)].filter(Boolean).join(" · ")}</span>}
         </button>
-        <button type="button" className={`prio ${t.priority ?? "none"}`} disabled={busy} title="Priority: click to change" aria-label={`Priority ${t.priority ?? "none"}; change`}
-          onClick={() => void patch({ priority: NEXT[t.priority ?? "none"] })}>{t.priority ?? "–"}</button>
+        <span className="todo-acts">
+          {onJournal && <button type="button" className="bicon jot" title="Write a journal entry about this" aria-label={`Write a journal entry about "${t.title}"`} onClick={() => onJournal(t)}>✎</button>}
+          <button type="button" className={`prio ${t.priority ?? "none"}`} disabled={busy} title="Priority: click to change" aria-label={`Priority ${t.priority ?? "none"}; change`}
+            onClick={() => void patch({ priority: NEXT[t.priority ?? "none"] })}>{t.priority ?? "–"}</button>
+        </span>
       </div>
       {open && <TodoEditor t={t} projects={projects} onMove={onMove} onClose={() => setOpen(false)}
         onChange={(next) => onChange(next && next.status === "open" ? next : null)} />}
@@ -165,9 +171,10 @@ function TodoEditor({ t, projects, onChange, onClose, onMove }: {
  * To-dos you can put in your own order: drag ⋮⋮, Alt ↑/↓ on it, or ↑/↓ in an opened one.
  * `keep` says whether a changed item still belongs here (not if it moved to another project).
  */
-export function TodoItems({ items, setItems, projects, showProject = true, reorder = true, keep, onError }: {
+export function TodoItems({ items, setItems, projects, showProject = true, reorder = true, keep, onError, onJournal }: {
   items: WorkTodo[]; setItems(next: (cur: WorkTodo[]) => WorkTodo[]): void; projects: WorkProject[];
   showProject?: boolean; reorder?: boolean; keep?(t: WorkTodo): boolean; onError(message: string): void;
+  onJournal?(t: WorkTodo): void;
 }) {
   const [dragging, setDragging] = useState<string | null>(null);
   async function order(ids: string[]) {
@@ -197,7 +204,7 @@ export function TodoItems({ items, setItems, projects, showProject = true, reord
     <>
       {items.map((t) => (
         <div key={t.id} data-todo={t.id} className={dragging === t.id ? "dragging" : ""}>
-          <TodoRow t={t} projects={projects} showProject={showProject}
+          <TodoRow t={t} projects={projects} showProject={showProject} onJournal={onJournal}
             onChange={(next) => setItems((cur) => (next && (!keep || keep(next)) ? cur.map((x) => (x.id === t.id ? next : x)) : cur.filter((x) => x.id !== t.id)))}
             onMove={reorder ? (dir) => void move(t.id, dir) : undefined}
             drag={reorder ? {
@@ -273,6 +280,24 @@ export function Reminders({ items, now, date }: { items: Reminder[]; now: string
       {next.map((r) => row(r, r.time!))}
       {later.length > 0 && <div className="rem-h">Coming up</div>}
       {later.map((r) => row(r, `${shortDay(r.due, { weekday: "short" })}${r.time ? ` ${r.time}` : ""}`))}
+    </div>
+  );
+}
+
+/**
+ * Today's one reminder: the next to-do coming up (later today, then today's all-day ones, then the
+ * days ahead). The to-do list below has the rest. ✎ starts a journal entry about it.
+ */
+export function NextReminder({ items, now, date, onJournal }: { items: Reminder[]; now: string; date: string; onJournal?(r: Reminder): void }) {
+  const on = items.filter((r) => r.due === date);
+  const next = on.find((r) => r.time && r.time > now) ?? on.find((r) => !r.time) ?? items.find((r) => r.due > date);
+  if (!next) return <p className="muted small">Nothing coming up.</p>;
+  const when = next.due === date ? next.time ?? "today" : `${shortDay(next.due, { weekday: "short" })}${next.time ? ` ${next.time}` : ""}`;
+  return (
+    <div className="rem next">
+      <time>{when}</time>
+      <span><BrainDot id={next.brain} />{next.title}</span>
+      {onJournal && <button type="button" className="bicon" title="Write a journal entry about this" aria-label={`Write a journal entry about "${next.title}"`} onClick={() => onJournal(next)}>✎</button>}
     </div>
   );
 }

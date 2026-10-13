@@ -855,6 +855,7 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .ppick option, .btype option { background: var(--surface-solid); color: var(--fg); }
 .btype { appearance: none; -webkit-appearance: none; font: 500 10px/1.4 var(--f-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--fg-2); border: 1px solid var(--line-strong); border-radius: 5px; padding: 2px 6px; background: none; cursor: pointer; }
 .btype.ro { cursor: default; }
+.btype.tpick { text-transform: none; letter-spacing: .02em; }
 .bmeta { font: 400 10.5px var(--f-mono); color: var(--fg-3); }
 .priv-tag { color: var(--t-private); }
 .bicon { border: 0; background: none; min-width: 28px; height: 28px; border-radius: 7px; color: var(--fg-3); cursor: pointer; font-size: 14px; }
@@ -873,8 +874,6 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .newrow { display: flex; gap: 8px; align-items: stretch; margin-left: 64px; position: relative; flex-wrap: wrap; padding: 2px 0 24px; }
 .ghost { flex: 1 1 200px; text-align: left; border: 1px dashed var(--line-strong); background: none; color: var(--fg-3); border-radius: 12px; padding: 12px 14px; font: 400 14px var(--f-body); cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .ghost:hover { border-color: var(--fg-3); color: var(--fg-2); }
-.ghost-btn { height: 100%; border: 1px solid var(--line-strong); background: var(--surface); border-radius: 12px; padding: 0 14px; font: 600 13px var(--f-body); color: var(--fg-2); cursor: pointer; min-height: 44px; }
-.tmenu { position: relative; display: inline-flex; }
 .menu { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 20; width: 260px; max-width: calc(100vw - 32px); background: var(--surface-solid); border: 1px solid var(--line-strong); border-radius: 12px; padding: 6px; box-shadow: 0 20px 50px rgba(0, 0, 0, .35); display: grid; gap: 2px; }
 .addpage-wrap .menu { bottom: auto; top: calc(100% + 4px); }
 .mi { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 8px; cursor: pointer; font: 600 13px var(--f-body); color: var(--fg); }
@@ -944,6 +943,15 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .prio.P1 { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .prio.P2 { color: var(--t-orgs); border-color: color-mix(in srgb, var(--t-orgs) 55%, transparent); }
 .prio.P3 { color: var(--fg-2); }
+/* a to-do's actions: ✎ (write an entry about it, on Today) shows on hover or focus, then its priority */
+.todo-acts { display: inline-flex; align-items: center; gap: 2px; }
+.todo .jot { min-width: 24px; height: 22px; font-size: 13px; opacity: 0; }
+.todo:hover .jot, .todo .jot:focus-visible { opacity: 1; }
+@media (hover: none) { .todo .jot { opacity: 1; } }
+/* Today's one reminder: the next to-do coming up */
+.rem.next { grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; border: 1px solid var(--line-strong); border-radius: 10px; padding: 8px 6px 8px 10px; background: var(--surface); }
+.rem.next time { color: var(--live); padding-top: 0; }
+.rem.next .bicon { height: 24px; min-width: 24px; font-size: 13px; }
 .grip { border: 0; background: none; color: var(--fg-3); cursor: grab; font: 600 12px var(--f-mono); padding: 0; letter-spacing: -.1em; }
 .dragging { opacity: .4; }
 .more { font-size: 12.5px; justify-self: start; }
@@ -968,7 +976,6 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .whead { justify-content: space-between; }
 .whead .newrow { margin: 0; padding: 0; flex-wrap: nowrap; }
 .whead .ghost { flex: 0 0 auto; padding: 7px 12px; font-size: 13px; border-radius: 10px; min-width: 200px; }
-.whead .ghost-btn { min-height: 34px; border-radius: 10px; }
 .whead .menu { bottom: auto; top: calc(100% + 6px); left: 0; right: auto; }
 /* Today: the journal and the day's to-dos (no project rail). */
 .today-view .wgrid { grid-template-columns: minmax(0, 1fr) 320px; }

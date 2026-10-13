@@ -1,59 +1,36 @@
-// Templates: "From template ▾" starts a draft from one; "Templates…" edits them. A template
-// sets the entry type, a default project and its Markdown ({{date}}, {{time}}, {{project}}).
-// Where a draft is written is the view's: inline on Today, the side panel on Work. They're
-// Markdown files in the vault's
-// templates/ folder; the built-ins need no file until you change one.
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
+// Templates: the "Template ▾" picker in a draft's editor copies one into the text (after what's
+// already written); "Templates…" there edits them. A template sets the entry type, a default
+// project and its Markdown ({{date}}, {{time}}, {{project}}), filled in as it's copied. They're
+// Markdown files in the vault's templates/ folder; the built-ins need no file until you change one.
+import { useEffect, useState, type FormEvent } from "react";
 import { api, type TemplateInfo, type WorkProject } from "../api.ts";
 import { TYPES } from "./Entries.tsx";
 
-export function TemplateMenu({ templates, onPick, onManage }: { templates: TemplateInfo[]; onPick(t: TemplateInfo): void; onManage(): void }) {
-  const [open, setOpen] = useState(false);
-  const [place, setPlace] = useState<CSSProperties>({});
-  const btn = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: Event) => { if (!(e.target as Element).closest?.(".tmenu")) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    // Fixed to the button, so the scrolling log can't clip it: above it, or below when there's more room there.
-    const shut = () => setOpen(false);
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", esc);
-    window.addEventListener("resize", shut);
-    document.addEventListener("scroll", close, true);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", esc);
-      window.removeEventListener("resize", shut);
-      document.removeEventListener("scroll", close, true);
-    };
-  }, [open]);
-  function toggle() {
-    const r = btn.current?.getBoundingClientRect();
-    if (!open && r) {
-      const above = r.top - 12, below = window.innerHeight - r.bottom - 12;
-      setPlace({
-        position: "fixed", right: Math.max(8, window.innerWidth - r.right), maxHeight: Math.max(above, below), overflowY: "auto",
-        ...(above >= below ? { bottom: window.innerHeight - r.top + 6, top: "auto" } : { top: r.bottom + 6, bottom: "auto" }),
-      });
-    }
-    setOpen((o) => !o);
-  }
+/** {{date}}, {{time}} and {{project}} (the project's title), as the vault fills them. */
+export function fillTemplate(body: string, project: string | undefined, projects: WorkProject[]): string {
+  const d = new Date(), now = new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString();
+  const title = project ? projects.find((p) => p.slug === project)?.title ?? project : "";
+  return body.replace(/\{\{\s*(date|time|project)\s*\}\}/g, (_, k: string) => (k === "date" ? now.slice(0, 10) : k === "time" ? now.slice(11, 16) : title));
+}
+
+/** The text with a template added: the whole text when it's empty, else after it. */
+export const withTemplate = (text: string, filled: string) => (text.trim() ? `${text.trimEnd()}\n\n${filled}` : filled);
+
+const MANAGE = "/manage"; // not a template slug
+
+/** "Template ▾" in a draft's editor: picking one copies it in; "Templates…" edits them. */
+export function TemplatePick({ templates, onPick, onManage }: { templates: TemplateInfo[]; onPick(t: TemplateInfo): void; onManage?: () => void }) {
   return (
-    <span className="tmenu">
-      <button ref={btn} type="button" className="ghost-btn" aria-haspopup="menu" aria-expanded={open} onClick={toggle}>From template ▾</button>
-      {open && (
-        <div className="menu" role="menu" style={place}>
-          {templates.map((t) => (
-            <button key={t.slug} type="button" role="menuitem" className="mi" onClick={() => { setOpen(false); onPick(t); }}>
-              {t.name}<small>{t.type || "note"}</small>
-            </button>
-          ))}
-          <hr />
-          <button type="button" role="menuitem" className="mi" onClick={() => { setOpen(false); onManage(); }}>Templates…<small>change them, or make your own</small></button>
-        </div>
-      )}
-    </span>
+    <select className="btype tpick" value="" aria-label="Copy a template into the draft" title="Copy a template into the draft"
+      onChange={(e) => {
+        const v = e.target.value;
+        if (v === MANAGE) onManage?.();
+        else { const t = templates.find((x) => x.slug === v); if (t) onPick(t); }
+      }}>
+      <option value="">Template ▾</option>
+      {templates.map((t) => <option key={t.slug} value={t.slug}>{t.name}</option>)}
+      {onManage && <option value={MANAGE}>Templates…</option>}
+    </select>
   );
 }
 

@@ -1,9 +1,10 @@
 // Today: the day's journal and what's on your plate. The journal in the middle is every entry
-// that day, work or not; you write in it ("+ Write an entry", or N), ✎ or a double-click edits an
-// earlier entry in place, and ⤢ moves one into the side panel (or full width). A new entry is
-// reviewed with llacer before it's saved: it asks about what's unclear, shows a draft to approve,
-// and saves it with its dated facts on the timeline; then the review leaves the page. Reminders and the
-// to-dos that matter today, personal ones too, are on the right; click one to change it. The list
+// that day, work or not; you write in it ("+ Write an entry", or N; "Template ▾" in the editor
+// copies a template in), ✎ or a double-click edits an earlier entry in place, and ⤢ moves one into
+// the side panel (or full width). A new entry is reviewed with llacer before it's saved: it asks
+// about what's unclear, shows a draft to approve, and saves it with its dated facts on the
+// timeline; then the review leaves the page. On the right: the next reminder, then the to-dos that
+// matter today, personal ones too; click one to change it, or ✎ to write an entry about it. The list
 // scrolls while "Add a to-do" stays at the panel's foot; "+N more" opens a project's list in Projects,
 // or shows the rest that have no project right there. "Check
 // in" starts the daily journal conversation with llacer. On a phone the two columns are tabs.
@@ -13,8 +14,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "./api.ts";
 import type { Route } from "./router.ts";
 import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
-import { TemplateManager, TemplateMenu } from "./work/Templates.tsx";
-import { Reminders, TodoItems } from "./work/Todos.tsx";
+import { TemplateManager } from "./work/Templates.tsx";
+import { NextReminder, TodoItems } from "./work/Todos.tsx";
 
 type Pane = "log" | "todos";
 export const localNow = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString();
@@ -58,10 +59,11 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     return () => clearInterval(t);
   }, []);
 
-  const newDraft = useCallback(async (t?: TemplateInfo) => {
+  /** A new entry, at the end of today's journal; about a to-do when `about` is one (its title and project). */
+  const newDraft = useCallback(async (about?: { title: string; project?: string }) => {
     try {
-      // Written here, at the end of the journal, whatever the template (Projects writes in the side panel).
-      const d = await api.work.newDraft({ template: t?.slug, project: t?.project, view: "inline" });
+      // Written here, at the end of the journal (Projects writes in the side panel).
+      const d = await api.work.newDraft({ title: about?.title, project: about?.project, view: "inline" });
       setDay((cur) => cur && { ...cur, drafts: [...cur.drafts, d] });
       setFresh(d.id);
       setPane("log");
@@ -117,6 +119,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const panelDraft = day?.drafts.find((d) => d.view === "panel" || d.view === "full");
   const panelEntry = !panelDraft && focusEntry ? day?.entries.find((e) => e.id === focusEntry.id) : undefined;
   const focusMode = panelDraft ? (panelDraft.view as "panel" | "full") : panelEntry ? focusEntry!.mode : undefined;
+  const journal = (t: { title: string; project?: string }) => void newDraft({ title: t.title, project: t.project });
   // Today's own reminders (the list also has overdue ones and ones coming up).
   const dueToday = useMemo(() => day?.reminders.filter((r) => r.due === date) ?? [], [day, date]);
   const nextReminder = dueToday.find((r) => r.time && r.time > now);
@@ -143,12 +146,13 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     if (isToday) {
       for (const d of day.drafts.filter((d) => d !== panelDraft)) {
         items.push({
-          at: "~", node: <DraftCard key={d.id} draft={d} projects={projects} fresh={fresh === d.id} review={review(d.id)} onChanged={setDraft} onAppended={appended(d.id)} onDiscarded={() => dropDraft(d.id)} onFocus={(v) => void viewDraft(d, v)} />,
+          at: "~", node: <DraftCard key={d.id} draft={d} projects={projects} fresh={fresh === d.id} review={review(d.id)} onChanged={setDraft}
+            templates={templates} onManageTemplates={() => setManage(true)} onAppended={appended(d.id)} onDiscarded={() => dropDraft(d.id)} onFocus={(v) => void viewDraft(d, v)} />,
         });
       }
     }
     return items;
-  }, [day, dueToday, projects, now, isToday, panelDraft, panelEntry?.id, fresh, unlocked]);
+  }, [day, dueToday, projects, templates, now, isToday, panelDraft, panelEntry?.id, fresh, unlocked]);
 
   async function addQuick(e: FormEvent) {
     e.preventDefault();
@@ -195,7 +199,6 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
               {isToday && (
                 <div className="newrow">
                   <button type="button" className="ghost" onClick={() => void newDraft()}><span>+ Write an entry</span><span className="kbd">N</span></button>
-                  <TemplateMenu templates={templates} onPick={(t) => void newDraft(t)} onManage={() => setManage(true)} />
                 </div>
               )}
             </div>
@@ -203,17 +206,17 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
           {focusMode !== "full" && dock}
         </div>
 
-        <aside className="wtoday" aria-label="Reminders and to-dos">
+        <aside className="wtoday" aria-label="Reminder and to-dos">
           {isToday && (
             <section className="tsec rems">
-              <div className="tsec-h"><span className="section-label">Reminders</span><span className="fine">today</span></div>
-              {day && <Reminders items={day.reminders} now={now} date={day.date} />}
+              <div className="tsec-h"><span className="section-label">Reminder</span><span className="fine">next</span></div>
+              {day && <NextReminder items={day.reminders} now={now} date={day.date} onJournal={journal} />}
             </section>
           )}
           <section className="tsec todos">
             <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{day?.todos.length ?? ""}</span></div>
             <div className="tlist">
-              {day && <TodoItems items={day.todos} setItems={(f) => setDay((cur) => cur && { ...cur, todos: f(cur.todos) })} projects={projects} onError={setNotice} />}
+              {day && <TodoItems items={day.todos} setItems={(f) => setDay((cur) => cur && { ...cur, todos: f(cur.todos) })} projects={projects} onError={setNotice} onJournal={journal} />}
               {day && day.todos.length === 0 && <p className="muted small">Nothing urgent today.</p>}
               {day?.more.map((m) => {
                 const brain = m.brain ?? "";
@@ -235,7 +238,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
                       {open ? `Hide the ${m.count} with no project` : `+${m.count} more (no project)`}
                     </button>
                     {open && (
-                      <TodoItems items={items} projects={projects} onError={setNotice} reorder={false}
+                      <TodoItems items={items} projects={projects} onError={setNotice} reorder={false} onJournal={journal}
                         setItems={(f) => {
                           setDay((cur) => cur && { ...cur, later: [...cur.later.filter((t) => (t.brain ?? "") !== brain), ...f(items)] });
                           void loadDay(); // the count, and a to-do made P1 or due soon moves up to today's
@@ -258,6 +261,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
             )}
             {panelDraft && (
               <DraftCard key={panelDraft.id} draft={panelDraft} projects={projects} panel={panelDraft.view as "panel" | "full"} review={review(panelDraft.id)} onChanged={setDraft}
+                templates={templates} onManageTemplates={() => setManage(true)}
                 onAppended={appended(panelDraft.id)} onDiscarded={() => dropDraft(panelDraft.id)} onFocus={(v) => void viewDraft(panelDraft, v)} />
             )}
             {panelEntry && (
