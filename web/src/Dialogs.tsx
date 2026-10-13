@@ -28,7 +28,7 @@ export function Modal({ label, onClose, children, className = "" }: { label: str
  * (from another device that's also the passkey check). Otherwise, or as recovery, the vault
  * passphrase: on the PC it goes straight to llacer; from another device a passkey check comes
  * first (it counts for a minute), and the unlock lasts the shorter remote window. Setting up a
- * passkey happens here too: it needs the recovery passphrase once.
+ * passkey happens here too: it needs the vault passphrase once.
  */
 export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked, onProgress }: {
   reason?: string; access?: Access;
@@ -258,7 +258,7 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
                 ? `Private data locks again after ${remote.unlock_minutes} minute${remote.unlock_minutes === 1 ? "" : "s"}, or when you lock it. `
                 : "Private data locks again after a while, or when you lock it. "}
               {pinNeeded === "never" ? "Your keys are never sent to Claude." : "Neither the PIN nor your keys are sent to Claude."}{" "}
-              <button type="button" className="linkbtn" onClick={() => switchTo("passphrase")}>Use the recovery passphrase instead</button>
+              <button type="button" className="linkbtn" onClick={() => switchTo("passphrase")}>Use your passphrase instead</button>
             </p>
             <div className="row">
               <button type="button" className="btn-ghost" onClick={onClose}>Cancel</button>
@@ -349,7 +349,7 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
               </>
             )}
             <label className="field">
-              <span>Recovery passphrase (once, to set it up)</span>
+              <span>Your vault passphrase (the one you unlock with today; needed once)</span>
               <input type="password" autoComplete="current-password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} required />
             </label>
             {error && <p className="error" role="alert">{error}</p>}

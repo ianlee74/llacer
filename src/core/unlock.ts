@@ -221,6 +221,24 @@ export class UnlockPrompt {
   }
 
   /**
+   * Setting up a passkey: the identities its passphrase gives (identitiesFor). Wrong passphrases
+   * count with the dialog's: five in a row lock it out for a minute.
+   */
+  async passphraseIdentities(passphrase: string): Promise<Map<string, string>> {
+    if (Date.now() < this.lockedOutUntil) throw new PasskeyUnlockError("Too many wrong passphrases. Try again in a minute.", 429);
+    const ids = await this.identitiesFor(passphrase);
+    if (!ids.size) {
+      if (++this.failures >= 5) {
+        this.failures = 0;
+        this.lockedOutUntil = Date.now() + 60_000;
+      }
+      throw new PasskeyUnlockError("That isn't your vault passphrase: use the one you unlock with today.", 403);
+    }
+    this.failures = 0;
+    return ids;
+  }
+
+  /**
    * The identities of the brains this passphrase opens (folders here), and of those already
    * unlocked: what a new passkey is set up with. Opens nothing.
    */
@@ -436,7 +454,7 @@ button{margin-top:12px;width:100%;padding:10px;border:0;border-radius:8px;backgr
 <h1>Unlock private entries</h1>
 <p>An AI agent asked to read your private llacer entries${brains ? ` (${escapeHtml(brains)})` : ""}. Your passphrase stays on this computer${brains ? ", except that a brain on another computer is unlocked there over the encrypted link" : ""}.</p>
 ${done || !passkey ? "" : `<form id="pk">${passkey.pin ? `<input type="password" id="pin" inputmode="numeric" pattern="[0-9]{4,12}" autocomplete="off" placeholder="llacer PIN (if this passkey has one)" autofocus>` : ""}<button type="submit"${passkey.pin ? "" : " autofocus"}>Unlock with passkey</button></form>
-<p class="msg" id="pkmsg" role="alert"></p><p class="or">or the recovery passphrase</p>`}
+<p class="msg" id="pkmsg" role="alert"></p><p class="or">or your passphrase</p>`}
 ${done ? "" : `<form method="post"><input type="password" name="passphrase" ${passkey ? "" : "autofocus "}autocomplete="current-password" placeholder="Passphrase" required><button type="submit"${passkey ? ' class="alt"' : ""}>Unlock</button></form>`}
 ${message ? `<p class="msg">${escapeHtml(message)}</p>` : ""}
 ${done || !passkey ? "" : `<script>${PASSKEY_SCRIPT}</script>`}

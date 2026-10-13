@@ -76,7 +76,7 @@ test("passkey unlock: a passkey and PIN open the brains' identities; nothing on 
   const o2 = await store.unlockOptions(RP);
   const once = key.assert(o2);
   await store.unlock({ ...RP, response: once, prf: key.prf(o2)!, pin: "2468" });
-  await assert.rejects(store.unlock({ ...RP, response: once, prf: key.prf(o2)!, pin: "2468" }), /wasn't accepted/);
+  await assert.rejects(store.unlock({ ...RP, response: once, prf: key.prf(o2)!, pin: "2468" }), /Try again/);
 });
 
 test("passkey unlock: wrong PINs count, a right one resets them, and the fifth in a row removes the passkey", async () => {
@@ -92,6 +92,18 @@ test("passkey unlock: wrong PINs count, a right one resets them, and the fifth i
   assert.equal(store.any(), false);
   assert.equal(existsSync(path.join(dir, "passkey-unlock")), false, "with no passkeys left, the brains' key files go");
   await assert.rejects(attempt(store, key, "13579"), /No passkey unlocks llacer here/);
+});
+
+test("passkey unlock: an answer to a challenge this process no longer has says to start again", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-pk-"));
+  const key = new SoftAuthenticator(RP.origin);
+  const create = await new PasskeyUnlock({ dir }).registrationOptions(RP, "x");
+  // llacer restarted between the options and the answer: a new instance, without the challenge.
+  await assert.rejects(new PasskeyUnlock({ dir }).verifyRegistration(key.register(create), RP), /llacer restarted meanwhile.*Start again/);
+  const store = new PasskeyUnlock({ dir });
+  await setUp(store, new Map([["a", (await generateKeypair()).identity]]), "", key);
+  const o = await store.unlockOptions(RP);
+  await assert.rejects(new PasskeyUnlock({ dir }).unlock({ ...RP, response: key.assert(o), prf: key.prf(o)! }), /llacer restarted meanwhile.*Try again/);
 });
 
 test("passkey unlock: set-up needs a PRF-capable passkey and a 4–12 digit PIN", async () => {
@@ -209,7 +221,7 @@ test("unlock page: with a passkey set up on this PC it opens at localhost and of
   assert.match(url, /^http:\/\/localhost:\d+\//, "passkeys need a host name");
   const page = await (await fetch(url)).text();
   assert.match(page, /Unlock with passkey/);
-  assert.match(page, /or the recovery passphrase/);
+  assert.match(page, /or your passphrase/);
   assert.match(page, /id="pin"/, "this passkey has a llacer PIN");
   const pageKey = Object.assign(key, { origin: new URL(url).origin }); // the page's own port
   const o = await (await fetch(`${url}/passkey-options`, { method: "POST" })).json();
@@ -254,7 +266,11 @@ test("server: set up passkey unlock on the PC (needs the recovery passphrase), u
 
     assert.deepEqual((await api("/api/unlock/passkeys")).data, { passkeys: [], available: true });
     const key = new SoftAuthenticator(local);
-    const { create } = (await api("/api/unlock/passkeys/new", { name: "Hello" })).data;
+    // The passphrase is checked first, before the device is asked for anything.
+    const early = await api("/api/unlock/passkeys/new", { name: "Hello", passphrase: "nope" });
+    assert.equal(early.status, 403);
+    assert.match(early.data.error, /isn't your vault passphrase/);
+    const { create } = (await api("/api/unlock/passkeys/new", { name: "Hello", passphrase: "recovery words here" })).data;
     const { get } = (await api("/api/unlock/passkeys/created", { response: key.register(create) })).data;
     const wrongPass = await api("/api/unlock/passkeys/enroll", { response: key.assert(get), prf: key.prf(get), pin: "2468", passphrase: "nope", name: "Hello" });
     assert.equal(wrongPass.status, 403);
@@ -287,7 +303,7 @@ test("server: set up without a PIN, unlock with the passkey alone, then add a PI
   const { brains, api, local, close } = await serverSetup();
   try {
     const key = new SoftAuthenticator(local);
-    const { create } = (await api("/api/unlock/passkeys/new", {})).data;
+    const { create } = (await api("/api/unlock/passkeys/new", { passphrase: "recovery words here" })).data;
     const { get } = (await api("/api/unlock/passkeys/created", { response: key.register(create) })).data;
     const set = await api("/api/unlock/passkeys/enroll", { response: key.assert(get), prf: key.prf(get), passphrase: "recovery words here" });
     assert.equal(set.status, 200, JSON.stringify(set.data));
@@ -316,7 +332,7 @@ test("server: a new vault gets a generated recovery passphrase, the passkeys ope
   const { brains, api, local, close } = await serverSetup();
   try {
     const key = new SoftAuthenticator(local);
-    const { create } = (await api("/api/unlock/passkeys/new", {})).data;
+    const { create } = (await api("/api/unlock/passkeys/new", { passphrase: "recovery words here" })).data;
     const { get } = (await api("/api/unlock/passkeys/created", { response: key.register(create) })).data;
     assert.equal((await api("/api/unlock/passkeys/enroll", { response: key.assert(get), prf: key.prf(get), pin: "2468", passphrase: "recovery words here" })).status, 200);
 
