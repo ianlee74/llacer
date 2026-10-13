@@ -301,7 +301,7 @@ export const passkeyUnlock = {
    * passkey this device signs in with is used. The recovery passphrase is needed once.
    */
   async setUp(o: { name?: string; pin?: string; passphrase: string }): Promise<{ name: string; brains: string[] }> {
-    let step = await post<PasskeySetupStep>("/api/unlock/passkeys/new", { name: o.name });
+    let step = await post<PasskeySetupStep>("/api/unlock/passkeys/new", { name: o.name, passphrase: o.passphrase });
     if (step.create) {
       let response;
       try {

@@ -420,8 +420,8 @@ test("remote passkey unlock: the passkey the phone signs in with, plus a PIN; th
   const t = await setup();
   try {
     const { cookie } = await t.enroll();
-    // Set it up: the passkey this phone signed in with is asked for its PRF secret, and the recovery passphrase once.
-    const { get } = (await t.remote("/api/unlock/passkeys/new", { body: {}, cookie })).data;
+    // Set it up: the passkey this phone signed in with is asked for its PRF secret, and the vault passphrase once.
+    const { get } = (await t.remote("/api/unlock/passkeys/new", { body: { passphrase: PASSPHRASE }, cookie })).data;
     assert.deepEqual(get.allowCredentials.map((c: any) => c.id), [t.passkey.id.toString("base64url")]);
     const set = await t.remote("/api/unlock/passkeys/enroll", { body: { response: t.passkey.assert(get), prf: t.passkey.prf(get), pin: "2468", passphrase: PASSPHRASE }, cookie });
     assert.equal(set.status, 200, JSON.stringify(set.data));

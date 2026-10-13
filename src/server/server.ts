@@ -1068,6 +1068,16 @@ export class LlacerServer {
     throw new HttpError(405, "Not allowed.");
   }
 
+  /** The passphrase given to set up a passkey: the identities it opens, or a refusal (logged). */
+  private async passphraseCheck(passphrase: string, by: Omit<AuditEvent, "event">): Promise<Map<string, string>> {
+    try {
+      return await this.context.unlock.passphraseIdentities(passphrase);
+    } catch (err) {
+      this.audit.record({ event: "unlock-refused", ...by, reason: "wrong passphrase setting up a passkey" });
+      throw err;
+    }
+  }
+
   /** Where a passkey ceremony happens: the PC's web app at localhost, or the public host name. */
   private passkeyRp(req: IncomingMessage, who: Caller): Rp | null {
     if (who.where === "remote") return { origin: this.remote!.origin, rpId: this.remote!.hostname };
@@ -1116,6 +1126,9 @@ export class LlacerServer {
     }
     if (p === "/api/unlock/passkeys/new") {
       const r = needRp();
+      // The passphrase first, so a wrong one is said before the device asks for anything.
+      if (typeof b.passphrase !== "string" || !b.passphrase) throw new HttpError(400, "Type your vault passphrase: it's needed once to set up a passkey.");
+      await this.passphraseCheck(b.passphrase, by);
       if (who.where === "local") {
         const step: PasskeySetupStep = { create: await store.registrationOptions(r, typeof b.name === "string" && b.name.trim() ? b.name.trim().slice(0, 60) : "this PC") };
         return send(res, 200, step);
@@ -1134,12 +1147,8 @@ export class LlacerServer {
     if (p === "/api/unlock/passkeys/enroll") {
       const r = needRp();
       await this.brains.open(this.brains.select());
-      if (typeof b.passphrase !== "string" || !b.passphrase) throw new HttpError(400, "Type your recovery passphrase: it's needed once to set up a passkey.");
-      const identities = await unlock.identitiesFor(b.passphrase);
-      if (!identities.size) {
-        this.audit.record({ event: "unlock-refused", ...by, reason: "wrong passphrase setting up a passkey" });
-        throw new HttpError(403, "That isn't the passphrase of any brain on this PC.");
-      }
+      if (typeof b.passphrase !== "string" || !b.passphrase) throw new HttpError(400, "Type your vault passphrase: it's needed once to set up a passkey.");
+      const identities = await this.passphraseCheck(b.passphrase, by);
       const name = typeof b.name === "string" && b.name.trim() ? b.name : who.where === "remote" ? who.session!.passkeyName : "This PC";
       const added = await store.enroll({ ...r, response: b.response, prf: b.prf, pin: String(b.pin ?? ""), name, identities });
       this.audit.record({ event: "unlock-passkey-added", ...by, unlock_passkey: added.name });

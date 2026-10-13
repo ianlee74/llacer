@@ -36,6 +36,8 @@ import { atomicWrite } from "./util.ts";
 export const MAX_WRONG_PINS = 5;
 const CHALLENGE_MS = 5 * 60_000;
 const PIN = /^\d{4,12}$/;
+/** A passkey answer to a challenge this process no longer has: it restarted, or the answer came too late. */
+const STALE = "That took too long, or llacer restarted meanwhile (its challenges last 5 minutes). Start again.";
 
 export interface UnlockPasskey {
   /** The credential ID (base64url). */
@@ -156,13 +158,14 @@ export class PasskeyUnlock {
   /** Checks the new passkey; then `enrollOptions` asks it for its PRF secret. */
   async verifyRegistration(response: RegistrationResponseJSON, rp: Rp): Promise<PublicKeyCredentialRequestOptionsJSON> {
     let result;
+    let stale = false;
     try {
       result = await verifyRegistrationResponse({
-        response, expectedChallenge: (c) => this.takeChallenge(c, "register"),
+        response, expectedChallenge: (c) => !(stale = !this.takeChallenge(c, "register")),
         expectedOrigin: rp.origin, expectedRPID: rp.rpId, requireUserVerification: true,
       });
     } catch (err) {
-      throw new PasskeyUnlockError(`The passkey wasn't accepted: ${(err as Error).message}`, 400);
+      throw new PasskeyUnlockError(stale ? STALE : `The passkey wasn't accepted: ${(err as Error).message}`, 400);
     }
     if (!result.verified) throw new PasskeyUnlockError("The passkey wasn't accepted.", 400);
     const { credential } = result.registrationInfo;
@@ -198,7 +201,7 @@ export class PasskeyUnlock {
     if (!opts.identities.size) throw new PasskeyUnlockError("That isn't the passphrase of any brain here.", 400);
     const c = this.candidates.get(opts.response?.id);
     this.candidates.delete(opts.response?.id);
-    if (!c || c.expires < this.now() || c.rp_id !== opts.rpId) throw new PasskeyUnlockError("That took too long. Start again.", 400);
+    if (!c || c.expires < this.now() || c.rp_id !== opts.rpId) throw new PasskeyUnlockError(STALE, 400);
     const counter = await this.verify(opts.response, c.cred, opts, "enroll");
     const key = await generateKeypair();
     const s = this.read();
@@ -368,17 +371,18 @@ export class PasskeyUnlock {
   /** Checks an assertion (user verified, this challenge); returns the new signature counter. */
   private async verify(response: AuthenticationResponseJSON, cred: Candidate["cred"], rp: Rp, kind: Kind): Promise<number> {
     let result;
+    let stale = false;
     try {
       // The PRF secret travels beside the response, never inside it.
       const clean = { ...response, clientExtensionResults: {} };
       result = await verifyAuthenticationResponse({
-        response: clean, expectedChallenge: (c) => this.takeChallenge(c, kind),
+        response: clean, expectedChallenge: (c) => !(stale = !this.takeChallenge(c, kind)),
         expectedOrigin: rp.origin, expectedRPID: rp.rpId,
         credential: { id: cred.id, publicKey: Buffer.from(cred.public_key, "base64url"), counter: cred.counter, transports: cred.transports as AuthenticatorTransport[] | undefined },
         requireUserVerification: true,
       });
     } catch (err) {
-      throw new PasskeyUnlockError(`The passkey wasn't accepted: ${(err as Error).message}`);
+      throw new PasskeyUnlockError(stale ? STALE.replace("Start again", "Try again") : `The passkey wasn't accepted: ${(err as Error).message}`, stale ? 400 : 403);
     }
     if (!result.verified || !result.authenticationInfo.userVerified) throw new PasskeyUnlockError("The passkey wasn't accepted.");
     return result.authenticationInfo.newCounter;
