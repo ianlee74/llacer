@@ -107,6 +107,12 @@ export function lensOf(r: ExploreRoute): Lens {
   return r.lens ?? (r.path || r.sel?.kind === "topic" ? "graph" : "river");
 }
 
+/** Something selected in the lens on screen (the timeline keeps its zoom and filters, the river finds its year). */
+export function selectIn(r: ExploreRoute, sel: Selection): ExploreRoute {
+  const lens = lensOf(r);
+  return lens === "river" || lens === "graph" ? { view: "explore", lens, sel } : { ...r, lens, path: undefined, sel };
+}
+
 export function formatRoute(r: Route): string {
   if (r.view === "converse") return "/";
   if (r.view === "today") return r.date ? `/today/${r.date}` : "/today";

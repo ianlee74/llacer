@@ -7,10 +7,9 @@
 // question as the first bubble, and sends nothing until it's answered.
 // Voice mode takes over the screen for hands-free talk. One masthead (brand, views, lock) sits
 // over every view. On a wide screen Converse gets a panel for what the conversation touched (and
-// the records opened from it) and, wider still, a rail of ideas; Explore keeps Converse beside it
-// on a wide screen (once there's a conversation) and replaces it on a phone. The ask box is on every
-// view (at the foot of Converse's column, or the top on a phone): Enter asks, and its jump-to list
-// opens things in Explore. Ctrl K focuses it.
+// the records opened from it) and, wider still, a rail of ideas. The ask box is on every view (at
+// the foot of Converse's column, or the top on a phone): Enter asks, and its jump-to list opens
+// things in Explore. Ctrl K focuses it.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, noteActivity, NotSignedIn, type ContextResponse, type ConversationInfo, type SearchHit, type Suggestion } from "./api.ts";
 import { useChat, type Reply } from "./chat.ts";
@@ -30,7 +29,7 @@ import { Health } from "./Health.tsx";
 import { SearchPalette } from "./Search.tsx";
 import { Omnibox } from "./Omnibox.tsx";
 import { imageFiles, MAX_PHOTOS, uploadPhoto, type Attachment } from "./photos.ts";
-import { useRoute, type Route } from "./router.ts";
+import { selectIn, useRoute, type Route, type Selection } from "./router.ts";
 import { ConverseContext, ConverseRail } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
 
@@ -48,8 +47,6 @@ function useMedia(query: string): boolean {
 }
 /** Converse's context panel shows from this width (keep in step with app.css). */
 const WIDE = "(min-width: 1100px)";
-/** Explore keeps a conversation in a column beside it from this width (keep in step with app.css). */
-const BESIDE = "(min-width: 1180px)";
 /** A phone: the ask box sits at the top of every view (keep in step with app.css). */
 const PHONE = "(max-width: 760px)";
 
@@ -98,7 +95,6 @@ export function App() {
   /** Made private here, before the history says so (a new conversation isn't listed until its first message). */
   const [madePrivate, setMadePrivate] = useState<Set<string>>(() => new Set());
   const wide = useMedia(WIDE);
-  const beside = useMedia(BESIDE);
   const phone = useMedia(PHONE);
 
   const refresh = useCallback(async () => {
@@ -189,10 +185,11 @@ export function App() {
     if (from && hit.kind === "topic") explore({ view: "explore", sel: { kind: "topic", id: from }, path: [from, hit.id] });
     else explore({ view: "explore", sel: { kind: hit.kind, id: hit.id } });
   }
-  /** Picked from the ask box's jump-to list. */
+  /** Picked from the ask box's jump-to list: selected in the lens on screen, if Explore is. */
   function jumped(hit: SearchHit) {
     setDraft("");
-    explore({ view: "explore", sel: { kind: hit.kind, id: hit.id } });
+    const sel: Selection = { kind: hit.kind, id: hit.id };
+    explore(route.view === "explore" ? selectIn(route, sel) : { view: "explore", sel });
   }
   /** A chip in voice mode, or in Converse without room for the context panel: a peek (dates go to Explore). */
   const peekChip = useCallback((target: LinkTarget, label: string) => {
@@ -268,14 +265,7 @@ export function App() {
     journalToday();
   }, [ctx, journalToday]);
 
-  /** Beside Explore: a conversation was started from the ask box on this visit, so follow-ups go on in it. */
-  const besideStarted = useRef(false);
-  useEffect(() => { besideStarted.current = false; }, [route.view]);
-
-  /**
-   * Enter in the ask box. Outside Converse a new conversation starts and opens: beside Explore
-   * when there's room (where follow-ups then go on in it), else Converse.
-   */
+  /** Enter in the ask box. Outside Converse a new conversation starts, in Converse. */
   function submit() {
     if (attachments.some((a) => !a.id && !a.error)) return; // a photo is still uploading
     const photos = attachments.flatMap((a) => (a.id ? [a.id] : []));
@@ -285,10 +275,8 @@ export function App() {
     for (const a of attachments) URL.revokeObjectURL(a.preview);
     setAttachments([]);
     if (route.view === "converse") { void sendText(text, { photos }); return; }
-    const sideways = route.view === "explore" && beside;
-    if (!sideways) go({ view: "converse" });
-    void sendText(text, { fresh: !(sideways && besideStarted.current), photos });
-    if (sideways) besideStarted.current = true;
+    go({ view: "converse" });
+    void sendText(text, { fresh: true, photos });
   }
 
   // --- Photos with a message: picked, pasted or dropped; shrunk and uploaded right away ------
@@ -369,7 +357,6 @@ export function App() {
   const showSuggestions = !busy && suggestions.length > 0;
   const transcript = listening ? heard || "Listening…" : voiceError || (busy && lastReply?.status) || "";
   /** Beside Explore, Converse shows only once there's a conversation; the ask box starts one. */
-  const talking = items.length > 0 || busy;
   const views = (
     <nav className="views seg" aria-label="View">
       <button type="button" aria-pressed={route.view === "converse"} onClick={() => go({ view: "converse" })}>Converse</button>
@@ -395,7 +382,7 @@ export function App() {
 
   /**
    * The transcript line and the ask box: in Converse's column on Converse, at the foot of Today's
-   * journal, centered under the other views at the same width, and at the top of every view on a phone.
+   * journal and of Explore's canvas, centered under the other views at the same width, and at the top of every view on a phone.
    */
   const dock = voiceOpen ? null : (
     <div className="dock">
@@ -477,7 +464,7 @@ export function App() {
   return (
     <BrainsProvider ctx={ctx}>
     <RefsProvider onOpen={openChip}>
-      <div className={`shell ${route.view}${talking ? " talking" : ""}`}>
+      <div className={`shell ${route.view}`}>
       <header className="masthead">
         <div className="brand"><img src="/favicon.svg" alt="" /><span className="brand-name">llacer</span></div>
         {views}
@@ -606,12 +593,12 @@ export function App() {
           onAsk={(text, photos) => { go({ view: "converse" }); void sendText(text, { fresh: true, photos }); }} />
       )}
       {route.view === "explore" && (
-        <Explore route={route} go={go} reloadKey={reloadKey}
+        <Explore route={route} go={go} reloadKey={reloadKey} dock={phone ? undefined : dock}
           onPathFrom={(slug) => setSearch({ pathFrom: slug })}
           onUnlock={() => setUnlockAsk({ reason: "Explore leaves private entries out while they're locked." })} />
       )}
       </div>
-      {!phone && route.view !== "converse" && route.view !== "today" && dock}
+      {!phone && route.view !== "converse" && route.view !== "today" && route.view !== "explore" && dock}
       </div>
       {peek && (
         <PeekSheet key={peek.n ?? 0} target={peek.target} label={peek.label} onClose={() => setPeek(null)}
