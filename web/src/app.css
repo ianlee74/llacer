@@ -1000,12 +1000,11 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 /* a to-do's actions: ✎ (write an entry about it, on Today) shows on hover or focus, then its priority */
 .todo-acts { display: inline-flex; align-items: center; gap: 2px; }
 .todo .jot { min-width: 24px; height: 22px; font-size: 13px; opacity: 0; }
-.todo:hover .jot, .todo .jot:focus-visible { opacity: 1; }
+.todo:hover .jot, .todo .jot:focus-visible, .todo-wrap.open .jot { opacity: 1; }
 @media (hover: none) { .todo .jot { opacity: 1; } }
 /* Today's one reminder: the next to-do coming up */
-.rem.next { grid-template-columns: 64px minmax(0, 1fr) auto; align-items: center; border: 1px solid var(--line-strong); border-radius: 10px; padding: 8px 6px 8px 10px; background: var(--surface); }
+.rem.next { grid-template-columns: 64px minmax(0, 1fr); align-items: center; border: 1px solid var(--line-strong); border-radius: 10px; padding: 8px 10px; background: var(--surface); }
 .rem.next time { color: var(--live); padding-top: 0; }
-.rem.next .bicon { height: 24px; min-width: 24px; font-size: 13px; }
 .grip { border: 0; background: none; color: var(--fg-3); cursor: grab; font: 600 12px var(--f-mono); padding: 0; letter-spacing: -.1em; }
 .dragging { opacity: .4; }
 .more { font-size: 12.5px; justify-self: start; }

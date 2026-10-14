@@ -4,7 +4,7 @@
 // the side panel (or full width). A new entry is reviewed with llacer before it's saved: it asks
 // about what's unclear, shows a draft to approve, and saves it with its dated facts on the
 // timeline; then the review leaves the page. On the right: the next reminder, then the to-dos that
-// matter today, personal ones too; click one to change it, or ✎ to write an entry about it. The list
+// matter today, personal ones too; click one to write an entry about it, or ✎ to change it. The list
 // scrolls while "Add a to-do" stays at the panel's foot; "+N more" opens a project's list in Projects,
 // or shows the rest that have no project right there. "Check
 // in" (or the journal nudge) starts the daily journal conversation with llacer in the side panel,

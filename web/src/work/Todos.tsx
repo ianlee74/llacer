@@ -2,7 +2,7 @@
 // matter today) and a project's full list. Click a to-do to open it: change its title, notes, due
 // date and time, priority or project, mark it done, delete it, or move it. Click a priority to
 // cycle P1, P2, P3 or none; drag ⋮⋮ or press Alt ↑/↓ to set your own order. Where the view
-// offers it (Today), ✎ on a to-do starts a journal entry about it.
+// offers it (Today), clicking a to-do starts a journal entry about it and ✎ opens it instead.
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api, PRIORITIES, type Priority, type Reminder, type WorkProject, type WorkTodo } from "../api.ts";
 import { VaultDot } from "../Vaults.tsx";
@@ -21,7 +21,7 @@ type Patch = Parameters<typeof api.work.patchTodo>[1];
 export function TodoRow({ t, projects, onChange, drag, onMove, onJournal, showProject = true }: {
   t: WorkTodo; projects: WorkProject[]; onChange(next: WorkTodo | null): void; showProject?: boolean;
   drag?: Drag;
-  /** Offers ✎: starts a journal entry about it. */
+  /** Clicking the to-do starts a journal entry about it; ✎ opens it instead. */
   onJournal?(t: WorkTodo): void;
   /** Moves it up (-1) or down (1) in the list; absent when the list can't be reordered. */
   onMove?(dir: -1 | 1): void;
@@ -38,6 +38,11 @@ export function TodoRow({ t, projects, onChange, drag, onMove, onJournal, showPr
     }
   }
   const project = showProject && t.project ? projects.find((p) => p.slug === t.project)?.title ?? t.project : "";
+  const toggle = () => setOpen((o) => !o);
+  const label = <>
+    <span><VaultDot id={t.vault} />{t.title}</span>
+    {(project || t.due) && <span className="src">{[project, dueLabel(t.due)].filter(Boolean).join(" · ")}</span>}
+  </>;
   return (
     <div className={`todo-wrap${open ? " open" : ""}`}>
       <div className={`todo${t.todo_type === "question" ? " q" : ""}${drag ? " has-grip" : ""}`} draggable={!!drag && !open} onDragStart={drag?.onDragStart} onDragOver={drag?.onDragOver} onDrop={drag?.onDrop}>
@@ -45,12 +50,11 @@ export function TodoRow({ t, projects, onChange, drag, onMove, onJournal, showPr
         {t.todo_type === "question"
           ? <span className="qmark" title="A question llacer has for you" aria-hidden="true">?</span>
           : <input type="checkbox" aria-label={`Done: ${t.title}`} disabled={busy} onChange={() => void patch({ status: "done" })} />}
-        <button type="button" className="todo-main" aria-expanded={open} title={open ? "Close" : "Open this to-do"} onClick={() => setOpen((o) => !o)}>
-          <span><VaultDot id={t.vault} />{t.title}</span>
-          {(project || t.due) && <span className="src">{[project, dueLabel(t.due)].filter(Boolean).join(" · ")}</span>}
-        </button>
+        {onJournal
+          ? <button type="button" className="todo-main" title="Write a journal entry about this" onClick={() => onJournal(t)}>{label}</button>
+          : <button type="button" className="todo-main" aria-expanded={open} title={open ? "Close" : "Open this to-do"} onClick={toggle}>{label}</button>}
         <span className="todo-acts">
-          {onJournal && <button type="button" className="bicon jot" title="Write a journal entry about this" aria-label={`Write a journal entry about "${t.title}"`} onClick={() => onJournal(t)}>✎</button>}
+          {onJournal && <button type="button" className="bicon jot" aria-expanded={open} title={open ? "Close" : "Edit this to-do"} aria-label={`Edit "${t.title}"`} onClick={toggle}>✎</button>}
           <button type="button" className={`prio ${t.priority ?? "none"}`} disabled={busy} title="Priority: click to change" aria-label={`Priority ${t.priority ?? "none"}; change`}
             onClick={() => void patch({ priority: NEXT[t.priority ?? "none"] })}>{t.priority ?? "–"}</button>
         </span>
@@ -286,7 +290,7 @@ export function Reminders({ items, now, date }: { items: Reminder[]; now: string
 
 /**
  * Today's one reminder: the next to-do coming up (later today, then today's all-day ones, then the
- * days ahead). The to-do list below has the rest. ✎ starts a journal entry about it.
+ * days ahead). The to-do list below has the rest. Clicking it starts a journal entry about it.
  */
 export function NextReminder({ items, now, date, onJournal }: { items: Reminder[]; now: string; date: string; onJournal?(r: Reminder): void }) {
   const on = items.filter((r) => r.due === date);
@@ -296,8 +300,9 @@ export function NextReminder({ items, now, date, onJournal }: { items: Reminder[
   return (
     <div className="rem next">
       <time>{when}</time>
-      <span><VaultDot id={next.vault} />{next.title}</span>
-      {onJournal && <button type="button" className="bicon" title="Write a journal entry about this" aria-label={`Write a journal entry about "${next.title}"`} onClick={() => onJournal(next)}>✎</button>}
+      {onJournal
+        ? <button type="button" className="todo-main" title="Write a journal entry about this" onClick={() => onJournal(next)}><span><VaultDot id={next.vault} />{next.title}</span></button>
+        : <span><VaultDot id={next.vault} />{next.title}</span>}
     </div>
   );
 }
