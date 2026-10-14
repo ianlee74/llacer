@@ -2,9 +2,9 @@
 // from the jump-to list that opens over the view as you type (the people, places, projects and
 // dates the text names, and for a few words, entries too) to open that in Explore. Past ten words
 // it's a prompt being written, so the list goes away. The list rises above the box (or drops below
-// it at the top of a phone) with the best match nearest the box: the arrow key pointing at the
-// list walks into it, the other walks back out, Enter on a row jumps, Esc puts the list away until
-// the next keystroke. Photos pasted or dropped on the box go with the next message (onFiles).
+// it at the top of a phone), best match at the top: the arrow key pointing at the list walks into
+// it at the best match, the arrows then move through it (past its far end is the box again), Enter
+// on a row jumps, Esc puts the list away until the next keystroke. Photos pasted or dropped on the box go with the next message (onFiles).
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { api, type SearchHit, type SearchResponse } from "./api.ts";
 import { HitButton } from "./Search.tsx";
@@ -59,15 +59,20 @@ export function Omnibox({ value, onChange, onAsk, onJump, below, placeholder, in
 
   function key(e: KeyboardEvent<HTMLTextAreaElement>) {
     const el = e.currentTarget;
-    const [into, out] = below ? ["ArrowDown", "ArrowUp"] : ["ArrowUp", "ArrowDown"];
+    const into = below ? "ArrowDown" : "ArrowUp";
     // In a box of several lines, the arrow moves the caret until it's on the line nearest the list.
     const atEdge = !(below ? el.value.slice(el.selectionEnd) : el.value.slice(0, el.selectionStart)).includes("\n");
-    if (open && e.key === into && (active >= 0 || atEdge)) {
+    if (open && active < 0 && e.key === into && atEdge) {
       e.preventDefault();
-      setActive((a) => Math.min(hits.length - 1, a + 1));
-    } else if (open && e.key === out && active >= 0) {
+      setActive(0);
+    } else if (open && active >= 0 && e.key === "ArrowDown") {
       e.preventDefault();
-      setActive((a) => a - 1);
+      // Below the box the last row stays put; above it, past the last row is the box again.
+      setActive((a) => (a < hits.length - 1 ? a + 1 : below ? a : -1));
+    } else if (open && active >= 0 && e.key === "ArrowUp") {
+      e.preventDefault();
+      // Above the box the best row stays put; below it, past the best row is the box again.
+      setActive((a) => (below || a > 0 ? a - 1 : a));
     } else if (open && e.key === "Escape") {
       e.preventDefault();
       setDismissed(true);
@@ -85,7 +90,7 @@ export function Omnibox({ value, onChange, onAsk, onJump, below, placeholder, in
       {open && (
         <div className="omni-jumps">
           <div className="omni-h">Jump to <span className="fine">{below ? "↓" : "↑"} to pick · Enter on a row opens it in Explore · Enter in the box asks</span></div>
-          {/* Best first; above the box the list runs bottom-up (app.css), so the best is nearest the box. */}
+          {/* Best first, at the top. */}
           <ul id="omni-list" role="listbox" aria-label="Jump to" className="palette-list">
             {hits.map((h, i) => (
               <li key={`${h.kind}/${h.id}`} id={`omni-${i}`} role="option" aria-selected={i === active}>

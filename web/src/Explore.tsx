@@ -1,6 +1,6 @@
 // Explore: one canvas with six lenses (the river, the zoomable timeline, the constellation,
-// places, tags and the family tree) and a record panel for whatever is selected. On a phone the record panel is
-// a bottom sheet. Everything is in the address bar (router.ts), so chips, Back and reloads land
+// places, tags and the family tree) and a record panel for whatever is selected, running the page's
+// height (the ask box sits at the foot of the canvas). On a phone the record panel is a bottom sheet. Everything is in the address bar (router.ts), so chips, Back and reloads land
 // in the same place.
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type ExploreItem, type PathResponse, type TagNode } from "./api.ts";
@@ -25,13 +25,15 @@ const LENS_TABS: { lens: Lens; label: string; short?: string }[] = [
 /** Lenses that stay put when something is selected (the river and graph pick their own). */
 const KEEPS = new Set<Lens>(["timeline", "places", "tags", "family"]);
 
-export function Explore({ route, go, reloadKey, onPathFrom, onUnlock }: {
+export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, dock }: {
   route: ExploreRoute;
   go(r: Route, opts?: { replace?: boolean }): void;
   /** Changes when the private tier locks or unlocks, so everything reloads. */
   reloadKey: string;
   onPathFrom(slug: string): void;
   onUnlock(): void;
+  /** The ask box, at the foot of the canvas (on a phone it's at the top of the page instead). */
+  dock?: ReactNode;
 }) {
   const lens = lensOf(route);
   const [entryDate, setEntryDate] = useState<string | undefined>();
@@ -114,7 +116,10 @@ export function Explore({ route, go, reloadKey, onPathFrom, onUnlock }: {
           </div>
         </div>
         <div className={`stage${panel ? " has-panel" : ""}`}>
-          <div className="canvas">{canvas}</div>
+          <div className="ex-main">
+            <div className="canvas">{canvas}</div>
+            {dock}
+          </div>
           <aside className={`side sheet-${sheet}`} aria-label="Record">
             {panel && (
               <div className="sheet-bar">

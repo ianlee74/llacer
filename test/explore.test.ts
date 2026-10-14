@@ -213,6 +213,16 @@ test("Explore: records, entries, dates and search", async () => {
     assert.equal((await said("did I see the lake with "))[0], undefined, "common words alone name nothing");
     assert.equal((await said("what did Theo and pri"))[0], "topic/priya-raman", "the word being typed comes first");
     assert.ok((await said("varnish")).includes(`entry/${v.allEntries().find((e) => e.meta.title === "Canoe on the water")!.meta.id}`), "a few words also find entries");
+
+    // The closer the match, the higher it ranks, and the name itself comes first.
+    for (const [slug, title] of [["bob", "Bob"], ["bobs-auto-repair", "Bob's Auto Repair"], ["bob-auto-parts", "Bob Auto Parts"], ["repair-cafe", "Repair Cafe"], ["rex", "Rex"]]) {
+      await v.upsertTopic({ type: slug === "bob" ? "people" : "orgs", slug, title });
+    }
+    assert.equal((await said("bob"))[0], "topic/bob", "the name itself");
+    assert.equal((await said("bob's auto"))[0], "topic/bob-auto-parts", "the shorter name the words cover more of");
+    for (const q of ["bob's auto r", "bob's auto rep", "Bob's Auto Repair", "call Bob's Auto Re"]) assert.equal((await said(q))[0], "topic/bobs-auto-repair", q);
+    assert.ok((await said("Bob's Auto Repair")).indexOf("topic/repair-cafe") > 0, "a name sharing one word ranks below");
+    assert.equal((await get("/api/explore/search?q=bob's auto repair")).data.hits[0].id, "bobs-auto-repair");
   } finally {
     await close();
   }

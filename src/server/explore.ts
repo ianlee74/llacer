@@ -437,10 +437,14 @@ export async function search(vault: VaultReader, q: string, limit = 20): Promise
   // Titles and aliases first: "maya" should find Maya Ortiz before entries that mention her.
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length) {
+    // Best match first: the name itself, then names it begins, then names it's inside.
+    const said = wordsOf(query);
     const named = vault.allTopics()
       .filter((t) => words.every((w) => [t.meta.title, ...(t.meta.aliases ?? []), t.meta.slug].some((n) => String(n).toLowerCase().includes(w))))
-      .sort((a, b) => a.meta.title.localeCompare(b.meta.title))
-      .slice(0, 8);
+      .map((t) => ({ t, score: nameScore(said, true, namesOf(t)) }))
+      .sort((a, b) => b.score - a.score || a.t.meta.title.length - b.t.meta.title.length || a.t.meta.title.localeCompare(b.t.meta.title))
+      .slice(0, 8)
+      .map(({ t }) => t);
     for (const t of named) hits.push({ kind: "topic", id: t.meta.slug, title: t.meta.title, type: t.meta.type, brains: topicBrains(vault, t.meta.slug) });
   }
   for (const r of (await vault.search(query, { limit: limit * 2 })) as any[]) {
@@ -463,7 +467,39 @@ const STOP = new Set(("the and for with what when where who whom why how did doe
   + "all any can could would should will just some last next day days week weeks month months year years time today "
   + "tomorrow yesterday home work new old one two get got see saw tell told me my mine").split(" "));
 const DATE_IN_TEXT = /\b((?:18|19|20|21)\d{2}(?:-\d{2}(?:-\d{2})?)?)\b/g;
-const words = (s: string) => s.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const wordsOf = (s: string) => s.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** A topic's names (title and aliases), each as its words. */
+const namesOf = (t: { meta: { title: string; aliases?: string[] } }) =>
+  [t.meta.title, ...(t.meta.aliases ?? [])].map((n) => wordsOf(String(n))).filter((n) => n.length);
+
+/**
+ * How well the end of what's typed matches a name, 0 (not at all) to 100 (it is the name): the
+ * more of the name the typed words cover, the higher. The whole text beginning the name ("bob's
+ * auto re" for Bob's Auto Repair) beats the end of a sentence beginning it ("call bob's au"),
+ * which beats words inside the name ("auto rep"). `typing`: the last word is still being typed,
+ * so it may be the start of a name's word.
+ */
+function nameScore(said: string[], typing: boolean, names: string[][]): number {
+  let best = 0;
+  for (const name of names) {
+    const chars = name.reduce((n, w) => n + w.length, 0);
+    for (let k = Math.min(said.length, name.length); k >= 1; k--) {
+      const tail = said.slice(-k), whole = k === said.length;
+      // A sentence's last word only counts while it's being typed; one common word alone names nothing.
+      if (!whole && !typing) continue;
+      if (k === 1 && !whole && (STOP.has(tail[0]) || tail[0].length < 2)) continue;
+      for (let at = 0; at + k <= name.length; at++) {
+        const fits = tail.every((w, j) => (j === k - 1 && typing ? name[at + j].startsWith(w) : name[at + j] === w));
+        if (!fits) continue;
+        const cover = tail.reduce((n, w) => n + w.length, 0) / chars;
+        const score = whole && at === 0 && cover === 1 ? 100 : (at === 0 ? 50 : 30) + (whole ? 20 : 0) + 19 * cover;
+        best = Math.max(best, score);
+      }
+      if (best) break; // the longest run that fits is the match
+    }
+  }
+  return best;
+}
 
 /**
  * What a sentence being typed mentions, for the jump-to list under the ask box: the topics it
@@ -472,7 +508,7 @@ const words = (s: string) => s.toLowerCase().replace(/[’']s\b/g, "").split(/[^
  */
 export async function mentions(vault: VaultReader, q: string, limit = 8): Promise<SearchResponse> {
   const text = q.slice(0, 500);
-  const said = words(text);
+  const said = wordsOf(text);
   const padded = ` ${said.join(" ")} `;
   // The word under the caret (the text doesn't end in a space or punctuation): match it as a prefix.
   const typing = /[\p{L}\p{N}]$/u.test(text) ? said.at(-1) ?? "" : "";
@@ -485,24 +521,26 @@ export async function mentions(vault: VaultReader, q: string, limit = 8): Promis
   for (const m of text.matchAll(DATE_IN_TEXT)) {
     try {
       const d = normalizeDate(m[1]);
-      add({ kind: "date", id: d, title: d, date: d }, 2);
+      add({ kind: "date", id: d, title: d, date: d }, text.trim() === m[1] ? 100 : 26);
     } catch { /* not a real date */ }
   }
   for (const t of vault.allTopics()) {
     const hit: SearchHit = { kind: "topic", id: t.meta.slug, title: t.meta.title, type: t.meta.type };
-    const names = [t.meta.title, ...(t.meta.aliases ?? [])].map((n) => words(String(n))).filter((n) => n.length);
-    const whole = names.find((n) => padded.includes(` ${n.join(" ")} `));
-    if (whole) { add(hit, 3); continue; }
-    // The first word of a name: a first name ("maya" for Maya Ortiz), or "northwind" for Northwind Labs.
+    const names = namesOf(t);
+    // What's being typed: the end of the text is (the start of) this name, or words in it.
+    const typed = nameScore(said, !!typing, names);
+    if (typed) { add(hit, typed); continue; }
+    // Named earlier in the sentence: the whole name, or its first word (a first name, "maya" for
+    // Maya Ortiz, or "northwind" for Northwind Labs).
+    if (names.some((n) => padded.includes(` ${n.join(" ")} `))) { add(hit, 28); continue; }
     const first = names.map((n) => n[0]).find((w) => w.length >= 3 && !STOP.has(w) && padded.includes(` ${w} `));
-    if (first) { add(hit, t.meta.type === "people" || t.meta.type === "pets" ? 2 : 1); continue; }
-    if (typing.length >= 2 && names.some((n) => n.some((w) => w.startsWith(typing)))) add(hit, 4);
+    if (first) add(hit, t.meta.type === "people" || t.meta.type === "pets" ? 20 : 12);
   }
-  // A few words: what Ctrl K used to find, entries included.
+  // A few words: what Ctrl K used to find, entries included (below the names above).
   if (said.length && said.length <= 3) {
     const whole = await search(vault, text, limit);
-    whole.hits.forEach((h, i) => add(h, 1 - i / 100));
+    whole.hits.forEach((h, i) => add(h, 10 - i / 100));
   }
-  const hits = scored.sort((a, b) => b.score - a.score || a.hit.title.localeCompare(b.hit.title)).slice(0, limit).map((s) => s.hit);
+  const hits = scored.sort((a, b) => b.score - a.score || a.hit.title.length - b.hit.title.length || a.hit.title.localeCompare(b.hit.title)).slice(0, limit).map((s) => s.hit);
   return { q: text, hits, private_skipped: !vault.session.unlocked && !!vault.config.recipient };
 }
