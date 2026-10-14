@@ -83,26 +83,42 @@ export class Worker {
     return { Authorization: `Bearer ${this.opts.token}`, "Content-Type": "application/json" };
   }
 
-  private async post(pathname: string, data: unknown): Promise<void> {
+  /** The server's answer, when it's JSON. */
+  private async post(pathname: string, data: unknown): Promise<any> {
     try {
-      await fetch(`${this.opts.url}${pathname}`, { method: "POST", headers: this.headers(), body: JSON.stringify(data) });
+      const res = await fetch(`${this.opts.url}${pathname}`, { method: "POST", headers: this.headers(), body: JSON.stringify(data) });
+      return await res.json().catch(() => null);
     } catch (err: any) {
       this.opts.log(`Lost an update for the server: ${err.message}`);
+      return null;
     }
   }
 
   private async handle(job: EngineJob): Promise<void> {
     this.opts.log(`Job ${job.id.slice(0, 8)}`);
+    // Stopping the worker stops the turn; so does the server, when the turn was stopped there.
+    const turn = new AbortController();
+    const stopTurn = () => turn.abort();
+    this.abort.signal.addEventListener("abort", stopTurn, { once: true });
     let buffer: JobEvent[] = [];
     let sending = Promise.resolve();
-    const flush = () => {
-      if (!buffer.length) return sending;
+    let reported = Date.now();
+    // Events go every 200ms; a quiet turn still checks in every 2s, to hear whether it was stopped.
+    const flush = (checkIn = false) => {
+      if (!buffer.length && !(checkIn && Date.now() - reported >= 2_000)) return sending;
+      reported = Date.now();
       const events = buffer;
       buffer = [];
-      sending = sending.then(() => this.post(`/worker/jobs/${job.id}/events`, { events }));
+      sending = sending.then(async () => {
+        const answer = await this.post(`/worker/jobs/${job.id}/events`, { events });
+        if (answer?.stop && !turn.signal.aborted) {
+          this.opts.log(`Job ${job.id.slice(0, 8)} was stopped.`);
+          turn.abort();
+        }
+      });
       return sending;
     };
-    const timer = setInterval(flush, 200);
+    const timer = setInterval(() => void flush(true), 200);
     let result: Extract<JobEvent, { t: "result" }> | undefined;
     const emit = (e: JobEvent) => {
       if (e.t === "result") result = e;
@@ -111,11 +127,12 @@ export class Worker {
 
     let error: string | undefined;
     try {
-      await this.opts.engine.run(job, emit, this.abort.signal);
+      await this.opts.engine.run(job, emit, turn.signal);
       if (!result) error = "The engine finished without a result.";
     } catch (err: any) {
       error = err.message;
     } finally {
+      this.abort.signal.removeEventListener("abort", stopTurn);
       clearInterval(timer);
       await flush();
       // Stopping cut the turn off: it isn't a failed answer. The server starts it over (with

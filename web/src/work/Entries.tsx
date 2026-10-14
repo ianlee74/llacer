@@ -1,6 +1,9 @@
 // Entries and drafts as the Work log shows them. An entry reads as Markdown; ✎ or a double-click
 // edits it in place, saving as you type (the vault keeps the earlier text), and 🗑 (where the view
-// allows it) deletes it to the vault's trash, after a second click to be sure. A draft is always
+// allows it) deletes it to the vault's trash, after a second click to be sure. ⚑ (on Today) shows
+// llacer flagged it with questions or suggestions, and starts a talk about them. While llacer
+// reviews it in the background (Today), the card says so; editing stops that, and saving a change
+// starts it over. A draft is always
 // being written until it's appended (or, on Today, reviewed with llacer first: see Review.tsx).
 // Both can move to the side panel (⤢) or full width. A draft's "Template ▾" copies a template into
 // its text, after anything already written.
@@ -39,9 +42,15 @@ export function TypePick({ value, onChange }: { value?: string; onChange(t: stri
 }
 
 /** A logged entry: read it, or edit it in place. */
-export function EntryCard({ entry, projects, onChanged, onDeleted, onFocus, focused, dim, startEditing }: {
+export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, tagging, onFocus, focused, dim, startEditing }: {
   entry: WorkEntry; projects: WorkProject[]; onChanged(e: WorkEntry): void;
   /** Offers 🗑; called once it's in the trash. */ onDeleted?: () => void;
+  /** Offers ⚑ when llacer flagged the entry: talks its flags through. */ onDiscuss?: () => void;
+  /**
+   * llacer's background review (Today): editing stops it, and closing the editor after saving a
+   * change starts it over. Its progress shows on the card.
+   */
+  tagging?: { start(): Promise<void>; stop(): Promise<void> };
   onFocus?: (mode: "panel" | "full") => void; focused?: boolean; dim?: boolean; startEditing?: boolean;
 }) {
   const [editing, setEditing] = useState(!!startEditing);
@@ -51,11 +60,23 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onFocus, focu
   const [sure, setSure] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const rev = useRef(entry.rev);
+  /** A change was saved since the editor opened (the background review starts over on Done). */
+  const changed = useRef(false);
   useEffect(() => { if (!editing) { setText(entry.body ?? ""); rev.current = entry.rev; } }, [entry.body, entry.rev, editing]);
+  // Editing stops llacer's review, so it doesn't write to the entry while it changes; its last
+  // write may have come first, so the text is saved against the entry as it is now.
+  useEffect(() => {
+    if (!editing || !tagging || !entry.tagging?.going) return;
+    void tagging.stop().then(() => api.work.entry(entry.id)).then((fresh) => {
+      rev.current = fresh.rev;
+      onChanged(fresh);
+    }, () => {});
+  }, [editing]);
 
   const auto = useAutosave(text, async (body) => {
     const next = await api.work.editEntry(entry.id, { body, expected_rev: rev.current });
     rev.current = next.rev;
+    changed.current = true;
     onChanged(next);
   }, { enabled: editing && entry.body !== undefined });
 
@@ -76,7 +97,12 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onFocus, focu
     onChanged(fresh);
   }
   async function close() {
-    if (await auto.flush()) setEditing(false);
+    if (!(await auto.flush())) return;
+    setEditing(false);
+    if (changed.current && tagging) {
+      changed.current = false;
+      await tagging.start().catch((err) => setNotice((err as Error).message));
+    }
   }
   async function remove() {
     if (!sure) { setSure(true); return; }
@@ -102,6 +128,16 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onFocus, focu
           {entry.private && <span className="bmeta priv-tag">private</span>}
           <b className="btitle">{entry.title}</b>
           <span className="spacer" />
+          {entry.tagging?.going && <span className="bmeta tagging" role="status" title="llacer is linking the people, places and topics it mentions. Editing the entry stops it; saving a change starts it over.">llacer is reviewing…</span>}
+          {entry.tagging?.error && tagging && (
+            <button type="button" className="linkbtn bmeta warn" title={`llacer couldn't review it: ${entry.tagging.error}. Click to try again.`}
+              onClick={() => void tagging.start().catch((err) => setNotice((err as Error).message))}>Review didn't run · retry</button>
+          )}
+          {onDiscuss && !!entry.flags?.length && (
+            <button type="button" className="bicon bflag" aria-label={`Talk through llacer's ${entry.flags.length === 1 ? "flag" : `${entry.flags.length} flags`} on ${entry.title}`}
+              title={`llacer has ${entry.flags.length === 1 ? "a question or suggestion" : `${entry.flags.length} questions or suggestions`}; click to talk them through:\n${entry.flags.map((f) => `• ${f}`).join("\n")}`}
+              onClick={onDiscuss}>⚑</button>
+          )}
           {entry.edited && <span className="bmeta">edited {hm(entry.edited)}</span>}
           {editing ? <SaveBadge s={auto.state} /> : (
             <button type="button" className="bicon" title="Edit (or double-click)" aria-label={`Edit ${entry.title}`} onClick={() => setEditing(true)}>✎</button>

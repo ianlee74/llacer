@@ -43,7 +43,7 @@ function workEntry(vault: LocalVault, e: EntryRef | Entry, body?: string): WorkE
   return {
     id: m.id, title: m.title, occurred: m.occurred, end: m.end, type: m.type, project: m.project, tags: m.tags ?? [],
     body, excerpt: body === undefined && "body" in e ? excerpt((e as Entry).body) : undefined,
-    private: m.private || undefined, edited: m.edited, updated: m.updated,
+    private: m.private || undefined, edited: m.edited, updated: m.updated, flags: m.flags,
     rev: body !== undefined ? vault.entryRev(e as Entry) : undefined, // of the stored text, whatever the lock state
   };
 }

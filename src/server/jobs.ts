@@ -160,10 +160,24 @@ export class JobQueue {
     poller(job);
   }
 
-  push(id: string, events: JobEvent[]): void {
+  /** The worker's events. False once the job is over (it was stopped): the worker should stop it too. */
+  push(id: string, events: JobEvent[]): boolean {
     const job = this.mustGet(id);
     this.workerSeen = Date.now();
+    if (job.status === "done" || job.status === "error") return false;
     for (const e of events) this.emit(job, e);
+    return true;
+  }
+
+  /**
+   * Stops a turn: a queued one never runs; a running one ends here now, and the worker is told
+   * to stop it on its next report (its later events are dropped). Nothing happens to one that's over.
+   */
+  cancel(id: string): void {
+    const job = this.jobs.get(id);
+    if (!job || job.status === "done" || job.status === "error") return;
+    this.queue = this.queue.filter((q) => q !== id);
+    this.finish(id, false, "Stopped.");
   }
 
   private emit(job: Job, e: JobEvent): void {
@@ -186,6 +200,7 @@ export class JobQueue {
 
   finish(id: string, ok: boolean, error?: string): void {
     const job = this.mustGet(id);
+    if (job.status === "done" || job.status === "error") return; // stopped already
     if (!job.events.some((e) => e.t === "result")) this.push(id, [{ t: "result", ok, error }]);
     job.status = ok ? "done" : "error";
     job.finished = Date.now();

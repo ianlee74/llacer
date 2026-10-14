@@ -285,3 +285,19 @@ test("Work API: behind sign-in", async () => {
     await close();
   }
 });
+
+test("Work API: llacer's flags on an entry show on Today and clear with []", async () => {
+  const { v, api, close } = await setup();
+  try {
+    const e = await v.createEntry({ title: "Climbing", occurred: `${today}T18:00:00`, body: "Climbed with Sam." });
+    await v.updateEntryMeta(e.id, { flags: [" New person: Sam, from the gym? ", "", "New person: Sam, from the gym?"] });
+    let entry = (await api("/today")).data.entries.find((x: any) => x.id === e.id);
+    assert.deepEqual(entry.flags, ["New person: Sam, from the gym?"]);
+    await v.updateEntryMeta(e.id, { flags: [] });
+    entry = (await api("/today")).data.entries.find((x: any) => x.id === e.id);
+    assert.equal(entry.flags, undefined);
+    assert.equal((await v.loadEntry(e.id)).meta.flags, undefined);
+  } finally {
+    await close();
+  }
+});

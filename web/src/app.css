@@ -911,10 +911,14 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .btype.ro { cursor: default; }
 .btype.tpick { text-transform: none; letter-spacing: .02em; }
 .bmeta { font: 400 10.5px var(--f-mono); color: var(--fg-3); }
+.bmeta.tagging { color: var(--accent); animation: breathe-dot 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .bmeta.tagging { animation: none; } }
+.linkbtn.bmeta.warn { color: var(--danger); }
 .priv-tag { color: var(--t-private); }
 .bicon { border: 0; background: none; min-width: 28px; height: 28px; border-radius: 7px; color: var(--fg-3); cursor: pointer; font-size: 14px; }
 .bicon:hover:not(:disabled) { background: var(--surface-solid); color: var(--fg); }
 .bicon:disabled { opacity: .35; cursor: default; }
+.bicon.bflag { color: var(--accent); }
 .md-wrap { cursor: text; }
 .md-wrap .md { font-size: 14px; }
 .bfoot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font: 400 11px var(--f-mono); color: var(--fg-3); }

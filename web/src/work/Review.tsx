@@ -30,18 +30,13 @@ export function reviewMessage(d: WorkDraft, projects: WorkProject[]): string {
     + " each unchecked \"- [ ]\" item also becomes a to-do linked to the entry.]";
 }
 
-/**
- * The message of the background review after "Append as written": the entry is already saved, so
- * llacer only links the people, places and topics it mentions, without asking or rewriting.
- */
-export function tagMessage(e: WorkEntry): string {
-  const text = [`# ${e.title}`, (e.body ?? e.excerpt ?? "").trim()].filter(Boolean).join("\n\n");
-  return `Tag this journal entry, already saved as written (id ${e.id}, occurred ${e.occurred}): ${text}`
-    + `\n\n[From the Today page, in the background: nobody is reading this conversation, so don't ask anything.`
-    + " Find the people (contacts), places and other topics the entry mentions that are already in the vault (find_topic, resolve_place),"
-    + ` and add them to the entry with update_entry_meta (people, topics, and written_at or itinerary for places it was written at or visited).`
-    + " Don't change its text, title, date, type or project, and don't create new topics; skip anything you aren't sure of."
-    + " Then reply in one short line with what you linked.]";
+/** The first message of a talk about a flagged entry (⚑): llacer goes through its flags with the user. */
+export function discussMessage(e: WorkEntry): string {
+  const flags = (e.flags ?? []).map((f) => `- ${f}`).join("\n");
+  return `Let's talk about my journal entry “${e.title}” (id ${e.id}, occurred ${e.occurred}). You flagged it:\n${flags}`
+    + "\n\n[From the ⚑ on the Today page. Read the entry, then list your concerns and suggestions and go through them with me, a few at a time."
+    + " Apply what I agree to: add new people and places as topics and link them, fix the metadata, or edit the text if I ask."
+    + " Once we've covered them all (or I say to drop the rest), clear the flags with update_entry_meta flags: [].]";
 }
 
 /** The notes in a review's first message (without what Today told llacer). */

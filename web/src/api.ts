@@ -171,6 +171,10 @@ export const api = {
     entry: (id: string) => call<WorkEntry>(`/api/work/entries/${enc(id)}`),
     editEntry: (id: string, patch: { body?: string; title?: string; project?: string; type?: string; expected_rev?: string }) =>
       send<WorkEntry>("PATCH", `/api/work/entries/${enc(id)}`, patch),
+    /** Starts (over) llacer's background review of it: links what it mentions, flags (⚑) the rest. */
+    tag: (id: string, vault?: string) => send<{ tagging: WorkEntry["tagging"] | null }>("POST", `/api/work/entries/${enc(id)}/tagging`, vault ? { vault } : {}),
+    /** Stops that review (it was going: `stopped`). */
+    stopTagging: (id: string) => send<{ stopped: boolean }>("DELETE", `/api/work/entries/${enc(id)}/tagging`),
     /** Moves it to the vault's trash (recoverable). */
     deleteEntry: (id: string) => send<{ trashed: string }>("DELETE", `/api/work/entries/${enc(id)}`),
     entryHistory: (id: string) => call<{ versions: VersionInfo[] }>(`/api/work/entries/${enc(id)}/history`),

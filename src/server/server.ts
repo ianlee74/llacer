@@ -51,6 +51,7 @@ import type { EngineJob } from "../agent/engine.ts";
 import { withPhotos } from "../agent/prompts.ts";
 import { MAX_PHOTO_BYTES, MEDIA_DIR, PhotoError, photoTypeOf, vaultPhotoPath } from "../core/photos.ts";
 import type { MemberSession } from "../core/union.ts";
+import { BackgroundTagging } from "./tagging.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WEB_DIST = path.join(REPO, "web", "dist");
@@ -188,6 +189,7 @@ export interface LlacerServerOptions {
 export class LlacerServer {
   readonly jobs = new JobQueue();
   readonly mcpTokens = new McpTokens();
+  readonly tagging: BackgroundTagging;
   readonly context: McpContext;
   readonly browserToken: string;
   readonly workerToken = randomBytes(24).toString("hex");
@@ -259,6 +261,11 @@ export class LlacerServer {
     this.links = new LinkServer(this.vaults, { dir: opts.authDir, audit: this.audit, log: (msg) => this.log(msg), unlockMinutes: this.remote?.unlockMinutes });
     // Conversations are kept with the default vault (a folder on this computer).
     this.conversations = new ConversationStore(this.vault, opts.conversationsDir);
+    // Today's background review of an entry appended as written (tagging.ts).
+    this.tagging = new BackgroundTagging(this.jobs, {
+      opened: async (c, title) => { await this.conversations.begin(c, title); await this.conversations.setArchived(c, true); },
+      stopped: (c) => this.mcpTokens.revoke(c),
+    });
     this.jobs.onFinish = (job) => void this.recordTurn(job).catch((err) => this.log(`llacer: couldn't save a conversation turn: ${err.message}`, { level: "warn" }));
   }
 
@@ -269,6 +276,19 @@ export class LlacerServer {
 
   private unlockTargets() {
     return this.vaults.unlockTargets();
+  }
+
+  /** Work answers' entries say whether llacer is reviewing them in the background (or couldn't). */
+  private withTagging(data: any): any {
+    const mark = (e: any) => {
+      const s = e && typeof e.id === "string" ? this.tagging.status(e.id) : undefined;
+      return s ? { ...e, tagging: s } : e;
+    };
+    if (!data || typeof data !== "object") return data;
+    if (Array.isArray(data.entries)) return { ...data, entries: data.entries.map(mark) };
+    if (data.entry && typeof data.entry === "object") return { ...data, entry: mark(data.entry) };
+    if (typeof data.id === "string" && typeof data.occurred === "string" && typeof data.rev === "string") return mark(data);
+    return data;
   }
 
   /** A finished turn goes into its conversation's history (unless it didn't run: waiting for the OK to use API credits). */
@@ -773,8 +793,18 @@ export class LlacerServer {
     // the selected vaults (work-vaults.ts).
     if (p.startsWith("/api/work/")) {
       await view();
+      // An entry's background review (Today, after "Append as written"): start it (over), or stop it.
+      if ((m = /^\/api\/work\/entries\/([0-9A-Z]{26})\/tagging$/.exec(p)) && (POST || req.method === "DELETE")) {
+        const id = m[1];
+        if (req.method === "DELETE") return send(res, 200, { stopped: this.tagging.stop(id) });
+        const { vault } = await body(req).catch(() => ({} as any));
+        if (vault !== undefined && (typeof vault !== "string" || !this.vaults.has(vault))) throw new HttpError(400, "No such vault.");
+        this.lastActivity = Date.now();
+        await this.tagging.start(id, vault ? [vault] : selection);
+        return send(res, 200, { tagging: this.tagging.status(id) ?? null });
+      }
       const r = await handleWorkAcross(this.vaults, selection, { method: req.method ?? "GET", path: p.slice("/api/work".length), query: url.searchParams, body: () => body(req) });
-      return send(res, r.status, r.data);
+      return send(res, r.status, r.status === 200 ? this.withTagging(r.data) : r.data);
     }
     // Health: food, exercise and weight, and the food library (see health.ts). It reads one vault on
     // this computer: the default one when it's selected, else the first selected.
@@ -1284,8 +1314,8 @@ export class LlacerServer {
       return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && (m = /^\/worker\/jobs\/([^/]+)\/events$/.exec(p))) {
-      this.jobs.push(m[1], ((await body(req)).events ?? []) as JobEvent[]);
-      return send(res, 200, { ok: true });
+      const going = this.jobs.push(m[1], ((await body(req)).events ?? []) as JobEvent[]);
+      return send(res, 200, going ? { ok: true } : { ok: true, stop: true });
     }
     // The worker is stopping mid-turn: the turn goes back in the queue, and Claude's state for
     // every conversation went with the worker, so each is sent its history next time.
