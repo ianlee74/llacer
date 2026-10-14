@@ -7,12 +7,14 @@
 // matter today, personal ones too; click one to change it, or ✎ to write an entry about it. The list
 // scrolls while "Add a to-do" stays at the panel's foot; "+N more" opens a project's list in Projects,
 // or shows the rest that have no project right there. "Check
-// in" starts the daily journal conversation with llacer. On a phone the two columns are tabs.
+// in" (or the journal nudge) starts the daily journal conversation with llacer in the side panel,
+// beside the journal it writes into. On a phone the two columns are tabs.
 // With several brains read, everything comes from all of them, each item with its brain's dot.
 // The ask box sits at the foot of the journal's column, so the right panel runs the full height.
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "./api.ts";
 import type { Route } from "./router.ts";
+import { CheckIn } from "./work/CheckIn.tsx";
 import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager } from "./work/Templates.tsx";
 import { NextReminder, TodoItems } from "./work/Todos.tsx";
@@ -22,12 +24,19 @@ export const localNow = (d = new Date()) => new Date(d.getTime() - d.getTimezone
 const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 const shift = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return localNow(d).slice(0, 10); };
 
-export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSignedOut, onCheckIn, checkInBusy, dock }: {
+export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSignedOut, onCheckIn, checkIn, onConverse, onCloseCheckIn, onTurnDone, dock }: {
   date?: string; go(r: Route): void; reloadKey: string; onUnlock(): void;
   /** The private tier is unlocked (a review's private data shows). */
   unlocked: boolean; onSignedOut(): void;
-  /** Starts the daily check-in (journal-today) in Converse. */
-  onCheckIn(): void; checkInBusy?: boolean;
+  /** Starts the daily check-in (journal-today), here in the side panel. */
+  onCheckIn(): void;
+  /** The check-in showing in the side panel: its conversation, and its first message when it starts now. */
+  checkIn?: { id: string; seed?: string } | null;
+  /** Carries the check-in on in Converse. */
+  onConverse(id: string): void;
+  onCloseCheckIn(): void;
+  /** A check-in reply finished (the nudge may be gone). */
+  onTurnDone(): void;
   /** The ask box, at the foot of the journal (or of the side panel when it's full width). */
   dock?: ReactNode;
 }) {
@@ -115,10 +124,11 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     if (next) setDraft(next);
   }
 
-  // The side panel: a draft that asked for it, or an entry moved there.
-  const panelDraft = day?.drafts.find((d) => d.view === "panel" || d.view === "full");
-  const panelEntry = !panelDraft && focusEntry ? day?.entries.find((e) => e.id === focusEntry.id) : undefined;
-  const focusMode = panelDraft ? (panelDraft.view as "panel" | "full") : panelEntry ? focusEntry!.mode : undefined;
+  // The side panel: the check-in, a draft that asked for it, or an entry moved there.
+  const showCheckIn = isToday && !!checkIn;
+  const panelDraft = showCheckIn ? undefined : day?.drafts.find((d) => d.view === "panel" || d.view === "full");
+  const panelEntry = !showCheckIn && !panelDraft && focusEntry ? day?.entries.find((e) => e.id === focusEntry.id) : undefined;
+  const focusMode = showCheckIn ? "panel" : panelDraft ? (panelDraft.view as "panel" | "full") : panelEntry ? focusEntry!.mode : undefined;
   const journal = (t: { title: string; project?: string }) => void newDraft({ title: t.title, project: t.project });
   // Today's own reminders (the list also has overdue ones and ones coming up).
   const dueToday = useMemo(() => day?.reminders.filter((r) => r.due === date) ?? [], [day, date]);
@@ -177,7 +187,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
           {!isToday && <button type="button" className="pill-btn" onClick={() => goDay(todayDate)}>Today</button>}
         </div>
         {isToday && (
-          <button type="button" className="pill-btn checkin" onClick={onCheckIn} disabled={checkInBusy} title="Talk through your day with llacer; it writes the entry">
+          <button type="button" className="pill-btn checkin" onClick={onCheckIn} disabled={showCheckIn} title="Talk through your day with llacer; it writes the entry">
             ✎ Check in with llacer
           </button>
         )}
@@ -258,6 +268,10 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
           <section className="wfocus" aria-label="Side panel">
             {isToday && day && (
               <div className="fnext">Next: {nextReminder ? <b>{nextReminder.time} {nextReminder.title}</b> : "no more reminders today"}</div>
+            )}
+            {showCheckIn && (
+              <CheckIn key={checkIn!.id} id={checkIn!.id} seed={checkIn!.seed} unlockedNow={unlocked} onUnlock={onUnlock} onSignedOut={onSignedOut}
+                onTurnDone={() => { onTurnDone(); void loadDay(); }} onConverse={() => onConverse(checkIn!.id)} onClose={onCloseCheckIn} />
             )}
             {panelDraft && (
               <DraftCard key={panelDraft.id} draft={panelDraft} projects={projects} panel={panelDraft.view as "panel" | "full"} review={review(panelDraft.id)} onChanged={setDraft}
