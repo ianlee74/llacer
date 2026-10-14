@@ -3,8 +3,9 @@
 // copies a template in), ✎ or a double-click edits an earlier entry in place, and ⤢ moves one into
 // the side panel (or full width). A new entry is reviewed with llacer before it's saved: it asks
 // about what's unclear, shows a draft to approve, and saves it with its dated facts on the
-// timeline; then the review leaves the page. On the right: the next reminder, then the to-dos that
-// matter today, personal ones too; click one to write an entry about it, or ✎ to change it. The list
+// timeline; then the review leaves the page. "Append as written" saves it straight away instead,
+// and llacer links the people, places and topics it mentions in the background. On the right: the
+// next reminder, then the to-dos that matter today, personal ones too; click one to write an entry about it, or ✎ to change it. The list
 // scrolls while "Add a to-do" stays at the panel's foot; "+N more" opens a project's list in Projects,
 // or shows the rest that have no project right there. "Check
 // in" (or the journal nudge) starts the daily journal conversation with llacer in the side panel,
@@ -12,12 +13,14 @@
 // With several vaults read, everything comes from all of them, each item with its vault's dot.
 // The ask box sits at the foot of the journal's column, so the right panel runs the full height.
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "./api.ts";
+import { api, follow, type JobEvent, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "./api.ts";
+import { newId } from "./chat.ts";
 import type { Route } from "./router.ts";
 import { CheckIn } from "./work/CheckIn.tsx";
 import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager } from "./work/Templates.tsx";
 import { NextReminder, TodoItems } from "./work/Todos.tsx";
+import { tagMessage } from "./work/Review.tsx";
 
 type Pane = "log" | "todos";
 export const localNow = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString();
@@ -104,12 +107,39 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   // A draft given a project in another vault moved there, with a new id (`moved_from`: its old one).
   const setDraft = (d: WorkDraft) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.map((x) => (x.id === d.id || x.id === d.moved_from ? d : x)) });
   const dropDraft = (id: string) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.filter((x) => x.id !== id) });
+  // "Append as written": the entry is saved as it is, then llacer links what it mentions in the background.
   const appended = (draftId: string) => (e: WorkEntry, todos: number) => {
     dropDraft(draftId);
     setDay((cur) => cur && { ...cur, entries: [...cur.entries, e].sort((a, b) => a.occurred.localeCompare(b.occurred)) });
     setNotice(todos ? `Appended. ${todos} to-do${todos === 1 ? "" : "s"} added from its checklist.` : "");
     void loadDay();
+    void tagInBackground(e);
   };
+  /**
+   * A turn of its own, archived from the start (it's still in Converse's history), that links the
+   * people, places and topics the entry mentions. Runs on the server, so leaving the page doesn't
+   * stop it; when it ends here, the day reloads to show them.
+   */
+  async function tagInBackground(e: WorkEntry) {
+    try {
+      const job = await api.send({ conversation: newId(), text: tagMessage(e), vaults: e.vault ? [e.vault] : undefined });
+      void api.archiveConversation(job.conversation, true).catch(() => {});
+      let failed = "";
+      follow(job.id, {
+        event: (ev: JobEvent) => {
+          if (ev.t === "approval_needed") failed = "llacer needs your OK to use API credits";
+          else if (ev.t === "result" && !ev.ok && !failed) failed = ev.error ?? "it stopped";
+        },
+        end: () => {
+          if (failed) setNotice(`“${e.title}” is saved, but llacer couldn't tag it: ${failed}. Review it with llacer to link people and places.`);
+          void loadDay();
+        },
+        lost: () => {},
+      });
+    } catch (err) {
+      setNotice(`“${e.title}” is saved, but llacer couldn't tag it: ${(err as Error).message}`);
+    }
+  }
   // A reviewed draft became an entry: the review leaves, and the day shows what was saved.
   const review = (draftId: string): ReviewOptions => ({
     unlockedNow: unlocked, onUnlock, onSignedOut,

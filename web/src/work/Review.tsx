@@ -5,7 +5,7 @@
 // leaves Today: the draft is gone, its conversation archived. The draft remembers its conversation,
 // so a reload (or another device) picks the review up where it was.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { api, type VaultRef, type WorkDraft, type WorkProject } from "../api.ts";
+import { api, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
 import { useChat, type Reply } from "../chat.ts";
 import { Markdown } from "../Markdown.tsx";
 import { Message } from "../Message.tsx";
@@ -28,6 +28,20 @@ export function reviewMessage(d: WorkDraft, projects: WorkProject[]): string {
     + " Keep my words and the template's sections. Put the dated facts it mentions in events so they land on the timeline,"
     + ` and link the people, places and topics. Save it with occurred ${d.started}${d.type ? `, type ${d.type}` : ""}${d.project ? `, project ${d.project}` : ""};`
     + " each unchecked \"- [ ]\" item also becomes a to-do linked to the entry.]";
+}
+
+/**
+ * The message of the background review after "Append as written": the entry is already saved, so
+ * llacer only links the people, places and topics it mentions, without asking or rewriting.
+ */
+export function tagMessage(e: WorkEntry): string {
+  const text = [`# ${e.title}`, (e.body ?? e.excerpt ?? "").trim()].filter(Boolean).join("\n\n");
+  return `Tag this journal entry, already saved as written (id ${e.id}, occurred ${e.occurred}): ${text}`
+    + `\n\n[From the Today page, in the background: nobody is reading this conversation, so don't ask anything.`
+    + " Find the people (contacts), places and other topics the entry mentions that are already in the vault (find_topic, resolve_place),"
+    + ` and add them to the entry with update_entry_meta (people, topics, and written_at or itinerary for places it was written at or visited).`
+    + " Don't change its text, title, date, type or project, and don't create new topics; skip anything you aren't sure of."
+    + " Then reply in one short line with what you linked.]";
 }
 
 /** The notes in a review's first message (without what Today told llacer). */
