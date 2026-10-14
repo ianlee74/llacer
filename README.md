@@ -112,7 +112,8 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   doubtful match into a question. Say "research <name>" to run either by hand.
 - **Journal nudge.** After 4 hours without an entry, `brain serve` shows a ✎ indicator in
   the web app and a Windows toast. Only the latest is kept (a new one replaces the last),
-  writing an entry (or adding to one) clears it and restarts the clock, and **Journal now** starts the daily check-in
+  writing an entry (or adding to one) clears it and restarts the clock, and **Journal now** (or the ✎ indicator) starts the daily check-in
+  in a panel on the Today page, beside the journal
   (`LLACER_JOURNAL_NUDGE_HOURS`, see [docs/configuration.md](docs/configuration.md)).
 - **Contact records.** Every person, organization and pet has one record (its topic note):
   names, emails, phones, addresses, dates, organization, relations and public notes.

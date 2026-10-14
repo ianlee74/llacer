@@ -90,7 +90,7 @@ export interface Thread {
 
 let seq = 0;
 const nextKey = () => `k${++seq}`;
-const newId = () => globalThis.crypto?.randomUUID?.() ?? `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+export const newId = () => globalThis.crypto?.randomUUID?.() ?? `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 const blank = (id: string): Thread => ({ id, items: [], busy: false, state: "new" });
 /** Without the new conversations nothing was sent in (an unanswered opening too): there's nothing to go back to. */
 const untouched = (all: Record<string, Thread>): Record<string, Thread> =>
