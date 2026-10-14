@@ -219,10 +219,12 @@ test("Explore: records, entries, dates and search", async () => {
       await v.upsertTopic({ type: slug === "bob" ? "people" : "orgs", slug, title });
     }
     assert.equal((await said("bob"))[0], "topic/bob", "the name itself");
-    assert.equal((await said("bob's auto"))[0], "topic/bob-auto-parts", "the shorter name the words cover more of");
+    assert.equal((await said("bob auto"))[0], "topic/bob-auto-parts", "the words exactly, over a possessive");
     for (const q of ["bob's auto r", "bob's auto rep", "Bob's Auto Repair", "call Bob's Auto Re"]) assert.equal((await said(q))[0], "topic/bobs-auto-repair", q);
     assert.ok((await said("Bob's Auto Repair")).indexOf("topic/repair-cafe") > 0, "a name sharing one word ranks below");
     assert.equal((await get("/api/explore/search?q=bob's auto repair")).data.hits[0].id, "bobs-auto-repair");
+    for (const q of ["bobs auto repair", "Bobs Auto Re", "bob’s auto", "bobs"]) assert.equal((await said(q))[0], "topic/bobs-auto-repair", `punctuation aside: ${q}`);
+    assert.equal((await get("/api/explore/search?q=bobs auto")).data.hits[0].id, "bobs-auto-repair", "no apostrophe finds the one with it");
   } finally {
     await close();
   }
