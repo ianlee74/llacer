@@ -111,7 +111,7 @@ test("import: one public record per contact, notes encrypted, dates on the timel
   // Locked read: the record says it has private data; unlocked: the note is there, in one read.
   assert.deepEqual((v.readTopic("jane-doe") as any).private.locked, true);
   await unlock();
-  assert.equal(existsSync(v.p(".brain", "pending-private")) && (await readdir(v.p(".brain", "pending-private"))).length, 0, "queue merged at unlock");
+  assert.equal(existsSync(v.p(".llacer", "pending-private")) && (await readdir(v.p(".llacer", "pending-private"))).length, 0, "queue merged at unlock");
   const priv = (v.readTopic("jane-doe") as any).private;
   assert.match(priv.notes, /SSN: 123-45-6789\nGate code: 4321/);
   assert.match(priv.notes, /From Google Contacts/);
@@ -199,7 +199,7 @@ test("import: append_only (an older address book) adds values and never replaces
   const card = (extra: string[]) => ["BEGIN:VCARD", "VERSION:3.0", "FN:Pat Kim", "N:Kim;Pat;;;", ...extra, "END:VCARD"].join("\n");
   const { v, r, dir } = await setup(card(["EMAIL:pat@new.com", "TEL:+1 555 555 0100", "TITLE:Director", "CATEGORIES:myContacts,Book Club"]));
   await importContacts(v, r, { paths: [dir] });
-  const before = await readFile(v.p(".brain", "contacts-base.json"), "utf8");
+  const before = await readFile(v.p(".llacer", "contacts-base.json"), "utf8");
 
   // The older account: a stale email (no current one), an old title, a new phone, a birthday, a new group.
   const old = await mkdtemp(path.join(os.tmpdir(), "llacer-import-old-"));
@@ -219,7 +219,7 @@ test("import: append_only (an older address book) adds values and never replaces
   assert.equal(v.getTopic("lee-park")!.meta.job_title, "Chef", "new records are created as usual");
 
   // The main address book still merges as before: its base for Pat was left alone.
-  const base = JSON.parse(await readFile(v.p(".brain", "contacts-base.json"), "utf8"));
+  const base = JSON.parse(await readFile(v.p(".llacer", "contacts-base.json"), "utf8"));
   assert.deepEqual(base["pat-kim"].scalars, JSON.parse(before)["pat-kim"].scalars);
   await importContacts(v, r, { paths: [dir] });
   const again = v.getTopic("pat-kim")!.meta;
@@ -315,7 +315,7 @@ test("migrate: legacy cards fold into records and go to the trash", async () => 
   assert.equal(m.phones[0].value, "+1 555 555 0100");
   assert.match((v.readTopic("jane-doe") as any).private.notes, /Gate code: 4321/);
   assert.deepEqual(await readdir(v.p("private", "contacts")), []);
-  assert.deepEqual(await readdir(v.p(".brain", "trash", "contacts")), ["jane-q-doe.md.age"]);
+  assert.deepEqual(await readdir(v.p(".llacer", "trash", "contacts")), ["jane-q-doe.md.age"]);
   assert.equal(v.getEntry(dates.id), undefined, "old date entry trashed; the dates are on the record");
   assert.equal(v.derivedFacts("jane-doe").birth.value, "1980-05-12");
 });

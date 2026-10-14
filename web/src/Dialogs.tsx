@@ -1,9 +1,9 @@
 // The unlock dialog (passkey + PIN, or the vault passphrase after a passkey check when away), the
 // peek sheet a chip opens, (on the PC) the QR code that adds a passkey on another device, and the
-// brains manager.
+// vaults manager.
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, passkeys, passkeyUnlock, PasskeyNeeded, type Access, type BrainStatus, type PasskeyUnlockState, type Peek, type UnlockResponse } from "./api.ts";
-import { ManageBrains } from "./Brains.tsx";
+import { api, passkeys, passkeyUnlock, PasskeyNeeded, type Access, type VaultStatus, type PasskeyUnlockState, type Peek, type UnlockResponse } from "./api.ts";
+import { ManageVaults } from "./Vaults.tsx";
 import { encodeQr, qrToSvgPath } from "../../src/shared/qr.ts";
 import type { LinkTarget } from "./Markdown.tsx";
 
@@ -30,24 +30,24 @@ export function Modal({ label, onClose, children, className = "" }: { label: str
  * first (it counts for a minute), and the unlock lasts the shorter remote window. Setting up a
  * passkey happens here too: it needs the vault passphrase once.
  */
-export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked, onProgress }: {
+export function UnlockDialog({ reason, access, vaults = [], onClose, onUnlocked, onProgress }: {
   reason?: string; access?: Access;
-  /** Every brain: a passphrase opens all that share it, then the dialog asks for the rest one by one. */
-  brains?: BrainStatus[];
+  /** Every vault: a passphrase opens all that share it, then the dialog asks for the rest one by one. */
+  vaults?: VaultStatus[];
   onClose(): void; onUnlocked(): void;
-  /** Some brains unlocked, others need their own passphrase (the dialog stays open). */
+  /** Some vaults unlocked, others need their own passphrase (the dialog stays open). */
   onProgress?(): void;
 }) {
   const remote = access?.where === "remote" ? access : null;
-  /** Brains on other computers still locked: the passphrase goes to their servers too. */
-  const elsewhere = brains.filter((b) => b.remote && b.private_tier === "locked" && b.open).map((b) => b.name);
+  /** Vaults on other computers still locked: the passphrase goes to their servers too. */
+  const elsewhere = vaults.filter((b) => b.remote && b.private_tier === "locked" && b.open).map((b) => b.name);
   const [passphrase, setPassphrase] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  /** The brain still to unlock after the first passphrase opened others, and what happened so far. */
-  const [next, setNext] = useState<{ brain: string; done: string; canRemember: boolean } | null>(null);
+  /** The vault still to unlock after the first passphrase opened others, and what happened so far. */
+  const [next, setNext] = useState<{ vault: string; done: string; canRemember: boolean } | null>(null);
   const [remember, setRemember] = useState(true);
-  const nameOf = (id: string) => brains.find((b) => b.id === id)?.name ?? id;
+  const nameOf = (id: string) => vaults.find((b) => b.id === id)?.name ?? id;
   const [busy, setBusy] = useState(false);
   const [freshUntil, setFreshUntil] = useState(() => (remote ? Date.now() + remote.passkey_fresh_seconds * 1000 : Infinity));
   const [options, setOptions] = useState<Awaited<ReturnType<typeof passkeys.prepareSignIn>> | null>(null);
@@ -107,7 +107,7 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
     }
   }
 
-  /** After an unlock: done, or ask for the brains that use another passphrase. */
+  /** After an unlock: done, or ask for the vaults that use another passphrase. */
   function unlockedSome(r: UnlockResponse) {
     if (r.still_locked?.length) {
       const notes = [
@@ -117,7 +117,7 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
       ].filter(Boolean).join(" ");
       const ask = r.still_locked.find((id) => !r.unreachable?.includes(id));
       if (!ask) { onUnlocked(); return; }
-      setNext({ brain: ask, done: notes, canRemember: !!r.can_remember });
+      setNext({ vault: ask, done: notes, canRemember: !!r.can_remember });
       setMode("passphrase");
       setBusy(false);
       onProgress?.();
@@ -133,7 +133,7 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
     setBusy(true);
     setError("");
     try {
-      const r = await api.unlock(passphrase, next?.brain, next ? remember : undefined);
+      const r = await api.unlock(passphrase, next?.vault, next ? remember : undefined);
       setPassphrase("");
       unlockedSome(r);
     } catch (err) {
@@ -372,17 +372,17 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
           <form onSubmit={submit}>
             {remote && <p className="fine">✓ Passkey confirmed. <b>Step 2 of 2</b>, within {left} s.</p>}
             {next ? (
-              <p>✓ {next.done} <b>{nameOf(next.brain)}</b> uses a different passphrase: enter it to unlock that brain too, or skip it.</p>
+              <p>✓ {next.done} <b>{nameOf(next.vault)}</b> uses a different passphrase: enter it to unlock that vault too, or skip it.</p>
             ) : (
-              <p>Enter your <b>vault passphrase</b>, the one you chose for private entries. It isn't the sign-in code from <code>brain serve</code>.{brains.length > 1 ? " It unlocks every brain that uses it." : ""}</p>
+              <p>Enter your <b>vault passphrase</b>, the one you chose for private entries. It isn't the sign-in code from <code>llacer serve</code>.{vaults.length > 1 ? " It unlocks every vault that uses it." : ""}</p>
             )}
             <label className="field">
-              <span>{next ? `Passphrase for ${nameOf(next.brain)}` : "Vault passphrase"}</span>
+              <span>{next ? `Passphrase for ${nameOf(next.vault)}` : "Vault passphrase"}</span>
               <input ref={input} type="password" name="passphrase" autoComplete="current-password" value={passphrase}
                 onChange={(e) => setPassphrase(e.target.value)} required aria-invalid={!!error} />
             </label>
             {next?.canRemember && (
-              <label className="fine"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember this passphrase (kept encrypted under the default brain's key, so unlocking it unlocks {nameOf(next.brain)} too)</label>
+              <label className="fine"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember this passphrase (kept encrypted under the default vault's key, so unlocking it unlocks {nameOf(next.vault)} too)</label>
             )}
             {error && <p className="error" role="alert">{error}</p>}
             <p className="fine">
@@ -400,7 +400,7 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
                   : null)}
             <div className="row">
               <button type="button" className="btn-ghost" onClick={next ? onUnlocked : onClose}>{next ? "Skip" : "Cancel"}</button>
-              <button className="btn-primary" disabled={busy || !passphrase}>{busy ? "Unlocking…" : next ? `Unlock ${nameOf(next.brain)}` : "Unlock"}</button>
+              <button className="btn-primary" disabled={busy || !passphrase}>{busy ? "Unlocking…" : next ? `Unlock ${nameOf(next.vault)}` : "Unlock"}</button>
             </div>
           </form>
         )}
@@ -412,13 +412,13 @@ export function UnlockDialog({ reason, access, brains = [], onClose, onUnlocked,
   );
 }
 
-/** Register, rename, enable and unregister brains (this PC only). */
-export function ManageBrainsDialog({ onClose, onChanged }: { onClose(): void; onChanged(): void }) {
+/** Register, rename, enable and unregister vaults (this PC only). */
+export function ManageVaultsDialog({ onClose, onChanged }: { onClose(): void; onChanged(): void }) {
   return (
-    <Modal label="Brains" onClose={onClose} className="wide">
-      <h2>Brains</h2>
-      <p className="fine">Separate vaults (personal, work, demo…). Enabled brains are read together unless a tab picks others; new entries go to the default brain (★).</p>
-      <ManageBrains onChanged={onChanged} />
+    <Modal label="Vaults" onClose={onClose} className="wide">
+      <h2>Vaults</h2>
+      <p className="fine">Separate vaults (personal, work, demo…). Enabled vaults are read together unless a tab picks others; new entries go to the default vault (★).</p>
+      <ManageVaults onChanged={onChanged} />
       <div className="row"><button type="button" className="btn-ghost" onClick={onClose}>Done</button></div>
     </Modal>
   );
@@ -463,7 +463,7 @@ export function PeekSheet({ target, label, onClose, onUnlock, onExplore }: { tar
 }
 
 /**
- * On the PC: `brain passkey add` in the web app. Makes a one-time link to the public origin and
+ * On the PC: `llacer passkey add` in the web app. Makes a one-time link to the public origin and
  * shows it as a QR code for the phone's camera. The link is a secret, so it lives only in this
  * dialog's state: it isn't logged, stored or kept after closing.
  */
@@ -542,7 +542,7 @@ export function AddDeviceDialog({ origin, onClose }: { origin: string; onClose()
             </svg>
           )}
           <p className={`fine${expired ? " error" : ""}`} role="status">
-            {expired ? "This code has expired. Make a new one." : <>Works once, for the next <b>{clock}</b>, while <code>brain serve</code> is running. A new code replaces this one.</>}
+            {expired ? "This code has expired. Make a new one." : <>Works once, for the next <b>{clock}</b>, while <code>llacer serve</code> is running. A new code replaces this one.</>}
           </p>
           {!expired && (
             <details className="linkout">

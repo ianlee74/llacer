@@ -7,13 +7,13 @@ import { tempVault } from "./helpers.ts";
 import { FamilyGraph, genders, kinName } from "../src/core/family.ts";
 import { normalizeGender } from "../src/core/contact-record.ts";
 import { addFamilyLink, familyTree, removeFamilyLink, setGender } from "../src/server/family.ts";
-import type { Vault } from "../src/core/vault.ts";
+import type { LocalVault } from "../src/core/vault.ts";
 import { McpContext } from "../src/mcp/tools.ts";
 import { UnlockPrompt } from "../src/core/unlock.ts";
 import { LlacerServer } from "../src/server/server.ts";
 
 /** Four generations: the grandparents, their children (Mom and Uncle Bob), their children, and on down. */
-async function seedFamily(v: Vault) {
+async function seedFamily(v: LocalVault) {
   const person = (slug: string, title: string, fields: Record<string, any> = {}) => v.upsertTopic({ type: "people", slug, title, fields });
   const rel = (kind: string, slug: string, label?: string) => ({ kind, with: slug, ...(label ? { label } : {}) });
   await person("gggm", "Great-great-grandma Ada", { gender: "female" });

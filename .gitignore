@@ -1,7 +1,7 @@
 node_modules/
 *.log
 .test-vaults/
-# Personal configuration never belongs in the repo; it lives in the vault (.brain/)
+# Personal configuration never belongs in the repo; it lives in the vault (.llacer/)
 .env
 *.local.*
 *.sqlite

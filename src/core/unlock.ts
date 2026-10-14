@@ -7,11 +7,11 @@ import { openIdentity } from "./crypto.ts";
 import { LinkError } from "./link.ts";
 import * as keyring from "./keyring.ts";
 import { belongsTo, PasskeyUnlock, PasskeyUnlockError, type Rp } from "./passkey-unlock.ts";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 
-/** A brain the prompt can unlock: a folder on this computer (its vault), or one on another computer (through its server). */
+/** A vault the prompt can unlock: a folder on this computer (its vault), or one on another computer (through its server). */
 export type UnlockTarget =
-  | { id: string; name?: string; kind: "folder"; vault: Vault }
+  | { id: string; name?: string; kind: "folder"; vault: LocalVault }
   | {
     id: string; name?: string; kind: "remote";
     /** Has a private tier and it's locked (as its server last said). */
@@ -21,20 +21,20 @@ export type UnlockTarget =
   };
 
 export interface UnlockOutcome {
-  /** Brains this passphrase (or a remembered one) opened. */
+  /** Vaults this passphrase (or a remembered one) opened. */
   unlocked: string[];
-  /** Brains with a private tier that are still locked (another passphrase). */
+  /** Vaults with a private tier that are still locked (another passphrase). */
   still_locked: string[];
-  /** Brains on other computers that couldn't be reached. */
+  /** Vaults on other computers that couldn't be reached. */
   unreachable?: string[];
-  /** Brains whose remembered passphrase didn't work any more (ask for it again, and remember the new one). */
+  /** Vaults whose remembered passphrase didn't work any more (ask for it again, and remember the new one). */
   forgotten?: string[];
 }
 
 export interface UnlockPromptOptions {
   /** Shows the prompt page (default: the system browser; tests capture the URL instead). */
   open?: (url: string) => void;
-  /** The default brain, whose key keeps the other brains' remembered passphrases (keyring.ts). */
+  /** The default vault, whose key keeps the other vaults' remembered passphrases (keyring.ts). */
   defaultId?: () => string | undefined;
   /** Where the keyring lives (default: the app folder). */
   keyringDir?: string;
@@ -47,10 +47,10 @@ export interface UnlockPromptOptions {
  * The passphrase goes from the browser straight to this process and never passes
  * through the chat or the model.
  *
- * With several brains, each keeps its own key and passphrase. A passphrase is tried against
- * every locked brain (each identity file once; a brain on another computer through its server),
- * so brains sharing a passphrase unlock together. Once the default brain is open, the other
- * brains' remembered passphrases (keyring.ts, encrypted to its key) are tried too. The brains
+ * With several vaults, each keeps its own key and passphrase. A passphrase is tried against
+ * every locked vault (each identity file once; a vault on another computer through its server),
+ * so vaults sharing a passphrase unlock together. Once the default vault is open, the other
+ * vaults' remembered passphrases (keyring.ts, encrypted to its key) are tried too. The vaults
  * still locked after that are reported as `still_locked`, and the page asks again for them.
  */
 export class UnlockPrompt {
@@ -60,7 +60,7 @@ export class UnlockPrompt {
   private closeTimer: NodeJS.Timeout | null = null;
   /** Private entries loaded by the last unlock. */
   private loaded = 0;
-  /** The brains the last unlock opened, and those still locked after it. */
+  /** The vaults the last unlock opened, and those still locked after it. */
   private last: UnlockOutcome = { unlocked: [], still_locked: [] };
   /** Wrong passphrases in a row in the web app's dialog, and the lockout they caused. */
   private failures = 0;
@@ -72,11 +72,11 @@ export class UnlockPrompt {
   /** Passkey + PIN unlock (passkey-unlock.ts): the page offers it, and passphrase unlocks keep it current. */
   readonly passkeys: PasskeyUnlock;
   /** Told about each unlock: from the PC's passphrase page, or the web app's dialog (`submit`, `submitPasskey`). */
-  onUnlock: ((via: "page" | "dialog", ttlMinutes: number, brains: string[], passkey?: string) => void) | null = null;
+  onUnlock: ((via: "page" | "dialog", ttlMinutes: number, vaults: string[], passkey?: string) => void) | null = null;
   /**
-   * `target`: one vault, or the brains to unlock (read on every call, so it follows the enabled set).
+   * `target`: one vault, or the vaults to unlock (read on every call, so it follows the enabled set).
    */
-  constructor(target: Vault | (() => UnlockTarget[]), opts: UnlockPromptOptions = {}) {
+  constructor(target: LocalVault | (() => UnlockTarget[]), opts: UnlockPromptOptions = {}) {
     this.targets = typeof target === "function" ? target : () => [{ id: "", kind: "folder", vault: target }];
     this.open = opts.open ?? openBrowser;
     this.defaultId = opts.defaultId ?? (() => undefined);
@@ -94,7 +94,7 @@ export class UnlockPrompt {
       : t.locked();
   }
 
-  /** Brains with a private tier that are locked. */
+  /** Vaults with a private tier that are locked. */
   private locked(only?: string): UnlockTarget[] {
     return this.targets().filter((t) => UnlockPrompt.isLocked(t) && (!only || t.id === only));
   }
@@ -108,23 +108,23 @@ export class UnlockPrompt {
     return ids.map((id) => all.find((t) => t.id === id)?.name ?? id).join(", ");
   }
 
-  /** The default brain, when it's a folder on this computer with a private tier: its key keeps the remembered passphrases. */
+  /** The default vault, when it's a folder on this computer with a private tier: its key keeps the remembered passphrases. */
   private keyholder(): (UnlockTarget & { kind: "folder" }) | undefined {
     const id = this.defaultId();
     const t = this.targets().find((x) => x.id === id);
     return t?.kind === "folder" && t.vault.config.recipient ? t : undefined;
   }
 
-  /** Passphrases can be remembered (the default brain is here and has a private tier). */
+  /** Passphrases can be remembered (the default vault is here and has a private tier). */
   get canRemember(): boolean {
     return !!this.keyholder();
   }
 
-  /** Remembers a brain's passphrase, encrypted to the default brain's key. False when that isn't possible. */
-  async remember(brain: string, passphrase: string): Promise<boolean> {
+  /** Remembers a vault's passphrase, encrypted to the default vault's key. False when that isn't possible. */
+  async remember(vault: string, passphrase: string): Promise<boolean> {
     const k = this.keyholder();
-    if (!k || !brain || brain === k.id) return false;
-    await keyring.remember(brain, passphrase, k.vault.config.recipient!, this.keyringDir);
+    if (!k || !vault || vault === k.id) return false;
+    await keyring.remember(vault, passphrase, k.vault.config.recipient!, this.keyringDir);
     return true;
   }
 
@@ -163,7 +163,7 @@ export class UnlockPrompt {
     return ok ? { status: "unlocked", private_entries: this.loaded, ...this.outcome() } : { status: "pending" };
   }
 
-  /** The last unlock's brains, when there are several to tell apart. */
+  /** The last unlock's vaults, when there are several to tell apart. */
   private outcome(): Partial<UnlockOutcome> {
     return this.targets().length > 1 ? this.last : {};
   }
@@ -171,27 +171,27 @@ export class UnlockPrompt {
   /**
    * The web app's unlock dialog. The passphrase comes over the local connection straight to
    * this process, like the page's form. Five wrong tries in a row lock it out for a minute.
-   * `brain` tries only that brain (asking again for one the first passphrase didn't open);
+   * `vault` tries only that vault (asking again for one the first passphrase didn't open);
    * with `remember`, its passphrase is then kept for next time (keyring.ts).
    */
-  async submit(passphrase: string, opts: { ttlMinutes?: number; brain?: string; remember?: boolean } = {}): Promise<
+  async submit(passphrase: string, opts: { ttlMinutes?: number; vault?: string; remember?: boolean } = {}): Promise<
     ({ ok: true; private_entries: number; ttl_minutes: number; remembered?: boolean } & Partial<UnlockOutcome>) | { ok: false; error: string }
   > {
     if (Date.now() < this.lockedOutUntil) return { ok: false, error: "Too many wrong passphrases. Try again in a minute." };
-    const res = await this.unlockWith(passphrase, opts.ttlMinutes, opts.brain);
+    const res = await this.unlockWith(passphrase, opts.ttlMinutes, opts.vault);
     if (!res.unlocked.length) {
       if (++this.failures >= 5) {
         this.failures = 0;
         this.lockedOutUntil = Date.now() + 60_000;
         return { ok: false, error: "Too many wrong passphrases. Try again in a minute." };
       }
-      const t = opts.brain ? this.targets().find((x) => x.id === opts.brain) : undefined;
+      const t = opts.vault ? this.targets().find((x) => x.id === opts.vault) : undefined;
       if (res.unreachable?.length) return { ok: false, error: `${this.names(res.unreachable)} can't be reached right now (on another computer).` };
-      return { ok: false, error: t ? `That isn't the passphrase of ${t.name ?? t.id}.` : this.targets().length > 1 ? "That passphrase doesn't open any locked brain." : "That isn't the vault passphrase." };
+      return { ok: false, error: t ? `That isn't the passphrase of ${t.name ?? t.id}.` : this.targets().length > 1 ? "That passphrase doesn't open any locked vault." : "That isn't the vault passphrase." };
     }
     this.failures = 0;
     let remembered: boolean | undefined;
-    if (opts.remember && opts.brain && res.unlocked.includes(opts.brain)) remembered = await this.remember(opts.brain, passphrase);
+    if (opts.remember && opts.vault && res.unlocked.includes(opts.vault)) remembered = await this.remember(opts.vault, passphrase);
     this.onUnlock?.("dialog", res.ttl, res.unlocked);
     this.finish(true);
     return { ok: true, private_entries: this.loaded, ttl_minutes: res.ttl, ...(remembered !== undefined ? { remembered } : {}), ...this.outcome() };
@@ -199,7 +199,7 @@ export class UnlockPrompt {
 
   /**
    * Passkey + PIN: the passkey's answer and PRF secret, checked and opened by passkey-unlock.ts,
-   * give the brains' identities; the others then open with their remembered passphrases. A wrong
+   * give the vaults' identities; the others then open with their remembered passphrases. A wrong
    * PIN is counted there (five delete this passkey's unlock), not here.
    */
   async submitPasskey(opts: { response: any; prf: string; pin?: string; ttlMinutes?: number; via?: "page" | "dialog" } & Rp): Promise<
@@ -212,9 +212,9 @@ export class UnlockPrompt {
       return { ok: false, error: (err as Error).message, ...(err instanceof PasskeyUnlockError && err.removed ? { removed: true } : {}) };
     }
     const res = await this.unlockWith(opened.identities, opts.ttlMinutes);
-    if (!res.unlocked.length) return { ok: false, error: this.allUnlocked ? "Already unlocked." : "This passkey doesn't open any locked brain yet. Unlock with the passphrase once: it's added then." };
+    if (!res.unlocked.length) return { ok: false, error: this.allUnlocked ? "Already unlocked." : "This passkey doesn't open any locked vault yet. Unlock with the passphrase once: it's added then." };
     this.onUnlock?.(opts.via ?? "dialog", res.ttl, res.unlocked, opened.passkey);
-    // The page stays open for brains with another passphrase, as after a passphrase.
+    // The page stays open for vaults with another passphrase, as after a passphrase.
     if (opts.via === "page" && res.still_locked.length) for (const w of this.waiters.splice(0)) w(true);
     else this.finish(true);
     return { ok: true, private_entries: this.loaded, ttl_minutes: res.ttl, passkey: opened.passkey, ...this.outcome() };
@@ -239,7 +239,7 @@ export class UnlockPrompt {
   }
 
   /**
-   * The identities of the brains this passphrase opens (folders here), and of those already
+   * The identities of the vaults this passphrase opens (folders here), and of those already
    * unlocked: what a new passkey is set up with. Opens nothing.
    */
   async identitiesFor(passphrase: string): Promise<Map<string, string>> {
@@ -254,15 +254,15 @@ export class UnlockPrompt {
     return typed ? out : new Map();
   }
 
-  private ttlOf(v: Vault): number {
+  private ttlOf(v: LocalVault): number {
     return v.config.unlock_ttl_minutes ?? 15;
   }
 
   /**
-   * Tries the passphrase on every locked brain (or just `only`): each identity file is opened
-   * once; a brain on another computer is asked to unlock. Then, with the default brain open, the
-   * remembered passphrases of the brains still locked. `secret` may instead be the brains'
-   * identities (a passkey unlock): each is checked against its brain's key before it's used.
+   * Tries the passphrase on every locked vault (or just `only`): each identity file is opened
+   * once; a vault on another computer is asked to unlock. Then, with the default vault open, the
+   * remembered passphrases of the vaults still locked. `secret` may instead be the vaults'
+   * identities (a passkey unlock): each is checked against its vault's key before it's used.
    */
   private async unlockWith(secret: string | Map<string, string>, cap = Infinity, only?: string): Promise<UnlockOutcome & { ttl: number }> {
     const tried = new Map<string, Awaited<ReturnType<typeof openIdentity>> | null>(); // identity file → its key, or null
@@ -273,7 +273,7 @@ export class UnlockPrompt {
     let ttl = Infinity;
     const tryOne = async (t: UnlockTarget, pass: string | Map<string, string>): Promise<boolean> => {
       if (typeof pass !== "string") {
-        // A passkey unlock: the identities it opened (folder brains only).
+        // A passkey unlock: the identities it opened (folder vaults only).
         const identity = t.kind === "folder" ? pass.get(keyId(t)) : undefined;
         if (t.kind !== "folder" || !identity || !(await belongsTo(identity, t.vault.config.recipient))) return false;
         return open(t, identity);
@@ -298,7 +298,7 @@ export class UnlockPrompt {
       if (!tried.has(key)) tried.set(key, await openIdentity(file, pass).catch(() => null));
       const identity = tried.get(key);
       if (!identity) return false;
-      // Keeps the passkeys able to open it (one set up while this brain was locked).
+      // Keeps the passkeys able to open it (one set up while this vault was locked).
       await this.passkeys.cover(keyId(t), identity).catch(() => {});
       return open(t, identity);
     };
@@ -312,7 +312,7 @@ export class UnlockPrompt {
       return true;
     };
     for (const t of this.locked(only)) if (await tryOne(t, secret)) unlocked.push(t.id);
-    // The default brain open (now, or earlier): the others' remembered passphrases.
+    // The default vault open (now, or earlier): the others' remembered passphrases.
     const k = this.keyholder();
     if (k && k.vault.session.unlocked) {
       const rest = this.locked().filter((t) => !unreachable.includes(t.id));
@@ -386,7 +386,7 @@ export class UnlockPrompt {
           const what = this.targets().length > 1 ? `${this.names(r.unlocked)} unlocked` : "Unlocked";
           this.onUnlock?.("page", r.ttl, r.unlocked);
           if (r.still_locked.length) {
-            // Brains with another passphrase: keep the page open for them.
+            // Vaults with another passphrase: keep the page open for them.
             const one = r.still_locked.length === 1;
             const why = r.unreachable?.length ? ` ${this.names(r.unreachable)} can't be reached right now.` : "";
             html(res, 200, page(this.askingFor(), `${what} for ${r.ttl} minutes. ${this.names(r.still_locked)} ${one ? "uses" : "use"} a different passphrase: enter it to unlock ${one ? "it" : "them"} too.${why}`, false, withPasskey));
@@ -412,7 +412,7 @@ export class UnlockPrompt {
     this.closeTimer.unref();
   }
 
-  /** "Work, Demo": the locked brains the page is asking for (only when there are several brains). */
+  /** "Work, Demo": the locked vaults the page is asking for (only when there are several vaults). */
   private askingFor(): string | undefined {
     return this.targets().length > 1 ? this.names(this.locked().map((t) => t.id)) : undefined;
   }
@@ -427,7 +427,7 @@ export class UnlockPrompt {
   }
 }
 
-/** A brain's name in passkey-unlock.ts: its id, or "vault" for the one vault without brains. */
+/** A vault's name in passkey-unlock.ts: its id, or "vault" for a lone vault with no id. */
 const keyId = (t: UnlockTarget) => t.id || "vault";
 
 function openBrowser(url: string): void {
@@ -437,7 +437,7 @@ function openBrowser(url: string): void {
   spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true }).on("error", () => {}).unref();
 }
 
-function page(brains?: string, message?: string, done = false, passkey: false | { pin: boolean } = false): string {
+function page(vaults?: string, message?: string, done = false, passkey: false | { pin: boolean } = false): string {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Unlock llacer</title>
 <style>
@@ -452,7 +452,7 @@ button{margin-top:12px;width:100%;padding:10px;border:0;border-radius:8px;backgr
 .or{margin:18px 0 10px;text-align:center}.alt{background:transparent;color:var(--accent);border:1px solid #8886}
 </style></head><body><main>
 <h1>Unlock private entries</h1>
-<p>An AI agent asked to read your private llacer entries${brains ? ` (${escapeHtml(brains)})` : ""}. Your passphrase stays on this computer${brains ? ", except that a brain on another computer is unlocked there over the encrypted link" : ""}.</p>
+<p>An AI agent asked to read your private llacer entries${vaults ? ` (${escapeHtml(vaults)})` : ""}. Your passphrase stays on this computer${vaults ? ", except that a vault on another computer is unlocked there over the encrypted link" : ""}.</p>
 ${done || !passkey ? "" : `<form id="pk">${passkey.pin ? `<input type="password" id="pin" inputmode="numeric" pattern="[0-9]{4,12}" autocomplete="off" placeholder="llacer PIN (if this passkey has one)" autofocus>` : ""}<button type="submit"${passkey.pin ? "" : " autofocus"}>Unlock with passkey</button></form>
 <p class="msg" id="pkmsg" role="alert"></p><p class="or">or your passphrase</p>`}
 ${done ? "" : `<form method="post"><input type="password" name="passphrase" ${passkey ? "" : "autofocus "}autocomplete="current-password" placeholder="Passphrase" required><button type="submit"${passkey ? ' class="alt"' : ""}>Unlock</button></form>`}

@@ -1,5 +1,5 @@
 import { endKey, localIso, startKey } from "./time.ts";
-import { entryInterval, type Vault } from "./vault.ts";
+import { entryInterval, type LocalVault } from "./vault.ts";
 
 // What's worth asking the user about: the To Do list plus things llacer can see
 // are thin or uncertain (months with no entries, people with no relationship,
@@ -47,7 +47,7 @@ export function monthGaps(intervals: { start: string; end: string }[], now: stri
 
 const section = <T>(all: T[], limit: number) => ({ items: all.slice(0, limit), total: all.length });
 
-export async function interviewAgenda(vault: Vault, opts: { limit?: number; min_gap_months?: number } = {}) {
+export async function interviewAgenda(vault: LocalVault, opts: { limit?: number; min_gap_months?: number } = {}) {
   const limit = opts.limit ?? 10;
   const now = localIso();
   const todos = vault.todos;

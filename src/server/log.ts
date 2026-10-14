@@ -1,4 +1,4 @@
-// What `brain serve` and the worker print: plain lines for a terminal, or (LLACER_LOG_FORMAT=json,
+// What `llacer serve` and the worker print: plain lines for a terminal, or (LLACER_LOG_FORMAT=json,
 // the container image's default) one JSON object per line on stdout for a log collector. Either
 // way it's only what the server already said: start-up, certificates, the audit events and job
 // ids. Never request paths, vault content or passphrases.

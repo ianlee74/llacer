@@ -1,7 +1,7 @@
 # Setting up llacer
 
 This guide covers a fresh install, what lives where, and the optional extras. The short
-version is in the README: `npm install`, then `node src/cli/brain.ts setup`.
+version is in the README: `npm install`, then `node src/cli/llacer.ts setup`.
 
 ## Requirements
 - **Node.js 24 or later.** llacer runs its TypeScript directly, so there's no build step.
@@ -9,10 +9,10 @@ version is in the README: `npm install`, then `node src/cli/brain.ts setup`.
 - **Windows** for two features: device location (`current_location`) and local file and photo
   scanning during research. Everything else works on macOS and Linux.
 
-## First run: `brain setup`
+## First run: `llacer setup`
 ```bash
 npm install
-node src/cli/brain.ts setup        # or `npm link` once, then: brain setup
+node src/cli/llacer.ts setup        # or `npm link` once, then: llacer setup
 ```
 1. **Vault folder.** This is where your markdown files go. Choose a folder you back up. A synced
    folder (OneDrive, Dropbox, iCloud Drive) works well, because llacer keeps its database outside
@@ -25,73 +25,73 @@ node src/cli/brain.ts setup        # or `npm link` once, then: brain setup
    instead* to set up Windows Hello (or a security key, or your phone's passkey), optionally with a
    short llacer PIN on top (you can add or remove it later, under *Manage passkeys*).
    The passphrase is then for recovery, and for setting up another passkey.
-3. **Default brain.** The folder is registered as a brain and made this computer's default (see
-   *What lives where*), so the `brain` commands and the MCP server find it without extra flags.
+3. **Default vault.** The folder is registered as a vault and made this computer's default (see
+   *What lives where*), so the `llacer` commands and the MCP server find it without extra flags.
 4. **Claude Code.** If the `claude` command is available, setup offers to register the MCP server
    at user scope. This runs `claude mcp add -s user llacer -- node <repo>/src/mcp/server.ts`, which
-   serves every registered brain. A registration from an older setup that ends in `--vault <vault>`
+   serves every registered vault. A registration from an older setup that ends in `--vault <vault>`
    sees only that vault: setup offers to replace it.
 5. **Skills.** In a Claude Code session, run `/plugin marketplace add <repo>`, then
    `/plugin install llacer@llacer-local`.
 6. **Claude Desktop** (optional). Setup prints a snippet for `claude_desktop_config.json`
    (Settings → Developer → Edit Config).
 
-Run `brain setup` again at any time. It keeps an existing vault and private key, and asks
+Run `llacer setup` again at any time. It keeps an existing vault and private key, and asks
 before replacing an existing Claude registration. Pass `--vault <path>` to skip the first question.
 
 ## What lives where
 | What | Where |
 |---|---|
-| Your data | The vault folder: `journal/`, `private/`, `topics/`, `todos/`, `templates/`, `.brain/` |
-| Private key | `<vault>/.brain/identity.age`, encrypted with your passphrase |
-| Research settings | `<vault>/.brain/research/sources.yaml` and `rules.md` |
+| Your data | The vault folder: `journal/`, `private/`, `topics/`, `todos/`, `templates/`, `.llacer/` |
+| Private key | `<vault>/.llacer/identity.age`, encrypted with your passphrase |
+| Research settings | `<vault>/.llacer/research/sources.yaml` and `rules.md` |
 | This computer's settings | `config.json` in `%USERPROFILE%\.llacer` (Windows), `~/.config/llacer` (Linux) or `~/Library/Application Support/llacer` (macOS). Override the folder with `LLACER_DATA`. On Windows it isn't in AppData because programs started by the Claude desktop app (a packaged app) have their AppData writes redirected to a private copy that other programs can't see. Older versions used `%LOCALAPPDATA%\llacer`, and the first run copies its files across. |
 | Search index (a cache) | The same app folder on Windows (`index-<hash>.sqlite`), `~/.cache/llacer` elsewhere. Override with `LLACER_INDEX`. Safe to delete; it's rebuilt. |
 
 llacer uses `--vault <path>` (one folder), else `$LLACER_VAULT` (one folder), else the registered
-brains, else `~/llacer`.
+vaults, else `~/llacer`.
 
-## More brains: personal, work, demo
+## More vaults: personal, work, demo
 
 Keep separate vaults and read them together:
 
 ```bash
-brain init "D:\Work\llacer" --name Work
+llacer init "D:\Work\llacer" --name Work
 ```
 
-That creates the vault (with its own private-tier passphrase; using the same one as another brain
+That creates the vault (with its own private-tier passphrase; using the same one as another vault
 lets one unlock open both) and registers it. A generated passphrase is remembered under the default
-brain's key, and the passkeys you unlock with open the new brain too. *Manage brains → A folder on
+vault's key, and the passkeys you unlock with open the new vault too. *Manage vaults → A folder on
 this one → Create a new, empty vault there* in the web app does the same, and shows the generated
-recovery passphrase once. `brain brains add <folder>` registers an existing
-vault; `brain brains default work` sends new entries there; `brain brains disable demo` leaves a
-brain out of reads unless a tab picks it. In the web app, the masthead's brain picker chooses what
-each tab reads, and **Manage brains** does the rest. See *Brains* in
+recovery passphrase once. `llacer vaults add <folder>` registers an existing
+vault; `llacer vaults default work` sends new entries there; `llacer vaults disable demo` leaves a
+vault out of reads unless a tab picks it. In the web app, the masthead's vault picker chooses what
+each tab reads, and **Manage vaults** does the rest. See *Vaults* in
 [configuration.md](configuration.md).
 
-A brain on another computer (a work laptop running its own `brain serve`): set
-`LLACER_LINK_LISTEN=4824` there, make a connection code with `brain link add --name "Home PC"`
-(or **Manage brains → Let another computer connect**), then on this computer:
+A vault on another computer (a work laptop running its own `llacer serve`): set
+`LLACER_LINK_LISTEN=4824` there, make a connection code with `llacer link add --name "Home PC"`
+(or **Manage vaults → Let another computer connect**), then on this computer:
 
 ```bash
-brain brains connect "http://192.168.1.30:4824#llk1.…"
+llacer vaults connect "http://192.168.1.30:4824#llk1.…"
 ```
 
-It reads like a local brain: its index (titles, dates, tags, links) is kept here and current while
+It reads like a local vault: its index (titles, dates, tags, links) is kept here and current while
 the laptop is on; texts, searches and changes go to the laptop. Give its passphrase when asked
-and unlocking your own brain unlocks it too. See *Brains on other computers* in
+and unlocking your own vault unlocks it too. See *Vaults on other computers* in
 [configuration.md](configuration.md).
 Every setting and environment variable is listed in [configuration.md](configuration.md).
 
 ## Optional: remote access
 To use llacer from your phone or a laptop away from the PC, see
 [remote-access.md](remote-access.md): a VPN into your home network, an HTTPS name on your own
-domain with a Let's Encrypt certificate, passkeys (`brain passkey add`), and `brain service
-install` to start `brain serve` at Windows sign-in.
+domain with a Let's Encrypt certificate, passkeys (`llacer passkey add`), and `llacer service
+install` to start `llacer serve` at Windows sign-in.
 
 ## Optional: research sources
 The `research` skill mines your own sources for things worth remembering and writes linked
-journal entries. Edit `<vault>/.brain/research/sources.yaml` to choose what it looks at:
+journal entries. Edit `<vault>/.llacer/research/sources.yaml` to choose what it looks at:
 - **Gmail and Google Calendar.** Connect the Gmail and Google Calendar connectors in Claude
   (claude.ai → Settings → Connectors). llacer has no Google credentials of its own; Claude reads
   these through your connectors.
@@ -99,7 +99,7 @@ journal entries. Edit `<vault>/.brain/research/sources.yaml` to choose what it l
   `git config` identity count. List employer repositories under `work_paths` to keep their
   summaries high-level.
 - **Photos** (`photos.roots`, `photos.takeout_roots`). Your Pictures folder and any Google Photos
-  Takeout exports. Run `brain index-photos` once to build the metadata index.
+  Takeout exports. Run `llacer index-photos` once to build the metadata index.
 - **Files** (`files.roots`). Documents to scan for dated events (Windows).
 - **Contacts** (`contacts.paths`). vCard (`.vcf`) exports, for example from contacts.google.com.
 

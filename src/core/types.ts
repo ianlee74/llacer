@@ -54,7 +54,7 @@ export interface EntryMeta {
   type?: string;
   /** The project (a projects topic) a work entry belongs to. */
   project?: string;
-  /** When the text was last rewritten (editEntry); earlier versions are in .brain/history. */
+  /** When the text was last rewritten (editEntry); earlier versions are in .llacer/history. */
   edited?: string;
   /** When text was last added to the end (appendToEntry). */
   appended?: string;

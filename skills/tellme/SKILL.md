@@ -50,7 +50,7 @@ If the intent is unclear, ask one short question.
   different times.
 - **Private data**: only after `request_unlock`. The user types the passphrase in the PC
   window, never in chat. When they're remote, tell them it needs the PC.
-- Cite entries by title and date. If the brain doesn't have it, say so. Don't guess.
+- Cite entries by title and date. If the vault doesn't have it, say so. Don't guess.
 - If the answer is missing a piece the user may know later, offer to add a `gap` or `question`
   to-do (`add_todo`).
 
@@ -136,7 +136,7 @@ Goals are said, not typed into forms: "lose 15 lb by March", "at least 160 g of 
     trip" under `travel`, May 10–20).
   - `merge_tags` for duplicates.
   - Tags are data. The user can add them any time, here, in Obsidian, or with
-    `brain tag add`.
+    `llacer tag add`.
 - **Topics**: `upsert_topic`.
   - **Wrong type** (an orgs topic that's really a role, a people record for a business
     or a fake identity): `retype_topic({slug, type})`. It keeps the slug, id, fields,

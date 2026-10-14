@@ -1,7 +1,7 @@
 // Passkey unlock: the everyday way to open the private tier, with the passphrase kept for
 // recovery. A passkey's PRF extension gives a secret only that authenticator can produce (after
 // its own face, fingerprint or device PIN check); with the llacer PIN, if this passkey has one,
-// it opens a key of this passkey's own, and the brains' identities are kept encrypted to that key.
+// it opens a key of this passkey's own, and the vaults' identities are kept encrypted to that key.
 // So nothing on disk opens anything without the authenticator, and the passphrase keeps working.
 //
 // The llacer PIN is optional, per passkey, and can be added, changed or removed later (with the
@@ -11,7 +11,7 @@
 // Everything lives in the app folder, never in the vault:
 //   passkey-unlock.json        the passkeys (public keys), each with its PRF salt, its key's
 //                              recipient, that key wrapped with PRF secret (+ PIN), and wrong PINs
-//   passkey-unlock/<brain>.age a brain's identity, encrypted to every passkey's recipient
+//   passkey-unlock/<vault>.age a vault's identity, encrypted to every passkey's recipient
 //
 // The server checks the passkey's assertion (a fresh challenge, user verification) before it
 // tries the PIN, so guessing PINs needs the authenticator each time; five wrong PINs in a row
@@ -64,8 +64,8 @@ interface Store {
   /** The WebAuthn user handle for passkeys made here (base64url). */
   user_id: string;
   passkeys: UnlockPasskey[];
-  /** Each brain's key file, and the recipients it was last encrypted to. */
-  brains: Record<string, string[]>;
+  /** Each vault's key file, and the recipients it was last encrypted to. */
+  vaults: Record<string, string[]>;
 }
 
 /** What the web app shows: no keys or salts. */
@@ -109,14 +109,14 @@ export class PasskeyUnlock {
   }
 
   private get file() { return path.join(this.dir, "passkey-unlock.json"); }
-  private keyFile(brain: string) { return path.join(this.dir, "passkey-unlock", `${brain}.age`); }
+  private keyFile(vault: string) { return path.join(this.dir, "passkey-unlock", `${vault}.age`); }
 
   private read(): Store {
     try {
-      const s = JSON.parse(readFileSync(this.file, "utf8")) as Store;
-      return { user_id: s.user_id, passkeys: s.passkeys ?? [], brains: s.brains ?? {} };
+      const s = JSON.parse(readFileSync(this.file, "utf8")) as Store & { brains?: Store["vaults"] };
+      return { user_id: s.user_id, passkeys: s.passkeys ?? [], vaults: s.vaults ?? s.brains ?? {} }; // `brains`: saved when vaults were called brains
     } catch {
-      return { user_id: randomBytes(16).toString("base64url"), passkeys: [], brains: {} };
+      return { user_id: randomBytes(16).toString("base64url"), passkeys: [], vaults: {} };
     }
   }
 
@@ -191,14 +191,14 @@ export class PasskeyUnlock {
 
   /**
    * Finishes setting up: checks the passkey's answer, makes this passkey's key, wraps it with
-   * the PRF secret and the PIN (if one is given: "" for none), and encrypts each brain's identity
+   * the PRF secret and the PIN (if one is given: "" for none), and encrypts each vault's identity
    * (`identities`, from the recovery passphrase) to it too.
    */
   async enroll(opts: { response: AuthenticationResponseJSON; prf: string; pin?: string; name: string; identities: Map<string, string> } & Rp): Promise<UnlockPasskeyInfo> {
     const pin = opts.pin ?? "";
     if (pin && !PIN.test(pin)) throw new PasskeyUnlockError("The PIN is 4 to 12 digits.", 400);
     if (!validPrf(opts.prf)) throw new PasskeyUnlockError("This passkey can't unlock llacer: its authenticator doesn't support the PRF extension. Use another passkey (a current phone, Windows Hello, or a security key), or the passphrase.", 400);
-    if (!opts.identities.size) throw new PasskeyUnlockError("That isn't the passphrase of any brain here.", 400);
+    if (!opts.identities.size) throw new PasskeyUnlockError("That isn't the passphrase of any vault here.", 400);
     const c = this.candidates.get(opts.response?.id);
     this.candidates.delete(opts.response?.id);
     if (!c || c.expires < this.now() || c.rp_id !== opts.rpId) throw new PasskeyUnlockError(STALE, 400);
@@ -214,7 +214,7 @@ export class PasskeyUnlock {
     };
     s.passkeys = [...s.passkeys.filter((p) => !(p.id === passkey.id && p.rp_id === passkey.rp_id)), passkey];
     await this.write(s);
-    for (const [brain, identity] of opts.identities) await this.cover(brain, identity);
+    for (const [vault, identity] of opts.identities) await this.cover(vault, identity);
     return info(passkey);
   }
 
@@ -235,7 +235,7 @@ export class PasskeyUnlock {
 
   /**
    * Checks the passkey's answer, then opens its key with PRF secret + PIN and, with it, the
-   * brains' identities. A wrong PIN counts; the fifth in a row deletes this passkey's unlock.
+   * vaults' identities. A wrong PIN counts; the fifth in a row deletes this passkey's unlock.
    */
   async unlock(opts: { response: AuthenticationResponseJSON; prf: string; pin?: string } & Rp): Promise<{ passkey: string; identities: Map<string, string> }> {
     const s = this.read();
@@ -246,9 +246,9 @@ export class PasskeyUnlock {
     const key = await this.openKey(s, p, opts.prf, opts.pin ?? "");
     await this.write(s);
     const identities = new Map<string, string>();
-    for (const brain of Object.keys(s.brains)) {
+    for (const vault of Object.keys(s.vaults)) {
       try {
-        identities.set(brain, (await decryptText(new Uint8Array(await readFile(this.keyFile(brain))), key)).trim());
+        identities.set(vault, (await decryptText(new Uint8Array(await readFile(this.keyFile(vault))), key)).trim());
       } catch { /* not encrypted to this passkey yet (it was locked when the passkey was set up) */ }
     }
     return { passkey: p.name, identities };
@@ -297,7 +297,7 @@ export class PasskeyUnlock {
   /**
    * Adds, changes or removes a passkey's llacer PIN (`newPin` "" removes it): checks the passkey's
    * answer, opens its key with the current PIN (wrong ones count, as when unlocking), and wraps it
-   * again with the new one. The brains' key files don't change.
+   * again with the new one. The vaults' key files don't change.
    */
   async changePin(opts: { response: AuthenticationResponseJSON; prf: string; pin?: string; newPin: string } & Rp): Promise<UnlockPasskeyInfo> {
     if (opts.newPin && !PIN.test(opts.newPin)) throw new PasskeyUnlockError("The PIN is 4 to 12 digits.", 400);
@@ -312,36 +312,36 @@ export class PasskeyUnlock {
     return info(p);
   }
 
-  // --- Keeping the brains' keys --------------------------------------------------------------
+  // --- Keeping the vaults' keys --------------------------------------------------------------
 
   /**
-   * Encrypts a brain's identity to every passkey (when they changed since): after setting one up,
-   * for a new brain, and at each passphrase unlock (a brain locked when a passkey was set up).
+   * Encrypts a vault's identity to every passkey (when they changed since): after setting one up,
+   * for a new vault, and at each passphrase unlock (a vault locked when a passkey was set up).
    */
-  async cover(brain: string, identity: string): Promise<void> {
+  async cover(vault: string, identity: string): Promise<void> {
     const s = this.read();
     const recipients = s.passkeys.map((p) => p.recipient).sort();
     if (!recipients.length) return;
-    if (sameList(s.brains[brain], recipients) && existsSync(this.keyFile(brain))) return;
-    await mkdir(path.dirname(this.keyFile(brain)), { recursive: true });
-    await atomicWrite(this.keyFile(brain), await encryptToAll(identity, recipients));
-    // Read again: another process may have written meanwhile; only this brain's line changes.
+    if (sameList(s.vaults[vault], recipients) && existsSync(this.keyFile(vault))) return;
+    await mkdir(path.dirname(this.keyFile(vault)), { recursive: true });
+    await atomicWrite(this.keyFile(vault), await encryptToAll(identity, recipients));
+    // Read again: another process may have written meanwhile; only this vault's line changes.
     const now = this.read();
-    now.brains[brain] = recipients;
+    now.vaults[vault] = recipients;
     await this.write(now);
   }
 
-  /** A brain was unregistered: its key file goes. */
-  async forgetBrain(brain: string): Promise<void> {
+  /** A vault was unregistered: its key file goes. */
+  async forgetVault(vault: string): Promise<void> {
     const s = this.read();
-    if (!(brain in s.brains)) return;
-    delete s.brains[brain];
+    if (!(vault in s.vaults)) return;
+    delete s.vaults[vault];
     await this.write(s);
-    await rm(this.keyFile(brain), { force: true });
+    await rm(this.keyFile(vault), { force: true });
   }
 
   /**
-   * Removes a passkey's unlock (by ID, or by name). The brains' key files are encrypted again
+   * Removes a passkey's unlock (by ID, or by name). The vaults' key files are encrypted again
    * without it at their next unlock; with no passkeys left they go now.
    */
   async remove(match: string, rpId?: string): Promise<UnlockPasskeyInfo[]> {
@@ -350,15 +350,15 @@ export class PasskeyUnlock {
     if (!gone.length) return [];
     s.passkeys = s.passkeys.filter((p) => !gone.includes(p));
     if (!s.passkeys.length) {
-      s.brains = {};
+      s.vaults = {};
       await rm(path.join(this.dir, "passkey-unlock"), { recursive: true, force: true });
     }
     await this.write(s);
     return gone.map(info);
   }
 
-  /** The brains with a key file (tests, diagnostics). */
-  async coveredBrains(): Promise<string[]> {
+  /** The vaults with a key file (tests, diagnostics). */
+  async coveredVaults(): Promise<string[]> {
     try {
       return (await readdir(path.join(this.dir, "passkey-unlock"))).filter((n) => n.endsWith(".age")).map((n) => n.slice(0, -4)).sort();
     } catch {
@@ -418,7 +418,7 @@ function sameList(a: string[] | undefined, b: string[]): boolean {
   return !!a && a.length === b.length && [...a].sort().every((x, i) => x === b[i]);
 }
 
-/** Checks an identity belongs to a brain (its recipient) before using it. */
+/** Checks an identity belongs to a vault (its recipient) before using it. */
 export async function belongsTo(identity: string, recipient: string | undefined): Promise<boolean> {
   try {
     return !!recipient && (await recipientOf(identity)) === recipient;

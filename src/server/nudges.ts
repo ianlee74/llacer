@@ -1,4 +1,4 @@
-// Nudges: gentle reminders `brain serve` raises by itself. Today there's one kind, "journal":
+// Nudges: gentle reminders `llacer serve` raises by itself. Today there's one kind, "journal":
 // no journal entry for a while (4 hours by default). It shows as an indicator in the web app
 // (GET /api/context) and, on Windows, as a toast. Nudges of one kind never stack: there's at
 // most one active, the latest, and its toast replaces the one before it (same tag). Writing an
@@ -8,7 +8,7 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import path from "node:path";
-import type { Vault } from "../core/vault.ts";
+import type { LocalVault } from "../core/vault.ts";
 import { readAppConfig, type AppConfig } from "../core/app-config.ts";
 import { localIso } from "../core/time.ts";
 import type { Nudge } from "../shared/api.ts";
@@ -36,7 +36,7 @@ export function journalNudgeHours(env: NodeJS.ProcessEnv = process.env, config: 
  * Metadata-only changes (`updated`: tagging, review) don't. While locked, a private entry's
  * metadata can't be read, so its file's last write stands in for it.
  */
-export async function lastJournaled(vault: Vault): Promise<number | null> {
+export async function lastJournaled(vault: LocalVault): Promise<number | null> {
   await vault.refresh();
   let last: number | null = null;
   const seen = (t: number) => { if (Number.isFinite(t) && (last === null || t > last)) last = t; };
@@ -106,10 +106,10 @@ export class JournalNudge {
   private current: (Nudge & { step: number }) | null = null;
   private timer: NodeJS.Timeout | null = null;
   private checking: Promise<void> | null = null;
-  private vault: Vault;
+  private vault: LocalVault;
   private opts: JournalNudgeOptions;
 
-  constructor(vault: Vault, opts: JournalNudgeOptions = {}) {
+  constructor(vault: LocalVault, opts: JournalNudgeOptions = {}) {
     this.vault = vault;
     this.opts = opts;
     this.hours = opts.hours ?? DEFAULT_JOURNAL_HOURS;

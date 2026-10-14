@@ -8,7 +8,7 @@ import { localIso } from "./time.ts";
 import { atomicWrite, normName, slugify, toPosix, ulid, uniq } from "./util.ts";
 import { CONTACT_TYPES, type ContactPrivatePatch, type Topic, type TopicMeta } from "./types.ts";
 import type { Research } from "./research.ts";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 
 /**
  * Imports an address book into contact records: one topic note per person or
@@ -53,14 +53,14 @@ interface Group { key: string; ref: string; cards: Contact[]; files: Set<string>
  * record now was removed by hand, and isn't added back.
  */
 type BaseFile = Record<string, MergeBase & { refs: string[]; imported: string; relations?: string[]; tags?: string[] }>;
-const basePath = (vault: Vault) => vault.p(".brain", "contacts-base.json");
+const basePath = (vault: LocalVault) => vault.p(".llacer", "contacts-base.json");
 /** Organizations the import created (from labels and organization values), so a deleted one stays deleted. */
-const orgsPath = (vault: Vault) => vault.p(".brain", "contacts-orgs.json");
+const orgsPath = (vault: LocalVault) => vault.p(".llacer", "contacts-orgs.json");
 
 async function readJson<T>(file: string): Promise<T | undefined> {
   try { return JSON.parse(await readFile(file, "utf8")); } catch { return undefined; }
 }
-const readBase = async (vault: Vault): Promise<BaseFile> => (await readJson<BaseFile>(basePath(vault))) ?? {};
+const readBase = async (vault: LocalVault): Promise<BaseFile> => (await readJson<BaseFile>(basePath(vault))) ?? {};
 
 /** Summaries the import gives the organizations it creates. */
 const LABEL_SUMMARY = (label: string) => `Contact group "${label}" in Google Contacts.`;
@@ -123,11 +123,11 @@ const isOrg = (c: Contact) => !!c.org && !c.given && !c.family && (!c.name || no
 const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 
 // --- Import ---------------------------------------------------------------------------------
-export async function importContacts(vault: Vault, research: Research, opts: ImportOptions) {
+export async function importContacts(vault: LocalVault, research: Research, opts: ImportOptions) {
   await vault.refresh();
   const files = opts.contacts ? uniq(opts.contacts.map((c) => c.file)) : uniq((await Promise.all(opts.paths.filter((p) => existsSync(p)).map((p) => findVcards(p)))).flat());
   if (!files.length) {
-    return { files, advice: "No vCard export found. Export from contacts.google.com (Export → vCard) or Google Takeout (Contacts), then list its folder under contacts.paths in .brain/research/sources.yaml." };
+    return { files, advice: "No vCard export found. Export from contacts.google.com (Export → vCard) or Google Takeout (Contacts), then list its folder under contacts.paths in .llacer/research/sources.yaml." };
   }
 
   // 1. Every card, grouped by contact.
@@ -146,7 +146,7 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
   const map = opts.classify && !opts.dry_run ? await updateContactsMap(vault, opts.classify) : await readContactsMap(vault);
   if (opts.classify && opts.dry_run) for (const k of ["labels", "organizations", "contacts"] as const) Object.assign(map[k], opts.classify[k] ?? {});
   const redirects = await vault.topicRedirects();
-  const trashed = (slug: string) => existsSync(vault.p(".brain", "trash", "topics", `${slug}.md`));
+  const trashed = (slug: string) => existsSync(vault.p(".llacer", "trash", "topics", `${slug}.md`));
   const base = await readBase(vault);
 
   // 2. Match contacts to records.
@@ -463,7 +463,7 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
     await vault.todos.add({
       todo_type: "question",
       title: `Is the Google Contacts label "${label}" an organization, or a kind of person?`,
-      details: `${members.length} contact(s) carry it, e.g. ${members.slice(0, 5).map((s) => `[[${s}]]`).join(", ")}. An organization (a troop, a team, a club, a company) becomes an orgs topic its members are linked to with member-of; a kind of person (a role like "Developers", an interest) becomes a tag on each member; or the label can be ignored. Until then the members aren't linked. Apply the answer with import_contacts({classify: {labels: {"${label}": "org" | "tag" | "ignore"}}}); it's kept in .brain/research/contacts-map.yaml.`,
+      details: `${members.length} contact(s) carry it, e.g. ${members.slice(0, 5).map((s) => `[[${s}]]`).join(", ")}. An organization (a troop, a team, a club, a company) becomes an orgs topic its members are linked to with member-of; a kind of person (a role like "Developers", an interest) becomes a tag on each member; or the label can be ignored. Until then the members aren't linked. Apply the answer with import_contacts({classify: {labels: {"${label}": "org" | "tag" | "ignore"}}}); it's kept in .llacer/research/contacts-map.yaml.`,
       options: ["org", "tag", "ignore"],
       tags: ["contacts"],
     });
@@ -480,9 +480,9 @@ export async function importContacts(vault: Vault, research: Research, opts: Imp
  * address-book contact) to contact records. Needs unlock. Each card's raw vCard is
  * imported like an export, merging into the record it was linked to; then the cards
  * and the old "Dates from Google Contacts" entries (now dates on the records) go to
- * .brain/trash.
+ * .llacer/trash.
  */
-export async function migrateContactCards(vault: Vault, research: Research, opts: { dry_run?: boolean } = {}) {
+export async function migrateContactCards(vault: LocalVault, research: Research, opts: { dry_run?: boolean } = {}) {
   vault.session.key(); // throws a helpful error while locked
   await vault.refresh();
   const cards = vault.legacyContactCards();

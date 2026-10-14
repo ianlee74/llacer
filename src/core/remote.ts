@@ -1,8 +1,8 @@
-// A brain that another computer's llacer serves, seen from this one. Nothing of its documents is
+// A vault that another computer's llacer serves, seen from this one. Nothing of its documents is
 // copied here. What this computer keeps is a catalogue: the index material the combined views
 // need (each entry's and topic's frontmatter without bodies, ciphertexts or contact details, the
-// to-dos' frontmatter, the tag definitions, and the brain's lock state), in memory and in a small
-// sqlite file next to the folder brains' indexes, so lists, merged topics, the graph and the
+// to-dos' frontmatter, the tag definitions, and the vault's lock state), in memory and in a small
+// sqlite file next to the folder vaults' indexes, so lists, merged topics, the graph and the
 // timeline work at once and keep working (as of the last fetch) while the other computer is off.
 //
 // Everything else is fetched over the link (link.ts) when asked for and never stored: an entry's
@@ -11,7 +11,7 @@
 //
 // The catalogue is kept current with a long poll: the server answers at once when something
 // changed and otherwise waits up to half a minute, so a change there shows here within seconds.
-// Changes made from here go to the server (BrainSet.remote(id).forward), whose answer carries its
+// Changes made from here go to the server (VaultSet.remote(id).forward), whose answer carries its
 // new catalogue version, fetched before the answer is returned so the change reads back at once.
 import { mkdirSync } from "node:fs";
 import path from "node:path";
@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 import { LinkClient, LinkError } from "./link.ts";
 import { TagRegistry } from "./tags.ts";
 import type { MemberVault } from "./union.ts";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 import type { EntryRef } from "./store.ts";
 import type { Entry, TagDef, Topic } from "./types.ts";
 import type { Todo } from "./todos.ts";
@@ -28,10 +28,10 @@ import { aboutTodos } from "./todos.ts";
 
 export type PrivateTier = "not set up" | "locked" | "unlocked";
 
-/** What a brain's server hands out about it: the index material, never the documents. */
+/** What a vault's server hands out about it: the index material, never the documents. */
 export interface Catalogue {
   version: string;
-  brain: { id: string; name: string };
+  vault: { id: string; name: string };
   private_tier: PrivateTier;
   unlock_seconds_left: number;
   unlock_ttl_minutes: number;
@@ -46,11 +46,11 @@ export interface Catalogue {
 /** The catalogue answer: a catalogue, or "nothing changed since `since`" after a long poll. */
 export type CatalogueAnswer = Catalogue | { version: string; unchanged: true };
 
-/** Contact details stay on the brain's own computer: readTopic fetches them when asked. */
+/** Contact details stay on the vault's own computer: readTopic fetches them when asked. */
 const CONTACT_FIELDS = ["emails", "phones", "websites", "handles", "custom", "addresses", "name", "job_title", "department", "organization", "birthday", "anniversary", "notes"];
 
 /** A vault's catalogue, as its own readers see it (private entries only while it's unlocked). */
-export async function catalogueOf(vault: Vault, brain: { id: string; name: string }): Promise<Catalogue> {
+export async function catalogueOf(vault: LocalVault, ref: { id: string; name: string }): Promise<Catalogue> {
   const entries: EntryRef[] = vault.allEntries(true).map((e) => {
     const { private_parts: _p, ...meta } = e.meta as any;
     return { meta, path: e.path };
@@ -63,7 +63,7 @@ export async function catalogueOf(vault: Vault, brain: { id: string; name: strin
   const todos: Todo[] = (await vault.todos.all()).map((t) => ({ meta: t.meta, body: "", path: t.path }));
   const tier: PrivateTier = !vault.config.recipient ? "not set up" : vault.session.unlocked ? "unlocked" : "locked";
   const cat: Omit<Catalogue, "version"> = {
-    brain, private_tier: tier, unlock_seconds_left: vault.session.remaining, unlock_ttl_minutes: vault.config.unlock_ttl_minutes ?? 15,
+    vault: ref, private_tier: tier, unlock_seconds_left: vault.session.remaining, unlock_ttl_minutes: vault.config.unlock_ttl_minutes ?? 15,
     entries, topics, todos, tags: vault.tags.tags,
   };
   return { version: catalogueVersion(cat), ...cat };
@@ -91,7 +91,7 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) 
   signal?.addEventListener("abort", () => { clearTimeout(t); resolve(); }, { once: true });
 });
 
-/** The brain's lock state as its server reports it; locking from here locks it there. */
+/** The vault's lock state as its server reports it; locking from here locks it there. */
 class RemoteSession {
   private tier: PrivateTier = "not set up";
   private expiresAt = 0;
@@ -151,7 +151,7 @@ class RemoteSession {
 }
 
 /**
- * A brain on another computer as a union member: its catalogue here, the rest over the link.
+ * A vault on another computer as a union member: its catalogue here, the rest over the link.
  * `indexPath` is the sqlite file the catalogue is kept in between runs.
  */
 export class RemoteVault implements MemberVault {
@@ -261,23 +261,23 @@ export class RemoteVault implements MemberVault {
     return this.read("private_stubs", { from, to });
   }
 
-  entryHistory(id: string): ReturnType<Vault["entryHistory"]> {
+  entryHistory(id: string): ReturnType<LocalVault["entryHistory"]> {
     return this.read("history", { id });
   }
 
-  entryVersion(id: string, file: string): ReturnType<Vault["entryVersion"]> {
+  entryVersion(id: string, file: string): ReturnType<LocalVault["entryVersion"]> {
     return this.read("history", { id, file });
   }
 
-  search(query: string, q: Parameters<Vault["search"]>[1] = {}): Promise<ReturnType<Vault["search"]>> {
+  search(query: string, q: Parameters<LocalVault["search"]>[1] = {}): Promise<ReturnType<LocalVault["search"]>> {
     return this.read("search", { query, q });
   }
 
-  readTopic(slug: string, timelineLimit = 100): Promise<ReturnType<Vault["readTopic"]>> {
+  readTopic(slug: string, timelineLimit = 100): Promise<ReturnType<LocalVault["readTopic"]>> {
     return this.read("topic", { slug, timelineLimit });
   }
 
-  /** Asks the brain's server to read something (an entry's text, a search…). Offline: says so. */
+  /** Asks the vault's server to read something (an entry's text, a search…). Offline: says so. */
   private async read<T>(what: string, args: Record<string, unknown>): Promise<T> {
     try {
       return await this.client.call<T>("read", { what, ...args }, { timeoutMs: 30_000 });

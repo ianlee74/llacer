@@ -1,13 +1,13 @@
-// Reads across several brains at once, as if they were one vault. Files stay where they are;
+// Reads across several vaults at once, as if they were one vault. Files stay where they are;
 // only the views are combined:
-//   - entries, to-dos and events keep their own ids (ULIDs, unique across brains) and say which
-//     brain they're from (`brain`);
-//   - topics with the same slug in more than one brain are one topic here, their fields merged
+//   - entries, to-dos and events keep their own ids (ULIDs, unique across vaults) and say which
+//     vault they're from (`vault`);
+//   - topics with the same slug in more than one vault are one topic here, their fields merged
 //     (the primary copy wins disagreements, which are listed as `conflicts`) and their notes kept
-//     per brain (`parts`), so a shared slug is what links one brain to another;
+//     per vault (`parts`), so a shared slug is what links one vault to another;
 //   - tags are one registry: definitions with the same slug merge their parents and aliases.
-// Writes never go through here: they go to one brain's Vault (BrainSet.writeTarget).
-import { Vault, type TimelineItem } from "./vault.ts";
+// Writes never go through here: they go to one vault's Vault (VaultSet.writeTarget).
+import { LocalVault, type TimelineItem } from "./vault.ts";
 import { TagRegistry } from "./tags.ts";
 import { mergeTopicMeta, type MergeConflict } from "./topic-merge.ts";
 import { localIso, startKey } from "./time.ts";
@@ -16,19 +16,19 @@ import type { EntryRef } from "./store.ts";
 import type { Entry, TagDef, Topic } from "./types.ts";
 import type { Todo } from "./todos.ts";
 
-/** One brain's part of a merged topic. */
+/** One vault's part of a merged topic. */
 export interface TopicPart {
-  brain: string;
+  vault: string;
   topic: Topic;
 }
 
-/** A topic as a union sees it: one per slug, with the brains it's in. */
-export type UnionTopic = Topic & { brains: string[]; parts: TopicPart[]; conflicts: MergeConflict[] };
+/** A topic as a union sees it: one per slug, with the vaults it's in. */
+export type UnionTopic = Topic & { vaults: string[]; parts: TopicPart[]; conflicts: MergeConflict[] };
 
 /**
- * What the read-only views (Explore, Converse, connections, family) need from a vault. A Vault is
- * one; a UnionView is several brains read together. Lock state reads as one: `session.unlocked`
- * is true only when every brain with a private tier is unlocked.
+ * What the read-only views (Explore, Converse, connections, family) need from a vault. A LocalVault is
+ * one; a UnionView is several vaults read together. Lock state reads as one: `session.unlocked`
+ * is true only when every vault with a private tier is unlocked.
  */
 export type MaybePromise<T> = T | Promise<T>;
 
@@ -37,43 +37,43 @@ export interface VaultReader {
   readonly config: { readonly recipient?: string };
   readonly tags: TagRegistry;
   refresh(): Promise<void>;
-  allEntries: Vault["allEntries"];
+  allEntries: LocalVault["allEntries"];
   allTopics(): Topic[];
   topicMap(): Map<string, Topic>;
   getTopic(slug: string): Topic | undefined;
-  getEntry: Vault["getEntry"];
-  loadEntry: Vault["loadEntry"];
-  revealBody: Vault["revealBody"];
-  listPrivateStubs: Vault["listPrivateStubs"];
-  timeline(q?: Parameters<Vault["timeline"]>[0]): TimelineItem[];
-  timelinePage: Vault["timelinePage"];
-  listEntries(q?: Parameters<Vault["listEntries"]>[0]): (ReturnType<Vault["listEntries"]>[number] & { brain?: string })[];
-  listTopics: Vault["listTopics"];
-  listPlaces: Vault["listPlaces"];
-  contactDates: Vault["contactDates"];
-  derivedFacts: Vault["derivedFacts"];
-  roleConflicts: Vault["roleConflicts"];
-  expandTags: Vault["expandTags"];
-  findTopic: Vault["findTopic"];
-  findBySource(ref: string): (ReturnType<Vault["findBySource"]>[number] & { brain?: string })[];
-  /** May be a promise: a brain on another computer searches there (await it either way). */
-  search(query: string, q?: Parameters<Vault["search"]>[1]): MaybePromise<(ReturnType<Vault["search"]>[number] & { brain?: string })[]>;
-  readTopic(slug: string, timelineLimit?: number): MaybePromise<ReturnType<Vault["readTopic"]> & { brains?: string[]; records?: TopicRecordPart[]; conflicts?: MergeConflict[] }>;
-  /** The brains read (a UnionView; a plain Vault has none). */
-  brainIds?(): string[];
-  /** Which brain an entry is in (a UnionView). */
-  brainOfEntry?(id: string): string | undefined;
+  getEntry: LocalVault["getEntry"];
+  loadEntry: LocalVault["loadEntry"];
+  revealBody: LocalVault["revealBody"];
+  listPrivateStubs: LocalVault["listPrivateStubs"];
+  timeline(q?: Parameters<LocalVault["timeline"]>[0]): TimelineItem[];
+  timelinePage: LocalVault["timelinePage"];
+  listEntries(q?: Parameters<LocalVault["listEntries"]>[0]): (ReturnType<LocalVault["listEntries"]>[number] & { vault?: string })[];
+  listTopics: LocalVault["listTopics"];
+  listPlaces: LocalVault["listPlaces"];
+  contactDates: LocalVault["contactDates"];
+  derivedFacts: LocalVault["derivedFacts"];
+  roleConflicts: LocalVault["roleConflicts"];
+  expandTags: LocalVault["expandTags"];
+  findTopic: LocalVault["findTopic"];
+  findBySource(ref: string): (ReturnType<LocalVault["findBySource"]>[number] & { vault?: string })[];
+  /** May be a promise: a vault on another computer searches there (await it either way). */
+  search(query: string, q?: Parameters<LocalVault["search"]>[1]): MaybePromise<(ReturnType<LocalVault["search"]>[number] & { vault?: string })[]>;
+  readTopic(slug: string, timelineLimit?: number): MaybePromise<ReturnType<LocalVault["readTopic"]> & { vaults?: string[]; records?: TopicRecordPart[]; conflicts?: MergeConflict[] }>;
+  /** The vaults read (a UnionView; a plain LocalVault has none). */
+  vaultIds?(): string[];
+  /** Which vault an entry is in (a UnionView). */
+  vaultOfEntry?(id: string): string | undefined;
 }
 
 export interface TopicRecordPart {
-  brain: string;
+  vault: string;
   meta: Topic["meta"];
   summary: string;
   path: string;
-  private?: ReturnType<Vault["readTopic"]>["private"];
+  private?: ReturnType<LocalVault["readTopic"]>["private"];
 }
 
-/** A brain's unlock: a folder's own (with keepAlive), or one another computer keeps. */
+/** A vault's unlock: a folder's own (with keepAlive), or one another computer keeps. */
 export interface MemberSession {
   readonly unlocked: boolean;
   readonly remaining: number;
@@ -84,31 +84,31 @@ export interface MemberSession {
 }
 
 /**
- * What a union needs from each brain: a Vault (a folder on this computer), or a RemoteVault (a
- * brain another computer serves: its catalogue here, the rest fetched over the link).
+ * What a union needs from each vault: a LocalVault (a folder on this computer), or a RemoteVault (a
+ * vault another computer serves: its catalogue here, the rest fetched over the link).
  */
 export interface MemberVault {
   readonly session: MemberSession;
   readonly config: { readonly recipient?: string; readonly unlock_ttl_minutes?: number };
   readonly tags: TagRegistry;
   readonly todos: { all(): Promise<Todo[]>; about(ref: string): Promise<unknown> };
-  /** Goals' dates for the timeline (a brain on another computer has none here). */
-  readonly goals?: { dates(): ReturnType<Vault["goals"]["dates"]> };
-  /** Changes whenever what the brain holds (or its lock state) changes: the union's merge cache key. */
+  /** Goals' dates for the timeline (a vault on another computer has none here). */
+  readonly goals?: { dates(): ReturnType<LocalVault["goals"]["dates"]> };
+  /** Changes whenever what the vault holds (or its lock state) changes: the union's merge cache key. */
   changeKey(): string;
   refresh(): Promise<void>;
-  allEntries: Vault["allEntries"];
+  allEntries: LocalVault["allEntries"];
   allTopics(): Topic[];
   getTopic(slug: string): Topic | undefined;
-  getEntry: Vault["getEntry"];
-  loadEntry: Vault["loadEntry"];
-  revealBody: Vault["revealBody"];
-  listPrivateStubs: Vault["listPrivateStubs"];
-  entryHistory: Vault["entryHistory"];
-  entryVersion: Vault["entryVersion"];
-  findBySource: Vault["findBySource"];
-  search(query: string, q?: Parameters<Vault["search"]>[1]): MaybePromise<ReturnType<Vault["search"]>>;
-  readTopic(slug: string, timelineLimit?: number): MaybePromise<ReturnType<Vault["readTopic"]>>;
+  getEntry: LocalVault["getEntry"];
+  loadEntry: LocalVault["loadEntry"];
+  revealBody: LocalVault["revealBody"];
+  listPrivateStubs: LocalVault["listPrivateStubs"];
+  entryHistory: LocalVault["entryHistory"];
+  entryVersion: LocalVault["entryVersion"];
+  findBySource: LocalVault["findBySource"];
+  search(query: string, q?: Parameters<LocalVault["search"]>[1]): MaybePromise<ReturnType<LocalVault["search"]>>;
+  readTopic(slug: string, timelineLimit?: number): MaybePromise<ReturnType<LocalVault["readTopic"]>>;
 }
 
 export interface Member {
@@ -117,19 +117,19 @@ export interface Member {
 }
 
 /**
- * Several brains read as one. `members` are in priority order: the first copy of a topic is its
- * primary (pass the default brain first).
+ * Several vaults read as one. `members` are in priority order: the first copy of a topic is its
+ * primary (pass the default vault first).
  */
 export class UnionView implements VaultReader {
   readonly members: Member[];
   private cache: { key: string; topics: Map<string, UnionTopic>; tags: TagRegistry } | null = null;
 
   constructor(members: Member[]) {
-    if (!members.length) throw new Error("A union needs at least one brain.");
+    if (!members.length) throw new Error("A union needs at least one vault.");
     this.members = members;
   }
 
-  brainIds(): string[] {
+  vaultIds(): string[] {
     return this.members.map((m) => m.id);
   }
 
@@ -146,8 +146,8 @@ export class UnionView implements VaultReader {
     return { recipient: this.members.find((m) => m.vault.config.recipient)?.vault.config.recipient };
   }
 
-  /** The brains whose private tier is locked right now. */
-  lockedBrains(): string[] {
+  /** The vaults whose private tier is locked right now. */
+  lockedVaults(): string[] {
     return this.members.filter((m) => m.vault.config.recipient && !m.vault.session.unlocked).map((m) => m.id);
   }
 
@@ -155,7 +155,7 @@ export class UnionView implements VaultReader {
     for (const m of this.members) await m.vault.refresh();
   }
 
-  // --- Merged topics and tags (cached until any brain's files change) ------------------
+  // --- Merged topics and tags (cached until any vault's files change) ------------------
   private merged() {
     // Every store hands out the same topic objects until a file changes, so their identity is the key.
     const key = this.members.map((m) => `${m.id}:${m.vault.changeKey()}`).join("|");
@@ -166,13 +166,13 @@ export class UnionView implements VaultReader {
       for (const t of m.vault.allTopics()) {
         const u = topics.get(t.meta.slug);
         if (!u) {
-          topics.set(t.meta.slug, { meta: t.meta, body: t.body, path: t.path, brains: [m.id], parts: [{ brain: m.id, topic: t }], conflicts: [] });
+          topics.set(t.meta.slug, { meta: t.meta, body: t.body, path: t.path, vaults: [m.id], parts: [{ vault: m.id, topic: t }], conflicts: [] });
           continue;
         }
         if (u.parts.length === 1) u.meta = structuredClone(u.meta); // never change a store's own object
         u.conflicts.push(...mergeTopicMeta(u.meta, t.meta).map((c) => ({ ...c, field: `${m.id}:${c.field}` })));
-        u.brains.push(m.id);
-        u.parts.push({ brain: m.id, topic: t });
+        u.vaults.push(m.id);
+        u.parts.push({ vault: m.id, topic: t });
       }
     }
     const defs: Record<string, TagDef> = {};
@@ -212,8 +212,8 @@ export class UnionView implements VaultReader {
     return this.members.flatMap((m) => m.vault.allEntries(includePrivate));
   }
 
-  /** Which brain an entry (or an event, `<entry id>#eN`) is in. */
-  brainOfEntry(id: string): string | undefined {
+  /** Which vault an entry (or an event, `<entry id>#eN`) is in. */
+  vaultOfEntry(id: string): string | undefined {
     return this.owner(id.split("#")[0])?.id;
   }
 
@@ -228,7 +228,7 @@ export class UnionView implements VaultReader {
   async loadEntry(id: string): Promise<Entry> {
     const m = this.owner(id);
     if (m) return m.vault.loadEntry(id);
-    const locked = this.lockedBrains();
+    const locked = this.lockedVaults();
     throw new Error(locked.length ? `Entry ${id} not found. If it is a private entry, unlock first (request_unlock).` : `Entry ${id} not found.`);
   }
 
@@ -237,62 +237,62 @@ export class UnionView implements VaultReader {
     return m ? m.vault.revealBody(entry) : { body: entry.body, hidden: 0 };
   }
 
-  /** The private entries the union is hiding: those of the brains that are locked. */
+  /** The private entries the union is hiding: those of the vaults that are locked. */
   async listPrivateStubs(from?: string, to?: string) {
     const out = [];
     for (const m of this.members) {
       if (m.vault.session.unlocked || !m.vault.config.recipient) continue;
-      out.push(...(await m.vault.listPrivateStubs(from, to)).map((s) => ({ ...s, brain: m.id })));
+      out.push(...(await m.vault.listPrivateStubs(from, to)).map((s) => ({ ...s, vault: m.id })));
     }
     return out.sort((a, b) => b.timestamp_key.localeCompare(a.timestamp_key));
   }
 
   // --- Timeline, lists and search --------------------------------------------------------
-  // Vault's own read methods run unchanged over the union (see the bottom of this file): they only
+  // LocalVault's own read methods run unchanged over the union (see the bottom of this file): they only
   // use allEntries, allTopics/topicMap, contactDates and the tag registry. These wrappers add
-  // which brain each result is from.
-  /** More than one brain: results say which brain they're from. */
+  // which vault each result is from.
+  /** More than one vault: results say which vault they're from. */
   private get tagged(): boolean {
     return this.members.length > 1;
   }
 
-  timeline(q: Parameters<Vault["timeline"]>[0] = {}): TimelineItem[] {
-    const items: TimelineItem[] = (Vault.prototype.timeline as any).call(this, q);
+  timeline(q: Parameters<LocalVault["timeline"]>[0] = {}): TimelineItem[] {
+    const items: TimelineItem[] = (LocalVault.prototype.timeline as any).call(this, q);
     if (!this.tagged) return items;
-    return items.map((i) => ({ ...i, brain: i.entry_id ? this.brainOfEntry(i.entry_id) : i.topic ? this.getTopic(i.topic)?.brains[0] : undefined }));
+    return items.map((i) => ({ ...i, vault: i.entry_id ? this.vaultOfEntry(i.entry_id) : i.topic ? this.getTopic(i.topic)?.vaults[0] : undefined }));
   }
 
-  listEntries(q: Parameters<Vault["listEntries"]>[0] = {}): (ReturnType<Vault["listEntries"]>[number] & { brain?: string })[] {
-    const list: ReturnType<Vault["listEntries"]> = (Vault.prototype.listEntries as any).call(this, q);
-    return this.tagged ? list.map((e) => ({ ...e, brain: this.brainOfEntry(e.id) })) : list;
+  listEntries(q: Parameters<LocalVault["listEntries"]>[0] = {}): (ReturnType<LocalVault["listEntries"]>[number] & { vault?: string })[] {
+    const list: ReturnType<LocalVault["listEntries"]> = (LocalVault.prototype.listEntries as any).call(this, q);
+    return this.tagged ? list.map((e) => ({ ...e, vault: this.vaultOfEntry(e.id) })) : list;
   }
 
-  /** Entries already linked to a source ref, in every brain. */
+  /** Entries already linked to a source ref, in every vault. */
   findBySource(ref: string) {
-    return this.members.flatMap((m) => m.vault.findBySource(ref).map((e) => (this.tagged ? { ...e, brain: m.id } : e)));
+    return this.members.flatMap((m) => m.vault.findBySource(ref).map((e) => (this.tagged ? { ...e, vault: m.id } : e)));
   }
 
-  /** Fuzzy-finds topics by name in every brain (merged topics once). */
-  declare findTopic: Vault["findTopic"];
+  /** Fuzzy-finds topics by name in every vault (merged topics once). */
+  declare findTopic: LocalVault["findTopic"];
 
   /**
-   * Each brain's hits in its own rank order, interleaved by reciprocal rank (bm25 scores from
-   * different indexes can't be compared). Ties go to the brain listed first.
+   * Each vault's hits in its own rank order, interleaved by reciprocal rank (bm25 scores from
+   * different indexes can't be compared). Ties go to the vault listed first.
    */
-  async search(query: string, q: Parameters<Vault["search"]>[1] = {}): Promise<(ReturnType<Vault["search"]>[number] & { brain?: string })[]> {
+  async search(query: string, q: Parameters<LocalVault["search"]>[1] = {}): Promise<(ReturnType<LocalVault["search"]>[number] & { vault?: string })[]> {
     const limit = q.limit ?? 20;
     if (!this.tagged) return this.members[0].vault.search(query, q);
-    // A brain on another computer that can't be reached just has no hits.
+    // A vault on another computer that can't be reached just has no hits.
     const each = await Promise.all(this.members.map(async (m) => {
       try { return await m.vault.search(query, { ...q, limit }); } catch { return []; }
     }));
     const scored = this.members.flatMap((m, b) =>
-      each[b].map((hit, i) => ({ hit: { ...hit, brain: m.id }, score: 1 / (60 + i), b })));
+      each[b].map((hit, i) => ({ hit: { ...hit, vault: m.id }, score: 1 / (60 + i), b })));
     scored.sort((x, y) => y.score - x.score || x.b - y.b);
-    const seen = new Set<string>(); // a merged topic matched in two brains is one hit
+    const seen = new Set<string>(); // a merged topic matched in two vaults is one hit
     const out = [];
     for (const { hit } of scored) {
-      const key = hit.kind === "topic" || hit.kind === "contact" ? `${hit.kind}:${(hit as any).slug ?? hit.id}` : `${hit.brain}:${hit.id}`;
+      const key = hit.kind === "topic" || hit.kind === "contact" ? `${hit.kind}:${(hit as any).slug ?? hit.id}` : `${hit.vault}:${hit.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push(hit);
@@ -301,16 +301,16 @@ export class UnionView implements VaultReader {
     return out;
   }
 
-  /** The merged topic: its fields, everything about it in every brain, and each brain's own record. */
+  /** The merged topic: its fields, everything about it in every vault, and each vault's own record. */
   async readTopic(slug: string, timelineLimit = 100) {
     const t = this.getTopic(slug);
     if (!t) throw new Error(`Topic "${slug}" not found.`);
     const records: TopicRecordPart[] = [];
     for (const p of t.parts) {
-      const own = await this.members.find((m) => m.id === p.brain)!.vault.readTopic(slug, 0);
-      records.push({ brain: p.brain, meta: own.meta, summary: own.summary, path: own.path, private: own.private });
+      const own = await this.members.find((m) => m.id === p.vault)!.vault.readTopic(slug, 0);
+      records.push({ vault: p.vault, meta: own.meta, summary: own.summary, path: own.path, private: own.private });
     }
-    const primary = await this.members.find((m) => m.id === t.brains[0])!.vault.readTopic(slug, 0);
+    const primary = await this.members.find((m) => m.id === t.vaults[0])!.vault.readTopic(slug, 0);
     const all = this.timeline({ topic: slug });
     const timeline = all.slice(Math.max(0, all.length - timelineLimit));
     const nowKey = startKey(localIso());
@@ -324,30 +324,30 @@ export class UnionView implements VaultReader {
       timeline_total: all.length,
       timeline_note: all.length > timeline.length ? `Showing the latest ${timeline.length} of ${all.length}. Use timeline({topic: "${slug}", from, to}) for older items.` : undefined,
       tag: Object.entries(this.tags.tags).find(([, d]) => d.topic && d.topic.endsWith(slug))?.[0],
-      brains: t.brains,
+      vaults: t.vaults,
       records,
       conflicts: t.conflicts.length ? t.conflicts : undefined,
     };
   }
 
-  /** Every brain's goals, for the timeline (goals are set and scored per brain, through its own vault). */
-  get goals(): Pick<Vault["goals"], "dates"> {
+  /** Every vault's goals, for the timeline (goals are set and scored per vault, through its own vault). */
+  get goals(): Pick<LocalVault["goals"], "dates"> {
     return { dates: () => this.members.flatMap((m) => m.vault.goals?.dates() ?? []) };
   }
 
-  // Borrowed from Vault (below).
-  declare timelinePage: Vault["timelinePage"];
-  declare listTopics: Vault["listTopics"];
-  declare listPlaces: Vault["listPlaces"];
-  declare contactDates: Vault["contactDates"];
-  declare derivedFacts: Vault["derivedFacts"];
-  declare roleConflicts: Vault["roleConflicts"];
-  declare expandTags: Vault["expandTags"];
+  // Borrowed from LocalVault (below).
+  declare timelinePage: LocalVault["timelinePage"];
+  declare listTopics: LocalVault["listTopics"];
+  declare listPlaces: LocalVault["listPlaces"];
+  declare contactDates: LocalVault["contactDates"];
+  declare derivedFacts: LocalVault["derivedFacts"];
+  declare roleConflicts: LocalVault["roleConflicts"];
+  declare expandTags: LocalVault["expandTags"];
   declare private queryRange: (from?: string, to?: string) => { start: string; end: string };
 }
 
-// Vault read methods that only touch allEntries, allTopics/topicMap/getTopic, contactDates, the
-// tag registry and each other: on a UnionView they read every brain (with merged topics and tags).
+// LocalVault read methods that only touch allEntries, allTopics/topicMap/getTopic, contactDates, the
+// tag registry and each other: on a UnionView they read every vault (with merged topics and tags).
 for (const name of ["timelinePage", "listTopics", "listPlaces", "contactDates", "derivedFacts", "roleConflicts", "expandTags", "queryRange", "findTopic"]) {
-  (UnionView.prototype as any)[name] = (Vault.prototype as any)[name];
+  (UnionView.prototype as any)[name] = (LocalVault.prototype as any)[name];
 }

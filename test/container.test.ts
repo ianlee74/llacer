@@ -107,7 +107,7 @@ test("behind a proxy: an explicit opt-in that needs the public origin and no cer
   assert.equal(remoteSettings({ LLACER_PUBLIC_ORIGIN: ORIGIN, LLACER_TLS_CERT: "c", LLACER_TLS_KEY: "k", LLACER_BEHIND_PROXY: "false" }, {})!.proxy, null);
   assert.throws(() => remoteSettings({ LLACER_PUBLIC_ORIGIN: ORIGIN, LLACER_BEHIND_PROXY: "0" }, {}), /LLACER_TLS_CERT/);
   assert.equal(remoteSettings({}, {}), null, "nothing set: 127.0.0.1 only");
-  // A half-done or contradictory setup stops `brain serve` at start.
+  // A half-done or contradictory setup stops `llacer serve` at start.
   assert.throws(() => remoteSettings({ LLACER_BEHIND_PROXY: "true" }, {}), /needs LLACER_PUBLIC_ORIGIN/);
   assert.throws(() => remoteSettings({ LLACER_PUBLIC_ORIGIN: ORIGIN, LLACER_BEHIND_PROXY: "true", LLACER_TLS_CERT: "c", LLACER_TLS_KEY: "k" }, {}), /leave LLACER_TLS_CERT/);
   assert.throws(() => remoteSettings({ LLACER_PUBLIC_ORIGIN: ORIGIN, LLACER_BEHIND_PROXY: "maybe" }, {}), /true or false/);
@@ -304,7 +304,7 @@ test("logs: JSON lines for a container, and nothing from a locked vault in them"
   }
 });
 
-test("the image: node:24-slim, web/ built, brain serve as a non-root user, /healthz checked, no local secrets copied", () => {
+test("the image: node:24-slim, web/ built, llacer serve as a non-root user, /healthz checked, no local secrets copied", () => {
   const docker = readFileSync(path.join(REPO, "Dockerfile"), "utf8");
   const froms = [...docker.matchAll(/^FROM (\S+)/gm)].map((m) => m[1]);
   assert.ok(froms.length > 0 && froms.every((f) => f === "node:24-slim"), froms.join(", "));
@@ -312,7 +312,7 @@ test("the image: node:24-slim, web/ built, brain serve as a non-root user, /heal
   assert.match(docker, /COPY --from=web \/app\/web\/dist web\/dist/);
   assert.match(docker, /^USER node$/m);
   assert.match(docker, /^HEALTHCHECK .*\n.*\/healthz/m);
-  assert.match(docker, /^ENTRYPOINT \["node", "--disable-warning=ExperimentalWarning", "src\/cli\/brain.ts"\]$/m);
+  assert.match(docker, /^ENTRYPOINT \["node", "--disable-warning=ExperimentalWarning", "src\/cli\/llacer.ts"\]$/m);
   assert.match(docker, /^CMD \["serve", "--no-open"\]$/m);
   assert.match(docker, /LLACER_LOG_FORMAT=json/);
   const code = docker.split("\n").filter((l) => !l.startsWith("#")).join("\n");

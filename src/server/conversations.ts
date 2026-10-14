@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import type { Vault } from "../core/vault.ts";
+import type { LocalVault } from "../core/vault.ts";
 import { decryptText, encryptText } from "../core/crypto.ts";
 import { appDataDir } from "../core/app-config.ts";
 import { atomicWrite } from "../core/util.ts";
@@ -64,10 +64,10 @@ export class ConversationStore {
   /** Every change runs in order, so a turn written right after "make private" is encrypted. */
   private chain: Promise<unknown> = Promise.resolve();
 
-  private vault: Vault;
+  private vault: LocalVault;
   readonly dir: string;
 
-  constructor(vault: Vault, dir?: string) {
+  constructor(vault: LocalVault, dir?: string) {
     this.vault = vault;
     this.dir = dir ?? defaultConversationsDir(vault.root);
   }

@@ -21,8 +21,8 @@ export interface Job {
   opening?: Opening;
   /** The user agreed to use API credits for this conversation. */
   api_approved?: boolean;
-  /** The brains the turn's tools read (the web app's selection). */
-  brains?: string[];
+  /** The vaults the turn's tools read (the web app's selection). */
+  vaults?: string[];
   /** Photos sent with the message (upload ids, src/core/photos.ts). */
   photos?: string[];
   /** An earlier attempt at this turn was cut off (the worker or the server stopped mid-turn). */
@@ -73,7 +73,7 @@ export class JobQueue {
 
   get engine(): EngineStatus {
     // The worker runs the API engine too, so without it there's no fallback either.
-    if (!this.workerOnline) return { id: this.engineReport.id, online: false, ok: false, reason: "The worker isn't running (`brain serve` starts one, or run `brain worker`)." };
+    if (!this.workerOnline) return { id: this.engineReport.id, online: false, ok: false, reason: "The worker isn't running (`llacer serve` starts one, or run `llacer worker`)." };
     return { ...this.engineReport, online: true };
   }
 
@@ -81,7 +81,7 @@ export class JobQueue {
    * Queues a message. `approve_api` records the
    * user's yes to API credits for this conversation (and only this one).
    */
-  add(input: { conversation?: string; text?: string; voice?: boolean; opening?: unknown; approve_api?: boolean; brains?: unknown; interrupted?: unknown; photos?: unknown }): Job {
+  add(input: { conversation?: string; text?: string; voice?: boolean; opening?: unknown; approve_api?: boolean; vaults?: unknown; interrupted?: unknown; photos?: unknown }): Job {
     const photos = input.photos === undefined || input.photos === null ? undefined : input.photos;
     if (photos !== undefined && (!Array.isArray(photos) || photos.length > MAX_PHOTOS || photos.some((p) => typeof p !== "string" || !PHOTO_ID.test(p)))) {
       throw new Error(`photos: at most ${MAX_PHOTOS} upload ids.`);
@@ -96,7 +96,7 @@ export class JobQueue {
       opening: opening(input.opening),
       api_approved: this.apiApproved.has(conversation) || undefined, interrupted: input.interrupted === true || undefined,
       attempt: 0, status: "queued", created: Date.now(), events: [],
-      brains: Array.isArray(input.brains) && input.brains.length && input.brains.every((b) => typeof b === "string") ? input.brains : undefined,
+      vaults: Array.isArray(input.vaults) && input.vaults.length && input.vaults.every((b) => typeof b === "string") ? input.vaults : undefined,
     };
     this.jobs.set(job.id, job);
     this.prune();

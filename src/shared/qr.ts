@@ -1,4 +1,4 @@
-// A small QR code encoder for the passkey enrollment link (`brain passkey add`, and the PC's
+// A small QR code encoder for the passkey enrollment link (`llacer passkey add`, and the PC's
 // "Add a device" dialog): byte mode, error correction L or M, versions 1 to 10 (up to 213 bytes
 // at M, plenty for an origin plus `/enroll#<token>`). No dependencies, so the CLI and the web app
 // share it. The layout follows ISO/IEC 18004; test/qr.test.ts decodes the result back.

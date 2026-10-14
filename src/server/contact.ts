@@ -10,7 +10,7 @@ import { localIso, today } from "../core/time.ts";
 import { CONTACT_TYPES, type ContactId, type Topic } from "../core/types.ts";
 import type { VaultReader } from "../core/union.ts";
 import { slugify, uniq } from "../core/util.ts";
-import type { Vault } from "../core/vault.ts";
+import type { LocalVault } from "../core/vault.ts";
 import type { ContactAddress, ContactCard, ContactDate, ContactIdNumber, ContactPatch, ContactRelation, ContactUpdate, ContactValue, Employment } from "../shared/api.ts";
 
 export class ContactError extends Error {
@@ -40,7 +40,7 @@ const isWorkStint = (r: Relation) => r.kind === "works-at";
 /** A relation the card edits: not family (the Family lens's) and not works-at (the employer's). */
 const isOther = (r: Relation) => !isWorkStint(r) && !isFamilyKind(r.kind);
 
-/** What reading a card needs: a vault, or a view across brains. */
+/** What reading a card needs: a vault, or a view across vaults. */
 type Reader = Pick<VaultReader, "getTopic">;
 
 /** What a works-at relation says, with the organization's current name. */
@@ -170,7 +170,7 @@ function cleanIds(raw: unknown): ContactId[] {
   return out;
 }
 
-function contact(vault: Vault, slug: string): Topic {
+function contact(vault: LocalVault, slug: string): Topic {
   const t = vault.getTopic(slug);
   if (!t) throw new ContactError(404, `There's no record “${slug}”.`);
   if (!CONTACT_TYPES.includes(t.meta.type)) throw new ContactError(400, `${t.meta.title} isn't a contact record (a person, organization or pet).`);
@@ -182,7 +182,7 @@ function contact(vault: Vault, slug: string): Topic {
  * is one open works-at stint (changing it closes the previous one today), and the private part
  * replaces the sidecar's ID numbers and notes while unlocked.
  */
-export async function updateContact(vault: Vault, slug: string, body: ContactPatch): Promise<ContactUpdate> {
+export async function updateContact(vault: LocalVault, slug: string, body: ContactPatch): Promise<ContactUpdate> {
   await vault.refresh();
   if (!body || typeof body !== "object") throw new ContactError(400, "Send the fields to change.");
   const t = contact(vault, slug);
@@ -194,7 +194,7 @@ export async function updateContact(vault: Vault, slug: string, body: ContactPat
   // Everything private is checked first, so a locked tier refuses the whole change.
   if (body.private !== undefined) {
     if (!body.private || typeof body.private !== "object") throw new ContactError(400, "private is {ids, notes}.");
-    if (!vault.config.recipient) throw new ContactError(400, "The private tier isn't set up (brain init), so there's nowhere encrypted to keep ID numbers and private notes.");
+    if (!vault.config.recipient) throw new ContactError(400, "The private tier isn't set up (llacer init), so there's nowhere encrypted to keep ID numbers and private notes.");
     if (!vault.session.unlocked) throw new ContactError(423, "Unlock the private tier to change ID numbers and private notes.");
     if (body.private.notes !== undefined && typeof body.private.notes !== "string") throw new ContactError(400, "private.notes must be text.");
     if (typeof body.private.notes === "string" && body.private.notes.length > MAX_NOTES) throw new ContactError(400, "The private notes are too long.");

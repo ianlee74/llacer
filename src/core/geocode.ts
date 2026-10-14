@@ -47,7 +47,7 @@ export class Geocoder {
   private readonly cacheFile: string;
 
   constructor(vaultRoot: string) {
-    this.cacheFile = path.join(vaultRoot, ".brain", "geocache.json");
+    this.cacheFile = path.join(vaultRoot, ".llacer", "geocache.json");
   }
 
   private async load(): Promise<Record<string, any>> {

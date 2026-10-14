@@ -1,4 +1,4 @@
-// `brain service install|remove|status`: a Windows scheduled task that runs `brain serve` at
+// `llacer service install|remove|status`: a Windows scheduled task that runs `llacer serve` at
 // sign-in, as the signed-in user (Claude Code's login is theirs; never SYSTEM). The task runs a
 // small PowerShell script in a hidden window, which writes the server's output to log files in
 // <app folder>\service and restarts it after a crash.
@@ -12,7 +12,7 @@ export const TASK_NAME = "llacer";
 
 export interface ServiceCommand {
   node: string;
-  brain: string;
+  script: string;
   /** Arguments after `serve`. */
   args: string[];
   /** Working folder for the server (the repository). */
@@ -29,9 +29,9 @@ const winArg = (s: string) => (/[\s"]/.test(s) || !s ? `"${s.replace(/(\\*)"/g, 
 
 /** The script the task runs: start the server, keep its output, restart it after a crash (up to 10 times). */
 export function runnerScript(cmd: ServiceCommand, dir = serviceDir()): string {
-  const argLine = [cmd.brain, "serve", ...cmd.args].map(winArg).join(" ");
+  const argLine = [cmd.script, "serve", ...cmd.args].map(winArg).join(" ");
   return [
-    "# llacer: started at sign-in by the scheduled task from `brain service install`. Safe to delete with `brain service remove`.",
+    "# llacer: started at sign-in by the scheduled task from `llacer service install`. Safe to delete with `llacer service remove`.",
     "$ErrorActionPreference = 'Stop'",
     `$dir = ${ps(dir)}`,
     "for ($i = 0; $i -lt 10; $i++) {",
@@ -52,7 +52,7 @@ export function taskXml(opts: { user: string; script: string; cwd: string }): st
   return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>llacer: runs brain serve at sign-in (brain service install).</Description>
+    <Description>llacer: runs llacer serve at sign-in (llacer service install).</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -105,7 +105,7 @@ function schtasks(args: string[]): { ok: boolean; out: string } {
 
 function windowsOnly(): void {
   if (process.platform !== "win32") {
-    throw new Error("`brain service` sets up a Windows scheduled task. On macOS or Linux, run `brain serve` from a launchd agent or a systemd user unit instead.");
+    throw new Error("`llacer service` sets up a Windows scheduled task. On macOS or Linux, run `llacer serve` from a launchd agent or a systemd user unit instead.");
   }
 }
 
@@ -121,7 +121,7 @@ export async function installService(cmd: ServiceCommand, log = console.log): Pr
   await writeFile(def, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(taskXml({ user, script, cwd: cmd.cwd }), "utf16le")]));
   const r = schtasks(["/Create", "/TN", TASK_NAME, "/XML", def, "/F"]);
   if (!r.ok) throw new Error(`schtasks couldn't create the task:\n${r.out}`);
-  log(`Installed the "${TASK_NAME}" scheduled task: it runs \`brain serve\` as ${user} each time you sign in.`);
+  log(`Installed the "${TASK_NAME}" scheduled task: it runs \`llacer serve\` as ${user} each time you sign in.`);
   log(`Its output goes to ${path.join(dir, "serve.log")} (errors: serve.err.log).`);
   const run = schtasks(["/Run", "/TN", TASK_NAME]);
   log(run.ok ? "Started it now as well." : `It will start at your next sign-in (starting it now failed: ${run.out}).`);
@@ -142,7 +142,7 @@ export function serviceStatus(serverInfo: string, log = console.log): void {
   windowsOnly();
   const r = schtasks(["/Query", "/TN", TASK_NAME, "/V", "/FO", "LIST"]);
   if (!r.ok) {
-    log("Not installed. Run `brain service install` to start llacer at sign-in.");
+    log("Not installed. Run `llacer service install` to start llacer at sign-in.");
   } else {
     const wanted = /^(Status|Last Run Time|Last Result|Next Run Time|Run As User|Logon Mode|Scheduled Task State):/i;
     for (const line of r.out.split(/\r?\n/)) if (wanted.test(line.trim())) log(line.trim());

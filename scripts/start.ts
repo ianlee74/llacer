@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-// Start llacer and keep it current: `brain serve` and the web app, redeployed as they change.
+// Start llacer and keep it current: `llacer serve` and the web app, redeployed as they change.
 //   - the server restarts when anything under src/ changes, stopping cleanly first (it closes the
 //     vault's index database; a hard kill mid-write is how indexes get damaged)
 //   - the web app rebuilds into web/dist when anything under web/ changes (vite build --watch);
-//     brain serve reads web/dist on each request, so a reload in the browser picks it up
+//     llacer serve reads web/dist on each request, so a reload in the browser picks it up
 //   - every minute it fetches the checkout's upstream branch and fast-forwards when it's behind
 //     and has no local changes, so merged pull requests go live on their own (--no-pull to skip)
 //   - after a change to package-lock.json, it reinstalls and restarts everything
 //
-//   node scripts/start.ts [--no-pull] [--no-open] [brain serve options: --port N, --vault P, ...]
+//   node scripts/start.ts [--no-pull] [--no-open] [llacer serve options: --port N, --vault P, ...]
 //   npm start, or double-click "Start llacer.cmd"
 //
 // Ctrl+C or closing the window stops everything, the server cleanly.
@@ -17,7 +17,7 @@ import { existsSync, statSync, watch } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { defaultVaultPath } from "../src/core/vault.ts";
+import { defaultVaultPath, isVault } from "../src/core/vault.ts";
 import { STOP_MESSAGE } from "../src/core/shutdown.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -134,7 +134,7 @@ const server: Child = {
   name: "server",
   tag: color(36, "[server]"),
   graceful: true,
-  start: () => spawn(process.execPath, ["src/cli/brain.ts", "serve", "--no-open", ...serveArgs],
+  start: () => spawn(process.execPath, ["src/cli/llacer.ts", "serve", "--no-open", ...serveArgs],
     { cwd: REPO, env, stdio: ["ignore", "pipe", "pipe", "ipc"] }),
 };
 
@@ -234,14 +234,14 @@ function portInUse(p: number): Promise<boolean> {
 
 if (await portInUse(port)) {
   say(`Something is already listening on port ${port}. If it's llacer's background task, stop it first`);
-  say(`(Task Scheduler → "llacer" → End, or \`node src/cli/brain.ts service remove\`), or pass --port N.`);
+  say(`(Task Scheduler → "llacer" → End, or \`node src/cli/llacer.ts service remove\`), or pass --port N.`);
   process.exit(1);
 }
 
 const vaultAt = serveArgs.indexOf("--vault");
 const vault = vaultAt >= 0 ? serveArgs[vaultAt + 1] : defaultVaultPath();
-if (!existsSync(path.join(vault, ".brain", "config.json"))) {
-  say(`No llacer vault at ${vault}. Pass --vault <path>, set LLACER_VAULT, or run \`node src/cli/brain.ts setup\`.`);
+if (!isVault(vault)) {
+  say(`No llacer vault at ${vault}. Pass --vault <path>, set LLACER_VAULT, or run \`node src/cli/llacer.ts setup\`.`);
   process.exit(1);
 }
 

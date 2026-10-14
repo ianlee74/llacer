@@ -21,7 +21,7 @@ You should get a first answer within a week. Fixes go to `main`, the only suppor
   and the internet if it's exposed through a proxy.
 - **The server from websites in your own browser.** DNS rebinding and cross-site requests.
 
-It doesn't protect against malware running as you on the machine that runs `brain serve`, or
+It doesn't protect against malware running as you on the machine that runs `llacer serve`, or
 against someone who has your passphrase and a passkey. It also can't protect what you choose to
 send to Anthropic (below).
 
@@ -30,8 +30,8 @@ send to Anthropic (below).
 | What | How |
 |---|---|
 | Private entries (`private/**/*.md.age`), contacts' private notes (`*.private.md.age`), and the edit history of private entries | [age](https://age-encryption.org), to the vault's X25519 key. Encrypted before they're written. |
-| The vault's key (`.brain/identity.age`) | age with your passphrase (scrypt). The passphrase is never stored, and a lost passphrase can't be recovered. A new vault's passphrase can be generated for you (a recovery passphrase, 120 bits, shown once). |
-| Passkey unlock (app folder: `passkey-unlock.json`, `passkey-unlock/<brain>.age`) | Each passkey set up to unlock gets its own X25519 key, wrapped (age, scrypt) with the passkey's [PRF](https://w3c.github.io/webauthn/#prf-extension) secret, plus your llacer PIN if you gave that passkey one; each brain's key is encrypted to those passkeys' keys. The PRF secret comes only from the authenticator, after its own user verification, so these files open nothing without it. The PIN isn't stored. |
+| The vault's key (`.llacer/identity.age`) | age with your passphrase (scrypt). The passphrase is never stored, and a lost passphrase can't be recovered. A new vault's passphrase can be generated for you (a recovery passphrase, 120 bits, shown once). |
+| Passkey unlock (app folder: `passkey-unlock.json`, `passkey-unlock/<vault>.age`) | Each passkey set up to unlock gets its own X25519 key, wrapped (age, scrypt) with the passkey's [PRF](https://w3c.github.io/webauthn/#prf-extension) secret, plus your llacer PIN if you gave that passkey one; each vault's key is encrypted to those passkeys' keys. The PRF secret comes only from the authenticator, after its own user verification, so these files open nothing without it. The PIN isn't stored. |
 | Remote traffic | TLS: llacer's own certificate, or the reverse proxy's when `LLACER_BEHIND_PROXY` is set. The reference setup also keeps it inside a VPN. |
 
 Not encrypted, by design:
@@ -45,14 +45,14 @@ Not encrypted, by design:
 
 ### What the server sees
 
-`brain serve` is one process that owns the vault:
+`llacer serve` is one process that owns the vault:
 
 - It reads the public tier whenever it runs.
 - It sees private entries only while the private tier is unlocked. Unlocking decrypts the key
   in the server's memory for the unlock window: the vault's `unlock_ttl_minutes` (15 by
   default) on the PC, `LLACER_REMOTE_UNLOCK_MINUTES` (5) from another device. A window that runs
   out while you're busy (you typed, tapped or talked in the web app in the last minute, or a reply
-  is on its way) is extended 3 minutes at a time instead, for brains on this computer. When it
+  is on its way) is extended 3 minutes at a time instead, for vaults on this computer. When it
   ends, or you press *Lock now* (which never waits), the key is dropped, and the web app hides
   any private conversation it's showing until you unlock. A remote unlock also needs a passkey check
   with user verification from the last 60 seconds. Five wrong passphrases lock unlocking for a

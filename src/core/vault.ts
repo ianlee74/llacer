@@ -1,5 +1,5 @@
 import { readFile, rename, stat, mkdir, unlink } from "node:fs/promises";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, renameSync } from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { parseDoc, stringifyDoc, wikilinks } from "./frontmatter.ts";
@@ -34,11 +34,11 @@ import { entryRefs, mergeBodies, type MergeConflict, mergeTopicMeta, redirectEnt
 import { DEFAULT_VAULT } from "./app-config.ts";
 export { DEFAULT_VAULT };
 
-/** $LLACER_VAULT, else the default brain's folder (the vault saved by `brain setup`), else ~/llacer. */
+/** $LLACER_VAULT, else the default vault's folder (the vault saved by `llacer setup`), else ~/llacer. */
 export function defaultVaultPath(): string {
   if (process.env.LLACER_VAULT) return process.env.LLACER_VAULT;
   const reg = readRegistry();
-  return reg.brains.find((b) => b.id === reg.default_brain)?.path ?? DEFAULT_VAULT;
+  return reg.vaults.find((b) => b.id === reg.default_vault)?.path ?? DEFAULT_VAULT;
 }
 
 const DEFAULT_CONFIG: VaultConfig = {
@@ -138,8 +138,8 @@ export interface TimelineItem {
   place?: string;
   said_by?: string;
   estimated?: boolean;
-  /** Which brain it's from (when several brains are read together). */
-  brain?: string;
+  /** Which vault it's from (when several vaults are read together). */
+  vault?: string;
 }
 
 /** A contact card from before contact records (one encrypted file per address-book contact). Read only to migrate. */
@@ -152,9 +152,43 @@ export interface LegacyContactCard {
 /** Where legacy contact cards were kept. */
 export const LEGACY_CONTACTS_DIR = "private/contacts";
 /** Sidecar changes made while locked, encrypted, waiting for the next unlock. */
-export const PENDING_PRIVATE_DIR = ".brain/pending-private";
+/** The folder inside a vault where llacer keeps its own state: config, keys, tags, trash, history… */
+export const STATE_DIR = ".llacer";
+
+/** A vault's config file (STATE_DIR/config.json), after moving the state folder of a vault from before the rename (migrateStateDir). */
+export function vaultConfigPath(root: string): string {
+  migrateStateDir(root);
+  return path.join(root, STATE_DIR, "config.json");
+}
+
+/** Whether `root` is an llacer vault. */
+export const isVault = (root: string) => existsSync(vaultConfigPath(root));
+
+/**
+ * Vaults were once called "brains", and kept their state in .brain/: such a folder becomes
+ * STATE_DIR the first time llacer looks at the vault. A sync client or editor holding a file in
+ * it can block the rename for a moment (Windows), so it's tried for a few seconds.
+ */
+export function migrateStateDir(root: string): void {
+  const legacy = path.join(root, ".brain"), now = path.join(root, STATE_DIR);
+  if (!existsSync(legacy) || existsSync(now)) return;
+  for (let i = 0; ; i++) {
+    try {
+      renameSync(legacy, now);
+      return;
+    } catch (err: any) {
+      if (existsSync(now)) return; // another llacer process moved it first
+      if (i >= 20 || !["EPERM", "EBUSY", "EACCES"].includes(err.code)) {
+        throw new Error(`Couldn't rename ${legacy} to ${now} (${err.code}). Close whatever is using a file in it (an older llacer, a sync client, an editor) and try again.`);
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+  }
+}
+
+export const PENDING_PRIVATE_DIR = ".llacer/pending-private";
 /** Sidecars of contacts merged while locked into a contact that has its own, waiting for the next unlock. */
-export const PENDING_MERGE_DIR = ".brain/pending-merge";
+export const PENDING_MERGE_DIR = ".llacer/pending-merge";
 const SIDECAR_EXT = ".private.md.age";
 
 /** The encrypted sidecar next to a contact record: topics/people/jane-doe.md → topics/people/jane-doe.private.md.age. */
@@ -193,7 +227,7 @@ export interface VaultOptions {
   photoStage?: string;
 }
 
-export class Vault {
+export class LocalVault {
   readonly root: string;
   config: VaultConfig = { ...DEFAULT_CONFIG };
   tags = new TagRegistry();
@@ -221,6 +255,7 @@ export class Vault {
 
   constructor(root = defaultVaultPath(), opts: VaultOptions = {}) {
     this.root = path.resolve(root);
+    migrateStateDir(this.root);
     this.photos = new Photos(this, new PhotoStage(opts.photoStage));
     this.store = new Store(this.root, opts.indexPath ?? defaultIndexPath(this.root), {
       entry: (rel, text) => this.parseEntry(rel, text),
@@ -240,10 +275,10 @@ export class Vault {
   p(...parts: string[]): string {
     return path.join(this.root, ...parts);
   }
-  get brainDir() { return this.p(".brain"); }
-  get configPath() { return this.p(".brain", "config.json"); }
-  get tagsPath() { return this.p(".brain", "tags.yaml"); }
-  get identityPath() { return this.p(".brain", "identity.age"); }
+  get stateDir() { return this.p(STATE_DIR); }
+  get configPath() { return vaultConfigPath(this.root); }
+  get tagsPath() { return this.p(".llacer", "tags.yaml"); }
+  get identityPath() { return this.p(".llacer", "identity.age"); }
 
   get initialized(): boolean {
     return existsSync(this.configPath);
@@ -251,7 +286,7 @@ export class Vault {
 
   async open(): Promise<this> {
     if (!this.initialized) {
-      throw new Error(`No llacer vault at ${this.root}. Run "brain init" first (or set LLACER_VAULT).`);
+      throw new Error(`No llacer vault at ${this.root}. Run "llacer init" first (or set LLACER_VAULT).`);
     }
     await this.reloadConfig();
     await this.loadTags();
@@ -260,7 +295,7 @@ export class Vault {
     return this;
   }
 
-  /** Re-reads .brain/config.json (it changed on disk). */
+  /** Re-reads .llacer/config.json (it changed on disk). */
   async reloadConfig(): Promise<void> {
     this.config = { ...DEFAULT_CONFIG, ...JSON.parse(await readFile(this.configPath, "utf8")) };
   }
@@ -307,7 +342,7 @@ export class Vault {
   }
 
   private async flushTags(): Promise<void> {
-    if (this.tagsToSave && existsSync(this.brainDir)) {
+    if (this.tagsToSave && existsSync(this.stateDir)) {
       this.tagsToSave = false;
       await this.saveTags();
     }
@@ -637,7 +672,7 @@ export class Vault {
   }
 
   private async writePrivate(meta: EntryMeta, body: string, rel?: string): Promise<string> {
-    if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"brain init\" to create the keypair.");
+    if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"llacer init\" to create the keypair.");
     meta.private = true;
     body = unwrapParts(body);
     rel ??= this.entryRel(meta, ".md.age", "private", meta.id);
@@ -659,7 +694,7 @@ export class Vault {
 
   /**
    * Rewrites an entry's text (and optionally its title). The text before the edit is kept in
-   * .brain/history/entries/<id>/ (encrypted for a private entry), once per burst of edits, so
+   * .llacer/history/entries/<id>/ (encrypted for a private entry), once per burst of edits, so
    * autosave while typing keeps the version from before the burst. With `expected_rev` (from
    * entryRev), the edit is refused if the entry changed since the caller read it.
    */
@@ -721,7 +756,7 @@ export class Vault {
       const id = same ?? `p${++n}`;
       if (same && this.partText.get(old[same]) === text) next[id] = old[same];
       else {
-        if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"brain init\" to create the keypair.");
+        if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"llacer init\" to create the keypair.");
         next[id] = Buffer.from(await encryptText(text, this.config.recipient)).toString("base64");
         if (this.session.unlocked) this.partText.set(next[id], text);
       }
@@ -870,11 +905,11 @@ export class Vault {
     return ev;
   }
 
-  /** Moves an entry to .brain/trash (recoverable), e.g. a rejected research draft. */
+  /** Moves an entry to .llacer/trash (recoverable), e.g. a rejected research draft. */
   async trashEntry(id: string): Promise<string> {
     await this.refresh();
     const entry = await this.loadEntry(id);
-    const dest = this.p(".brain", "trash", path.basename(entry.path));
+    const dest = this.p(".llacer", "trash", path.basename(entry.path));
     await mkdir(path.dirname(dest), { recursive: true });
     await rename(this.p(entry.path), dest);
     if (entry.meta.private) {
@@ -1162,7 +1197,7 @@ export class Vault {
   }
 
   // --- Merging & deleting topics -----------------------------------------------------------
-  get redirectsPath() { return this.p(".brain", "topic-redirects.json"); }
+  get redirectsPath() { return this.p(".llacer", "topic-redirects.json"); }
 
   /** Merged-away slug → the topic it was merged into. Private entries are re-pointed with it at unlock. */
   async topicRedirects(): Promise<Record<string, string>> {
@@ -1213,7 +1248,7 @@ export class Vault {
    * Merges topic `from` into `into` when they turn out to be the same thing: `from`'s
    * fields, notes, aliases and private data fold into `into` (which wins disagreements,
    * reported as conflicts), every entry, topic, to-do and tag that pointed at `from` is
-   * re-pointed (entry bodies' [[wikilinks]] too), and `from` moves to .brain/trash.
+   * re-pointed (entry bodies' [[wikilinks]] too), and `from` moves to .llacer/trash.
    */
   async mergeTopics(from: string, into: string, opts: { dry_run?: boolean } = {}): Promise<TopicMergeResult> {
     await this.refresh();
@@ -1270,7 +1305,7 @@ export class Vault {
   }
 
   /**
-   * Moves a topic (and a contact's encrypted sidecar) to .brain/trash. A topic something
+   * Moves a topic (and a contact's encrypted sidecar) to .llacer/trash. A topic something
    * still points at is not deleted unless `force` (the references are then left dangling);
    * a duplicate should be merged (mergeTopics) instead.
    */
@@ -1370,12 +1405,12 @@ export class Vault {
     return "pending";
   }
 
-  /** Moves a vault file to .brain/trash/<dir> (recoverable), never overwriting what's there. */
-  /** Moves a file into .brain/trash/<dir>/ (recoverable). */
+  /** Moves a vault file to .llacer/trash/<dir> (recoverable), never overwriting what's there. */
+  /** Moves a file into .llacer/trash/<dir>/ (recoverable). */
   async trashFile(rel: string, dir: string): Promise<string> {
     const base = path.basename(rel);
-    let dest = this.p(".brain", "trash", dir, base);
-    if (existsSync(dest)) dest = this.p(".brain", "trash", dir, base.replace(/^([^.]+)/, `$1-${ulid()}`));
+    let dest = this.p(".llacer", "trash", dir, base);
+    if (existsSync(dest)) dest = this.p(".llacer", "trash", dir, base.replace(/^([^.]+)/, `$1-${ulid()}`));
     await mkdir(path.dirname(dest), { recursive: true });
     await rename(this.p(rel), dest);
     return toPosix(path.relative(this.root, dest));
@@ -1440,7 +1475,7 @@ export class Vault {
    * work; replacing the notes needs unlock, since they can't be read).
    */
   async updateContactPrivate(patch: ContactPrivatePatch): Promise<{ written: "sidecar" | "pending" }> {
-    if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"brain init\" to create the keypair.");
+    if (!this.config.recipient) throw new Error("Private tier is not set up. Run \"llacer init\" to create the keypair.");
     const t = this.getTopic(patch.topic);
     if (!t) throw new Error(`Topic "${patch.topic}" not found.`);
     if (!this.session.unlocked) {
@@ -1485,10 +1520,10 @@ export class Vault {
     return this.session.unlocked ? [...this.legacyCards.values()] : [];
   }
 
-  /** Moves every legacy contact card to .brain/trash/contacts (recoverable). */
+  /** Moves every legacy contact card to .llacer/trash/contacts (recoverable). */
   async trashLegacyContactCards(): Promise<number> {
     const files = await walk(this.p(LEGACY_CONTACTS_DIR), (n) => n.endsWith(".md.age"));
-    const dest = this.p(".brain", "trash", "contacts");
+    const dest = this.p(".llacer", "trash", "contacts");
     await mkdir(dest, { recursive: true });
     for (const f of files) await rename(f, path.join(dest, path.basename(f)));
     this.legacyCards.clear();
@@ -1819,9 +1854,9 @@ export class Vault {
   }
 
   // --- Init ----------------------------------------------------------------------
-  static async init(root: string, opts: { recipient?: string; seedTags?: boolean; indexPath?: string; photoStage?: string } = {}): Promise<Vault> {
-    const v = new Vault(root, { indexPath: opts.indexPath, photoStage: opts.photoStage });
-    for (const d of ["journal", "private", "topics", "todos", ".brain", ".brain/research/ledger", ".brain/research/runs"]) {
+  static async init(root: string, opts: { recipient?: string; seedTags?: boolean; indexPath?: string; photoStage?: string } = {}): Promise<LocalVault> {
+    const v = new LocalVault(root, { indexPath: opts.indexPath, photoStage: opts.photoStage });
+    for (const d of ["journal", "private", "topics", "todos", ".llacer", ".llacer/research/ledger", ".llacer/research/runs"]) {
       await mkdir(v.p(d), { recursive: true });
     }
     if (!v.initialized) {
@@ -1924,7 +1959,7 @@ function withGenerated(body: string, generated: string): string {
 }
 
 /** Renders itinerary and events as readable markdown with wikilinks (for Obsidian). */
-function renderGenerated(m: EntryMeta, vault: Vault): string {
+function renderGenerated(m: EntryMeta, vault: LocalVault): string {
   const link = (slug?: string, label?: string) => {
     if (!slug) return label ?? "";
     const title = vault.getTopic(slug)?.meta.title;
@@ -1961,7 +1996,7 @@ function renderGenerated(m: EntryMeta, vault: Vault): string {
 }
 
 /** What an entry logs, as list lines: foods by meal (linked to the food's file), exercise, weight. */
-function renderLogged(m: EntryMeta, vault: Vault): string[] {
+function renderLogged(m: EntryMeta, vault: LocalVault): string[] {
   const out: string[] = [];
   const meals = new Map<string, string[]>();
   for (const i of m.intake ?? []) {

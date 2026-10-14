@@ -1,5 +1,5 @@
 // The worker: long-polls the server for chat turns and runs each with an engine. It only makes
-// outbound HTTP calls, so it can run in `brain serve`'s process or elsewhere (`brain worker`).
+// outbound HTTP calls, so it can run in `llacer serve`'s process or elsewhere (`llacer worker`).
 // One turn at a time, so a burst of messages can't flood the user's usage limits. Idle, it
 // costs nothing: polling is plain HTTP, no model calls.
 import type { JobEvent } from "../shared/api.ts";

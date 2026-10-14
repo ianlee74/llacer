@@ -48,7 +48,7 @@ export interface StagedPhoto {
   kept?: Record<string, string>;
 }
 
-/** Photos sent from the web app, waiting to be read and maybe kept. Shared by every brain on this computer. */
+/** Photos sent from the web app, waiting to be read and maybe kept. Shared by every vault on this computer. */
 export class PhotoStage {
   /** `dir`: default the app data folder's uploads/ (looked up when used, so LLACER_DATA can change). */
   private fixedDir?: string;

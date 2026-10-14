@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import YAML from "yaml";
 import type { Contact } from "./contacts.ts";
 import { atomicWrite, normName, slugify } from "./util.ts";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 
 /**
  * What an address book's labels, organization values and contacts really are, so the importer
@@ -12,7 +12,7 @@ import type { Vault } from "./vault.ts";
  * - an organization value can be a trade or role rather than a company ("Plumber", "Attorney
  *   at Law") → a tag on the contact, not an orgs topic;
  * - a contact can be a business or an alert sender (→ orgs), or have no name at all (skipped).
- * The user's answers live in .brain/research/contacts-map.yaml and always win.
+ * The user's answers live in .llacer/research/contacts-map.yaml and always win.
  */
 
 export type GroupKind = { as: "org" } | { as: "tag"; tag: string } | { as: "ignore" };
@@ -27,14 +27,14 @@ export interface ContactsMap {
   contacts: Record<string, string>;
 }
 
-const mapPath = (vault: Vault) => vault.p(".brain", "research", "contacts-map.yaml");
+const mapPath = (vault: LocalVault) => vault.p(".llacer", "research", "contacts-map.yaml");
 
 const HEADER = `# How import_contacts reads Google Contacts. Edit by hand, or pass \`classify\` to import_contacts.
 # labels / organizations: org (an organization topic), tag (a tag on the contact; tag:<slug> names it), ignore.
 # contacts (by contact_ref or name): people, orgs, or skip (never imported).
 `;
 
-export async function readContactsMap(vault: Vault): Promise<ContactsMap> {
+export async function readContactsMap(vault: LocalVault): Promise<ContactsMap> {
   let raw: any = {};
   try { raw = YAML.parse(await readFile(mapPath(vault), "utf8")) ?? {}; } catch { /* none yet */ }
   const section = (x: unknown) => (x && typeof x === "object" ? Object.fromEntries(Object.entries(x as object).map(([k, v]) => [k, String(v)])) : {});
@@ -42,7 +42,7 @@ export async function readContactsMap(vault: Vault): Promise<ContactsMap> {
 }
 
 /** Adds answers to the map (validated), keeping the user's other entries. */
-export async function updateContactsMap(vault: Vault, patch: Partial<ContactsMap>): Promise<ContactsMap> {
+export async function updateContactsMap(vault: LocalVault, patch: Partial<ContactsMap>): Promise<ContactsMap> {
   const map = await readContactsMap(vault);
   for (const section of ["labels", "organizations"] as const) {
     for (const [k, v] of Object.entries(patch[section] ?? {})) {

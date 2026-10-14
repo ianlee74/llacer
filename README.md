@@ -10,7 +10,7 @@
 *llacer* is "recall" spelled backwards.
 
 A personal second brain that keeps everything in time order. It's a folder of plain
-markdown files (the *vault*, wherever you choose; `brain setup` asks) that Obsidian can
+markdown files (the *vault*, wherever you choose; `llacer setup` asks) that Obsidian can
 open as a vault. An MCP server lets Claude read and write it, and nine skills drive it.
 
 ## Layout
@@ -27,13 +27,13 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   goals/<slug>.md                                  health goals: weight, a daily nutrient, weekly exercise
   media/YYYY/MM/<date>-<name>.jpg                  kept food photos: meal photos and nutrition labels (public)
   inbox/                                           drop food photos here for any chat app to read (photo_inbox)
-  .brain/config.json                               settings + age public key
-  .brain/identity.age                              private key, passphrase-encrypted
-  .brain/tags.yaml                                 tag registry (hierarchy, aliases, event date ranges)
-  .brain/research/                                 sources.yaml, rules.md, cursors, ledger, runs
-  .brain/drafts/<id>.md                            Work drafts, until appended to the log
-  .brain/history/                                  earlier versions of edited entries and pages (private ones encrypted)
-  .brain/trash/                                    rejected entries, deleted pages and templates (recoverable)
+  .llacer/config.json                              settings + age public key
+  .llacer/identity.age                             private key, passphrase-encrypted
+  .llacer/tags.yaml                                tag registry (hierarchy, aliases, event date ranges)
+  .llacer/research/                                sources.yaml, rules.md, cursors, ledger, runs
+  .llacer/drafts/<id>.md                           Work drafts, until appended to the log
+  .llacer/history/                                 earlier versions of edited entries and pages (private ones encrypted)
+  .llacer/trash/                                   rejected entries, deleted pages and templates (recoverable)
 ```
 - The markdown files are the source of truth. The search index is a cache kept outside the
   vault, so a sync client (OneDrive, Dropbox, iCloud Drive) never syncs database files.
@@ -50,7 +50,7 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   in 2026 can be different houses.
 - **Edits keep history.** New information is appended to an entry; when its text is
   rewritten (the Projects view, or `edit_entry`), the earlier version is kept under
-  `.brain/history/`, encrypted for a private entry. A work entry belongs to one `project`.
+  `.llacer/history/`, encrypted for a private entry. A work entry belongs to one `project`.
 - **Tags.** Tags are data, with a hierarchy: filtering by `work` includes `acme`.
   New tags register themselves the first time they're used. Near-duplicates are flagged
   but never blocked.
@@ -110,7 +110,7 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   ticker, size, industry, headquarters, website and jobs page. Both are bounded (about a
   minute each), write only confirmed matches, stamp the record `researched`, and turn a
   doubtful match into a question. Say "research <name>" to run either by hand.
-- **Journal nudge.** After 4 hours without an entry, `brain serve` shows a ✎ indicator in
+- **Journal nudge.** After 4 hours without an entry, `llacer serve` shows a ✎ indicator in
   the web app and a Windows toast. Only the latest is kept (a new one replaces the last),
   writing an entry (or adding to one) clears it and restarts the clock, and **Journal now** (or the ✎ indicator) starts the daily check-in
   in a panel on the Today page, beside the journal
@@ -132,25 +132,25 @@ Needs Node.js 24 or later and [Claude Code](https://claude.com/claude-code) (or 
 git clone <this repository> llacer
 cd llacer
 npm install
-node src/cli/brain.ts setup
+node src/cli/llacer.ts setup
 ```
-`brain setup` asks where to keep the vault, creates it with a private-tier passphrase,
+`llacer setup` asks where to keep the vault, creates it with a private-tier passphrase,
 saves it as this computer's default, registers the MCP server with Claude Code, and prints
-the steps for the skills plugin and Claude Desktop. Run `npm link` to get a `brain` command.
+the steps for the skills plugin and Claude Desktop. Run `npm link` to get an `llacer` command.
 See [docs/setup.md](docs/setup.md) for the details and the optional research sources.
 
 ### Manual setup
 ```bash
-node src/cli/brain.ts init --vault <vault>
+node src/cli/llacer.ts init --vault <vault>
 claude mcp add -s user llacer -- node <repo>/src/mcp/server.ts --vault <vault>
 ```
-For Claude Desktop, add the output of `node src/cli/brain.ts mcp-config` to its
+For Claude Desktop, add the output of `node src/cli/llacer.ts mcp-config` to its
 `claude_desktop_config.json` (Settings → Developer → Edit Config). To install the skills,
 run `/plugin marketplace add <repo>`, then `/plugin install llacer@llacer-local`, in a
 Claude Code session.
 
 ### Which vault is used
-`--vault <path>`, else `$LLACER_VAULT`, else the vault saved by `brain setup`
+`--vault <path>`, else `$LLACER_VAULT`, else the vault saved by `llacer setup`
 (in `%USERPROFILE%\.llacer\config.json` on Windows, `~/.config/llacer/` on Linux,
 `~/Library/Application Support/llacer/` on macOS), else `~/llacer`.
 
@@ -161,7 +161,7 @@ Sections: llacer to-dos (from the llacer MCP server's list_todos: what's due, pl
 ```
 
 ## Web app (in progress)
-`brain serve` runs the web app on http://127.0.0.1:4823 and prints a sign-in link. It's one
+`llacer serve` runs the web app on http://127.0.0.1:4823 and prints a sign-in link. It's one
 process that owns the vault: the app's API, the chat's job queue, and llacer's MCP tools over
 HTTP at `/mcp` all share it, so unlocking in the app also unlocks the chat's tools. Chat turns
 run in Claude Code (`claude -p`) on your Claude subscription, so the `claude` CLI must be
@@ -176,20 +176,20 @@ Settings are in [docs/configuration.md](docs/configuration.md); the plan is in
 [docs/ui-build-plan.md](docs/ui-build-plan.md).
 ```bash
 npm run web:install   # once
-npm run web:build     # builds web/dist, which brain serve serves
+npm run web:build     # builds web/dist, which llacer serve serves
 npm run serve
 ```
 Or let llacer keep itself current: double-click **`Start llacer.cmd`** (or `npm start`). It
-installs dependencies when they change, runs `brain serve` (restarting it when `src/` changes) and
+installs dependencies when they change, runs `llacer serve` (restarting it when `src/` changes) and
 rebuilds `web/dist` when `web/` changes, so a browser reload shows the new app. Every minute it
 also fast-forwards the checkout from its upstream branch when there are new commits and no local
 changes, so merged pull requests go live on their own. `--no-pull` turns that off, `--no-open`
-skips opening the browser, and other options go to `brain serve` (e.g. `--port 4900`). It won't
-start while something else (such as the `brain service` task) holds the port.
+skips opening the browser, and other options go to `llacer serve` (e.g. `--port 4900`). It won't
+start while something else (such as the `llacer service` task) holds the port.
 
 ## CLI
-`brain setup | init | doctor | tag add <slug> [--parent P] [--alias A] | tag list | index-photos | passphrase | mcp-config | serve | worker | passkey add|list|remove | service install|remove|status`
-(`node src/cli/brain.ts …`, or `npm link` to get the `brain` command)
+`llacer setup | init | doctor | tag add <slug> [--parent P] [--alias A] | tag list | index-photos | passphrase | mcp-config | serve | worker | passkey add|list|remove | service install|remove|status`
+(`node src/cli/llacer.ts …`, or `npm link` to get the `llacer` command)
 
 ## Development
 Node ≥ 24 runs the TypeScript directly, so there's no build step.
@@ -202,8 +202,8 @@ Anthropic client (`test/fixtures/fake-anthropic.ts`) stand in, so no API key is 
 
 The web app (`web/`, React + Vite + TypeScript) has its own `package.json`. For hot reload, run
 `npm run serve` and `npm run web:dev` side by side, then sign in once through the dev server at
-`http://localhost:5173/signin?t=<code>` (the code from `brain serve`'s link); it forwards `/api` to
-`brain serve`.
+`http://localhost:5173/signin?t=<code>` (the code from `llacer serve`'s link); it forwards `/api` to
+`llacer serve`.
 
 ## License
 MIT. See [LICENSE](LICENSE).

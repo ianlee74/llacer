@@ -1,5 +1,5 @@
 // The app's few routes, in the address bar so a reload (or a shared link on the same device)
-// lands in the same place. `brain serve` answers every path without a file extension, and
+// lands in the same place. `llacer serve` answers every path without a file extension, and
 // anything under /explore/, with index.html.
 //
 //   /                          Converse

@@ -7,17 +7,17 @@ import { daySoFar, healthSummary } from "../src/core/health.ts";
 import { addDays } from "../src/core/time.ts";
 import { createMcpServer } from "../src/mcp/tools.ts";
 import { tempVault } from "./helpers.ts";
-import type { Vault } from "../src/core/vault.ts";
+import type { LocalVault } from "../src/core/vault.ts";
 
 const SHAKE = { name: "Protein shake", serving: { label: "1 bottle" }, nutrients: { calories: 200, protein: 40, total_fat: 4, total_carbohydrate: 1 }, source: { type: "label" as const } };
 const MEAL = { name: "Plain meal", serving: { label: "1 plate" }, nutrients: { calories: 500, protein: 25, total_fat: 20, total_carbohydrate: 55 }, source: { type: "label" as const } };
 
-async function me(v: Vault) {
+async function me(v: LocalVault) {
   await v.upsertTopic({ type: "people", title: "Ian", fields: { relationship: "self", gender: "male", birthday: "1980-06-15", height: 180, activity: "moderate" } });
 }
 
 /** One weigh-in a day from `from`, starting at `kg` and changing by `perDay`. */
-async function weights(v: Vault, from: string, days: number, kg: number, perDay: number) {
+async function weights(v: LocalVault, from: string, days: number, kg: number, perDay: number) {
   for (let i = 0; i < days; i++) await v.createEntry({ title: `w${i}`, occurred: `${addDays(from, i)}T07:00:00`, weight: { kg: Math.round((kg + perDay * i) * 100) / 100 } });
 }
 

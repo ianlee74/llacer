@@ -10,7 +10,7 @@ import { addNutrients, nutrient, roundAll, roundNutrient, type Nutrients } from 
 import { kgToLb, parseWeight } from "../shared/units.ts";
 import { metFor, metKcal } from "../shared/met.ts";
 import type { AmountUnit, LoggedDraft, LoggedPreview, LoggedPreviewItem } from "../shared/logged.ts";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 
 /** The weight assumed for exercise calories before the first weigh-in. */
 export const DEFAULT_KG = 70;
@@ -91,7 +91,7 @@ export function normalizeWeight(input: WeightInput, defaultUnit: "lb" | "kg" = "
 }
 
 /** Fills in exercise calories from METs (MET × kg × hours) when the user didn't give them. */
-export function normalizeActivity(vault: Vault, items: ActivityInput[], occurred: string, ownWeightKg?: number): ActivityItem[] {
+export function normalizeActivity(vault: LocalVault, items: ActivityInput[], occurred: string, ownWeightKg?: number): ActivityItem[] {
   return items.map((raw) => {
     if (!raw?.name?.trim()) throw new FoodError("Each activity needs a name.");
     const item: ActivityItem = { name: raw.name.trim(), minutes: raw.minutes, at: raw.at ? normalizeDate(raw.at) : undefined };
@@ -117,7 +117,7 @@ export function normalizeActivity(vault: Vault, items: ActivityInput[], occurred
 export interface WeighIn { at: string; day: string; kg: number; entry: string }
 
 /** Every weigh-in, oldest first. */
-export function weighIns(vault: Vault): WeighIn[] {
+export function weighIns(vault: LocalVault): WeighIn[] {
   const out: WeighIn[] = [];
   for (const e of vault.allEntries()) {
     const w = e.meta.weight as WeightRecord | undefined;
@@ -129,7 +129,7 @@ export function weighIns(vault: Vault): WeighIn[] {
 }
 
 /** The latest weigh-in at or before a moment. */
-export function weightAt(vault: Vault, at: string): WeighIn | undefined {
+export function weightAt(vault: LocalVault, at: string): WeighIn | undefined {
   const key = startKey(at);
   let last: WeighIn | undefined;
   for (const w of weighIns(vault)) {
@@ -143,7 +143,7 @@ export function weightAt(vault: Vault, at: string): WeighIn | undefined {
  * The smoothed weight for each day from the first weigh-in to `to`: each day moves 10% of the way
  * toward that day's (earliest) weigh-in; a day without one keeps the trend.
  */
-export function weightTrend(vault: Vault, to?: string): { day: string; kg?: number; trend: number }[] {
+export function weightTrend(vault: LocalVault, to?: string): { day: string; kg?: number; trend: number }[] {
   const byDay = new Map<string, number>();
   for (const w of weighIns(vault)) if (!byDay.has(w.day)) byDay.set(w.day, w.kg);
   const days = [...byDay.keys()].sort();
@@ -213,7 +213,7 @@ export interface HealthSummary {
 export interface DraftLog { occurred: string; intake: IntakeItem[]; activity: ActivityItem[]; weight?: WeightRecord; replaces?: string }
 
 /** Totals by day between two dates (inclusive), from public entries and, while unlocked, private ones. */
-export async function healthSummary(vault: Vault, q: { from: string; to: string; items?: boolean; draft?: DraftLog }): Promise<HealthSummary> {
+export async function healthSummary(vault: LocalVault, q: { from: string; to: string; items?: boolean; draft?: DraftLog }): Promise<HealthSummary> {
   const from = q.from.slice(0, 10);
   const to = q.to.slice(0, 10);
   if (from > to) throw new FoodError("from must not be after to");
@@ -331,7 +331,7 @@ export async function healthSummary(vault: Vault, q: { from: string; to: string;
  * 31 g fiber · 520 kcal exercise · ~12% estimated (2 items waiting for a lookup)". With goals, the
  * numbers say how far along they are: "1,420 of 2,100 kcal · 98/160 g protein · sodium 1,840/2,300 mg".
  */
-export async function daySoFar(vault: Vault, day: string, units: "us" | "metric" = "us", draft?: DraftLog): Promise<{ day: string; line: string; totals?: DayTotals }> {
+export async function daySoFar(vault: LocalVault, day: string, units: "us" | "metric" = "us", draft?: DraftLog): Promise<{ day: string; line: string; totals?: DayTotals }> {
   const s = await healthSummary(vault, { from: day, to: day, draft });
   const t = s.days[0];
   const label = new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -372,7 +372,7 @@ export async function daySoFar(vault: Vault, day: string, units: "us" | "metric"
  * that can't be counted (unknown food, a new one to look up, an amount that doesn't fit) say why
  * and are left out of the line.
  */
-export async function loggedPreview(vault: Vault, draft: LoggedDraft): Promise<LoggedPreview> {
+export async function loggedPreview(vault: LocalVault, draft: LoggedDraft): Promise<LoggedPreview> {
   const units = healthUnits();
   const now = localIso();
   const day = draft.day ?? now.slice(0, 10);
@@ -425,7 +425,7 @@ export async function loggedPreview(vault: Vault, draft: LoggedDraft): Promise<L
  * weight or volume unit when the serving has one (oz and cups in US units, g and ml in metric).
  * The unit an item already uses comes first when it's none of those.
  */
-async function amountUnits(vault: Vault, ref: string, current: string | undefined, units: "us" | "metric"): Promise<AmountUnit[]> {
+async function amountUnits(vault: LocalVault, ref: string, current: string | undefined, units: "us" | "metric"): Promise<AmountUnit[]> {
   const food = await vault.foods.require(parseFoodRef(ref).slug);
   const s = food.meta.serving;
   const out: AmountUnit[] = [{ unit: "", label: s.label, servings: 1 }];
@@ -467,12 +467,12 @@ function prune<T extends object>(o: T): T {
 // --- Backfill ------------------------------------------------------------------------------
 
 /** Where the backfill remembers which entries it has been through. */
-export const BACKFILL_STATE = ".brain/research/health-backfill.json";
+export const BACKFILL_STATE = ".llacer/research/health-backfill.json";
 const BACKFILL_HEADINGS = /^##\s+(Meals|Breakfast|Lunch|Dinner|Snacks?|Exercise|Workout|Weight|Vitamins)\b/im;
 
 interface BackfillState { done: string[]; updated?: string }
 
-async function readBackfill(vault: Vault): Promise<BackfillState> {
+async function readBackfill(vault: LocalVault): Promise<BackfillState> {
   try {
     const s = JSON.parse(await readFile(vault.p(BACKFILL_STATE), "utf8"));
     return { done: Array.isArray(s.done) ? s.done.map(String) : [], updated: s.updated };
@@ -486,7 +486,7 @@ async function readBackfill(vault: Vault): Promise<BackfillState> {
  * entry, or text with a Meals / Exercise / Weight… section), log nothing yet, and haven't been
  * through the backfill; newest first.
  */
-async function backfillList(vault: Vault, state: BackfillState, q: { from?: string; to?: string }) {
+async function backfillList(vault: LocalVault, state: BackfillState, q: { from?: string; to?: string }) {
   const done = new Set(state.done);
   const out = [];
   for (const e of vault.allEntries(false)) {
@@ -505,7 +505,7 @@ async function backfillList(vault: Vault, state: BackfillState, q: { from?: stri
  * weight sections), `done` records the ones finished (logged or not worth logging), `status`
  * counts. The agent does the reading and logs with update_entry_meta; the text is never changed.
  */
-export async function healthBackfill(vault: Vault, q: { action: "next" | "done" | "status"; limit?: number; ids?: string[]; from?: string; to?: string }) {
+export async function healthBackfill(vault: LocalVault, q: { action: "next" | "done" | "status"; limit?: number; ids?: string[]; from?: string; to?: string }) {
   const state = await readBackfill(vault);
   if (q.action === "done") {
     const ids = (q.ids ?? []).filter((id) => vault.getEntry(id));

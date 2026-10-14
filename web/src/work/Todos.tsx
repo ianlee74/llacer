@@ -5,7 +5,7 @@
 // offers it (Today), ✎ on a to-do starts a journal entry about it.
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api, PRIORITIES, type Priority, type Reminder, type WorkProject, type WorkTodo } from "../api.ts";
-import { BrainDot } from "../Brains.tsx";
+import { VaultDot } from "../Vaults.tsx";
 
 const NEXT: Record<string, Priority | "none"> = { none: "P1", P1: "P2", P2: "P3", P3: "none" };
 const dueLabel = (due?: string) => {
@@ -46,7 +46,7 @@ export function TodoRow({ t, projects, onChange, drag, onMove, onJournal, showPr
           ? <span className="qmark" title="A question llacer has for you" aria-hidden="true">?</span>
           : <input type="checkbox" aria-label={`Done: ${t.title}`} disabled={busy} onChange={() => void patch({ status: "done" })} />}
         <button type="button" className="todo-main" aria-expanded={open} title={open ? "Close" : "Open this to-do"} onClick={() => setOpen((o) => !o)}>
-          <span><BrainDot id={t.brain} />{t.title}</span>
+          <span><VaultDot id={t.vault} />{t.title}</span>
           {(project || t.due) && <span className="src">{[project, dueLabel(t.due)].filter(Boolean).join(" · ")}</span>}
         </button>
         <span className="todo-acts">
@@ -269,7 +269,7 @@ export function Reminders({ items, now, date }: { items: Reminder[]; now: string
   const overdue = items.filter((r) => r.due < date), on = items.filter((r) => r.due === date), later = items.filter((r) => r.due > date);
   const timed = on.filter((r) => r.time), allDay = on.filter((r) => !r.time);
   const past = timed.filter((r) => r.time! <= now), next = timed.filter((r) => r.time! > now);
-  const row = (r: Reminder, when: string, cls = "") => <div key={r.todo} className={`rem ${cls}`}><time>{when}</time><span><BrainDot id={r.brain} />{r.title}</span></div>;
+  const row = (r: Reminder, when: string, cls = "") => <div key={r.todo} className={`rem ${cls}`}><time>{when}</time><span><VaultDot id={r.vault} />{r.title}</span></div>;
   return (
     <div>
       {overdue.length > 0 && <div className="rem-h overdue">Overdue</div>}
@@ -296,7 +296,7 @@ export function NextReminder({ items, now, date, onJournal }: { items: Reminder[
   return (
     <div className="rem next">
       <time>{when}</time>
-      <span><BrainDot id={next.brain} />{next.title}</span>
+      <span><VaultDot id={next.vault} />{next.title}</span>
       {onJournal && <button type="button" className="bicon" title="Write a journal entry about this" aria-label={`Write a journal entry about "${next.title}"`} onClick={() => onJournal(next)}>✎</button>}
     </div>
   );

@@ -1,12 +1,12 @@
-// Remembered passphrases: so unlocking the default brain unlocks the other brains too (a folder
-// brain with its own passphrase, or a brain on another computer, whose passphrase then goes to its
+// Remembered passphrases: so unlocking the default vault unlocks the other vaults too (a folder
+// vault with its own passphrase, or a vault on another computer, whose passphrase then goes to its
 // server over the encrypted link).
 //
-// Each is kept in the app folder, keyring/<brain id>.age, encrypted to the default brain's own key
+// Each is kept in the app folder, keyring/<vault id>.age, encrypted to the default vault's own key
 // (its age recipient). Writing one needs only that public key; reading them needs the default
-// brain's identity, which is in memory only while it is unlocked. So the passphrases are as safe
-// as the default brain's private data, and never leave this computer in the clear except over a
-// link, to the brain they belong to.
+// vault's identity, which is in memory only while it is unlocked. So the passphrases are as safe
+// as the default vault's private data, and never leave this computer in the clear except over a
+// link, to the vault they belong to.
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -16,7 +16,7 @@ import { decryptText, encryptText } from "./crypto.ts";
 export const keyringDir = (dir = appDataDir()) => path.join(dir, "keyring");
 const fileOf = (id: string, dir?: string) => path.join(keyringDir(dir), `${id}.age`);
 
-/** Remembers `passphrase` for brain `id`, encrypted to `recipient` (the default brain's key). */
+/** Remembers `passphrase` for vault `id`, encrypted to `recipient` (the default vault's key). */
 export async function remember(id: string, passphrase: string, recipient: string, dir?: string): Promise<void> {
   await mkdir(keyringDir(dir), { recursive: true });
   await writeFile(fileOf(id, dir), await encryptText(passphrase, recipient));
@@ -29,7 +29,7 @@ export async function forget(id: string, dir?: string): Promise<boolean> {
   return true;
 }
 
-/** The brains with a remembered passphrase. */
+/** The vaults with a remembered passphrase. */
 export async function stored(dir?: string): Promise<string[]> {
   try {
     return (await readdir(keyringDir(dir))).filter((n) => n.endsWith(".age")).map((n) => n.slice(0, -4)).sort();
@@ -41,8 +41,8 @@ export async function stored(dir?: string): Promise<string[]> {
 export const remembered = (id: string, dir?: string): boolean => existsSync(fileOf(id, dir));
 
 /**
- * The remembered passphrases of `ids`, opened with the default brain's identity. One that can't be
- * opened (remembered under an earlier default brain) is left out and named in `unreadable`.
+ * The remembered passphrases of `ids`, opened with the default vault's identity. One that can't be
+ * opened (remembered under an earlier default vault) is left out and named in `unreadable`.
  */
 export async function recall(ids: string[], identity: string, dir?: string): Promise<{ passphrases: Map<string, string>; unreadable: string[] }> {
   const passphrases = new Map<string, string>();
@@ -60,7 +60,7 @@ export async function recall(ids: string[], identity: string, dir?: string): Pro
 }
 
 /**
- * The default brain changed: re-encrypts every remembered passphrase to the new default's key
+ * The default vault changed: re-encrypts every remembered passphrase to the new default's key
  * (needs the old default's identity, i.e. it unlocked). Without it the passphrases can't be read
  * any more, so they are forgotten; the ids are returned either way for the caller to say.
  */

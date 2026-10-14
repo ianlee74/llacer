@@ -1,4 +1,4 @@
-# llacer in a container: `brain serve` with the web app built in. See docs/container.md.
+# llacer in a container: `llacer serve` with the web app built in. See docs/container.md.
 #
 #   docker build -t llacer .
 #   docker run -it --rm -v llacer-data:/data llacer init          # once: the vault and its passphrase
@@ -45,5 +45,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT}/healthz`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 
 # Node prints an ExperimentalWarning for the passkey library's Web Crypto use; keep stderr to real errors.
-ENTRYPOINT ["node", "--disable-warning=ExperimentalWarning", "src/cli/brain.ts"]
+ENTRYPOINT ["node", "--disable-warning=ExperimentalWarning", "src/cli/llacer.ts"]
 CMD ["serve", "--no-open"]

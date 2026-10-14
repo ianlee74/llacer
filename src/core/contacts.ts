@@ -4,7 +4,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { normName, slugify, toPosix } from "./util.ts";
 import { CONTACT_TYPES, type Labeled, type PostalAddress } from "./types.ts";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 
 /** One contact from a vCard export, with every field a contact record keeps. */
 export interface Contact {
@@ -296,7 +296,7 @@ export interface ContactCandidate {
 }
 
 /** Reads every vCard export under `paths` and returns one candidate per distinct contact. */
-export async function scanContacts(vault: Vault, paths: string[]): Promise<{ files: string[]; candidates: ContactCandidate[] }> {
+export async function scanContacts(vault: LocalVault, paths: string[]): Promise<{ files: string[]; candidates: ContactCandidate[] }> {
   const files = [...new Set((await Promise.all(paths.filter((p) => existsSync(p)).map((p) => findVcards(p)))).flat())];
   const byRef = new Map<string, ContactCandidate>();
   const records = vault.allTopics().filter((t) => CONTACT_TYPES.includes(t.meta.type));

@@ -33,7 +33,7 @@ test("entries: edits keep the earlier text in history, once per burst, and refus
   await v.editEntry(id, { body: "Final agenda. Lodge booked. Bus at 8." }); // same burst: no second version
   const versions = await v.entryHistory(id);
   assert.equal(versions.length, 1);
-  assert.match(versions[0].file, new RegExp(`^\\.brain/history/entries/${id}/`));
+  assert.match(versions[0].file, new RegExp(`^\\.llacer/history/entries/${id}/`));
   assert.equal((await v.entryVersion(id, versions[0].file)).body.trim(), "Draft agenda with [[priya-raman]].");
 
   v.history.burstMs = 0;
@@ -42,7 +42,7 @@ test("entries: edits keep the earlier text in history, once per burst, and refus
 
   await assert.rejects(v.editEntry(id, { body: "x", expected_rev: rev0 }), ConflictError);
   await v.editEntry(id, { title: "Offsite plan", expected_rev: (await v.editEntry(id, {})).rev });
-  await assert.rejects(v.entryVersion(id, "../../../.brain/config.json"), /Not a version/);
+  await assert.rejects(v.entryVersion(id, "../../../.llacer/config.json"), /Not a version/);
   await assert.rejects(v.updateEntryMeta(id, { project: "priya-raman" }), /not a project/);
   await v.updateEntryMeta(id, { project: "" });
   const m = v.getEntry(id)!.meta;
@@ -72,7 +72,7 @@ test("drafts: autosave, conflicts, append with start and end, and - [ ] items be
   assert.equal(d.meta.type, "meeting");
   assert.equal(d.meta.view, undefined, "where it's written is the view's choice, not the template's");
   assert.match(d.body, /\*\*Project:\*\* Q4 offsite/);
-  assert.ok(existsSync(v.p(".brain", "drafts", `${d.meta.id}.md`)));
+  assert.ok(existsSync(v.p(".llacer", "drafts", `${d.meta.id}.md`)));
 
   const saved = await v.drafts.save(d.meta.id, { body: "Talked venues.\n\n- [ ] Book the bus\n- [x] Send invite\n- [ ] Ask Priya about catering", expected_rev: d.rev });
   await assert.rejects(v.drafts.save(d.meta.id, { body: "late", expected_rev: d.rev }), ConflictError);
@@ -116,7 +116,7 @@ test("templates: built-ins, your own, changing a built-in, and filling placehold
   assert.equal((await v.templates.get("standup")).builtin, true);
   await assert.rejects(v.templates.remove("meeting"), /built in/);
   await v.templates.remove("retro");
-  assert.ok(existsSync(v.p(".brain", "trash", "templates", "retro.md")));
+  assert.ok(existsSync(v.p(".llacer", "trash", "templates", "retro.md")));
 });
 
 test("project pages: ordered, edited with history, kept out of the topic index", async () => {

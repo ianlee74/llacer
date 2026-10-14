@@ -1,7 +1,7 @@
 # Running llacer in a container
 
 The reference setup is still the home PC ([remote-access.md](remote-access.md)). The container
-image is for anyone who would rather run `brain serve` on a server, a NAS or a cloud host. It's
+image is for anyone who would rather run `llacer serve` on a server, a NAS or a cloud host. It's
 the same server with the same sign-in rules, packaged with the web app already built.
 
 ## The image
@@ -14,7 +14,7 @@ docker build -t llacer .
   dependencies (`npm ci --omit=dev`) and copies `src/`, `bin/`, `skills/` and the built
   `web/dist`. Node 24 runs the TypeScript directly, so the server needs no build step.
 - It runs as the image's `node` user, not root.
-- The entry point is `brain` (`node src/cli/brain.ts`). The default command is `serve --no-open`.
+- The entry point is `vault` (`node src/cli/llacer.ts`). The default command is `serve --no-open`.
   Node's `ExperimentalWarning` (the passkey library uses Web Crypto features Node still marks
   experimental) is turned off, so stderr carries only real errors.
 - One volume, `/data`, holds everything llacer keeps:
@@ -34,7 +34,7 @@ docker build -t llacer .
 
 ## First run: the vault
 
-`brain init` asks for the passphrase on a terminal, so run it once, interactively, against the
+`llacer init` asks for the passphrase on a terminal, so run it once, interactively, against the
 volume:
 
 ```bash
@@ -42,7 +42,7 @@ docker run -it --rm -v llacer-data:/data llacer init
 ```
 
 You can also copy an existing vault into the volume. The private tier's key file
-(`.brain/identity.age`) is encrypted with your passphrase, so a copied vault is as safe as the
+(`.llacer/identity.age`) is encrypted with your passphrase, so a copied vault is as safe as the
 original.
 
 ## Serving it: behind a TLS-ending proxy
@@ -111,7 +111,7 @@ Then add a passkey from inside the container. `docker exec` gets the container's
 the CLI finds the same app folder:
 
 ```bash
-docker exec -it llacer node src/cli/brain.ts passkey add --name "Maya's phone"
+docker exec -it llacer node src/cli/llacer.ts passkey add --name "Maya's phone"
 ```
 
 Open the printed `https://llacer.example.com/enroll#…` link on the phone within 10 minutes.
@@ -146,7 +146,7 @@ one address, override the health check to call that address.
 
 ## Logs
 
-With `LLACER_LOG_FORMAT=json` (the image's default), `brain serve` writes one JSON object per
+With `LLACER_LOG_FORMAT=json` (the image's default), `llacer serve` writes one JSON object per
 line to stdout: `time` (UTC, ISO 8601), `level` (`info`, `warn`, `error`), `source` (`server`,
 `worker`) and `msg`. Audit events also carry their fields (`event`, `origin`, `ip`, `passkey`,
 `minutes`, `reason`):
@@ -162,7 +162,7 @@ keeps the audit events too.
 
 ## Chat engines in a container
 
-`brain serve` runs the chat worker in the same process, as on the PC. In the container:
+`llacer serve` runs the chat worker in the same process, as on the PC. In the container:
 
 - **The API engine is the norm.** The image doesn't include Claude Code, so the Claude Code
   engine reports "`claude` not found" and is unavailable. Nothing else is needed for that: the
@@ -175,8 +175,8 @@ keeps the audit events too.
 - **Without a key** chat turns end with how to fix Claude Code. Explore, Projects, unlocking and
   everything else still work.
 - **The worker stays inside the container.** `/worker/*` and `/mcp` only listen on the
-  container's 127.0.0.1, so a `brain worker` on another machine can't reach them. There's no
-  need for one either: run `brain serve` without `--no-worker`.
+  container's 127.0.0.1, so a `llacer worker` on another machine can't reach them. There's no
+  need for one either: run `llacer serve` without `--no-worker`.
 - **Claude Code in a container is possible but not supported out of the box.** Build your own
   image `FROM llacer` that installs the `claude` CLI. Keep the user's home folder on a volume so
   its claude.ai login survives restarts, and sign in once with `docker exec -it llacer claude`.
@@ -214,5 +214,5 @@ which is a different trust decision from the home PC. Read [SECURITY.md](../SECU
 4. Restrict who can reach it. External ingress is on the internet, guarded only by the passkey
    sign-in. Prefer internal ingress reached over a VPN into the virtual network, or at least IP
    restrictions on the ingress.
-5. Run `brain init` (or copy a vault into the share) and `brain passkey add` through
+5. Run `llacer init` (or copy a vault into the share) and `llacer passkey add` through
    `az containerapp exec`, which opens a shell in the running container.

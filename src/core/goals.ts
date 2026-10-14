@@ -2,7 +2,7 @@
 // "at least 160 g of protein a day", "150 active minutes a week") and scored from what entries log.
 //
 //   goals/<slug>.md                          a goal: kind, status, target(s), where a budget came from
-//   .brain/history/goals/<slug>/<stamp>.md   the goal before each change
+//   .llacer/history/goals/<slug>/<stamp>.md  the goal before each change
 //
 // A nutrient or exercise goal's targets are a schedule: each row applies from its date, so a past day
 // is scored against the target in effect then. Weight goals are scored on the smoothed trend.
@@ -16,7 +16,7 @@ import { healthSummary, weighIns, weightTrend, type HealthSummary } from "./heal
 import { History } from "./work.ts";
 import { nutrient, roundNutrient } from "../shared/nutrients.ts";
 import { kgToLb, lbToKg, parseWeight } from "../shared/units.ts";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 
 export const GOALS_DIR = "goals";
 export const GOAL_KINDS = ["weight", "nutrient", "exercise"] as const;
@@ -161,7 +161,7 @@ export interface Profile {
 }
 
 /** The profile on a day: the self record's birthday, gender, height and activity, plus the weight trend. */
-export function profile(vault: Vault, day = today()): Profile {
+export function profile(vault: LocalVault, day = today()): Profile {
   const self = vault.allTopics().find((t) => t.meta.type === "people" && (t.meta as any).relationship === "self");
   const m = (self?.meta ?? {}) as Record<string, any>;
   const sex = m.gender === "female" || m.gender === "male" ? m.gender : undefined;
@@ -206,7 +206,7 @@ export interface MeasuredTdee {
  * Calories burned a day, measured: over the last 28 days before `day`, the average intake on days
  * with food logged, less what the weight trend says was stored (or plus what was lost).
  */
-export function measuredTdee(vault: Vault, s: HealthSummary, day: string): MeasuredTdee {
+export function measuredTdee(vault: LocalVault, s: HealthSummary, day: string): MeasuredTdee {
   const from = addDays(day, -MEASURED_WINDOW);
   const to = addDays(day, -1);
   const eaten = s.days.filter((t) => t.day >= from && t.day <= to && t.items > 0);
@@ -229,8 +229,8 @@ export function measuredTdee(vault: Vault, s: HealthSummary, day: string): Measu
 export class Goals {
   private cache = new Map<string, { goal: Goal; mtime: number; size: number }>();
   private loadedAt = 0;
-  private vault: Vault;
-  constructor(vault: Vault) {
+  private vault: LocalVault;
+  constructor(vault: LocalVault) {
     this.vault = vault;
   }
 
@@ -519,7 +519,7 @@ export interface Proposal {
  * streaks, the week's exercise; plus the burn estimates and, when the measured burn has moved away
  * from the one a calorie budget was set against, a proposal (nothing changes until the user says yes).
  */
-export async function goalProgress(vault: Vault, q: { date?: string; slugs?: string[]; status?: GoalStatus | "all" } = {}) {
+export async function goalProgress(vault: LocalVault, q: { date?: string; slugs?: string[]; status?: GoalStatus | "all" } = {}) {
   const day = q.date ? isoDay(q.date) : today();
   const goals = vault.goals.list(q.status ?? (q.slugs ? "all" : undefined)).filter((g) => (q.slugs ? q.slugs.includes(g.meta.slug) : q.status ? true : g.meta.status === "active"));
   const s = await healthSummary(vault, { from: addDays(day, -HISTORY_DAYS), to: day, items: true });
@@ -542,7 +542,7 @@ export async function goalProgress(vault: Vault, q: { date?: string; slugs?: str
 }
 
 /** Reached weight goals are marked achieved (dated the day the trend crossed); returns the slugs. */
-export async function settleReached(vault: Vault, progress: GoalProgress[]): Promise<string[]> {
+export async function settleReached(vault: LocalVault, progress: GoalProgress[]): Promise<string[]> {
   const done: string[] = [];
   for (const g of progress) {
     if (g.status !== "active" || !g.weight?.reached) continue;
@@ -555,7 +555,7 @@ export async function settleReached(vault: Vault, progress: GoalProgress[]): Pro
 }
 
 /** Files a proposal as a question to-do, once (an open one is left as it is). */
-export async function fileProposal(vault: Vault, proposal: Proposal): Promise<string> {
+export async function fileProposal(vault: LocalVault, proposal: Proposal): Promise<string> {
   const open = (await vault.todos.all()).find((t) => t.meta.status === "open" && t.meta.todo_type === "question" && t.meta.origin === "goals");
   if (open) return open.meta.id;
   const r = await vault.todos.add({
@@ -567,7 +567,7 @@ export async function fileProposal(vault: Vault, proposal: Proposal): Promise<st
   return r.id;
 }
 
-function proposalFor(vault: Vault, day: string, measured: MeasuredTdee): Proposal | undefined {
+function proposalFor(vault: LocalVault, day: string, measured: MeasuredTdee): Proposal | undefined {
   if (measured.tdee === undefined) return undefined;
   const budget = vault.goals.activeOn(day).find((g) => g.meta.status === "active" && g.meta.kind === "nutrient" && g.meta.nutrient === "calories" && g.meta.basis);
   if (!budget?.meta.basis) return undefined;
@@ -733,7 +733,7 @@ function rateKgWeek(w: WeightTarget, now: number, day: string, signed = false): 
   return signed ? r : Math.abs(r);
 }
 
-function trendOn(vault: Vault, day: string): number | undefined {
+function trendOn(vault: LocalVault, day: string): number | undefined {
   return weightTrend(vault, day).filter((x) => x.day <= day).at(-1)?.trend;
 }
 

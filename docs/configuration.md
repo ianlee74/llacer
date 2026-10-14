@@ -7,45 +7,45 @@ in the app folder. Nothing here lives in the vault.
 
 | Variable | Used by | Default | What it does |
 |---|---|---|---|
-| `LLACER_VAULT` | everything | not set: the registered brains (below) | One vault folder to use instead of the registered brains (a single brain, nothing saved). `--vault <path>` wins over it. |
+| `LLACER_VAULT` | everything | not set: the registered vaults (below) | One vault folder to use instead of the registered vaults (a single vault, nothing saved). `--vault <path>` wins over it. |
 | `LLACER_DATA` | everything | `%USERPROFILE%\.llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, photos sent from the web app (`uploads/`, kept 7 days), and remote access's files (below). |
-| `LLACER_INDEX` | everything | the app folder (Windows), `~/.cache/llacer` elsewhere | The search index file (a cache; safe to delete). With several brains open, each gets its own file next to it (`<name>-<hash>.sqlite`). |
-| `PORT` | `brain serve` | `4823` (`8080` in the container image) | The plain-HTTP port on 127.0.0.1 (this PC only), when `--port` isn't given. With `LLACER_BEHIND_PROXY`, the port the proxy forwards to instead (127.0.0.1 then gets a free port for the worker). |
-| `LLACER_PUBLIC_ORIGIN` | `brain serve`, `brain passkey add` | not set | Turns on remote access: the HTTPS address other devices use, like `https://llacer.example.com` (a port is optional; 443 by default). The server then also listens over HTTPS on that port on every interface, for that host name only. Its host name is the passkeys' relying-party ID. Needs the next two. See [remote-access.md](remote-access.md). |
-| `LLACER_TLS_CERT` | `brain serve` | not set | The certificate for that name, with its chain (PEM). Reloaded within a few seconds when it changes. |
-| `LLACER_TLS_KEY` | `brain serve` | not set | Its private key (PEM). |
-| `LLACER_REMOTE_UNLOCK_MINUTES` | `brain serve` | `5` | How long a remote unlock of the private tier lasts (never longer than the vault's own `unlock_ttl_minutes`, 15 by default). |
-| `LLACER_SESSION_IDLE_HOURS` | `brain serve` | `168` (7 days) | A remote sign-in ends after this long unused. |
-| `LLACER_SESSION_MAX_DAYS` | `brain serve` | `30` | A remote sign-in ends after this long, used or not. |
-| `LLACER_BEHIND_PROXY` | `brain serve`, `brain passkey add` | `false` | `true` when a reverse proxy in front of llacer ends TLS for `LLACER_PUBLIC_ORIGIN` (a container behind Azure Container Apps' ingress, Caddy, nginx…). llacer then listens over plain HTTP at `PORT` for the proxy, with the same passkey, CSRF and host rules as HTTPS, and needs no `LLACER_TLS_CERT`/`LLACER_TLS_KEY` (it refuses them). Requests must carry `X-Forwarded-Proto: https`; nothing on that port is ever treated as this PC, and `/mcp`, `/worker/*`, `/signin` and `/api/passkeys/link` aren't served there. Only expose that port to the proxy. See [container.md](container.md). |
-| `LLACER_LINK_LISTEN` | `brain serve`, `brain link add` | not set (off) | Lets other computers' llacer reach this one's brains over the local network (see *Brains on other computers*): a port (`4824`, every interface) or `host:port` (`192.168.1.20:4824`). Plain HTTP that serves only `/link` and `/healthz`; every link request is encrypted and authenticated with its own key. Allow the port through the firewall for your home network only. Not needed between two llacers on one computer, or over `LLACER_PUBLIC_ORIGIN`. |
-| `LLACER_LISTEN_HOST` | `brain serve` | `0.0.0.0` | With `LLACER_BEHIND_PROXY`: the address the proxy's listener binds to (`127.0.0.1` when the proxy runs beside llacer, for example). Not allowed without it. |
-| `LLACER_LOG_FORMAT` | `brain serve`, `brain worker` | `text` (`json` in the container image) | `json` prints one JSON object per line on stdout (`time`, `level`, `source`, `msg`, and an audit event's fields) for a log collector. Neither format ever includes request paths, vault content, passphrases, cookies or tokens. |
-| `ANTHROPIC_API_KEY` | `brain serve`, `brain worker` | not set | Turns on the API-key fallback (below). Never passed to Claude Code. |
+| `LLACER_INDEX` | everything | the app folder (Windows), `~/.cache/llacer` elsewhere | The search index file (a cache; safe to delete). With several vaults open, each gets its own file next to it (`<name>-<hash>.sqlite`). |
+| `PORT` | `llacer serve` | `4823` (`8080` in the container image) | The plain-HTTP port on 127.0.0.1 (this PC only), when `--port` isn't given. With `LLACER_BEHIND_PROXY`, the port the proxy forwards to instead (127.0.0.1 then gets a free port for the worker). |
+| `LLACER_PUBLIC_ORIGIN` | `llacer serve`, `llacer passkey add` | not set | Turns on remote access: the HTTPS address other devices use, like `https://llacer.example.com` (a port is optional; 443 by default). The server then also listens over HTTPS on that port on every interface, for that host name only. Its host name is the passkeys' relying-party ID. Needs the next two. See [remote-access.md](remote-access.md). |
+| `LLACER_TLS_CERT` | `llacer serve` | not set | The certificate for that name, with its chain (PEM). Reloaded within a few seconds when it changes. |
+| `LLACER_TLS_KEY` | `llacer serve` | not set | Its private key (PEM). |
+| `LLACER_REMOTE_UNLOCK_MINUTES` | `llacer serve` | `5` | How long a remote unlock of the private tier lasts (never longer than the vault's own `unlock_ttl_minutes`, 15 by default). |
+| `LLACER_SESSION_IDLE_HOURS` | `llacer serve` | `168` (7 days) | A remote sign-in ends after this long unused. |
+| `LLACER_SESSION_MAX_DAYS` | `llacer serve` | `30` | A remote sign-in ends after this long, used or not. |
+| `LLACER_BEHIND_PROXY` | `llacer serve`, `llacer passkey add` | `false` | `true` when a reverse proxy in front of llacer ends TLS for `LLACER_PUBLIC_ORIGIN` (a container behind Azure Container Apps' ingress, Caddy, nginx…). llacer then listens over plain HTTP at `PORT` for the proxy, with the same passkey, CSRF and host rules as HTTPS, and needs no `LLACER_TLS_CERT`/`LLACER_TLS_KEY` (it refuses them). Requests must carry `X-Forwarded-Proto: https`; nothing on that port is ever treated as this PC, and `/mcp`, `/worker/*`, `/signin` and `/api/passkeys/link` aren't served there. Only expose that port to the proxy. See [container.md](container.md). |
+| `LLACER_LINK_LISTEN` | `llacer serve`, `llacer link add` | not set (off) | Lets other computers' llacer reach this one's vaults over the local network (see *Vaults on other computers*): a port (`4824`, every interface) or `host:port` (`192.168.1.20:4824`). Plain HTTP that serves only `/link` and `/healthz`; every link request is encrypted and authenticated with its own key. Allow the port through the firewall for your home network only. Not needed between two llacers on one computer, or over `LLACER_PUBLIC_ORIGIN`. |
+| `LLACER_LISTEN_HOST` | `llacer serve` | `0.0.0.0` | With `LLACER_BEHIND_PROXY`: the address the proxy's listener binds to (`127.0.0.1` when the proxy runs beside llacer, for example). Not allowed without it. |
+| `LLACER_LOG_FORMAT` | `llacer serve`, `llacer worker` | `text` (`json` in the container image) | `json` prints one JSON object per line on stdout (`time`, `level`, `source`, `msg`, and an audit event's fields) for a log collector. Neither format ever includes request paths, vault content, passphrases, cookies or tokens. |
+| `ANTHROPIC_API_KEY` | `llacer serve`, `llacer worker` | not set | Turns on the API-key fallback (below). Never passed to Claude Code. |
 | `LLACER_API_MODEL` | the API fallback | `claude-sonnet-5-5` | The model the fallback uses. |
 | `LLACER_API_EFFORT` | the API fallback | `medium` | `low`, `medium`, `high`, `xhigh` or `max`. Lower is cheaper and faster; higher thinks harder. |
 | `ANTHROPIC_BASE_URL` | the API fallback | the Claude API | Read by the Anthropic SDK, for a proxy or gateway. |
-| `LLACER_MAP_TILES` | `brain serve` | not set (off) | A map tile server for Explore's Places lens, like `https://tile.openstreetmap.org/{z}/{x}/{y}.png` (`https://` with `{z}`, `{x}` and `{y}`). **A privacy choice:** each browser that shows the map then fetches images from that server, which sees the device's address and which area it's looking at. Unset, the lens draws the places' coordinates on a plain latitude/longitude grid and fetches nothing from elsewhere. Each device can still turn tiles off (the map's **Map tiles** button). Follow the tile server's usage policy. `off` turns it off when `config.json` sets it. |
-| `LLACER_MAP_TILES_ATTRIBUTION` | `brain serve` | `Map tiles: <host>` | The credit shown on the map, like `© OpenStreetMap contributors`. |
-| `LLACER_JOURNAL_NUDGE_HOURS` | `brain serve` | `4` | The journal nudge: after this many hours without a journal entry you wrote (research's don't count), the web app shows a ✎ indicator and Windows shows a toast. Only the latest is kept: a new one replaces the last, and writing an entry, or adding to one (the daily check-in appends to one entry all day), clears both and restarts the clock. Still nothing hours later, it's raised again. Its **Journal now** opens the app and starts the daily check-in (the `journal-today` skill). `off` (or `0`) turns it off. No toasts in a container or off Windows; the indicator still shows. |
+| `LLACER_MAP_TILES` | `llacer serve` | not set (off) | A map tile server for Explore's Places lens, like `https://tile.openstreetmap.org/{z}/{x}/{y}.png` (`https://` with `{z}`, `{x}` and `{y}`). **A privacy choice:** each browser that shows the map then fetches images from that server, which sees the device's address and which area it's looking at. Unset, the lens draws the places' coordinates on a plain latitude/longitude grid and fetches nothing from elsewhere. Each device can still turn tiles off (the map's **Map tiles** button). Follow the tile server's usage policy. `off` turns it off when `config.json` sets it. |
+| `LLACER_MAP_TILES_ATTRIBUTION` | `llacer serve` | `Map tiles: <host>` | The credit shown on the map, like `© OpenStreetMap contributors`. |
+| `LLACER_JOURNAL_NUDGE_HOURS` | `llacer serve` | `4` | The journal nudge: after this many hours without a journal entry you wrote (research's don't count), the web app shows a ✎ indicator and Windows shows a toast. Only the latest is kept: a new one replaces the last, and writing an entry, or adding to one (the daily check-in appends to one entry all day), clears both and restarts the clock. Still nothing hours later, it's raised again. Its **Journal now** opens the app and starts the daily check-in (the `journal-today` skill). `off` (or `0`) turns it off. No toasts in a container or off Windows; the indicator still shows. |
 | `LLACER_USDA_API_KEY` | the `food_lookup` tool | `DEMO_KEY` | Your free [api.data.gov](https://api.data.gov/signup/) key for USDA FoodData Central, where food lookups find nutrition. `DEMO_KEY` works, but only for a few lookups an hour per IP address. |
-| `LLACER_FOOD_WEB` | `brain serve`, `brain worker` | `auto` | Whether the web app's chat may search the web, and only to find a food's nutrition facts. `auto`: in Claude Code mode (your subscription), not with the API key, where each search is billed; there a food that needs the web is saved as an estimate and the research routine looks it up later (see [research-task.md](research-task.md)). `on`: with the API key too (Anthropic's server-side web search and fetch, up to 5 each per turn). `off`: never. |
+| `LLACER_FOOD_WEB` | `llacer serve`, `llacer worker` | `auto` | Whether the web app's chat may search the web, and only to find a food's nutrition facts. `auto`: in Claude Code mode (your subscription), not with the API key, where each search is billed; there a food that needs the web is saved as an estimate and the research routine looks it up later (see [research-task.md](research-task.md)). `on`: with the API key too (Anthropic's server-side web search and fetch, up to 5 each per turn). `off`: never. |
 | `LLACER_HEALTH_UNITS` | the food and health tools, the Health view | `us` | `us` shows weights in lb and amounts in US units; `metric` shows kg. Stored values are metric either way. Also the unit of a bare number given as a weight ("182.4" means lb with `us`). |
 | `LLACER_DENYLIST` | `npm run check:private`, the pre-commit hook | `<app folder>/denylist.txt` | Personal terms that must not be committed (contributors only). |
 
 ## Command-line flags
 
-`brain serve [--port N] [--no-worker] [--no-open] [--new-token] [--claude <path>] [--model M]`
+`llacer serve [--port N] [--no-worker] [--no-open] [--new-token] [--claude <path>] [--model M]`
 
-- Reads every enabled brain (see *Brains* below); each browser tab can pick others.
+- Reads every enabled vault (see *Vaults* below); each browser tab can pick others.
 
 - `--claude <path>`: the Claude Code command, if it isn't on `PATH` as `claude`.
 - `--model M`: the model for Claude Code turns (passed to `claude --model`). The API fallback
   uses `LLACER_API_MODEL` instead.
-- `--no-worker`: serve without running chat turns; start `brain worker` separately (same flags).
+- `--no-worker`: serve without running chat turns; start `llacer worker` separately (same flags).
 - `--new-token`: a new browser sign-in code, which signs every browser on this PC out.
 
-`brain passkey add [--name N] [--no-qr] | list | remove <name or id>`
+`llacer passkey add [--name N] [--no-qr] | list | remove <name or id>`
 
 - `add` prints a one-time link (`<public origin>/enroll#…`, 10 minutes) that adds a passkey on
   the device that opens it. `--name` pre-fills its label on that device's page. A new link
@@ -54,133 +54,133 @@ in the app folder. Nothing here lives in the vault.
   never has it). The PC's web app makes the same link and code with its "Add a device" button.
 - `remove` signs out the browsers that signed in with that passkey.
 
-`brain service install | remove | status` (Windows)
+`llacer service install | remove | status` (Windows)
 
-- `install` creates the `llacer` scheduled task: `brain serve --no-open` at your sign-in, as you,
-  for every registered brain (only the `--vault` folder if given; and `--claude`, `--model`,
+- `install` creates the `llacer` scheduled task: `llacer serve --no-open` at your sign-in, as you,
+  for every registered vault (only the `--vault` folder if given; and `--claude`, `--model`,
   `--port` if given). It starts it right away too.
 
-`brain brains list | add <path> [--name N] [--color C] | connect <code> [--name N] [--color C] | remove <id> | enable <id> | disable <id> | default <id> | rename <id> --name N`
+`llacer vaults list | add <path> [--name N] [--color C] | connect <code> [--name N] [--color C] | remove <id> | enable <id> | disable <id> | default <id> | rename <id> --name N`
 
-- Manages the registered brains (below). `remove` only unregisters a brain; its files stay.
-  `brain init <path> --name N` creates a vault and registers it. `connect` adds a brain that
+- Manages the registered vaults (below). `remove` only unregisters a vault; its files stay.
+  `llacer init <path> --name N` creates a vault and registers it. `connect` adds a vault that
   another computer's llacer serves, from a connection code made there.
 
-`brain link add [--brain ID] [--name N] | list | remove <id|name>`
+`llacer link add [--vault ID] [--name N] | list | remove <id|name>`
 
-- Connection codes for other computers' llacer to use one of this computer's brains (default: the
-  default brain). `add` prints a code for each address this server can be reached at (the public
+- Connection codes for other computers' llacer to use one of this computer's vaults (default: the
+  default vault). `add` prints a code for each address this server can be reached at (the public
   origin, the `LLACER_LINK_LISTEN` port on each network address, 127.0.0.1); it's shown once.
   `remove` cuts that computer off.
 
-`--brain <id>` picks the brain `doctor`, `tag`, `index-photos` and `passphrase` work on (default:
-the default brain). `doctor` without it checks every brain.
+`--vault <id>` picks the vault `doctor`, `tag`, `index-photos` and `passphrase` work on (default:
+the default vault). `doctor` without it checks every vault.
 
-## Brains
+## Vaults
 
-A brain is a vault: keep personal, work and demo data apart, and read any of them together.
-Each brain is an ordinary vault folder with its own private key and passphrase, research sources,
+Keep personal, work and demo data in separate vaults, and read any of them together.
+Each vault is an ordinary vault folder with its own private key and passphrase, research sources,
 tags and index.
 
-- **Registered** in the app folder's `config.json` (`brains`, `default_brain`): with
-  `brain brains …`, `brain init`, or the web app's **Manage brains** (on the PC).
-- **Enabled** brains are read together by default: `brain serve`, the web app and the MCP server
-  (Claude Code, Claude Desktop). A web app tab can pick other brains with the masthead's brain
-  picker (for that tab only); MCP tools take `brains`.
-- **Writes** go to the **default brain**, unless they name another (`brain` on MCP tools). Changes
-  to an existing entry, to-do or topic stay in its own brain, and a research run's entries go to
-  the brain it started in.
-- **The same topic in two brains** (the same slug, say a coworker who's also a friend) reads as one
-  topic, its fields merged and each brain's own text kept; that's how brains link up. Changing it
-  needs `brain`. Entries keep their ids, which are unique across brains.
-- **Unlocking:** a passphrase is tried on every locked brain, so brains that share one unlock
+- **Registered** in the app folder's `config.json` (`vaults`, `default_vault`): with
+  `llacer vaults …`, `llacer init`, or the web app's **Manage vaults** (on the PC).
+- **Enabled** vaults are read together by default: `llacer serve`, the web app and the MCP server
+  (Claude Code, Claude Desktop). A web app tab can pick other vaults with the masthead's vault
+  picker (for that tab only); MCP tools take `vaults`.
+- **Writes** go to the **default vault**, unless they name another (`vault` on MCP tools). Changes
+  to an existing entry, to-do or topic stay in its own vault, and a research run's entries go to
+  the vault it started in.
+- **The same topic in two vaults** (the same slug, say a coworker who's also a friend) reads as one
+  topic, its fields merged and each vault's own text kept; that's how vaults link up. Changing it
+  needs `vault`. Entries keep their ids, which are unique across vaults.
+- **Unlocking:** a passphrase is tried on every locked vault, so vaults that share one unlock
   together; the others are asked for by name.
-- **The Today and Projects views** show the day's journal, projects, drafts and to-dos from every brain read, each with
-  its brain's dot. Something new goes to its project's brain (a new project to the brain picked
-  beside its name); a draft given a project in another brain moves there. **Converse's
-  suggestions** come from the default brain's agenda plus the other brains' to-dos, and **the
-  journal nudge** watches the default brain.
-- **On another computer:** a brain can be one that another computer's llacer serves (below).
-- **One folder only:** `--vault <path>` (or `LLACER_VAULT`) uses that folder as the only brain and
-  never changes the registry. `brain setup` no longer writes `--vault` into Claude's config; a
-  registration from before brains that has it sees one brain (`brain doctor` says so, and
-  `brain setup` offers to replace it).
+- **The Today and Projects views** show the day's journal, projects, drafts and to-dos from every vault read, each with
+  its vault's dot. Something new goes to its project's vault (a new project to the vault picked
+  beside its name); a draft given a project in another vault moves there. **Converse's
+  suggestions** come from the default vault's agenda plus the other vaults' to-dos, and **the
+  journal nudge** watches the default vault.
+- **On another computer:** a vault can be one that another computer's llacer serves (below).
+- **One folder only:** `--vault <path>` (or `LLACER_VAULT`) uses that folder as the only vault and
+  never changes the registry. `llacer setup` no longer writes `--vault` into Claude's config; a
+  registration from before multiple vaults that has it sees one vault (`llacer doctor` says so, and
+  `llacer setup` offers to replace it).
 
-### Brains on other computers
+### Vaults on other computers
 
-Each computer runs its own `brain serve` for the brains it keeps, say your personal brain at home
-and your work brain on the work laptop. Either can use the other's brains alongside its own:
+Each computer runs its own `llacer serve` for the vaults it keeps, say your personal vault at home
+and your work vault on the work laptop. Either can use the other's vaults alongside its own:
 
-1. On the computer with the brain (the work laptop), make a connection code: **Manage brains →
-   Let another computer connect**, or `brain link add --name "Home PC"`. For another computer to
+1. On the computer with the vault (the work laptop), make a connection code: **Manage vaults →
+   Let another computer connect**, or `llacer link add --name "Home PC"`. For another computer to
    reach it, set `LLACER_LINK_LISTEN` there first (say `4824`), or use its remote access name
    (`LLACER_PUBLIC_ORIGIN`). A code looks like `http://192.168.1.30:4824#llk1.3f9a1c20.…`.
-2. On the computer that will use it (home), paste it into **Manage brains → Add a brain → On
-   another computer**, or run `brain brains connect <code>`.
+2. On the computer that will use it (home), paste it into **Manage vaults → Add a vault → On
+   another computer**, or run `llacer vaults connect <code>`.
 
 How it works:
 
-- **Nothing of its documents is copied here.** This computer keeps the brain's *catalogue*: the
+- **Nothing of its documents is copied here.** This computer keeps the vault's *catalogue*: the
   index material the combined views need (each entry's and topic's frontmatter without its text,
   encrypted parts or contact details; the to-dos' frontmatter; the tag definitions; whether its
-  private tier is unlocked), in memory and in `remote-<id>.sqlite` next to the folder brains'
+  private tier is unlocked), in memory and in `remote-<id>.sqlite` next to the folder vaults'
   indexes. It is fetched when llacer starts and kept current within seconds while the other
   computer is on, so lists, merged topics, connections and the timeline work across both computers
   as with folders. Private entries are listed only while that computer is unlocked, as there.
 - **Texts, searches and records** come from the other computer each time: an entry's text (and
   history), a topic's notes and contact details, a search (which runs on that computer's own
   index; the hits are interleaved with this computer's). Nothing of them is stored here.
-- **While the other computer is off**, lists still work from the catalogue (Manage brains and the
+- **While the other computer is off**, lists still work from the catalogue (Manage vaults and the
   picker say "offline" and how old it is); texts, searches of it and changes say it can't be reached.
-- **Changes** to that brain (from the web app or Claude's tools) go to its own server, which makes
+- **Changes** to that vault (from the web app or Claude's tools) go to its own server, which makes
   them in its vault; its catalogue here is brought up to date before the answer comes back, so a
   change reads back at once.
-- **Unlocking** sends the passphrase to the brain's own server over the encrypted link, which
+- **Unlocking** sends the passphrase to the vault's own server over the encrypted link, which
   unlocks there (the private data stays there; its private entries then list here and read from
   there). Locking here locks it there. Give the passphrase once, when connecting or in the unlock
-  dialog with **Remember** ticked, and from then on unlocking the default brain unlocks it too
+  dialog with **Remember** ticked, and from then on unlocking the default vault unlocks it too
   (below, *Remembered passphrases*).
 - **The link** is encrypted and authenticated end to end with a key derived from the code's secret
   (AES-256-GCM), with protection against replayed requests, so it's safe over plain HTTP on your
   home network; over the internet, prefer the HTTPS remote-access name. The secret is kept in this
   computer's `config.json` and never shown to browsers; the other computer keeps only the key, in
-  its `links.json`. Anyone with the code can read and change that brain, so treat it like a
-  password; `brain link remove` (or **Remove** in Manage brains) cuts it off.
+  its `links.json`. Anyone with the code can read and change that vault, so treat it like a
+  password; `llacer link remove` (or **Remove** in Manage vaults) cuts it off.
 - **The two computers' clocks** must be within 5 minutes of each other.
-- **What it doesn't do:** a link reaches one brain (make one code per brain), research runs on the
-  brain's own computer (its sources are there), a brain on another computer can't be the default
-  brain, and one can't be passed on: connect to the computer that has it.
-- **A demo brain on the same computer** can simply be a folder (`brain brains add`); a second
-  `brain serve` on this computer works too, with the code's `http://127.0.0.1:…` address.
+- **What it doesn't do:** a link reaches one vault (make one code per vault), research runs on the
+  vault's own computer (its sources are there), a vault on another computer can't be the default
+  vault, and one can't be passed on: connect to the computer that has it.
+- **A demo vault on the same computer** can simply be a folder (`llacer vaults add`); a second
+  `llacer serve` on this computer works too, with the code's `http://127.0.0.1:…` address.
 
 ### Remembered passphrases
 
-Each brain has its own passphrase. Rather than typing every one, give the other brains'
-passphrases once and llacer remembers them, each encrypted to the default brain's own key
+Each vault has its own passphrase. Rather than typing every one, give the other vaults'
+passphrases once and llacer remembers them, each encrypted to the default vault's own key
 (`keyring\<id>.age` in the app folder): writing one needs only that public key, reading them
-needs the default brain's identity, which is in memory only while it is unlocked. So unlocking the
-default brain with its passphrase unlocks the other brains too: a folder brain with its identity
-file, a brain on another computer by sending its passphrase over the encrypted link. A remembered
+needs the default vault's identity, which is in memory only while it is unlocked. So unlocking the
+default vault with its passphrase unlocks the other vaults too: a folder vault with its identity
+file, a vault on another computer by sending its passphrase over the encrypted link. A remembered
 passphrase that stops working (changed on its computer) is reported and asked for again.
 
-- **Give one:** when connecting (the connect form's passphrase field, or `brain brains connect`
+- **Give one:** when connecting (the connect form's passphrase field, or `llacer vaults connect`
   asks), in the unlock dialog's second step (**Remember this passphrase**, ticked by default), in
-  **Manage brains → Remember it**, or `brain brains passphrase <id>`. It is checked first: a brain
+  **Manage vaults → Remember it**, or `llacer vaults passphrase <id>`. It is checked first: a vault
   on another computer is unlocked there and locked again at once (unless it was unlocked already);
-  a folder brain's identity file is opened with it.
-- **Forget one:** **Manage brains → Forget**, `brain brains passphrase <id> --forget`, or by
-  removing the brain.
-- **Changing the default brain** re-encrypts them to the new default's key while the old default
+  a folder vault's identity file is opened with it.
+- **Forget one:** **Manage vaults → Forget**, `llacer vaults passphrase <id> --forget`, or by
+  removing the vault.
+- **Changing the default vault** re-encrypts them to the new default's key while the old default
   is unlocked; otherwise they are forgotten (the server log says so) and must be given again.
-- The default brain must be a folder on this computer with a private tier for any of this; its own
+- The default vault must be a folder on this computer with a private tier for any of this; its own
   passphrase is never stored.
 
 ## The app folder's `config.json`
 
-Written by `brain setup` and `brain brains`, which save the registered brains (`brains`, each
-`{id, name, path, enabled, color?}`, or `{id, name, url, token, enabled, color?}` for a brain on
-another computer) and the `default_brain`. A file from before brains has a single
-`vault` instead: it reads as one brain, `personal`, and is rewritten in the new form on the first
+Written by `llacer setup` and `llacer vaults`, which save the registered vaults (`vaults`, each
+`{id, name, path, enabled, color?}`, or `{id, name, url, token, enabled, color?}` for a vault on
+another computer) and the `default_vault`. A file from before multiple vaults has a single
+`vault` instead: it reads as one vault, `personal`, and is rewritten in the new form on the first
 change. You can add the remote access and map tile settings here instead of environment variables
 (handy for the background task); an environment variable wins over its key:
 
@@ -201,13 +201,13 @@ change. You can add the remote access and map tile settings here instead of envi
 
 ```json
 {
-  "brains": [
+  "vaults": [
     { "id": "personal", "name": "Personal", "path": "C:\\Users\\maya\\llacer", "enabled": true },
     { "id": "work", "name": "Work", "path": "D:\\Work\\llacer", "enabled": true, "color": "#e8590c" },
     { "id": "demo", "name": "Demo", "path": "C:\\Users\\maya\\llacer-demo", "enabled": false },
     { "id": "laptop", "name": "Laptop", "url": "http://192.168.1.30:4824", "token": "llk1.3f9a1c20.…", "enabled": true }
   ],
-  "default_brain": "personal",
+  "default_vault": "personal",
   "public_origin": "https://llacer.example.com",
   "tls_cert": "C:\\ProgramData\\llacer-tls\\llacer.example.com-chain.pem",
   "tls_key": "C:\\ProgramData\\llacer-tls\\llacer.example.com-key.pem"
@@ -222,16 +222,16 @@ None of these are in the vault, and none hold a secret that signs anyone in:
 |---|---|
 | `passkeys.json` | The enrolled passkeys: name, credential ID, public key, sign counter, dates. |
 | `sessions.json` | Signed-in browsers: a hash of each cookie, its passkey, and when it signed in, was last seen, and last checked the passkey. |
-| `enrollment.json` | The pending `brain passkey add` link (a hash of it) and when it expires. Deleted once used. |
-| `links.json` | Connection codes made here (`brain link add`): each one's name, brain and key (derived from its secret; anyone with this file could use the links, so it's private like `config.json`), when it was made and last used. |
-| `keyring\` | Other brains' remembered passphrases, one file per brain, each encrypted to the default brain's key (readable only while it is unlocked). |
-| `remote-<id>.sqlite` | A brain on another computer's catalogue (titles, dates, tags, links; no texts), in the cache folder next to the indexes. Safe to delete; it's fetched again. |
+| `enrollment.json` | The pending `llacer passkey add` link (a hash of it) and when it expires. Deleted once used. |
+| `links.json` | Connection codes made here (`llacer link add`): each one's name, vault and key (derived from its secret; anyone with this file could use the links, so it's private like `config.json`), when it was made and last used. |
+| `keyring\` | Other vaults' remembered passphrases, one file per vault, each encrypted to the default vault's key (readable only while it is unlocked). |
+| `remote-<id>.sqlite` | A vault on another computer's catalogue (titles, dates, tags, links; no texts), in the cache folder next to the indexes. Safe to delete; it's fetched again. |
 | `unlock.log` | Every unlock, lock, automatic lock, refused unlock, passkey sign-in, enrollment and sign-out: time, where from (`local`, `remote` with the passkey's name and IP address, `unlock page`, `timer`, `link` with the connection's name and IP address). One JSON object per line. |
-| `service\` | `brain service`'s script and task definition, and the server's output (`serve.log`, `serve.err.log`). |
+| `service\` | `llacer service`'s script and task definition, and the server's output (`serve.log`, `serve.err.log`). |
 
 ## Signing in
 
-- **On the PC** (`http://127.0.0.1:4823` or `localhost`): the link `brain serve` prints sets a
+- **On the PC** (`http://127.0.0.1:4823` or `localhost`): the link `llacer serve` prints sets a
   cookie, as before. No passkey needed. Unlocking asks only for the vault passphrase and lasts
   the vault's `unlock_ttl_minutes`.
 - **From another device** (`LLACER_PUBLIC_ORIGIN`, over HTTPS): a passkey. The session cookie is

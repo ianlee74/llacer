@@ -1,4 +1,4 @@
-// `brain serve`: one process that owns the vaults ("brains") and serves
+// `llacer serve`: one process that owns the vaults and serves
 //   /            the web app (web/dist), no sign-in needed: it holds no data
 //   /api/*       the browser API, behind the sign-in cookie
 //   /worker/*    the worker's long poll (src/agent/worker.ts), behind the worker token
@@ -18,8 +18,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Vault } from "../core/vault.ts";
-import { BrainSet, addBrain, addRemoteBrain, removeBrain, setDefaultBrain, updateBrain, type BrainDef } from "../core/brains.ts";
+import { LocalVault, isVault } from "../core/vault.ts";
+import { VaultSet, addVault, addRemoteVault, removeVault, setDefaultVault, updateVault, type VaultDef } from "../core/vaults.ts";
 import * as keyring from "../core/keyring.ts";
 import { generateKeypair, openIdentity, protectIdentity, recoveryPhrase } from "../core/crypto.ts";
 import { PasskeyUnlockError, type Rp } from "../core/passkey-unlock.ts";
@@ -29,7 +29,7 @@ import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
 import { appDataDir } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { CSRF_HEADER, type AuthState, type BrainStatus, type BrainsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse } from "../shared/api.ts";
+import { CSRF_HEADER, type AuthState, type VaultStatus, type VaultsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse } from "../shared/api.ts";
 import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from "./links.ts";
 import { JobQueue, type Job } from "./jobs.ts";
 import { ConversationLocked, ConversationStore, compactEvents } from "./conversations.ts";
@@ -37,7 +37,7 @@ import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
 import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
-import { handleWorkAcross } from "./work-brains.ts";
+import { handleWorkAcross } from "./work-vaults.ts";
 import { handleHealth } from "./health.ts";
 import { FamilyError, addFamilyLink, familyTree, removeFamilyLink, selfSlug, setGender } from "./family.ts";
 import { ContactError, updateContact } from "./contact.ts";
@@ -55,7 +55,7 @@ import type { MemberSession } from "../core/union.ts";
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WEB_DIST = path.join(REPO, "web", "dist");
 
-/** Where a running server tells a standalone worker (`brain worker`) how to reach it. */
+/** Where a running server tells a standalone worker (`llacer worker`) how to reach it. */
 export function serverInfoPath(): string {
   return path.join(appDataDir(), "server.json");
 }
@@ -179,9 +179,9 @@ export interface LlacerServerOptions {
   log?: Log;
   /** Explore's map tiles from an external server (default: none, a plain grid). */
   mapTiles?: MapTiles | null;
-  /** The journal nudge (`brain serve` starts it): shown in /api/context. */
+  /** The journal nudge (`llacer serve` starts it): shown in /api/context. */
   nudge?: JournalNudge | null;
-  /** Where other computers' llacer reach this one's brains, besides the public origin (src/server/links.ts). */
+  /** Where other computers' llacer reach this one's vaults, besides the public origin (src/server/links.ts). */
   linkListen?: { host: string; port: number } | null;
 }
 
@@ -206,10 +206,10 @@ export class LlacerServer {
   private https: HttpsServer | null = null;
   private proxy: Server | null = null;
   private linkServer: Server | null = null;
-  /** Other computers' llacer, reaching this one's brains (POST /link). */
+  /** Other computers' llacer, reaching this one's vaults (POST /link). */
   readonly links: LinkServer;
   private unwatchTls: (() => void) | null = null;
-  readonly brains: BrainSet;
+  readonly vaults: VaultSet;
   private webRoot: string;
   private opts: LlacerServerOptions;
   private log: Log;
@@ -222,7 +222,7 @@ export class LlacerServer {
   private busy = () => Date.now() - this.lastActivity < ACTIVE_MS || this.jobs.active;
   private watch = (b: { reader: { session: MemberSession } }) => {
     b.reader.session.lockListeners.add(this.onLocked);
-    if ("keepAlive" in b.reader.session) b.reader.session.keepAlive = this.busy; // brains on this computer
+    if ("keepAlive" in b.reader.session) b.reader.session.keepAlive = this.busy; // vaults on this computer
   };
   /** Who asked for the lock that's about to happen (for the audit log). */
   private lockOrigin: Omit<AuditEvent, "event"> | null = null;
@@ -241,34 +241,34 @@ export class LlacerServer {
   readonly host = "127.0.0.1";
 
   /**
-   * `brains`: the registered brains (their default brain open), or one Vault that's already open.
-   * Reads span the brains the browser selects (the x-llacer-brains header), else the enabled ones;
-   * writes go to one brain (BrainSet.writeTarget).
+   * `vaults`: the registered vaults (their default vault open), or one LocalVault that's already open.
+   * Reads span the vaults the browser selects (the x-llacer-vaults header), else the enabled ones;
+   * writes go to one vault (VaultSet.writeTarget).
    */
-  constructor(brains: BrainSet | Vault, opts: LlacerServerOptions = {}) {
-    this.brains = brains instanceof Vault ? BrainSet.fromVault(brains) : brains;
+  constructor(vaults: VaultSet | LocalVault, opts: LlacerServerOptions = {}) {
+    this.vaults = vaults instanceof LocalVault ? VaultSet.fromVault(vaults) : vaults;
     this.opts = opts;
-    // One passphrase tries every open brain; the chat's tools still work on the default brain.
-    this.context = opts.context ?? new McpContext(this.brains, { unlock: new UnlockPrompt(() => this.unlockTargets(), { defaultId: () => this.brains.defaultId, keyringDir: opts.authDir }) });
+    // One passphrase tries every open vault; the chat's tools still work on the default vault.
+    this.context = opts.context ?? new McpContext(this.vaults, { unlock: new UnlockPrompt(() => this.unlockTargets(), { defaultId: () => this.vaults.defaultId, keyringDir: opts.authDir }) });
     this.browserToken = opts.browserToken ?? randomBytes(12).toString("hex");
     this.webRoot = opts.webRoot ?? WEB_DIST;
     this.remote = opts.remote ?? null;
     this.auth = this.remote ? new RemoteAuth(this.remote, { dir: opts.authDir, now: opts.clock }) : null;
     this.log = opts.log ?? logger("server");
     this.audit = opts.audit ?? new AuditLog({ log: this.log });
-    this.links = new LinkServer(this.brains, { dir: opts.authDir, audit: this.audit, log: (msg) => this.log(msg), unlockMinutes: this.remote?.unlockMinutes });
-    // Conversations are kept with the default brain (a folder on this computer).
+    this.links = new LinkServer(this.vaults, { dir: opts.authDir, audit: this.audit, log: (msg) => this.log(msg), unlockMinutes: this.remote?.unlockMinutes });
+    // Conversations are kept with the default vault (a folder on this computer).
     this.conversations = new ConversationStore(this.vault, opts.conversationsDir);
     this.jobs.onFinish = (job) => void this.recordTurn(job).catch((err) => this.log(`llacer: couldn't save a conversation turn: ${err.message}`, { level: "warn" }));
   }
 
-  /** The default brain's vault: where writes go unless one names another brain. */
-  get vault(): Vault {
-    return this.brains.default().vault;
+  /** The default vault's LocalVault: where writes go unless one names another vault. */
+  get vault(): LocalVault {
+    return this.vaults.default().local;
   }
 
   private unlockTargets() {
-    return this.brains.unlockTargets();
+    return this.vaults.unlockTargets();
   }
 
   /** A finished turn goes into its conversation's history (unless it didn't run: waiting for the OK to use API credits). */
@@ -297,7 +297,7 @@ export class LlacerServer {
     const handler = (via: Listener) => (req: IncomingMessage, res: ServerResponse) => {
       this.handle(req, res, via).catch((err) => {
         if (res.headersSent) { res.end(); return; }
-        // A LinkError says why a brain on another computer couldn't answer (503 while it's off).
+        // A LinkError says why a vault on another computer couldn't answer (503 while it's off).
         send(res, err instanceof HttpError || err instanceof PasskeyUnlockError ? err.status : err instanceof AuthError ? 400 : err instanceof LinkError && err.offline ? 503 : 500, { error: err.message });
       });
     };
@@ -327,9 +327,9 @@ export class LlacerServer {
       });
       this.linkPort = (this.linkServer.address() as any).port;
     }
-    for (const b of this.brains.openBrains()) this.watch(b);
-    this.brains.onOpen = (b) => this.watch(b);
-    this.context.unlock.onUnlock = (via, minutes, _brains, passkey) => {
+    for (const b of this.vaults.openVaults()) this.watch(b);
+    this.vaults.onOpen = (b) => this.watch(b);
+    this.context.unlock.onUnlock = (via, minutes, _vaults, passkey) => {
       if (via === "page") this.audit.record({ event: "unlock", origin: "unlock page", minutes, ...(passkey ? { method: "passkey" as const, unlock_passkey: passkey } : {}) });
     };
     const info: ServerInfo = { url: this.origin, worker_token: this.workerToken, pid: process.pid };
@@ -357,11 +357,11 @@ export class LlacerServer {
 
   async stop(): Promise<void> {
     await rm(serverInfoPath(), { force: true });
-    for (const b of this.brains.openBrains()) {
+    for (const b of this.vaults.openVaults()) {
       b.reader.session.lockListeners.delete(this.onLocked);
       if ("keepAlive" in b.reader.session) b.reader.session.keepAlive = null;
     }
-    this.brains.onOpen = null;
+    this.vaults.onOpen = null;
     this.unwatchTls?.();
     this.jobs.close();
     this.links.close();
@@ -451,7 +451,7 @@ export class LlacerServer {
       if (req.method !== "GET" && req.headers[CSRF_HEADER] !== "1") throw new HttpError(403, `Missing the ${CSRF_HEADER} header.`);
       if (p === "/api/auth" || p.startsWith("/api/auth/")) return this.handleAuth(req, res, p, who);
       if (who.where === "local" ? !this.authorized(req) : !who.session) {
-        throw new HttpError(401, who.where === "local" ? "Not signed in. Open the link `brain serve` printed." : "Not signed in. Sign in with your passkey.");
+        throw new HttpError(401, who.where === "local" ? "Not signed in. Open the link `llacer serve` printed." : "Not signed in. Sign in with your passkey.");
       }
       return this.handleApi(req, res, url, who);
     }
@@ -489,7 +489,7 @@ export class LlacerServer {
     };
   }
 
-  // --- Passkeys: enrollment (the link from `brain passkey add`), sign-in and sign-out -------
+  // --- Passkeys: enrollment (the link from `llacer passkey add`), sign-in and sign-out -------
   private async handleAuth(req: IncomingMessage, res: ServerResponse, p: string, who: Caller): Promise<void> {
     if (req.method === "GET" && p === "/api/auth") {
       const state: AuthState = who.where === "local"
@@ -560,16 +560,16 @@ export class LlacerServer {
     const p = url.pathname;
     const GET = req.method === "GET", POST = req.method === "POST";
     let m: RegExpExecArray | null;
-    // Which brains reads span: the browser's selection, else the enabled ones.
+    // Which vaults reads span: the browser's selection, else the enabled ones.
     const selection = this.selection(req);
     const view = async () => {
-      await this.brains.open(this.brains.select(selection));
-      const u = this.brains.view(selection);
+      await this.vaults.open(this.vaults.select(selection));
+      const u = this.vaults.view(selection);
       await u.refresh();
       return u;
     };
 
-    // `brain passkey add` from the PC's web app (its "Add a device" QR code). Local only (above),
+    // `llacer passkey add` from the PC's web app (its "Add a device" QR code). Local only (above),
     // behind the launch-link cookie and the CSRF header. The link is a secret: it's never logged.
     if (POST && p === "/api/passkeys/link") {
       if (who.where !== "local") throw new HttpError(404, "Not found.");
@@ -581,8 +581,8 @@ export class LlacerServer {
     if (GET && p === "/api/context") {
       const u = await view();
       await v.refresh();
-      const read = u.brainIds();
-      const tiers = read.map((id) => this.brains.reader(id)).filter((x) => x.config.recipient);
+      const read = u.vaultIds();
+      const tiers = read.map((id) => this.vaults.reader(id)).filter((x) => x.config.recipient);
       const open = tiers.filter((x) => x.session.unlocked);
       const ctx: ContextResponse = {
         now: localIso(),
@@ -600,27 +600,27 @@ export class LlacerServer {
             passkey_fresh_seconds: Math.max(0, Math.round((who.session!.verified + FRESH_MS - (this.opts.clock ?? Date.now)()) / 1000)),
           },
         nudges: [this.opts.nudge?.active].filter((n) => !!n),
-        brains: this.brainStatuses(read, who),
-        default_brain: this.brains.defaultId,
+        vaults: this.vaultStatuses(read, who),
+        default_vault: this.vaults.defaultId,
         selection: read,
       };
       return send(res, 200, ctx);
     }
-    // The brain registry: list (any signed-in browser), change (this PC only).
-    if (p === "/api/brains" || p.startsWith("/api/brains/")) return this.handleBrains(req, res, p, who, selection);
+    // The vault registry: list (any signed-in browser), change (this PC only).
+    if (p === "/api/vaults" || p.startsWith("/api/vaults/")) return this.handleVaults(req, res, p, who, selection);
     // Connection codes for other computers (this PC only).
     if (p === "/api/links" || p.startsWith("/api/links/")) return this.handleLinks(req, res, p, who);
     // Unlock takes the passphrase from the web app's dialog. From another device it also needs a
     // passkey check (with user verification) from the last minute, and lasts the shorter remote
     // window. On this PC, without a passphrase, it opens the passphrase page instead. Either way
-    // it unlocks the one Vault, which the chat's tools (/mcp) read too, and a request_unlock
+    // it unlocks the one LocalVault, which the chat's tools (/mcp) read too, and a request_unlock
     // waiting in a conversation carries on.
     if (p === "/api/unlock/passkey" || p.startsWith("/api/unlock/passkey")) return this.handlePasskeyUnlock(req, res, p, who);
     if (POST && p === "/api/unlock") {
-      await this.brains.open(this.brains.select(selection));
-      if (!this.brains.openBrains().some((b) => (b.remote ? !!b.reader.config.recipient : existsSync(b.vault.identityPath)))) throw new HttpError(400, "Private tier not set up. Run `brain init`.");
-      const { passphrase, brain, remember } = await body(req);
-      if (brain !== undefined && (typeof brain !== "string" || !this.brains.has(brain))) throw new HttpError(400, "No such brain.");
+      await this.vaults.open(this.vaults.select(selection));
+      if (!this.vaults.openVaults().some((b) => (b.remote ? !!b.reader.config.recipient : existsSync(b.local.identityPath)))) throw new HttpError(400, "Private tier not set up. Run `llacer init`.");
+      const { passphrase, vault, remember } = await body(req);
+      if (vault !== undefined && (typeof vault !== "string" || !this.vaults.has(vault))) throw new HttpError(400, "No such vault.");
       const by: Omit<AuditEvent, "event"> = who.where === "local" ? { origin: "local" } : { origin: "remote", ip: who.ip, passkey: who.session!.passkeyName };
       if (who.where === "remote") {
         if (typeof passphrase !== "string") throw new HttpError(400, "Type the vault passphrase.");
@@ -631,7 +631,7 @@ export class LlacerServer {
       } else if (typeof passphrase !== "string") {
         return send(res, 200, await this.context.unlock.request(1_000));
       }
-      const r = await this.context.unlock.submit(passphrase, { ...(who.where === "remote" ? { ttlMinutes: this.remote!.unlockMinutes } : {}), brain, remember: remember === true });
+      const r = await this.context.unlock.submit(passphrase, { ...(who.where === "remote" ? { ttlMinutes: this.remote!.unlockMinutes } : {}), vault, remember: remember === true });
       if (!r.ok) {
         this.audit.record({ event: "unlock-refused", ...by, reason: r.error });
         throw new HttpError(403, r.error);
@@ -643,10 +643,10 @@ export class LlacerServer {
 
     // Converse: suggested prompts, and what a reply's llacer: links point to.
     if (GET && p === "/api/suggestions") {
-      // The selected brains: the default one first (its story), the others' to-dos too.
-      const read = (await view()).brainIds();
-      const first = read.length && !this.brains.isRemote(read[0]) ? this.brains.vault(read[0]) : v;
-      const rest = read.filter((id) => this.brains.reader(id) !== first).map((id) => this.brains.reader(id));
+      // The selected vaults: the default one first (its story), the others' to-dos too.
+      const read = (await view()).vaultIds();
+      const first = read.length && !this.vaults.isRemote(read[0]) ? this.vaults.vault(read[0]) : v;
+      const rest = read.filter((id) => this.vaults.reader(id) !== first).map((id) => this.vaults.reader(id));
       return send(res, 200, { items: await suggestions(first, 6, rest) });
     }
     if (GET && p === "/api/refs") {
@@ -712,20 +712,20 @@ export class LlacerServer {
       throw new HttpError(404, "Not found.");
     }
     // Contacts: the record panel's contact card edits a contact record (see contact.ts). The change
-    // goes to the brain that has the record; for a brain on another computer, to its server.
+    // goes to the vault that has the record; for a vault on another computer, to its server.
     if ((m = /^\/api\/contacts\/([^/]+)$/.exec(p)) && req.method === "PUT") {
       let slug: string;
       try { slug = decodeURIComponent(m[1]); } catch { throw new HttpError(400, "Bad address."); }
       await view();
       const patch = await body(req);
-      let b: ReturnType<typeof this.brains.writeTarget>;
+      let b: ReturnType<typeof this.vaults.writeTarget>;
       try {
-        b = this.brains.writeTarget({ slug, selection });
+        b = this.vaults.writeTarget({ slug, selection });
       } catch (err: any) {
         throw new HttpError(409, err.message);
       }
       try {
-        return send(res, 200, this.brains.isRemote(b.def.id) ? await this.brains.remote(b.def.id).forward("contact", { slug, patch }) : await updateContact(b.vault, slug, patch));
+        return send(res, 200, this.vaults.isRemote(b.def.id) ? await this.vaults.remote(b.def.id).forward("contact", { slug, patch }) : await updateContact(b.local, slug, patch));
       } catch (err: any) {
         if (err instanceof ContactError || typeof err?.status === "number") throw new HttpError(err.status, err.message);
         throw err;
@@ -734,19 +734,19 @@ export class LlacerServer {
     // Family: a person's family tree, and the Family lens's editor (see family.ts).
     if (p === "/api/family" || p.startsWith("/api/family/")) {
       const u = await view();
-      // A change goes to the brain that has the person (the default brain for a new one); for a
-      // brain on another computer, to its server.
+      // A change goes to the vault that has the person (the default vault for a new one); for a
+      // vault on another computer, to its server.
       const target = (slug: unknown) => {
         try {
-          return this.brains.writeTarget({ slug: typeof slug === "string" ? slug : undefined, selection });
+          return this.vaults.writeTarget({ slug: typeof slug === "string" ? slug : undefined, selection });
         } catch (err: any) {
           throw new HttpError(409, err.message);
         }
       };
-      const change = async (slug: unknown, action: "add" | "remove" | "gender", args: any, local: (v: Vault) => Promise<unknown>) => {
+      const change = async (slug: unknown, action: "add" | "remove" | "gender", args: any, local: (v: LocalVault) => Promise<unknown>) => {
         const b = target(slug);
         try {
-          return send(res, 200, this.brains.isRemote(b.def.id) ? await this.brains.remote(b.def.id).forward("family", { action, args }) : await local(b.vault));
+          return send(res, 200, this.vaults.isRemote(b.def.id) ? await this.vaults.remote(b.def.id).forward("family", { action, args }) : await local(b.local));
         } catch (err: any) {
           if (err instanceof FamilyError || typeof err?.status === "number") throw new HttpError(err.status, err.message);
           throw err;
@@ -770,39 +770,39 @@ export class LlacerServer {
       throw new HttpError(404, "Not found.");
     }
     // Work: today's log, drafts, templates, project hubs and pages, to-dos (see work.ts), across
-    // the selected brains (work-brains.ts).
+    // the selected vaults (work-vaults.ts).
     if (p.startsWith("/api/work/")) {
       await view();
-      const r = await handleWorkAcross(this.brains, selection, { method: req.method ?? "GET", path: p.slice("/api/work".length), query: url.searchParams, body: () => body(req) });
+      const r = await handleWorkAcross(this.vaults, selection, { method: req.method ?? "GET", path: p.slice("/api/work".length), query: url.searchParams, body: () => body(req) });
       return send(res, r.status, r.data);
     }
-    // Health: food, exercise and weight, and the food library (see health.ts). It reads one brain on
+    // Health: food, exercise and weight, and the food library (see health.ts). It reads one vault on
     // this computer: the default one when it's selected, else the first selected.
     if (p === "/api/health" || p.startsWith("/api/health/")) {
       await view();
-      const picked = this.brains.select(selection).filter((b) => !this.brains.isRemote(b.def.id));
-      const b = picked.find((x) => x.def.id === this.brains.defaultId) ?? picked[0];
-      if (!b) throw new HttpError(409, "The Health view reads a brain on this computer; select one.");
-      await b.vault.refresh();
+      const picked = this.vaults.select(selection).filter((b) => !this.vaults.isRemote(b.def.id));
+      const b = picked.find((x) => x.def.id === this.vaults.defaultId) ?? picked[0];
+      if (!b) throw new HttpError(409, "The Health view reads a vault on this computer; select one.");
+      await b.local.refresh();
       // A kept photo (an entry's meal photo, a food's label), by its vault path under media/.
       if (GET && p === "/api/health/photo") {
         const rel = url.searchParams.get("path") ?? "";
-        const file = rel.startsWith(`${MEDIA_DIR}/`) ? vaultPhotoPath(b.vault.root, rel) : undefined;
+        const file = rel.startsWith(`${MEDIA_DIR}/`) ? vaultPhotoPath(b.local.root, rel) : undefined;
         const type = file && photoTypeOf(file);
         if (!file || !type) throw new HttpError(400, "Not a kept photo.");
         const data = await readFile(file).catch(() => null);
         if (!data) throw new HttpError(404, "No such photo.");
         return sendPhoto(res, data, type);
       }
-      const r = await handleHealth(b.vault, { method: req.method ?? "GET", path: p.slice("/api/health".length), query: url.searchParams, body: () => body(req) });
+      const r = await handleHealth(b.local, { method: req.method ?? "GET", path: p.slice("/api/health".length), query: url.searchParams, body: () => body(req) });
       return send(res, r.status, r.data);
     }
     if (POST && p === "/api/lock") {
-      const { brain } = await body(req).catch(() => ({} as any));
-      if (brain !== undefined && (typeof brain !== "string" || !this.brains.has(brain))) throw new HttpError(400, "No such brain.");
+      const { vault } = await body(req).catch(() => ({} as any));
+      if (vault !== undefined && (typeof vault !== "string" || !this.vaults.has(vault))) throw new HttpError(400, "No such vault.");
       const by: Omit<AuditEvent, "event"> = who.where === "local" ? { origin: "local" } : { origin: "remote", ip: who.ip, passkey: who.session!.passkeyName };
-      for (const b of this.brains.openBrains()) {
-        if (brain && b.def.id !== brain) continue;
+      for (const b of this.vaults.openVaults()) {
+        if (vault && b.def.id !== vault) continue;
         if (!b.reader.session.unlocked) continue;
         this.lockOrigin = by;
         b.reader.session.lock();
@@ -841,9 +841,9 @@ export class LlacerServer {
       let job;
       try {
         const b = await body(req);
-        // The turn's tools read what the page reads: its own `brains`, else the tab's selection.
-        if (b.brains !== undefined && (!Array.isArray(b.brains) || b.brains.some((x: unknown) => typeof x !== "string" || !this.brains.has(x)))) {
-          throw new HttpError(400, "brains: ids of registered brains.");
+        // The turn's tools read what the page reads: its own `vaults`, else the tab's selection.
+        if (b.vaults !== undefined && (!Array.isArray(b.vaults) || b.vaults.some((x: unknown) => typeof x !== "string" || !this.vaults.has(x)))) {
+          throw new HttpError(400, "vaults: ids of registered vaults.");
         }
         // A message sent again after losing the server (`resend`): the turn already queued or
         // running in the conversation is the one it was waiting for.
@@ -853,7 +853,7 @@ export class LlacerServer {
           for (const id of b.photos) if (typeof id !== "string" || !(await v.photos.stage.info(id))) throw new HttpError(400, "A photo with the message is no longer here. Attach it again.");
         }
         if (already) return send(res, 200, { id: already.id, conversation: already.conversation, engine: this.jobs.engine, created: already.created, attempt: already.attempt } satisfies JobCreated);
-        job = this.jobs.add({ ...b, brains: b.brains ?? selection });
+        job = this.jobs.add({ ...b, vaults: b.vaults ?? selection });
       } catch (err: any) {
         throw err instanceof HttpError ? err : new HttpError(400, err.message);
       }
@@ -871,7 +871,7 @@ export class LlacerServer {
     }
     // Make a conversation private by hand (it can't be made public again). Before its first message too.
     if (POST && (m = /^\/api\/conversations\/([\w-]{1,100})\/private$/.exec(p))) {
-      if (!v.config.recipient) throw new HttpError(400, "The private tier isn't set up. Run `brain init`.");
+      if (!v.config.recipient) throw new HttpError(400, "The private tier isn't set up. Run `llacer init`.");
       await this.conversations.markPrivate(m[1], { create: true });
       return send(res, 200, { id: m[1], private: true });
     }
@@ -917,68 +917,68 @@ export class LlacerServer {
     throw new HttpError(404, "Not found.");
   }
 
-  // --- Brains ---------------------------------------------------------------------------
-  /** The x-llacer-brains header: the brains this browser tab reads (absent: the enabled ones). */
+  // --- Vaults ---------------------------------------------------------------------------
+  /** The x-llacer-vaults header: the vaults this browser tab reads (absent: the enabled ones). */
   private selection(req: IncomingMessage): string[] | undefined {
-    const raw = req.headers["x-llacer-brains"];
+    const raw = req.headers["x-llacer-vaults"];
     const ids = (Array.isArray(raw) ? raw.join(",") : raw ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     if (!ids.length) return undefined;
-    const unknown = ids.filter((id) => !this.brains.has(id));
-    if (unknown.length) throw new HttpError(400, `No brain ${unknown.map((u) => `"${u}"`).join(", ")}.`);
+    const unknown = ids.filter((id) => !this.vaults.has(id));
+    if (unknown.length) throw new HttpError(400, `No vault ${unknown.map((u) => `"${u}"`).join(", ")}.`);
     return ids;
   }
 
-  private brainStatuses(selected: string[], who: Caller): BrainStatus[] {
-    return this.brains.defs.map((d) => {
-      const open = this.brains.isOpen(d.id);
-      const r = open ? this.brains.reader(d.id) : undefined;
-      const tier: BrainStatus["private_tier"] = !r
+  private vaultStatuses(selected: string[], who: Caller): VaultStatus[] {
+    return this.vaults.defs.map((d) => {
+      const open = this.vaults.isOpen(d.id);
+      const r = open ? this.vaults.reader(d.id) : undefined;
+      const tier: VaultStatus["private_tier"] = !r
         ? "locked"
         : !r.config.recipient ? "not set up" : r.session.unlocked ? "unlocked" : "locked";
       return {
-        id: d.id, name: d.name, color: d.color, enabled: d.enabled, default: d.id === this.brains.defaultId,
+        id: d.id, name: d.name, color: d.color, enabled: d.enabled, default: d.id === this.vaults.defaultId,
         selected: selected.includes(d.id), open,
         private_tier: tier,
         unlock_seconds_left: r?.session.unlocked ? r.session.remaining : 0,
         counts: r ? { entries: r.allEntries(false).length, topics: r.allTopics().length, tags: Object.keys(r.tags.tags).length } : undefined,
         path: who.where === "local" ? d.path : undefined,
-        exists: d.url ? this.brains.remote(d.id).vault.ready : existsSync(path.join(d.path!, ".brain", "config.json")),
-        ...(d.url ? { remote: { url: d.url, ...this.brains.remote(d.id).vault.status } } : {}),
-        ...(this.brains.problems.has(d.id) ? { problem: this.brains.problems.get(d.id) } : {}),
+        exists: d.url ? this.vaults.remote(d.id).vault.ready : isVault(d.path!),
+        ...(d.url ? { remote: { url: d.url, ...this.vaults.remote(d.id).vault.status } } : {}),
+        ...(this.vaults.problems.has(d.id) ? { problem: this.vaults.problems.get(d.id) } : {}),
         ...(who.where === "local" ? { remembered: keyring.remembered(d.id, this.opts.authDir) } : {}),
       };
     });
   }
 
   /**
-   * Checks a brain's passphrase before remembering it: a brain on another computer is unlocked on
+   * Checks a vault's passphrase before remembering it: a vault on another computer is unlocked on
    * its server over the link (and locked again at once, unless it was unlocked already); a folder
-   * brain's identity file is opened with it. Throws when it's wrong or the server can't be reached.
+   * vault's identity file is opened with it. Throws when it's wrong or the server can't be reached.
    */
   private async checkPassphrase(id: string, passphrase: string): Promise<void> {
-    const b = this.brains.get(id);
+    const b = this.vaults.get(id);
     if (b.remote) {
-      const r = this.brains.remote(id);
+      const r = this.vaults.remote(id);
       const was = r.vault.session.unlocked;
       await r.forward("unlock", { passphrase, minutes: 1 }).catch((err) => { throw new HttpError(err.status === 403 ? 400 : 502, err.status === 403 ? `That isn't the passphrase of "${b.def.name}".` : err.message); });
       if (!was) await r.forward("lock").catch(() => {});
       return;
     }
-    const file = await readFile(b.vault.identityPath).catch(() => { throw new HttpError(400, `"${b.def.name}" has no private tier.`); });
+    const file = await readFile(b.local.identityPath).catch(() => { throw new HttpError(400, `"${b.def.name}" has no private tier.`); });
     await openIdentity(new Uint8Array(file), passphrase).catch(() => { throw new HttpError(400, `That isn't the passphrase of "${b.def.name}".`); });
   }
 
-  /** Remembers a brain's passphrase (checked first), encrypted to the default brain's key. */
+  /** Remembers a vault's passphrase (checked first), encrypted to the default vault's key. */
   private async rememberPassphrase(id: string, passphrase: string): Promise<void> {
-    if (id === this.brains.defaultId) throw new HttpError(400, "That's the default brain: its passphrase is the one you type; the others are remembered under its key.");
-    if (!this.context.unlock.canRemember) throw new HttpError(400, "The default brain has no private tier, so there is no key to keep other passphrases under. Run `brain init` for it first.");
+    if (id === this.vaults.defaultId) throw new HttpError(400, "That's the default vault: its passphrase is the one you type; the others are remembered under its key.");
+    if (!this.context.unlock.canRemember) throw new HttpError(400, "The default vault has no private tier, so there is no key to keep other passphrases under. Run `llacer init` for it first.");
     await this.checkPassphrase(id, passphrase);
     await this.context.unlock.remember(id, passphrase);
   }
 
   /**
    * GET /api/links: the connection codes made here, and the addresses other computers can use.
-   * POST /api/links {name, brain}: a new one (its codes are shown once). DELETE /api/links/<id>.
+   * POST /api/links {name, vault}: a new one (its codes are shown once). DELETE /api/links/<id>.
    */
   private async handleLinks(req: IncomingMessage, res: ServerResponse, p: string, who: Caller): Promise<void> {
     if (who.where !== "local") throw new HttpError(404, "Not found.");
@@ -990,10 +990,10 @@ export class LlacerServer {
     }
     if (req.method === "POST" && p === "/api/links") {
       const b = await body(req);
-      const brain = typeof b.brain === "string" ? b.brain : this.brains.defaultId;
-      if (!this.brains.has(brain)) throw new HttpError(400, "No such brain.");
-      if (this.brains.isRemote(brain)) throw new HttpError(400, "That brain is a copy of one on another computer. Make the code on that computer.");
-      const { link, token } = await createLink({ name: typeof b.name === "string" ? b.name : "", brain, dir });
+      const vault = typeof b.vault === "string" ? b.vault : this.vaults.defaultId;
+      if (!this.vaults.has(vault)) throw new HttpError(400, "No such vault.");
+      if (this.vaults.isRemote(vault)) throw new HttpError(400, "That vault is a copy of one on another computer. Make the code on that computer.");
+      const { link, token } = await createLink({ name: typeof b.name === "string" ? b.name : "", vault, dir });
       const { key: _, ...info } = link;
       const out: LinkCreated = { link: info, codes: addresses().map((a) => ({ label: a.label, code: formatCode(a.url, token) })) };
       return send(res, 200, out);
@@ -1008,41 +1008,41 @@ export class LlacerServer {
   }
 
   /**
-   * GET /api/brains: every registered brain. Changing the registry is for this PC only:
-   * POST /api/brains {path, name?, color?, create?} registers a folder (create: a new, empty
-   * vault there, without a private tier; `brain init` adds one); {code, name?, color?,
-   * passphrase?} connects a brain on another computer (its passphrase, checked there, is
-   * remembered). PATCH /api/brains/<id> {name?, color?, enabled?}, POST /api/brains/<id>/default,
-   * DELETE /api/brains/<id> (the files stay where they are). POST /api/brains/<id>/passphrase
-   * {passphrase} remembers a brain's passphrase (checked first); DELETE it to forget.
+   * GET /api/vaults: every registered vault. Changing the registry is for this PC only:
+   * POST /api/vaults {path, name?, color?, create?} registers a folder (create: a new, empty
+   * vault there, without a private tier; `llacer init` adds one); {code, name?, color?,
+   * passphrase?} connects a vault on another computer (its passphrase, checked there, is
+   * remembered). PATCH /api/vaults/<id> {name?, color?, enabled?}, POST /api/vaults/<id>/default,
+   * DELETE /api/vaults/<id> (the files stay where they are). POST /api/vaults/<id>/passphrase
+   * {passphrase} remembers a vault's passphrase (checked first); DELETE it to forget.
    */
-  private async handleBrains(req: IncomingMessage, res: ServerResponse, p: string, who: Caller, selection?: string[]): Promise<void> {
-    const list = (): BrainsResponse => {
-      const read = this.brains.view(selection).brainIds();
-      return { brains: this.brainStatuses(read, who), default_brain: this.brains.defaultId, pinned: this.brains.ephemeral };
+  private async handleVaults(req: IncomingMessage, res: ServerResponse, p: string, who: Caller, selection?: string[]): Promise<void> {
+    const list = (): VaultsResponse => {
+      const read = this.vaults.view(selection).vaultIds();
+      return { vaults: this.vaultStatuses(read, who), default_vault: this.vaults.defaultId, pinned: this.vaults.ephemeral };
     };
-    if (req.method === "GET" && p === "/api/brains") return send(res, 200, list());
+    if (req.method === "GET" && p === "/api/vaults") return send(res, 200, list());
     if (who.where !== "local") throw new HttpError(404, "Not found.");
-    if (this.brains.ephemeral) throw new HttpError(409, "llacer was started with --vault (or LLACER_VAULT), so it uses that one folder. Restart it without to manage brains.");
+    if (this.vaults.ephemeral) throw new HttpError(409, "llacer was started with --vault (or LLACER_VAULT), so it uses that one folder. Restart it without to manage vaults.");
     const change = async (f: () => Promise<unknown>, after?: () => Promise<unknown>, extra: object = {}) => {
       try {
         await f();
       } catch (err: any) {
         throw err instanceof HttpError ? err : new HttpError(400, err.message);
       }
-      this.brains.reload();
-      await this.brains.open();
+      this.vaults.reload();
+      await this.vaults.open();
       await after?.();
       return send(res, 200, { ...list(), ...extra });
     };
     const b = req.method === "GET" || req.method === "DELETE" ? {} : await body(req);
     const str = (x: unknown) => (typeof x === "string" && x.trim() ? x.trim() : undefined);
-    if (req.method === "POST" && p === "/api/brains" && str(b.code)) {
-      // Another computer's brain, from its connection code: that server is asked first. Its
+    if (req.method === "POST" && p === "/api/vaults" && str(b.code)) {
+      // Another computer's vault, from its connection code: that server is asked first. Its
       // passphrase, if given, is checked there and remembered.
-      let def: BrainDef | undefined;
+      let def: VaultDef | undefined;
       const pass = typeof b.passphrase === "string" && b.passphrase ? b.passphrase : undefined;
-      return change(async () => { def = await addRemoteBrain({ code: str(b.code)!, name: str(b.name), color: str(b.color) }); }, async () => {
+      return change(async () => { def = await addRemoteVault({ code: str(b.code)!, name: str(b.name), color: str(b.color) }); }, async () => {
         if (!pass || !def) return;
         try {
           await this.rememberPassphrase(def.id, pass);
@@ -1051,28 +1051,28 @@ export class LlacerServer {
         }
       });
     }
-    if (req.method === "POST" && p === "/api/brains") {
+    if (req.method === "POST" && p === "/api/vaults") {
       const folder = str(b.path);
       if (!folder || !path.isAbsolute(folder)) throw new HttpError(400, "Give the vault's full folder path.");
       // A new vault gets a private tier with a generated recovery passphrase (shown once): the
-      // passkeys set up to unlock open it too, and so does the default brain's passphrase.
+      // passkeys set up to unlock open it too, and so does the default vault's passphrase.
       let made: { identity: string; phrase: string } | undefined;
-      let def: BrainDef | undefined;
+      let def: VaultDef | undefined;
       const extra: { recovery_phrase?: string; passkey_unlock?: boolean; remembered?: boolean } = {};
       return change(async () => {
-        if (!existsSync(path.join(folder, ".brain", "config.json"))) {
-          if (b.create !== true) throw new HttpError(400, `No llacer vault in ${folder}. Ask to create one, or run \`brain init "${folder}"\`.`);
+        if (!isVault(folder)) {
+          if (b.create !== true) throw new HttpError(400, `No llacer vault in ${folder}. Ask to create one, or run \`llacer init "${folder}"\`.`);
           let recipient: string | undefined;
           if (b.private !== false) {
             const kp = await generateKeypair();
             made = { identity: kp.identity, phrase: recoveryPhrase() };
-            await mkdir(path.join(folder, ".brain"), { recursive: true });
-            await atomicWrite(new Vault(folder).identityPath, await protectIdentity(kp.identity, made.phrase));
+            await mkdir(path.join(folder, ".llacer"), { recursive: true });
+            await atomicWrite(new LocalVault(folder).identityPath, await protectIdentity(kp.identity, made.phrase));
             recipient = kp.recipient;
           }
-          (await Vault.init(folder, { recipient })).close();
+          (await LocalVault.init(folder, { recipient })).close();
         }
-        def = await addBrain({ path: folder, name: str(b.name), color: str(b.color) });
+        def = await addVault({ path: folder, name: str(b.name), color: str(b.color) });
       }, async () => {
         if (!made || !def) return;
         extra.recovery_phrase = made.phrase;
@@ -1081,8 +1081,8 @@ export class LlacerServer {
         extra.remembered = await this.context.unlock.remember(def.id, made.phrase).catch(() => false);
       }, extra);
     }
-    const m = /^\/api\/brains\/([^/]+)(\/default|\/passphrase)?$/.exec(p);
-    if (!m || !this.brains.has(decodeURIComponent(m[1]))) throw new HttpError(404, "No such brain.");
+    const m = /^\/api\/vaults\/([^/]+)(\/default|\/passphrase)?$/.exec(p);
+    if (!m || !this.vaults.has(decodeURIComponent(m[1]))) throw new HttpError(404, "No such vault.");
     const id = decodeURIComponent(m[1]);
     if (m[2] === "/passphrase") {
       if (req.method === "POST") {
@@ -1097,24 +1097,24 @@ export class LlacerServer {
       throw new HttpError(405, "Not allowed.");
     }
     if (req.method === "POST" && m[2]) {
-      // The remembered passphrases follow the default brain's key: re-encrypted while the old
+      // The remembered passphrases follow the default vault's key: re-encrypted while the old
       // default is unlocked, forgotten otherwise (the answer says which).
-      const old = this.brains.default();
-      const identity = old.vault.session.unlocked ? old.vault.session.key() : null;
+      const old = this.vaults.default();
+      const identity = old.local.session.unlocked ? old.local.session.key() : null;
       let recipient: string | undefined;
-      if (!this.brains.isRemote(id)) {
-        await this.brains.open([this.brains.get(id)]);
-        recipient = this.brains.vault(id).config.recipient;
+      if (!this.vaults.isRemote(id)) {
+        await this.vaults.open([this.vaults.get(id)]);
+        recipient = this.vaults.vault(id).config.recipient;
       }
       let moved: { kept: string[]; forgotten: string[] } = { kept: [], forgotten: [] };
-      return change(async () => { moved = (await setDefaultBrain(id, { identity, recipient })).passphrases; }, async () => {
-        if (moved.forgotten.length) this.log(`llacer: the remembered passphrases of ${moved.forgotten.join(", ")} were forgotten (the default brain changed while locked); enter them again.`);
+      return change(async () => { moved = (await setDefaultVault(id, { identity, recipient })).passphrases; }, async () => {
+        if (moved.forgotten.length) this.log(`llacer: the remembered passphrases of ${moved.forgotten.join(", ")} were forgotten (the default vault changed while locked); enter them again.`);
       });
     }
     if (req.method === "PATCH" && !m[2]) {
-      return change(() => updateBrain(id, { name: str(b.name), color: str(b.color), enabled: typeof b.enabled === "boolean" ? b.enabled : undefined }));
+      return change(() => updateVault(id, { name: str(b.name), color: str(b.color), enabled: typeof b.enabled === "boolean" ? b.enabled : undefined }));
     }
-    if (req.method === "DELETE" && !m[2]) return change(async () => { await removeBrain(id); await this.context.unlock.passkeys.forgetBrain(id); });
+    if (req.method === "DELETE" && !m[2]) return change(async () => { await removeVault(id); await this.context.unlock.passkeys.forgetVault(id); });
     throw new HttpError(405, "Not allowed.");
   }
 
@@ -1196,13 +1196,13 @@ export class LlacerServer {
     }
     if (p === "/api/unlock/passkeys/enroll") {
       const r = needRp();
-      await this.brains.open(this.brains.select());
+      await this.vaults.open(this.vaults.select());
       if (typeof b.passphrase !== "string" || !b.passphrase) throw new HttpError(400, "Type your vault passphrase: it's needed once to set up a passkey.");
       const identities = await this.passphraseCheck(b.passphrase, by);
       const name = typeof b.name === "string" && b.name.trim() ? b.name : who.where === "remote" ? who.session!.passkeyName : "This PC";
       const added = await store.enroll({ ...r, response: b.response, prf: b.prf, pin: String(b.pin ?? ""), name, identities });
       this.audit.record({ event: "unlock-passkey-added", ...by, unlock_passkey: added.name });
-      return send(res, 200, { ok: true, name: added.name, brains: [...identities.keys()] });
+      return send(res, 200, { ok: true, name: added.name, vaults: [...identities.keys()] });
     }
     if (p === "/api/unlock/passkeys/pin/options") {
       if (typeof b.id !== "string") throw new HttpError(400, "Which passkey?");
@@ -1216,7 +1216,7 @@ export class LlacerServer {
     if (p === "/api/unlock/passkey/options") return send(res, 200, await store.unlockOptions(needRp()));
     if (p === "/api/unlock/passkey") {
       const r = needRp();
-      await this.brains.open(this.brains.select());
+      await this.vaults.open(this.vaults.select());
       const out = await unlock.submitPasskey({ ...r, response: b.response, prf: b.prf, pin: String(b.pin ?? ""), ...(who.where === "remote" ? { ttlMinutes: this.remote!.unlockMinutes } : {}) });
       if (!out.ok) {
         this.audit.record({ event: "unlock-refused", ...by, method: "passkey", reason: out.error });
@@ -1240,7 +1240,7 @@ export class LlacerServer {
       const job = await this.jobs.next();
       if (gone && job) return this.jobs.requeue(job); // the worker hung up while we waited
       if (!job) { res.writeHead(204).end(); return; }
-      const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation, job.brains) };
+      const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation, job.vaults) };
       // Claude no longer holds this conversation (it went idle, or the server restarted): send what was said.
       // It was told the start was locked: send that start once the vault is unlocked.
       let history: EngineJob["history"];

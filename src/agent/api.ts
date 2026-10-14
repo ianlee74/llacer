@@ -283,7 +283,7 @@ export function webTools(model: string): BetaToolUnion[] {
 
 /** The SDK's errors, said plainly. */
 function describe(err: any): string {
-  if (err instanceof Anthropic.AuthenticationError) return "The Claude API rejected ANTHROPIC_API_KEY (401). Check the key, then restart `brain serve`.";
+  if (err instanceof Anthropic.AuthenticationError) return "The Claude API rejected ANTHROPIC_API_KEY (401). Check the key, then restart `llacer serve`.";
   if (err instanceof Anthropic.PermissionDeniedError) return `The API key can't use this model (403): ${err.message}`;
   if (err instanceof Anthropic.NotFoundError) return `The Claude API doesn't know this model (404). Check LLACER_API_MODEL. ${err.message}`;
   if (err instanceof Anthropic.RateLimitError) return "The Claude API is rate limiting this key (429). Wait a minute and try again.";
