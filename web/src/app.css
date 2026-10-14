@@ -1075,6 +1075,10 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .wfocus > .blk.reviewing .body { grid-template-rows: auto minmax(0, 1fr) auto; }
 .in-panel .review { grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
 .in-panel .rv-log { max-height: none; min-height: 0; }
+/* The daily check-in in Today's side panel: the conversation fills it, the reply box at its foot. */
+.checkin-panel { padding: 12px; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 10px; min-height: 0; }
+.checkin-panel .review { grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+.checkin-panel .rv-log { max-height: none; min-height: 0; }
 
 /* the project hub */
 .hub { display: grid; grid-template-rows: auto auto minmax(0, 1fr); min-height: 0; overflow: hidden !important; }

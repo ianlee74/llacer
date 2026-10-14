@@ -3,7 +3,7 @@
 // A conversation is for everything: ask, tell llacer what happened (it drafts an entry to
 // approve), or tell it what to fix (it just does it, or asks when unsure). Several can be going at
 // once; the history (rail on a wide screen, a sheet otherwise) reopens, archives and deletes them.
-// "Journal this" and the journal nudge each start a new one; an idea starts one with llacer's
+// "Journal this" starts a new one (the journal nudge's check-in opens on Today); an idea starts one with llacer's
 // question as the first bubble, and sends nothing until it's answered.
 // Voice mode takes over the screen for hands-free talk. One masthead (brand, views, lock) sits
 // over every view. On a wide screen Converse gets a panel for what the conversation touched (and
@@ -12,7 +12,7 @@
 // things in Explore. Ctrl K focuses it.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, noteActivity, NotSignedIn, type ContextResponse, type ConversationInfo, type SearchHit, type Suggestion } from "./api.ts";
-import { useChat, type Reply } from "./chat.ts";
+import { newId, useChat, type Reply } from "./chat.ts";
 import { Message, when } from "./Message.tsx";
 import { AddDeviceDialog, ManageVaultsDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { VaultPicker, VaultsProvider } from "./Vaults.tsx";
@@ -24,6 +24,7 @@ import { canListen, canSpeak, Listener, listenProblem, useReadAloud } from "./sp
 import { VoiceMode } from "./VoiceMode.tsx";
 import { Explore } from "./Explore.tsx";
 import { Today } from "./Today.tsx";
+import { newCheckIn, storeCheckIn, storedCheckIn, type OpenCheckIn } from "./work/CheckIn.tsx";
 import { Work } from "./work/Work.tsx";
 import { Health } from "./Health.tsx";
 import { SearchPalette } from "./Search.tsx";
@@ -94,6 +95,8 @@ export function App() {
   const [historyOpen, setHistoryOpen] = useState(false);
   /** Made private here, before the history says so (a new conversation isn't listed until its first message). */
   const [madePrivate, setMadePrivate] = useState<Set<string>>(() => new Set());
+  /** The daily check-in open in Today's side panel. */
+  const [checkIn, setCheckIn] = useState<OpenCheckIn | null>(storedCheckIn);
   const wide = useMedia(WIDE);
   const phone = useMedia(PHONE);
 
@@ -251,11 +254,24 @@ export function App() {
     input.current?.focus();
   }, [chat.openWith, sendText]);
 
-  /** The daily check-in (journal-today), from the journal nudge's indicator or its toast. */
+  /**
+   * The daily check-in (journal-today), from the journal nudge's indicator, its toast or Today's
+   * "Check in": in Today's side panel, beside the journal. One already open today just shows.
+   */
   const journalToday = useCallback(() => {
-    go({ view: "converse" });
-    void sendText("Journal today", { fresh: true });
-  }, [go, sendText]);
+    go({ view: "today" });
+    setCheckIn((open) => {
+      if (open && storedCheckIn()?.id === open.id) return open;
+      const next = newCheckIn(newId());
+      storeCheckIn(next);
+      return next;
+    });
+  }, [go]);
+  // Once the check-in has sent its first message, it mustn't send it again (Today remounting).
+  useEffect(() => {
+    if (checkIn?.seed && route.view === "today") setCheckIn({ id: checkIn.id, date: checkIn.date });
+  }, [checkIn, route.view]);
+  const closeCheckIn = () => { setCheckIn(null); storeCheckIn(null); };
   // The toast's "Journal now" opens /?journal: start the check-in once, then tidy the address.
   const fromToast = useRef(new URLSearchParams(location.search).has("journal"));
   useEffect(() => {
@@ -368,7 +384,7 @@ export function App() {
   );
   const journalNudge = ctx?.nudges?.find((n) => n.kind === "journal");
   const nudgeUi = journalNudge && (
-    <button type="button" className="lockchip nudge" onClick={journalToday} disabled={busy}
+    <button type="button" className="lockchip nudge" onClick={journalToday}
       title={`${journalNudge.message} Start today's check-in.`} aria-label={`${journalNudge.title}: ${journalNudge.message}`}>
       ✎ <span className="wide-only">journal · </span>{journalNudge.since ? ago(journalNudge.since) : "now"}
     </button>
@@ -581,7 +597,9 @@ export function App() {
         )}
       </div>
       {route.view === "today" && (
-        <Today date={route.date} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} onCheckIn={journalToday} checkInBusy={busy}
+        <Today date={route.date} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} onCheckIn={journalToday}
+          checkIn={checkIn} onCloseCheckIn={closeCheckIn} onTurnDone={() => { void refresh(); loadConversations(); }}
+          onConverse={(id) => { setAside(null); setPlaceholder(null); chat.open(id); closeCheckIn(); go({ view: "converse" }); }}
           unlocked={isUnlocked} onSignedOut={() => setSignedIn(false)} dock={phone ? undefined : dock}
           onUnlock={() => setUnlockAsk({ reason: "Today leaves private entries out while they're locked." })} />
       )}
