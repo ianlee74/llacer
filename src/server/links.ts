@@ -1,15 +1,15 @@
 // The serving side of links (src/core/link.ts): other computers' llacer reading and changing the
-// brains on this one, at POST /link.
+// vaults on this one, at POST /link.
 //
 // links.json (in the app folder, never in a vault) holds one entry per connection code made here:
-// its name, the one brain it reaches, and the key derived from its secret (the secret itself isn't
+// its name, the one vault it reaches, and the key derived from its secret (the secret itself isn't
 // kept). Removing an entry cuts that computer off at once.
 //
-// What a link can do, all on its one brain: fetch the brain's catalogue (remote.ts: the index
+// What a link can do, all on its one vault: fetch the vault's catalogue (remote.ts: the index
 // material, never the documents) and read one thing at a time (an entry's text, a topic's record,
 // a search), run llacer's tools (the same as Claude's), make the Family and Projects views' changes,
 // and unlock or lock the private tier with the passphrase typed on the other computer. It can't
-// manage brains, passkeys or other links. Every change's answer carries the catalogue version
+// manage vaults, passkeys or other links. Every change's answer carries the catalogue version
 // afterwards, so the other computer fetches it before showing the result.
 import { watch, type FSWatcher } from "node:fs";
 import { mkdir, readFile, stat } from "node:fs/promises";
@@ -17,14 +17,14 @@ import os from "node:os";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { appDataDir } from "../core/app-config.ts";
-import { BrainSet, type Brain } from "../core/brains.ts";
+import { VaultSet, type Vault } from "../core/vaults.ts";
 import {
   CLOCK_SKEW_MS, answerAad, formatToken, linkKey, newLinkToken, requestAad, seal, unseal, type LinkAnswer, type LinkRequest, type Sealed,
 } from "../core/link.ts";
 import { catalogueOf, type Catalogue, type CatalogueAnswer } from "../core/remote.ts";
 import { UnlockPrompt } from "../core/unlock.ts";
 import { atomicWrite } from "../core/util.ts";
-import type { Vault } from "../core/vault.ts";
+import type { LocalVault } from "../core/vault.ts";
 import { McpContext, createMcpServer } from "../mcp/tools.ts";
 import { addFamilyLink, removeFamilyLink, setGender, FamilyError } from "./family.ts";
 import { ContactError, updateContact } from "./contact.ts";
@@ -35,8 +35,8 @@ export interface StoredLink {
   id: string;
   /** Who it's for ("Work laptop"). */
   name: string;
-  /** The brain it reaches. */
-  brain: string;
+  /** The vault it reaches. */
+  vault: string;
   /** linkKey(token), base64. */
   key: string;
   created: string;
@@ -48,7 +48,8 @@ const linksFile = (dir = appDataDir()) => path.join(dir, "links.json");
 async function readLinks(dir?: string): Promise<StoredLink[]> {
   try {
     const data = JSON.parse(await readFile(linksFile(dir), "utf8"));
-    return Array.isArray(data?.links) ? data.links : [];
+    // Links saved when vaults were called "brains" name theirs in `brain`.
+    return Array.isArray(data?.links) ? data.links.map(({ brain, ...l }: StoredLink & { brain?: string }) => ({ ...l, vault: l.vault ?? brain })) : [];
   } catch {
     return [];
   }
@@ -59,10 +60,10 @@ async function writeLinks(links: StoredLink[], dir?: string): Promise<void> {
   await atomicWrite(linksFile(dir), JSON.stringify({ links }, null, 2) + "\n");
 }
 
-/** A new link to `brain`: returns its secret (shown once, in the connection code) and what's stored. */
-export async function createLink(input: { name: string; brain: string; dir?: string }): Promise<{ link: StoredLink; token: string }> {
+/** A new link to `vault`: returns its secret (shown once, in the connection code) and what's stored. */
+export async function createLink(input: { name: string; vault: string; dir?: string }): Promise<{ link: StoredLink; token: string }> {
   const t = newLinkToken();
-  const link: StoredLink = { id: t.id, name: input.name.trim().slice(0, 60) || "Another computer", brain: input.brain, key: linkKey(t).toString("base64"), created: new Date().toISOString() };
+  const link: StoredLink = { id: t.id, name: input.name.trim().slice(0, 60) || "Another computer", vault: input.vault, key: linkKey(t).toString("base64"), created: new Date().toISOString() };
   await writeLinks([...(await readLinks(input.dir)), link], input.dir);
   return { link, token: formatToken(t) };
 }
@@ -106,7 +107,7 @@ class Changes {
   private watcher: FSWatcher | null = null;
   private waiters = new Set<() => void>();
   closed = false;
-  constructor(vault: Vault) {
+  constructor(vault: LocalVault) {
     try {
       this.watcher = watch(vault.root, { recursive: true, persistent: false }, () => this.wake());
       this.watcher.on("error", () => { this.watcher?.close(); this.watcher = null; });
@@ -159,18 +160,18 @@ export interface LinkServerOptions {
 }
 
 export class LinkServer {
-  private brains: BrainSet;
+  private vaults: VaultSet;
   private opts: LinkServerOptions;
   private cache: { mtime: number; links: StoredLink[] } = { mtime: -1, links: [] };
   private nonces = new Map<string, number>();
   private changes = new Map<string, Changes>();
-  /** Each brain's last catalogue, reused while nothing changed (its version is what long polls compare). */
+  /** Each vault's last catalogue, reused while nothing changed (its version is what long polls compare). */
   private catalogues = new Map<string, { key: string; cat: Catalogue }>();
   private contexts = new Map<string, { ctx: McpContext; tools: Map<string, (args: unknown) => Promise<unknown>>; unlock: UnlockPrompt }>();
   private lastUsedWrites = new Map<string, number>();
 
-  constructor(brains: BrainSet, opts: LinkServerOptions = {}) {
-    this.brains = brains;
+  constructor(vaults: VaultSet, opts: LinkServerOptions = {}) {
+    this.vaults = vaults;
     this.opts = opts;
   }
 
@@ -235,48 +236,48 @@ export class LinkServer {
     await writeLinks(all, this.opts.dir).catch(() => {});
   }
 
-  /** The link's brain: a folder on this computer, open and current. */
+  /** The link's vault: a folder on this computer, open and current. */
   private async vaultOf(link: StoredLink) {
-    if (!this.brains.has(link.brain)) throw new LinkHttpError(404, `The brain "${link.brain}" isn't on this server any more.`);
-    if (this.brains.isRemote(link.brain)) throw new LinkHttpError(400, `"${link.brain}" is itself on another computer; connect to that one.`);
-    const b = this.brains.get(link.brain);
-    await this.brains.open([b]);
-    if (!this.brains.isOpen(b.def.id)) throw new LinkHttpError(503, this.brains.problems.get(b.def.id) ?? `"${b.def.name}" can't be opened.`);
-    await b.vault.refresh();
+    if (!this.vaults.has(link.vault)) throw new LinkHttpError(404, `The vault "${link.vault}" isn't on this server any more.`);
+    if (this.vaults.isRemote(link.vault)) throw new LinkHttpError(400, `"${link.vault}" is itself on another computer; connect to that one.`);
+    const b = this.vaults.get(link.vault);
+    await this.vaults.open([b]);
+    if (!this.vaults.isOpen(b.def.id)) throw new LinkHttpError(503, this.vaults.problems.get(b.def.id) ?? `"${b.def.name}" can't be opened.`);
+    await b.local.refresh();
     return b;
   }
 
-  /** The brain's catalogue now (rebuilt when its contents, to-dos or lock state changed). */
-  private async catalogueFor(b: Brain): Promise<Catalogue> {
-    const todos = await b.vault.todos.all();
-    const key = `${b.vault.changeKey()}:${b.vault.session.unlocked ? b.vault.session.remaining : 0}:${todos.length}:${todos.map((t) => t.meta.updated).sort().pop() ?? ""}`;
+  /** The vault's catalogue now (rebuilt when its contents, to-dos or lock state changed). */
+  private async catalogueFor(b: Vault): Promise<Catalogue> {
+    const todos = await b.local.todos.all();
+    const key = `${b.local.changeKey()}:${b.local.session.unlocked ? b.local.session.remaining : 0}:${todos.length}:${todos.map((t) => t.meta.updated).sort().pop() ?? ""}`;
     const c = this.catalogues.get(b.def.id);
     if (c && c.key === key) return c.cat;
-    const cat = await catalogueOf(b.vault, { id: b.def.id, name: b.def.name });
+    const cat = await catalogueOf(b.local, { id: b.def.id, name: b.def.name });
     this.catalogues.set(b.def.id, { key, cat });
     return cat;
   }
 
-  /** A change's answer, with the catalogue version it left the brain at. */
-  private async versioned<T extends object>(b: Brain, result: T): Promise<T & { version: string }> {
-    await b.vault.refresh();
+  /** A change's answer, with the catalogue version it left the vault at. */
+  private async versioned<T extends object>(b: Vault, result: T): Promise<T & { version: string }> {
+    await b.local.refresh();
     return { ...result, version: (await this.catalogueFor(b)).version };
   }
 
-  /** Each linked brain's own single-brain tools and unlock, shared by every request to it. */
+  /** Each linked vault's own single-vault tools and unlock, shared by every request to it. */
   private async contextOf(link: StoredLink) {
     const b = await this.vaultOf(link);
     let c = this.contexts.get(b.def.id);
     if (!c) {
-      const one = BrainSet.fromVault(b.vault, { id: b.def.id, name: b.def.name }, { opened: true });
-      const unlock = new UnlockPrompt(b.vault);
+      const one = VaultSet.fromVault(b.local, { id: b.def.id, name: b.def.name }, { opened: true });
+      const unlock = new UnlockPrompt(b.local);
       const ctx = new McpContext(one, { unlock });
       const tools = new Map<string, (args: unknown) => Promise<unknown>>();
       createMcpServer(one, { context: ctx, collect: tools });
       this.contexts.set(b.def.id, (c = { ctx, tools, unlock }));
     }
-    await b.vault.refresh();
-    return { ...c, brain: b };
+    await b.local.refresh();
+    return { ...c, vault: b };
   }
 
   private async run(link: StoredLink, r: LinkRequest, ip: string): Promise<unknown> {
@@ -284,26 +285,24 @@ export class LinkServer {
     switch (r.op) {
       case "hello": {
         const b = await this.vaultOf(link);
-        const v = b.vault;
-        return {
-          server: os.hostname(),
-          link: { id: link.id, name: link.name },
-          brain: { id: b.def.id, name: b.def.name, private_tier: !v.config.recipient ? "not set up" : v.session.unlocked ? "unlocked" : "locked" },
-        };
+        const v = b.local;
+        const vault = { id: b.def.id, name: b.def.name, private_tier: !v.config.recipient ? "not set up" : v.session.unlocked ? "unlocked" : "locked" };
+        // `brain`: the same, for an llacer of when vaults were called brains.
+        return { server: os.hostname(), link: { id: link.id, name: link.name }, vault, brain: vault };
       }
       case "catalogue": {
-        // The brain's catalogue, or (`since` its version here, `wait` seconds) only once it changes.
+        // The vault's catalogue, or (`since` its version here, `wait` seconds) only once it changes.
         const b = await this.vaultOf(link);
         let cat = await this.catalogueFor(b);
         const wait = Math.min(Math.max(Number(args.wait) || 0, 0), 30) * 1000;
         if (wait && args.since === cat.version) {
           let changes = this.changes.get(b.def.id);
-          if (!changes) this.changes.set(b.def.id, (changes = new Changes(b.vault)));
+          if (!changes) this.changes.set(b.def.id, (changes = new Changes(b.local)));
           const deadline = Date.now() + wait;
           while (cat.version === args.since && Date.now() < deadline && !changes.closed) {
             await changes.next(deadline - Date.now());
             await new Promise((resolve) => setTimeout(resolve, 150)); // let a burst of writes finish
-            await b.vault.refresh();
+            await b.local.refresh();
             cat = await this.catalogueFor(b);
           }
         }
@@ -313,7 +312,7 @@ export class LinkServer {
       case "read": {
         // One thing, read here and sent back; nothing of it is kept on the other computer.
         const b = await this.vaultOf(link);
-        const v = b.vault;
+        const v = b.local;
         switch (args.what) {
           case "entry": {
             const e = await v.loadEntry(String(args.id));
@@ -337,24 +336,24 @@ export class LinkServer {
         const run = c.tools.get(String(args.name));
         if (!run) throw new LinkHttpError(404, `No tool "${args.name}".`);
         const result = await run(args.args ?? {});
-        return result && typeof result === "object" && !Array.isArray(result) ? this.versioned(c.brain, result) : result;
+        return result && typeof result === "object" && !Array.isArray(result) ? this.versioned(c.vault, result) : result;
       }
       case "family": {
         const b = await this.vaultOf(link);
         const a = args.args ?? {};
-        const result = args.action === "add" ? await addFamilyLink(b.vault, a)
-          : args.action === "remove" ? await removeFamilyLink(b.vault, a)
-          : args.action === "gender" ? await setGender(b.vault, String(a.slug), a.gender)
+        const result = args.action === "add" ? await addFamilyLink(b.local, a)
+          : args.action === "remove" ? await removeFamilyLink(b.local, a)
+          : args.action === "gender" ? await setGender(b.local, String(a.slug), a.gender)
           : (() => { throw new LinkHttpError(400, "Unknown family change."); })();
         return this.versioned(b, result as object);
       }
       case "contact": {
         const b = await this.vaultOf(link);
-        return this.versioned(b, await updateContact(b.vault, String(args.slug ?? ""), args.patch ?? {}));
+        return this.versioned(b, await updateContact(b.local, String(args.slug ?? ""), args.patch ?? {}));
       }
       case "work": {
         const b = await this.vaultOf(link);
-        const reply = await handleWork(b.vault, {
+        const reply = await handleWork(b.local, {
           method: String(args.method ?? "GET"), path: String(args.path ?? "/"),
           query: new URLSearchParams(String(args.query ?? "")), body: async () => args.body ?? {},
         });
@@ -371,12 +370,12 @@ export class LinkServer {
           throw new LinkHttpError(403, res.error);
         }
         this.opts.audit?.record({ event: "unlock", ...by, minutes: res.ttl_minutes });
-        return this.versioned(c.brain, { unlocked: true, ttl_minutes: res.ttl_minutes });
+        return this.versioned(c.vault, { unlocked: true, ttl_minutes: res.ttl_minutes });
       }
       case "lock": {
         const b = await this.vaultOf(link);
-        if (b.vault.session.unlocked) {
-          b.vault.session.lock();
+        if (b.local.session.unlocked) {
+          b.local.session.lock();
           this.opts.audit?.record({ event: "lock", origin: "link", ip, reason: `"${link.name}"` });
         }
         return this.versioned(b, { unlocked: false });

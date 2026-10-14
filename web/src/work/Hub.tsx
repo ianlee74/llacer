@@ -8,7 +8,7 @@ import type { WorkTab } from "../router.ts";
 import { MdEditor, SaveBadge, useAutosave, type EditMode } from "./Editor.tsx";
 import { EntryCard } from "./Entries.tsx";
 import { TodoList } from "./Todos.tsx";
-import { BrainNames, useBrains } from "../Brains.tsx";
+import { VaultNames, useVaults } from "../Vaults.tsx";
 
 const day = (iso?: string) => (iso ? iso.slice(0, 10) : "");
 const initials = (t: string) => t.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
@@ -28,7 +28,7 @@ export function Hub({ slug, tab, projects, reloadKey, go, onChanged }: {
   const [hub, setHub] = useState<ProjectHub | null>(null);
   const [error, setError] = useState("");
   const [menu, setMenu] = useState(false);
-  const { mixed } = useBrains();
+  const { mixed } = useVaults();
   const load = () => api.work.hub(slug).then((h) => { setHub(h); setError(""); }, (e) => setError(e.message));
   useEffect(() => { setHub(null); void load(); }, [slug, reloadKey]);
   // On a narrow screen the tabs scroll: keep the open one in view.
@@ -59,7 +59,7 @@ export function Hub({ slug, tab, projects, reloadKey, go, onChanged }: {
           <div className="ph-title">
             <h3>{hub.title}</h3>
             <div className="ph-meta">{[hub.status, hub.started && `started ${day(hub.started)}`, hub.last && `last entry ${day(hub.last)}`].filter(Boolean).join(" · ")}
-              {mixed && hub.brain && <> · In <BrainNames ids={[hub.brain]} /></>}</div>
+              {mixed && hub.vault && <> · In <VaultNames ids={[hub.vault]} /></>}</div>
           </div>
         </div>
         <div className="ph-stats">

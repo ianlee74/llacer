@@ -52,7 +52,7 @@ test("QR: UTF-8 text and every mask decode", () => {
 });
 
 test("QR: the terminal drawing has two rows per line, a quiet zone, and decodes back", () => {
-  const link = "https://brain.priya-raman.example:8443/enroll#c2Vjb25kLWJyYWluLWxpbms";
+  const link = "https://vault.priya-raman.example:8443/enroll#c2Vjb25kLWJyYWluLWxpbms";
   const grid = encodeQr(link);
   const lines = qrToTerminal(grid).split("\n");
   const size = grid.length + 8;

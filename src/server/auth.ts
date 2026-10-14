@@ -1,7 +1,7 @@
 // Passkeys and remote sign-in. Everything here lives in the app folder (LLACER_DATA), never
 // in the vault:
 //   passkeys.json     the enrolled passkeys (public keys only)
-//   enrollment.json   the one pending `brain passkey add` link (its hash), valid 10 minutes
+//   enrollment.json   the one pending `llacer passkey add` link (its hash), valid 10 minutes
 //   sessions.json     signed-in browsers (hashes of their cookies), with idle and absolute expiry
 // The PC itself doesn't use any of this: on 127.0.0.1 the launch link's cookie signs it in.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -67,7 +67,7 @@ async function writeJson(f: string, data: unknown): Promise<void> {
   await atomicWrite(f, JSON.stringify(data, null, 2) + "\n");
 }
 
-// --- For `brain passkey` (no server needed) ------------------------------------------------
+// --- For `llacer passkey` (no server needed) ------------------------------------------------
 
 /** Starts an enrollment: a one-time token for `/enroll#<token>`, valid 10 minutes. Replaces any earlier one. */
 export async function createEnrollment(opts: { name?: string; dir?: string; now?: number } = {}): Promise<{ token: string; expires: number }> {
@@ -83,7 +83,7 @@ export function listPasskeys(dir?: string): StoredPasskey[] {
 
 /**
  * Removes passkeys by name or ID (prefix). Browsers signed in with them are signed out on their
- * next request. (Their PIN unlock, if any, is passkey-unlock.ts's: `brain passkey remove` removes both.)
+ * next request. (Their PIN unlock, if any, is passkey-unlock.ts's: `llacer passkey remove` removes both.)
  */
 export async function removePasskeys(match: string, dir?: string): Promise<StoredPasskey[]> {
   const f = file("passkeys.json", dir);
@@ -123,7 +123,7 @@ export class RemoteAuth {
     return this.passkeys()?.passkeys.length ?? 0;
   }
 
-  // --- Enrollment (the link from `brain passkey add`) ---
+  // --- Enrollment (the link from `llacer passkey add`) ---
 
   /** Whether an enrollment token is the pending one and still valid. */
   enrollment(token: string): { name?: string } | null {
@@ -134,7 +134,7 @@ export class RemoteAuth {
   }
 
   async enrollOptions(token: string): Promise<PublicKeyCredentialCreationOptionsJSON> {
-    if (!this.enrollment(token)) throw new AuthError("This enrollment link has expired or was already used. Run `brain passkey add` on the PC for a new one.");
+    if (!this.enrollment(token)) throw new AuthError("This enrollment link has expired or was already used. Run `llacer passkey add` on the PC for a new one.");
     const data = this.passkeys() ?? { user_id: b64url(randomBytes(16)), passkeys: [] };
     const options = await generateRegistrationOptions({
       rpName: "llacer",
@@ -154,7 +154,7 @@ export class RemoteAuth {
   /** Saves the new passkey, uses up the link, and signs this browser in. Returns the cookie value. */
   async enrollVerify(token: string, response: RegistrationResponseJSON, name?: string): Promise<string> {
     const pending = this.enrollment(token);
-    if (!pending) throw new AuthError("This enrollment link has expired or was already used. Run `brain passkey add` on the PC for a new one.");
+    if (!pending) throw new AuthError("This enrollment link has expired or was already used. Run `llacer passkey add` on the PC for a new one.");
     let result;
     try {
       result = await verifyRegistrationResponse({
@@ -181,7 +181,7 @@ export class RemoteAuth {
   // --- Sign-in, and the fresh check before a remote unlock ---
 
   async signInOptions(): Promise<PublicKeyCredentialRequestOptionsJSON> {
-    if (!this.passkeyCount) throw new AuthError("No passkeys yet. Run `brain passkey add` on the PC to add one.");
+    if (!this.passkeyCount) throw new AuthError("No passkeys yet. Run `llacer passkey add` on the PC to add one.");
     const options = await generateAuthenticationOptions({ rpID: this.settings.hostname, userVerification: "required" });
     this.challenge(options.challenge, "signin");
     return options;
@@ -194,7 +194,7 @@ export class RemoteAuth {
   async signInVerify(response: AuthenticationResponseJSON, previous?: string): Promise<string> {
     const data = this.passkeys();
     const stored = data?.passkeys.find((p) => p.id === response?.id);
-    if (!data || !stored) throw new AuthError("That passkey isn't enrolled here (any more). Run `brain passkey add` on the PC.");
+    if (!data || !stored) throw new AuthError("That passkey isn't enrolled here (any more). Run `llacer passkey add` on the PC.");
     let result;
     try {
       result = await verifyAuthenticationResponse({

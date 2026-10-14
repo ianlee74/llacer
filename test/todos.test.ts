@@ -102,7 +102,7 @@ test("todos: repeating reminders open their next occurrence when resolved", asyn
 
 test("todos: research question lists from earlier runs are imported once", async () => {
   const v = await tempVault();
-  const dir = v.p(".brain", "research", "questions");
+  const dir = v.p(".llacer", "research", "questions");
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, "r1.md"), [
     "# Open questions from research run r1", "", "Answer inline.", "", "## People",

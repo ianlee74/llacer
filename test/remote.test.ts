@@ -86,7 +86,7 @@ async function setup(env: Record<string, string> = {}) {
   const remote = (p: string, opts: Parameters<typeof remoteRequest>[3] = {}) => remoteRequest(server.httpsPort, ca, p, opts);
   const passkey = new SoftAuthenticator(ORIGIN);
 
-  /** `brain passkey add`, then the enrollment page on the phone. Returns the session cookie. */
+  /** `llacer passkey add`, then the enrollment page on the phone. Returns the session cookie. */
   const enroll = async (name = "Maya's phone") => {
     const { token } = await createEnrollment();
     const options = (await remote("/api/auth/enroll/options", { body: { token } })).data.options;
@@ -312,7 +312,7 @@ test("passkeys: enroll with the one-time link, sign in, sessions, sign out, remo
     assert.equal((await t.remote("/api/context", { cookie: laptop })).status, 401);
     assert.equal((await t.remote("/api/context", { cookie })).status, 200);
 
-    // `brain passkey remove` signs its browsers out.
+    // `llacer passkey remove` signs its browsers out.
     assert.deepEqual((await removePasskeys("maya's phone")).map((p) => p.name), ["Maya's phone"]);
     assert.equal((await t.remote("/api/context", { cookie })).status, 401);
     const events = (await t.auditLog()).map((e) => `${e.event}/${e.origin}`);
@@ -499,10 +499,10 @@ test("Work over HTTPS: reads and edits need the passkey session, and edits the C
   }
 });
 
-test("service: a sign-in task that runs brain serve as the user, with no time limit", () => {
-  const cmd = { node: "C:\\Program Files\\nodejs\\node.exe", brain: "C:\\Users\\Maya Ortiz\\llacer\\src\\cli\\brain.ts", args: ["--no-open", "--vault", "C:\\Users\\Maya Ortiz\\llacer-vault"], cwd: "C:\\Users\\Maya Ortiz\\llacer" };
+test("service: a sign-in task that runs llacer serve as the user, with no time limit", () => {
+  const cmd = { node: "C:\\Program Files\\nodejs\\node.exe", script: "C:\\Users\\Maya Ortiz\\llacer\\src\\cli\\llacer.ts", args: ["--no-open", "--vault", "C:\\Users\\Maya Ortiz\\llacer-vault"], cwd: "C:\\Users\\Maya Ortiz\\llacer" };
   const script = runnerScript(cmd, "C:\\Users\\Maya Ortiz\\AppData\\Local\\llacer\\service");
-  assert.match(script, /Start-Process -FilePath 'C:\\Program Files\\nodejs\\node.exe' -ArgumentList '"C:\\Users\\Maya Ortiz\\llacer\\src\\cli\\brain.ts" serve --no-open --vault "C:\\Users\\Maya Ortiz\\llacer-vault"'/);
+  assert.match(script, /Start-Process -FilePath 'C:\\Program Files\\nodejs\\node.exe' -ArgumentList '"C:\\Users\\Maya Ortiz\\llacer\\src\\cli\\llacer.ts" serve --no-open --vault "C:\\Users\\Maya Ortiz\\llacer-vault"'/);
   assert.match(script, /-RedirectStandardOutput/);
   assert.match(script, /if \(\$p\.ExitCode -eq 0\) \{ exit 0 \}/, "restarts only after a crash");
   assert.equal(runnerScript({ ...cmd, cwd: "C:\\it's" }).includes("'C:\\it''s'"), true, "quotes are escaped");

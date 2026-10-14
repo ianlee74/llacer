@@ -14,7 +14,7 @@ import { normalizeGender, type Gender } from "./contact-record.ts";
 import { nonPersonReason } from "./contacts-classify.ts";
 import type { Topic } from "./types.ts";
 import { localIso } from "./time.ts";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 import type { VaultReader } from "./union.ts";
 
 export type { Gender };
@@ -286,7 +286,7 @@ export interface GenderClue {
  * without one, with what might tell: their given name, name prefix, relationship and a guess
  * from family relations ("Mother", "brother", "Mrs").
  */
-export async function genders(vault: Vault, o: { set?: { slug: string; gender: string | null }[]; limit?: number; offset?: number } = {}) {
+export async function genders(vault: LocalVault, o: { set?: { slug: string; gender: string | null }[]; limit?: number; offset?: number } = {}) {
   await vault.refresh();
   const set: { slug: string; gender: Gender | null; error?: string }[] = [];
   for (const s of o.set ?? []) {

@@ -5,8 +5,8 @@
   "scripts": {
     "start": "node scripts/start.ts",
     "mcp": "node src/mcp/server.ts",
-    "brain": "node src/cli/brain.ts",
-    "serve": "node src/cli/brain.ts serve",
+    "llacer": "node src/cli/llacer.ts",
+    "serve": "node src/cli/llacer.ts serve",
     "web:install": "npm --prefix web ci",
     "web:dev": "npm --prefix web run dev",
     "web:build": "npm --prefix web run build",
@@ -34,7 +34,7 @@
   },
   "private": true,
   "bin": {
-    "brain": "bin/brain.mjs"
+    "llacer": "bin/llacer.mjs"
   },
   "engines": {
     "node": ">=24"

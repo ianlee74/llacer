@@ -7,7 +7,7 @@ import { FAMILY_KINDS, FamilyGraph, isFamilyKind, type FamilyKind } from "../cor
 import { localIso } from "../core/time.ts";
 import type { Topic } from "../core/types.ts";
 import { slugify } from "../core/util.ts";
-import type { Vault } from "../core/vault.ts";
+import type { LocalVault } from "../core/vault.ts";
 import type { VaultReader } from "../core/union.ts";
 import type { FamilyLinkView, FamilyPerson, FamilyTreeResponse } from "../shared/api.ts";
 
@@ -96,21 +96,21 @@ function lineage(g: FamilyGraph, slug: string, dir: "P" | "C"): Set<string> {
   return out;
 }
 
-function person(vault: Vault, slug: string): Topic {
+function person(vault: LocalVault, slug: string): Topic {
   const t = vault.getTopic(slug);
   if (!t) throw new FamilyError(404, `There's no record "${slug}".`);
   if (t.meta.type !== "people") throw new FamilyError(400, `${t.meta.title} isn't a person.`);
   return t;
 }
 
-async function save(vault: Vault, t: Topic, meta: Record<string, any>) {
+async function save(vault: LocalVault, t: Topic, meta: Record<string, any>) {
   const next: Record<string, any> = { ...t.meta, ...meta, updated: localIso() };
   for (const k of Object.keys(meta)) if (next[k] === undefined) delete next[k];
   await vault.saveTopic({ ...t, meta: next as Topic["meta"] });
 }
 
 /** A new person's record, under a slug no other record has. */
-async function newPerson(vault: Vault, p: { title?: unknown; gender?: unknown }): Promise<string> {
+async function newPerson(vault: LocalVault, p: { title?: unknown; gender?: unknown }): Promise<string> {
   const title = typeof p.title === "string" ? p.title.trim().slice(0, 120) : "";
   if (!title) throw new FamilyError(400, "Give the new person a name.");
   const base = slugify(title, 80);
@@ -125,7 +125,7 @@ async function newPerson(vault: Vault, p: { title?: unknown; gender?: unknown })
  * Records that `other` is `person`'s <kind> (or a new person is), on `person`'s record. Refuses
  * a link the pair already has and one that would make someone their own ancestor.
  */
-export async function addFamilyLink(vault: Vault, b: { person?: unknown; kind?: unknown; other?: unknown; new_person?: { title?: unknown; gender?: unknown } }) {
+export async function addFamilyLink(vault: LocalVault, b: { person?: unknown; kind?: unknown; other?: unknown; new_person?: { title?: unknown; gender?: unknown } }) {
   await vault.refresh();
   const kind = String(b.kind ?? "") as FamilyKind;
   if (!FAMILY_KINDS.includes(kind)) throw new FamilyError(400, `Pick one of: ${FAMILY_KINDS.join(", ")}.`);
@@ -149,7 +149,7 @@ export async function addFamilyLink(vault: Vault, b: { person?: unknown; kind?: 
 }
 
 /** Removes the family relation `on`'s record states about `with`. */
-export async function removeFamilyLink(vault: Vault, b: { on?: unknown; kind?: unknown; with?: unknown }) {
+export async function removeFamilyLink(vault: LocalVault, b: { on?: unknown; kind?: unknown; with?: unknown }) {
   await vault.refresh();
   const t = person(vault, String(b.on ?? ""));
   const kind = String(b.kind ?? ""), other = String(b.with ?? "");
@@ -162,7 +162,7 @@ export async function removeFamilyLink(vault: Vault, b: { on?: unknown; kind?: u
 }
 
 /** Sets (or, with none, clears) a person's gender: it picks "mother" over "parent". */
-export async function setGender(vault: Vault, slug: string, gender: unknown) {
+export async function setGender(vault: LocalVault, slug: string, gender: unknown) {
   await vault.refresh();
   const t = person(vault, slug);
   const g = gender === "female" || gender === "male" ? gender : undefined;

@@ -1,13 +1,13 @@
 // llacer's MCP tools, registered on a fresh McpServer. Used by the stdio server (server.ts) for
-// Claude Desktop and Claude Code, and by `brain serve`'s /mcp endpoint for the web UI's engines.
+// Claude Desktop and Claude Code, and by `llacer serve`'s /mcp endpoint for the web UI's engines.
 // A thin adapter over src/core.
 import { FamilyGraph, genders } from "../core/family.ts";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { publicMeta, Vault } from "../core/vault.ts";
-import { BrainSet, RemoteCall, type Brain } from "../core/brains.ts";
+import { publicMeta, LocalVault } from "../core/vault.ts";
+import { VaultSet, RemoteCall, type Vault } from "../core/vaults.ts";
 import { cacheDir } from "../core/app-config.ts";
 import type { VaultReader } from "../core/union.ts";
 import { Research, LOCAL_SOURCES } from "../core/research.ts";
@@ -38,140 +38,140 @@ class ToolContent {
 }
 
 /**
- * What every MCP server on the same brains shares: the vaults themselves (so unlock state, caches
- * and indexes exist once), each brain's research ledger and geocoder cache, and the unlock prompt.
+ * What every MCP server on the same vaults shares: the vaults themselves (so unlock state, caches
+ * and indexes exist once), each vault's research ledger and geocoder cache, and the unlock prompt.
  */
 export class McpContext {
-  readonly brains: BrainSet;
+  readonly vaults: VaultSet;
   readonly unlock: UnlockPrompt;
   private researchers = new Map<string, Research>();
   private geocoders = new Map<string, Geocoder>();
 
-  /** `target`: the brains, or one Vault (`opened`: the caller already opened it; otherwise the first tool call does). */
-  constructor(target: Vault | BrainSet, opts: { opened?: boolean; unlock?: UnlockPrompt } = {}) {
-    this.brains = target instanceof BrainSet ? target : BrainSet.fromVault(target, {}, { opened: !!opts.opened });
-    this.unlock = opts.unlock ?? new UnlockPrompt(() => this.brains.unlockTargets(), { defaultId: () => this.brains.defaultId });
+  /** `target`: the vaults, or one LocalVault (`opened`: the caller already opened it; otherwise the first tool call does). */
+  constructor(target: LocalVault | VaultSet, opts: { opened?: boolean; unlock?: UnlockPrompt } = {}) {
+    this.vaults = target instanceof VaultSet ? target : VaultSet.fromVault(target, {}, { opened: !!opts.opened });
+    this.unlock = opts.unlock ?? new UnlockPrompt(() => this.vaults.unlockTargets(), { defaultId: () => this.vaults.defaultId });
   }
 
-  /** The default brain's vault: where writes go unless they name another brain. */
-  get vault(): Vault {
-    return this.brains.default().vault;
+  /** The default vault's LocalVault: where writes go unless they name another vault. */
+  get vault(): LocalVault {
+    return this.vaults.default().local;
   }
 
   get research(): Research {
-    return this.researchFor(this.brains.defaultId);
+    return this.researchFor(this.vaults.defaultId);
   }
 
   get geocoder(): Geocoder {
-    return this.geocoderFor(this.brains.defaultId);
+    return this.geocoderFor(this.vaults.defaultId);
   }
 
   researchFor(id: string): Research {
     let r = this.researchers.get(id);
-    if (!r) this.researchers.set(id, (r = new Research(this.brains.vault(id)))); // RemoteCall for a brain on another computer: research runs there
+    if (!r) this.researchers.set(id, (r = new Research(this.vaults.vault(id)))); // RemoteCall for a vault on another computer: research runs there
     return r;
   }
 
   geocoderFor(id: string): Geocoder {
     let g = this.geocoders.get(id);
-    // A brain on another computer has no folder here: its lookups are cached in the cache folder instead.
-    const root = this.brains.isRemote(id) ? path.join(cacheDir(), "geocode", id) : this.brains.vault(id).root;
+    // A vault on another computer has no folder here: its lookups are cached in the cache folder instead.
+    const root = this.vaults.isRemote(id) ? path.join(cacheDir(), "geocode", id) : this.vaults.vault(id).root;
     if (!g) this.geocoders.set(id, (g = new Geocoder(root)));
     return g;
   }
 
-  /** The enabled brains and the default one, open and current; returns the default brain's vault. */
-  async ready(): Promise<Vault> {
-    await this.brains.open();
+  /** The enabled vaults and the default one, open and current; returns the default vault's LocalVault. */
+  async ready(): Promise<LocalVault> {
+    await this.vaults.open();
     await this.vault.refresh();
     return this.vault;
   }
 
-  /** The selected brains (default: the enabled ones) to read: one brain's Vault, or several read as one. */
+  /** The selected vaults (default: the enabled ones) to read: one vault's LocalVault, or several read as one. */
   async view(selection?: string[]): Promise<VaultReader> {
-    const picked = this.brains.select(selection);
-    await this.brains.open(picked);
+    const picked = this.vaults.select(selection);
+    await this.vaults.open(picked);
     if (picked.length === 1) {
-      await picked[0].vault.refresh();
-      return picked[0].vault;
+      await picked[0].local.refresh();
+      return picked[0].local;
     }
-    const u = this.brains.view(selection);
+    const u = this.vaults.view(selection);
     await u.refresh();
     return u;
   }
 
   /**
-   * The brain a write goes to (BrainSet.writeTarget), open and current. `runId`: a research run's
-   * entries go to the brain the run was started in. An entry id unknown to the open brains opens
+   * The vault a write goes to (VaultSet.writeTarget), open and current. `runId`: a research run's
+   * entries go to the vault the run was started in. An entry id unknown to the open vaults opens
    * the rest to look.
    */
-  async target(o: { brain?: string; entryId?: string; slug?: string; runId?: string; selection?: string[] } = {}): Promise<Brain> {
+  async target(o: { vault?: string; entryId?: string; slug?: string; runId?: string; selection?: string[] } = {}): Promise<Vault> {
     const b = await this.owner(o);
-    if (this.brains.isRemote(b.def.id)) throw new RemoteCall(b.def.id);
-    await b.vault.refresh();
+    if (this.vaults.isRemote(b.def.id)) throw new RemoteCall(b.def.id);
+    await b.local.refresh();
     return b;
   }
 
-  /** Like target, but a brain on another computer is returned (to read, through its catalogue and link) rather than forwarded. */
-  async owner(o: { brain?: string; entryId?: string; slug?: string; runId?: string; selection?: string[] } = {}): Promise<Brain> {
-    await this.brains.open([...this.brains.select(o.selection), this.brains.default()]);
-    let brain = o.brain;
-    if (!brain && o.runId) brain = this.brains.defs.find((d) => !d.url && this.researchFor(d.id).hasRun(o.runId!))?.id;
-    if (!brain && o.entryId && !this.brains.openBrains().some((b) => b.reader.getEntry(o.entryId!.split("#")[0]))) {
-      await this.brains.open(this.brains.defs.map((d) => this.brains.get(d.id)));
+  /** Like target, but a vault on another computer is returned (to read, through its catalogue and link) rather than forwarded. */
+  async owner(o: { vault?: string; entryId?: string; slug?: string; runId?: string; selection?: string[] } = {}): Promise<Vault> {
+    await this.vaults.open([...this.vaults.select(o.selection), this.vaults.default()]);
+    let vault = o.vault;
+    if (!vault && o.runId) vault = this.vaults.defs.find((d) => !d.url && this.researchFor(d.id).hasRun(o.runId!))?.id;
+    if (!vault && o.entryId && !this.vaults.openVaults().some((b) => b.reader.getEntry(o.entryId!.split("#")[0]))) {
+      await this.vaults.open(this.vaults.defs.map((d) => this.vaults.get(d.id)));
     }
-    const b = this.brains.writeTarget({ ...o, brain });
-    await this.brains.open([b]);
+    const b = this.vaults.writeTarget({ ...o, vault });
+    await this.vaults.open([b]);
     return b;
   }
 
-  /** The brain a to-do is in (the open brains are searched; then the rest). One on another computer is forwarded (RemoteCall). */
-  async brainOfTodo(id: string): Promise<Brain> {
-    await this.brains.open();
-    for (const pass of [this.brains.openBrains(), this.brains.defs.map((d) => this.brains.get(d.id))]) {
+  /** The vault a to-do is in (the open vaults are searched; then the rest). One on another computer is forwarded (RemoteCall). */
+  async vaultOfTodo(id: string): Promise<Vault> {
+    await this.vaults.open();
+    for (const pass of [this.vaults.openVaults(), this.vaults.defs.map((d) => this.vaults.get(d.id))]) {
       for (const b of pass) {
-        await this.brains.open([b]);
-        if (!this.brains.isOpen(b.def.id)) continue;
+        await this.vaults.open([b]);
+        if (!this.vaults.isOpen(b.def.id)) continue;
         if ((await b.reader.todos.all()).some((t) => t.meta.id === id)) {
-          if (this.brains.isRemote(b.def.id)) throw new RemoteCall(b.def.id);
+          if (this.vaults.isRemote(b.def.id)) throw new RemoteCall(b.def.id);
           return b;
         }
       }
     }
-    const d = this.brains.default();
-    if (this.brains.isRemote(d.def.id)) throw new RemoteCall(d.def.id);
+    const d = this.vaults.default();
+    if (this.vaults.isRemote(d.def.id)) throw new RemoteCall(d.def.id);
     return d; // its own "not found" error says the rest
   }
 
   /**
-   * Runs a tool on the server of a brain another computer serves (its single-brain tools there, so
-   * without `brain`/`brains`); its catalogue here is brought up to date before the answer returns.
+   * Runs a tool on the server of a vault another computer serves (its single-vault tools there, so
+   * without `vault`/`vaults`); its catalogue here is brought up to date before the answer returns.
    */
-  async forward(brain: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
-    const { brain: _b, brains: _s, ...rest } = args;
-    return this.brains.remote(brain).forward("tool", { name: tool, args: rest });
+  async forward(vault: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
+    const { vault: _b, vaults: _s, ...rest } = args;
+    return this.vaults.remote(vault).forward("tool", { name: tool, args: rest });
   }
 
-  /** Every to-do in the selected brains, and which brain each is in. */
-  async todosOf(selection?: string[]): Promise<{ items: Todo[]; brainOf: Map<string, string> }> {
-    const picked = this.brains.select(selection);
-    await this.brains.open(picked);
+  /** Every to-do in the selected vaults, and which vault each is in. */
+  async todosOf(selection?: string[]): Promise<{ items: Todo[]; vaultOf: Map<string, string> }> {
+    const picked = this.vaults.select(selection);
+    await this.vaults.open(picked);
     const items: Todo[] = [];
-    const brainOf = new Map<string, string>();
+    const vaultOf = new Map<string, string>();
     for (const b of picked) {
-      if (!this.brains.isOpen(b.def.id)) continue;
+      if (!this.vaults.isOpen(b.def.id)) continue;
       for (const t of await b.reader.todos.all()) {
         items.push(t);
-        brainOf.set(t.meta.id, b.def.id);
+        vaultOf.set(t.meta.id, b.def.id);
       }
     }
-    return { items, brainOf };
+    return { items, vaultOf };
   }
 }
 
-function instructions(root: string, brains?: { list: string; default: string; remote?: string }): string {
-  return `llacer is the user's second brain: a chronological markdown vault (Obsidian-compatible) at ${root}.${brains ? `
-- Brains: the user keeps separate vaults ("brains") — ${brains.list}. Reads span the enabled ones unless \`brains\` names some; results say which brain each item is from. Writes go to ${brains.default} (the default brain) unless \`brain\` names another; changes to an existing entry, to-do or topic stay in its own brain, and a research run's entries go to the brain the run started in. A topic with the same slug in several brains is one topic when read together (each brain keeps its own record: read_topic \`records\`); to change it, say which \`brain\`. Keep work and personal matters in their own brains.${brains.remote ? ` ${brains.remote} ${brains.remote.includes(",") ? "are brains" : "is a brain"} on another computer: lists come from its catalogue here, texts and searches from that computer, and changes go to its llacer (reads of texts and changes fail while it's off; say so rather than writing them elsewhere).` : ""}` : ""}
+function instructions(root: string, vaults?: { list: string; default: string; remote?: string }): string {
+  return `llacer is the user's second brain: a chronological markdown vault (Obsidian-compatible) at ${root}.${vaults ? `
+- Vaults: the user keeps separate vaults — ${vaults.list}. Reads span the enabled ones unless \`vaults\` names some; results say which vault each item is from. Writes go to ${vaults.default} (the default vault) unless \`vault\` names another; changes to an existing entry, to-do or topic stay in its own vault, and a research run's entries go to the vault the run started in. A topic with the same slug in several vaults is one topic when read together (each vault keeps its own record: read_topic \`records\`); to change it, say which \`vault\`. Keep work and personal matters in their own vaults.${vaults.remote ? ` ${vaults.remote} ${vaults.remote.includes(",") ? "are vaults" : "is a vault"} on another computer: lists come from its catalogue here, texts and searches from that computer, and changes go to its llacer (reads of texts and changes fail while it's off; say so rather than writing them elsewhere).` : ""}` : ""}
 - Journal entries: one file per entry, dated by \`occurred\` (when it happened). Add to the text with append_to_entry; rewrite it with edit_entry only when the user asks for a change (the previous text is kept in history: entry_history). A work entry has one \`project\` (a projects topic).
 - Projects: a projects topic can own ordered pages (Goals, a Mermaid diagram, a decision log…): list_project_pages / read_project_page / write_project_page. Templates (list_templates) give meeting notes and other repeated entries their shape.
 - Dated facts mentioned inside an entry ("grandma died 2009-11-02") go in \`events\`, each with its own date/precision, so they land in the right place on the timeline. Resolve relative dates ("last week") against the entry's occurred date.
@@ -203,7 +203,7 @@ export interface McpServerOptions {
   unlock?: UnlockRequester;
   /** Told about every tool call once it has finished (the web app reports what tools did). */
   onResult?: (tool: string, args: any, outcome: { ok: true; result: unknown } | { ok: false; error: string }) => void;
-  /** The brains reads span when a tool call doesn't name any (the web app's selection); default: the enabled ones. */
+  /** The vaults reads span when a tool call doesn't name any (the web app's selection); default: the enabled ones. */
   selection?: string[];
   /** Also collects each tool's handler here, by name, with its input checked (a link's tool calls: src/server/links.ts). */
   collect?: Map<string, (args: unknown) => Promise<unknown>>;
@@ -215,55 +215,55 @@ export interface UnlockRequester {
   readonly pending: boolean;
 }
 
-export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions = {}): McpServer {
+export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOptions = {}): McpServer {
   const ctx = opts.context ?? new McpContext(target);
   const policy = opts.policy ?? {};
   const unlock: UnlockRequester = opts.unlock ?? ctx.unlock;
   const ready = () => ctx.ready();
-  const brainSet = ctx.brains;
-  // With several brains, tools take `brains` (reads) and `brain` (writes) and results say which
-  // brain they're from; with one, everything reads exactly as before.
-  const multi = brainSet.defs.length > 1;
-  const ids = brainSet.defs.map((d) => `${d.id} (${d.name})`).join(", ");
-  const readBrains = (multi
-    ? { brains: z.array(z.string()).optional().describe(`Brains to read: ${brainSet.defs.map((d) => d.id).join(", ")}. Default: ${opts.selection?.join(", ") || "the enabled ones"}.`) }
-    : {}) as { brains: z.ZodOptional<z.ZodArray<z.ZodString>> }; // absent with one brain
-  const writeBrain = (multi
-    ? { brain: z.string().optional().describe(`Brain to write to: ${brainSet.defs.map((d) => d.id).join(", ")}. Default: ${brainSet.defaultId}, or the brain the entry, topic or research run is already in.`) }
-    : {}) as { brain: z.ZodOptional<z.ZodString> }; // absent with one brain
+  const vaultSet = ctx.vaults;
+  // With several vaults, tools take `vaults` (reads) and `vault` (writes) and results say which
+  // vault they're from; with one, everything reads exactly as before.
+  const multi = vaultSet.defs.length > 1;
+  const ids = vaultSet.defs.map((d) => `${d.id} (${d.name})`).join(", ");
+  const readVaults = (multi
+    ? { vaults: z.array(z.string()).optional().describe(`Vaults to read: ${vaultSet.defs.map((d) => d.id).join(", ")}. Default: ${opts.selection?.join(", ") || "the enabled ones"}.`) }
+    : {}) as { vaults: z.ZodOptional<z.ZodArray<z.ZodString>> }; // absent with one vault
+  const writeVault = (multi
+    ? { vault: z.string().optional().describe(`Vault to write to: ${vaultSet.defs.map((d) => d.id).join(", ")}. Default: ${vaultSet.defaultId}, or the vault the entry, topic or research run is already in.`) }
+    : {}) as { vault: z.ZodOptional<z.ZodString> }; // absent with one vault
   const view = (sel?: string[]) => ctx.view(sel?.length ? sel : opts.selection);
-  /** For tools that work within one brain without writing (resolving a place or tags): which brain. */
-  const oneBrain = (multi
-    ? { brain: z.string().optional().describe(`Brain to use: ${brainSet.defs.map((d) => d.id).join(", ")}. Default: ${brainSet.defaultId}.`) }
-    : {}) as { brain: z.ZodOptional<z.ZodString> };
-  const targetOf = (o: { brain?: string; entryId?: string; slug?: string; runId?: string }) => ctx.target({ ...o, selection: opts.selection });
-  /** For reading by id: the brain it's in (one on another computer reads through its link; nothing is forwarded). */
+  /** For tools that work within one vault without writing (resolving a place or tags): which vault. */
+  const oneVault = (multi
+    ? { vault: z.string().optional().describe(`Vault to use: ${vaultSet.defs.map((d) => d.id).join(", ")}. Default: ${vaultSet.defaultId}.`) }
+    : {}) as { vault: z.ZodOptional<z.ZodString> };
+  const targetOf = (o: { vault?: string; entryId?: string; slug?: string; runId?: string }) => ctx.target({ ...o, selection: opts.selection });
+  /** For reading by id: the vault it's in (one on another computer reads through its link; nothing is forwarded). */
   const readerOf = async (o: { entryId?: string }) => {
     const b = await ctx.owner({ ...o, selection: opts.selection });
     await b.reader.refresh();
     return b;
   };
-  /** A write's result, saying which brain it went to (several brains only). */
-  const tagged = <T>(b: Brain, result: T): T =>
-    multi && result && typeof result === "object" && !Array.isArray(result) ? { ...result, brain: b.def.id } : result;
+  /** A write's result, saying which vault it went to (several vaults only). */
+  const tagged = <T>(b: Vault, result: T): T =>
+    multi && result && typeof result === "object" && !Array.isArray(result) ? { ...result, vault: b.def.id } : result;
 
-  const defaultVault = brainSet.default().vault;
+  const defaultVault = vaultSet.default().local;
   const server = new McpServer({ name: "llacer", version: "0.1.0" }, {
-    instructions: instructions(defaultVault.root, multi ? { list: ids, default: brainSet.defaultId, remote: brainSet.defs.filter((d) => d.url).map((d) => d.id).join(", ") || undefined } : undefined),
+    instructions: instructions(defaultVault.root, multi ? { list: ids, default: vaultSet.defaultId, remote: vaultSet.defs.filter((d) => d.url).map((d) => d.id).join(", ") || undefined } : undefined),
   });
 
   const json = (data: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }] });
 
   function tool<S extends z.ZodRawShape>(name: string, description: string, shape: S, handler: (args: z.infer<z.ZodObject<S>>) => Promise<unknown> | unknown) {
     if (!permits(policy, name)) return;
-    // A change for a brain on another computer runs there instead (RemoteCall), saying which brain.
+    // A change for a vault on another computer runs there instead (RemoteCall), saying which vault.
     const run = async (args: any) => {
       try {
         return await handler(args);
       } catch (err) {
         if (!(err instanceof RemoteCall)) throw err;
-        const result = await ctx.forward(err.brain, name, args);
-        return multi && result && typeof result === "object" && !Array.isArray(result) ? { ...result, brain: err.brain } : result;
+        const result = await ctx.forward(err.vault, name, args);
+        return multi && result && typeof result === "object" && !Array.isArray(result) ? { ...result, vault: err.vault } : result;
       }
     };
     if (opts.collect) {
@@ -375,11 +375,11 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   };
 
   // --- Context ------------------------------------------------------------------
-  tool("get_context", "Current local time, vault status, lock state and research summary. Call first in a session.", { ...readBrains }, async ({ brains: sel }) => {
+  tool("get_context", "Current local time, vault status, lock state and research summary. Call first in a session.", { ...readVaults }, async ({ vaults: sel }) => {
     const v = await ready();
     const r = await view(sel);
-    const tier = (x: Vault) => (x.config.recipient ? (x.session.unlocked ? `unlocked (${x.session.remaining}s left)` : "locked") : "not set up");
-    const read = (r as { brainIds?(): string[] }).brainIds?.() ?? [brainSet.select(sel?.length ? sel : opts.selection)[0].def.id];
+    const tier = (x: LocalVault) => (x.config.recipient ? (x.session.unlocked ? `unlocked (${x.session.remaining}s left)` : "locked") : "not set up");
+    const read = (r as { vaultIds?(): string[] }).vaultIds?.() ?? [vaultSet.select(sel?.length ? sel : opts.selection)[0].def.id];
     return {
       now: localIso(),
       vault: v.root,
@@ -391,9 +391,9 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
       role_conflicts: r.roleConflicts(),
       ...(multi
         ? {
-          brains: brainSet.defs.map((d) => ({
-            id: d.id, name: d.name, enabled: d.enabled, default: d.id === brainSet.defaultId || undefined, read: read.includes(d.id),
-            private_tier: brainSet.isOpen(d.id) ? tier(brainSet.vault(d.id)) : "not open",
+          vaults: vaultSet.defs.map((d) => ({
+            id: d.id, name: d.name, enabled: d.enabled, default: d.id === vaultSet.defaultId || undefined, read: read.includes(d.id),
+            private_tier: vaultSet.isOpen(d.id) ? tier(vaultSet.vault(d.id)) : "not open",
           })),
         }
         : {}),
@@ -401,9 +401,9 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   });
 
   // --- Journal --------------------------------------------------------------------
-  tool("create_entry", "Create a journal entry. Put dated facts mentioned in the text into `events`; places visited into `itinerary`. `private: true` encrypts it (works while locked).", { ...entryFields, private: z.boolean().optional().describe("Encrypt: the user's own health or finances, or sensitive matters about others they chose to keep private"), ...writeBrain }, async ({ private: isPrivate, brain, ...args }) => {
-    const b = await targetOf({ brain, runId: args.research_run });
-    return tagged(b, await b.vault.createEntry(args as any, isPrivate ? { private: true } : {}));
+  tool("create_entry", "Create a journal entry. Put dated facts mentioned in the text into `events`; places visited into `itinerary`. `private: true` encrypts it (works while locked).", { ...entryFields, private: z.boolean().optional().describe("Encrypt: the user's own health or finances, or sensitive matters about others they chose to keep private"), ...writeVault }, async ({ private: isPrivate, vault, ...args }) => {
+    const b = await targetOf({ vault, runId: args.research_run });
+    return tagged(b, await b.local.createEntry(args as any, isPrivate ? { private: true } : {}));
   });
 
   tool("read_entry", "Read one entry (private entries and private parts need unlock).", { id: z.string() }, async ({ id }) => {
@@ -412,7 +412,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     const e = await v.loadEntry(id);
     const { body, hidden } = await v.revealBody(e);
     return {
-      meta: publicMeta(e.meta), body, path: e.path, open_todos: await v.todos.about(id), ...(multi ? { brain: b.def.id } : {}),
+      meta: publicMeta(e.meta), body, path: e.path, open_todos: await v.todos.about(id), ...(multi ? { vault: b.def.id } : {}),
       ...(hidden ? { private_parts_hidden: hidden, advice: "Each <private id=\"…\"/> is a private part, hidden while locked (request_unlock to read it). Keep the placeholders as they are when you edit the text." } : {}),
     };
   });
@@ -421,7 +421,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     "edit_entry",
     "Rewrite an entry's text (and/or title) when the user asks to change or correct it. The previous text is kept (entry_history), encrypted for a private entry. Prefer append_to_entry for new information.",
     { id: z.string(), body: z.string().optional().describe("The whole new Markdown text. Keep <private> parts and <private id=\"…\"/> placeholders as read_entry returned them unless asked to change them; wrap new private parts in <private>…</private>; unwrap one to make it public."), title: z.string().optional() },
-    async ({ id, ...patch }) => (await targetOf({ entryId: id })).vault.editEntry(id, patch),
+    async ({ id, ...patch }) => (await targetOf({ entryId: id })).local.editEntry(id, patch),
   );
 
   tool(
@@ -435,7 +435,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   );
 
   tool("append_to_entry", "Append a timestamped addendum to an entry.", { id: z.string(), text: z.string() }, async ({ id, text }) => {
-    const v = (await targetOf({ entryId: id })).vault;
+    const v = (await targetOf({ entryId: id })).local;
     const e = await v.appendToEntry(id, text);
     return { id, path: e.path, topics: e.meta.topics };
   });
@@ -444,12 +444,12 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     "update_entry_meta",
     "Change an entry's metadata (tags, review status, itinerary, events, people...). Does not change the body.",
     { id: z.string(), ...Object.fromEntries(Object.entries(entryFields).filter(([k]) => k !== "body").map(([k, s]) => [k, (s as any).optional()])), add_tags: z.array(z.string()).optional(), remove_tags: z.array(z.string()).optional(), add_intake: z.array(intakeItem).optional().describe("Foods to add to the entry's intake"), add_activity: z.array(activityItem).optional(), add_photos: z.array(photoItem).optional().describe("Meal photos to add") },
-    async ({ id, ...patch }: any) => (await targetOf({ entryId: id })).vault.updateEntryMeta(id, patch),
+    async ({ id, ...patch }: any) => (await targetOf({ entryId: id })).local.updateEntryMeta(id, patch),
   );
 
-  tool("add_event", "Add a dated fact to an existing entry.", { entry_id: z.string(), event }, async ({ entry_id, event: ev }) => (await targetOf({ entryId: entry_id })).vault.addEvent(entry_id, ev as any));
+  tool("add_event", "Add a dated fact to an existing entry.", { entry_id: z.string(), event }, async ({ entry_id, event: ev }) => (await targetOf({ entryId: entry_id })).local.addEvent(entry_id, ev as any));
 
-  tool("update_event", "Correct an event, addressed as <entry-id>#e1.", { event_id: z.string(), patch: event.partial() }, async ({ event_id, patch }) => (await targetOf({ entryId: event_id })).vault.updateEvent(event_id, patch as any));
+  tool("update_event", "Correct an event, addressed as <entry-id>#e1.", { event_id: z.string(), patch: event.partial() }, async ({ event_id, patch }) => (await targetOf({ entryId: event_id })).local.updateEvent(event_id, patch as any));
 
   tool(
     "list_entries",
@@ -457,11 +457,11 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     {
       from: z.string().optional(), to: z.string().optional(), tags: z.array(z.string()).optional(), topic: z.string().optional(),
       type: z.string().optional(), review: z.enum(["pending", "approved"]).optional(), author: z.enum(["me", "agent"]).optional(),
-      research_run: z.string().optional(), limit: z.number().int().optional(), offset: z.number().int().optional(), ...readBrains,
+      research_run: z.string().optional(), limit: z.number().int().optional(), offset: z.number().int().optional(), ...readVaults,
     },
-    async ({ brains: sel, ...q }) => {
+    async ({ vaults: sel, ...q }) => {
       const v = await view(sel);
-      const entries = v.listEntries(q).map((m) => ({ id: m.id, occurred: m.occurred, title: m.title, type: m.type, tags: m.tags, topics: m.topics, private: m.private, review: m.review, author: m.author, path: (m as any).path, brain: m.brain }));
+      const entries = v.listEntries(q).map((m) => ({ id: m.id, occurred: m.occurred, title: m.title, type: m.type, tags: m.tags, topics: m.topics, private: m.private, review: m.review, author: m.author, path: (m as any).path, vault: m.vault }));
       if (v.session.unlocked || !v.config.recipient) return { entries };
       const hidden = (await v.listPrivateStubs(q.from, q.to)).length;
       return hidden ? { entries, private_hidden: hidden, advice: "Unlock (request_unlock) to include private entries." } : { entries };
@@ -476,18 +476,18 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
       kinds: z.array(z.string()).optional(), topic: z.string().optional(), place: z.string().optional(), city: z.string().optional(),
       state: z.string().optional(), country: z.string().optional(),
       near: z.object({ lat: z.number(), lon: z.number(), km: z.number() }).optional(),
-      limit: z.number().int().max(1000).optional(), offset: z.number().int().optional(), order: z.enum(["asc", "desc"]).optional(), ...readBrains,
+      limit: z.number().int().max(1000).optional(), offset: z.number().int().optional(), order: z.enum(["asc", "desc"]).optional(), ...readVaults,
     },
-    async ({ brains: sel, ...q }) => (await view(sel)).timelinePage(q),
+    async ({ vaults: sel, ...q }) => (await view(sel)).timelinePage(q),
   );
 
-  tool("search", "Full-text search over entries and topics, including contact details. While unlocked, also private entries and topics' private notes and ID numbers (kind \"contact\", with the topic's slug).", { query: z.string(), from: z.string().optional(), to: z.string().optional(), kind: z.enum(["journal", "topic", "private", "contact"]).optional(), limit: z.number().int().optional(), ...readBrains }, async ({ query, brains: sel, ...q }) => (await view(sel)).search(query, q));
+  tool("search", "Full-text search over entries and topics, including contact details. While unlocked, also private entries and topics' private notes and ID numbers (kind \"contact\", with the topic's slug).", { query: z.string(), from: z.string().optional(), to: z.string().optional(), kind: z.enum(["journal", "topic", "private", "contact"]).optional(), limit: z.number().int().optional(), ...readVaults }, async ({ query, vaults: sel, ...q }) => (await view(sel)).search(query, q));
 
-  tool("find_by_source", "Find entries already linked to a source ref (dedupe before writing research entries).", { ref: z.string(), ...readBrains }, async ({ ref, brains: sel }) => (await view(sel)).findBySource(ref));
+  tool("find_by_source", "Find entries already linked to a source ref (dedupe before writing research entries).", { ref: z.string(), ...readVaults }, async ({ ref, vaults: sel }) => (await view(sel)).findBySource(ref));
 
-  tool("reject_entry", "Move an entry to .brain/trash (recoverable), e.g. a rejected research draft. Optionally teach the research rules why.", { id: z.string(), reason: z.string().optional() }, async ({ id, reason }) => {
+  tool("reject_entry", "Move an entry to .llacer/trash (recoverable), e.g. a rejected research draft. Optionally teach the research rules why.", { id: z.string(), reason: z.string().optional() }, async ({ id, reason }) => {
     const b = await targetOf({ entryId: id });
-    const v = b.vault;
+    const v = b.local;
     const e = v.getEntry(id);
     const moved = await v.trashEntry(id);
     if (reason && e) await ctx.researchFor(b.def.id).addRejectionExample(`"${e.meta.title}" — ${reason}`);
@@ -498,17 +498,17 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   tool(
     "list_topics",
     "List topic notes, optionally by type (people, places, projects, orgs, ideas, pets, hobbies, media) and/or tag: `tags` (or `tag`) keeps topics carrying any of them, descendants included (e.g. people tagged developers). Paged (default 200).",
-    { type: z.string().optional(), tag: z.string().optional(), tags: z.array(z.string()).optional(), limit: z.number().int().optional(), offset: z.number().int().optional(), ...readBrains },
-    async ({ type, tag, tags, limit, offset, brains: sel }) => (await view(sel)).listTopics(type, limit, offset, [...(tags ?? []), ...(tag ? [tag] : [])]),
+    { type: z.string().optional(), tag: z.string().optional(), tags: z.array(z.string()).optional(), limit: z.number().int().optional(), offset: z.number().int().optional(), ...readVaults },
+    async ({ type, tag, tags, limit, offset, vaults: sel }) => (await view(sel)).listTopics(type, limit, offset, [...(tags ?? []), ...(tag ? [tag] : [])]),
   );
 
-  tool("read_topic", "The whole record for a topic: every field (for contacts: names, emails, phones, addresses, dates, relations...), its public notes (summary), derived facts (born/died... with conflicts), open to-dos and a chronological timeline of entries and events about it (latest 100 by default). For contacts, `private` holds ID numbers and private notes while unlocked; locked, it says whether there are any.", { slug: z.string(), timeline_limit: z.number().int().optional(), ...readBrains }, async ({ slug, timeline_limit, brains: sel }) => {
+  tool("read_topic", "The whole record for a topic: every field (for contacts: names, emails, phones, addresses, dates, relations...), its public notes (summary), derived facts (born/died... with conflicts), open to-dos and a chronological timeline of entries and events about it (latest 100 by default). For contacts, `private` holds ID numbers and private notes while unlocked; locked, it says whether there are any.", { slug: z.string(), timeline_limit: z.number().int().optional(), ...readVaults }, async ({ slug, timeline_limit, vaults: sel }) => {
     const v = await view(sel);
     const t = await v.readTopic(slug, timeline_limit);
-    return { ...t, open_todos: aboutTodos((await ctx.todosOf(t.brains ?? (sel?.length ? sel : opts.selection))).items, slug) };
+    return { ...t, open_todos: aboutTodos((await ctx.todosOf(t.vaults ?? (sel?.length ? sel : opts.selection))).items, slug) };
   });
 
-  tool("find_topic", "Fuzzy-find topics by name/alias/role before creating one (avoid duplicates). With at_date, also resolves time-bound roles.", { name: z.string(), type: z.string().optional(), at_date: z.string().optional(), ...readBrains }, async ({ name, type, at_date, brains: sel }) => (await view(sel)).findTopic(name, type, at_date));
+  tool("find_topic", "Fuzzy-find topics by name/alias/role before creating one (avoid duplicates). With at_date, also resolves time-bound roles.", { name: z.string(), type: z.string().optional(), at_date: z.string().optional(), ...readVaults }, async ({ name, type, at_date, vaults: sel }) => (await view(sel)).findTopic(name, type, at_date));
 
   tool(
     "upsert_topic",
@@ -525,48 +525,48 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
         ids: z.array(z.object({ kind: z.string(), value: z.string(), issued: z.string().optional(), expires: z.string().optional(), note: z.string().optional() })).optional(),
         remove_ids: z.array(z.string()).optional(),
       }).optional(),
-      ...writeBrain,
+      ...writeVault,
     },
-    async ({ brain, ...args }) => {
-      const b = await targetOf({ brain, slug: args.slug });
-      return tagged(b, await b.vault.upsertTopic(args));
+    async ({ vault, ...args }) => {
+      const b = await targetOf({ vault, slug: args.slug });
+      return tagged(b, await b.local.upsertTopic(args));
     },
   );
 
   tool(
     "merge_topics",
-    "Merge topic `from` into `into` when they are the same thing under different names (e.g. \"acme-corp\" and \"acme\", or a nickname topic for a person). `from`'s fields, notes and names (as aliases) fold into `into`; where both have a different value `into`'s is kept and reported in `conflicts`. Every entry (metadata and [[wikilinks]] in the body), topic relation, to-do and tag that pointed at `from` is re-pointed to `into`, their private notes and ID numbers are combined, and `from` moves to .brain/trash. While locked, private entries and private data are re-pointed at the next unlock. Run with dry_run first to see what would change.",
-    { from: z.string().describe("Slug of the duplicate topic, removed after the merge"), into: z.string().describe("Slug of the topic to keep"), dry_run: z.boolean().optional(), ...writeBrain },
-    async ({ from, into, dry_run, brain }) => {
-      const b = await targetOf({ brain, slug: into }); // both topics must be in this brain
-      return tagged(b, await b.vault.mergeTopics(from, into, { dry_run }));
+    "Merge topic `from` into `into` when they are the same thing under different names (e.g. \"acme-corp\" and \"acme\", or a nickname topic for a person). `from`'s fields, notes and names (as aliases) fold into `into`; where both have a different value `into`'s is kept and reported in `conflicts`. Every entry (metadata and [[wikilinks]] in the body), topic relation, to-do and tag that pointed at `from` is re-pointed to `into`, their private notes and ID numbers are combined, and `from` moves to .llacer/trash. While locked, private entries and private data are re-pointed at the next unlock. Run with dry_run first to see what would change.",
+    { from: z.string().describe("Slug of the duplicate topic, removed after the merge"), into: z.string().describe("Slug of the topic to keep"), dry_run: z.boolean().optional(), ...writeVault },
+    async ({ from, into, dry_run, vault }) => {
+      const b = await targetOf({ vault, slug: into }); // both topics must be in this vault
+      return tagged(b, await b.local.mergeTopics(from, into, { dry_run }));
     },
   );
 
   tool(
     "retype_topic",
     "Change a topic's type in place, e.g. an orgs topic that is really a contact label for a kind of person, or a people record for something that isn't a person (a business, an alert sender, a fake identity). Keeps its slug, id, fields, relations, tags, notes and every reference to it; its private notes and ID numbers move with it. A gender is dropped unless the new type is people or pets. dry_run shows what would change.",
-    { slug: z.string(), type: z.string().describe("The new type: people, places, projects, orgs, ideas, pets, hobbies, media, events…"), dry_run: z.boolean().optional(), ...writeBrain },
-    async ({ slug, type, dry_run, brain }) => {
-      const b = await targetOf({ brain, slug });
-      return tagged(b, await b.vault.retypeTopic(slug, type, { dry_run }));
+    { slug: z.string(), type: z.string().describe("The new type: people, places, projects, orgs, ideas, pets, hobbies, media, events…"), dry_run: z.boolean().optional(), ...writeVault },
+    async ({ slug, type, dry_run, vault }) => {
+      const b = await targetOf({ vault, slug });
+      return tagged(b, await b.local.retypeTopic(slug, type, { dry_run }));
     },
   );
 
   tool(
     "delete_topic",
-    "Delete a topic that should not exist (a mistake, or not worth tracking), moving it and any private sidecar to .brain/trash. If anything still refers to it, nothing is deleted and the references are returned: use merge_topics when it is another name for an existing topic, or pass force to delete it anyway (leaving those references pointing at nothing). dry_run lists the references.",
-    { slug: z.string(), force: z.boolean().optional(), dry_run: z.boolean().optional(), ...writeBrain },
-    async ({ slug, brain, ...o }) => {
-      const b = await targetOf({ brain, slug });
-      return tagged(b, await b.vault.deleteTopic(slug, o));
+    "Delete a topic that should not exist (a mistake, or not worth tracking), moving it and any private sidecar to .llacer/trash. If anything still refers to it, nothing is deleted and the references are returned: use merge_topics when it is another name for an existing topic, or pass force to delete it anyway (leaving those references pointing at nothing). dry_run lists the references.",
+    { slug: z.string(), force: z.boolean().optional(), dry_run: z.boolean().optional(), ...writeVault },
+    async ({ slug, vault, ...o }) => {
+      const b = await targetOf({ vault, slug });
+      return tagged(b, await b.local.deleteTopic(slug, o));
     },
   );
 
   // --- Places ----------------------------------------------------------------------
   tool("current_location", "Where the user is now: Windows Location only when they are at the PC (recent input); otherwise says to ask them (they are likely on their phone).", {}, async () => currentLocation(await ready()));
 
-  tool("resolve_place", "Resolve place text at a date: time-bound roles (\"home\" in 2023 vs 2026), then names/aliases, then fuzzy candidates.", { text: z.string(), at_date: z.string().optional(), near: coords.optional(), ...oneBrain }, async ({ text, at_date, near, brain }) => (await targetOf({ brain })).vault.resolvePlace(text, at_date ?? localIso(), near));
+  tool("resolve_place", "Resolve place text at a date: time-bound roles (\"home\" in 2023 vs 2026), then names/aliases, then fuzzy candidates.", { text: z.string(), at_date: z.string().optional(), near: coords.optional(), ...oneVault }, async ({ text, at_date, near, vault }) => (await targetOf({ vault })).local.resolvePlace(text, at_date ?? localIso(), near));
 
   tool(
     "upsert_place",
@@ -576,11 +576,11 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
       address: z.object({ street: z.string().optional(), city: z.string().optional(), state: z.string().optional(), postal: z.string().optional(), country: z.string().optional() }).optional(),
       coords: coords.optional(), aliases: z.array(z.string()).optional(), people: z.array(z.string()).optional(),
       precision: z.enum(["coords", "address", "city", "region", "country"]).optional(), summary: z.string().optional(), tags: z.array(z.string()).optional(),
-      ...writeBrain,
+      ...writeVault,
     },
-    async ({ brain, ...args }) => {
-      const b = await targetOf({ brain, slug: args.slug });
-      return tagged(b, await b.vault.upsertPlace(args as any));
+    async ({ vault, ...args }) => {
+      const b = await targetOf({ vault, slug: args.slug });
+      return tagged(b, await b.local.upsertPlace(args as any));
     },
   );
 
@@ -590,22 +590,22 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     {
       slug: z.string(), name: z.string(), aliases: z.array(z.string()).optional(), from: z.string().optional(), to: z.string().optional(),
       from_precision: precision.optional(), to_precision: precision.optional(), multi: z.boolean().optional().describe("Allow overlap (e.g. second home)"),
-      ...writeBrain,
+      ...writeVault,
     },
-    async ({ slug, brain, ...role }) => {
-      const b = await targetOf({ brain, slug });
-      return tagged(b, await b.vault.setRole(slug, role as any));
+    async ({ slug, vault, ...role }) => {
+      const b = await targetOf({ vault, slug });
+      return tagged(b, await b.local.setRole(slug, role as any));
     },
   );
 
-  tool("list_places", "List place topics, filtered by city/state/country or radius. Paged (default 200).", { city: z.string().optional(), state: z.string().optional(), country: z.string().optional(), near: z.object({ lat: z.number(), lon: z.number(), km: z.number() }).optional(), limit: z.number().int().optional(), offset: z.number().int().optional(), ...readBrains }, async ({ brains: sel, ...q }) => (await view(sel)).listPlaces(q));
+  tool("list_places", "List place topics, filtered by city/state/country or radius. Paged (default 200).", { city: z.string().optional(), state: z.string().optional(), country: z.string().optional(), near: z.object({ lat: z.number(), lon: z.number(), km: z.number() }).optional(), limit: z.number().int().optional(), offset: z.number().int().optional(), ...readVaults }, async ({ vaults: sel, ...q }) => (await view(sel)).listPlaces(q));
 
   tool("geocode_place", "Look up an address via OpenStreetMap (sends only the query text). Confirm with the user, then upsert_place.", { query: z.string(), limit: z.number().int().optional() }, async ({ query, limit }) => ctx.geocoder.search(query, limit));
 
   tool("reverse_geocode", "City-level (default) or street-level (zoom 18) name for coordinates via OpenStreetMap. Cached.", { lat: z.number(), lon: z.number(), zoom: z.number().int().optional() }, async ({ lat, lon, zoom }) => ctx.geocoder.reverse(lat, lon, zoom));
 
   // --- Tags ------------------------------------------------------------------------
-  tool("list_tags", "The tag registry, as a tree (default) or flat map.", { tree: z.boolean().optional(), ...readBrains }, async ({ tree, brains: sel }) => {
+  tool("list_tags", "The tag registry, as a tree (default) or flat map.", { tree: z.boolean().optional(), ...readVaults }, async ({ tree, vaults: sel }) => {
     const v = await view(sel);
     return tree === false ? v.tags.tags : v.tags.tree();
   });
@@ -613,43 +613,43 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   tool(
     "upsert_tag",
     "Create/update a tag: display name, parents (hierarchy), aliases, kind=event with start/end dates (trips), linked topic.",
-    { slug: z.string(), name: z.string().optional(), parents: z.array(z.string()).optional(), aliases: z.array(z.string()).optional(), kind: z.enum(["category", "event"]).optional(), start: z.string().optional(), end: z.string().optional(), topic: z.string().optional(), ...writeBrain },
-    async ({ slug, brain, ...patch }) => {
-      const b = await targetOf({ brain });
-      return tagged(b, await b.vault.upsertTag(slug, patch as any));
+    { slug: z.string(), name: z.string().optional(), parents: z.array(z.string()).optional(), aliases: z.array(z.string()).optional(), kind: z.enum(["category", "event"]).optional(), start: z.string().optional(), end: z.string().optional(), topic: z.string().optional(), ...writeVault },
+    async ({ slug, vault, ...patch }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, await b.local.upsertTag(slug, patch as any));
     },
   );
 
-  tool("resolve_tags", "Map names/aliases to tag slugs, show implied parent categories, event tags covering a date, and known tags mentioned in text.", { names: z.array(z.string()).optional(), occurred: z.string().optional(), text: z.string().optional(), ...oneBrain }, async ({ names, occurred, text, brain }) => (await targetOf({ brain })).vault.resolveTags(names ?? [], occurred, text));
+  tool("resolve_tags", "Map names/aliases to tag slugs, show implied parent categories, event tags covering a date, and known tags mentioned in text.", { names: z.array(z.string()).optional(), occurred: z.string().optional(), text: z.string().optional(), ...oneVault }, async ({ names, occurred, text, vault }) => (await targetOf({ vault })).local.resolveTags(names ?? [], occurred, text));
 
   tool("tag_entries", "Bulk add/remove tags on entries (new tags auto-register).", { ids: z.array(z.string()), add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() }, async ({ ids, add, remove }) => {
-    if (!multi) return (await targetOf({})).vault.tagEntries(ids, add, remove);
-    // Entries in several brains: each brain tags its own (and registers new tags in its own registry).
-    const groups = new Map<string, { brain: Brain; ids: string[] }>();
+    if (!multi) return (await targetOf({})).local.tagEntries(ids, add, remove);
+    // Entries in several vaults: each vault tags its own (and registers new tags in its own registry).
+    const groups = new Map<string, { vault: Vault; ids: string[] }>();
     for (const id of ids) {
       const b = await ctx.owner({ entryId: id, selection: opts.selection });
-      if (!groups.has(b.def.id)) groups.set(b.def.id, { brain: b, ids: [] });
+      if (!groups.has(b.def.id)) groups.set(b.def.id, { vault: b, ids: [] });
       groups.get(b.def.id)!.ids.push(id);
     }
     const results = [];
     for (const g of groups.values()) {
-      const r = brainSet.isRemote(g.brain.def.id)
-        ? await ctx.forward(g.brain.def.id, "tag_entries", { ids: g.ids, add, remove })
-        : await g.brain.vault.tagEntries(g.ids, add, remove);
-      results.push(tagged(g.brain, r));
+      const r = vaultSet.isRemote(g.vault.def.id)
+        ? await ctx.forward(g.vault.def.id, "tag_entries", { ids: g.ids, add, remove })
+        : await g.vault.local.tagEntries(g.ids, add, remove);
+      results.push(tagged(g.vault, r));
     }
-    return results.length === 1 ? results[0] : { by_brain: results };
+    return results.length === 1 ? results[0] : { by_vault: results };
   });
 
-  tool("merge_tags", "Merge tag `from` into `into`: rewrites entries; `from` becomes an alias. While locked, private entries are retagged at the next unlock.", { from: z.string(), into: z.string(), ...writeBrain }, async ({ from, into, brain }) => {
-    const b = await targetOf({ brain });
-    return tagged(b, await b.vault.mergeTags(from, into));
+  tool("merge_tags", "Merge tag `from` into `into`: rewrites entries; `from` becomes an alias. While locked, private entries are retagged at the next unlock.", { from: z.string(), into: z.string(), ...writeVault }, async ({ from, into, vault }) => {
+    const b = await targetOf({ vault });
+    return tagged(b, await b.local.mergeTags(from, into));
   });
 
   // --- Private tier ------------------------------------------------------------------
   tool("request_unlock", "Ask the user to unlock and wait briefly: a passphrase page opens on the PC (127.0.0.1), or, in llacer's web app, its unlock dialog. The passphrase never goes through chat.", {}, async () => {
     const v = await ready();
-    if (!brainSet.openBrains().some((b) => (b.remote ? !!b.reader.config.recipient : existsSync(b.vault.identityPath)))) throw new Error("Private tier not set up. Run `brain init`.");
+    if (!vaultSet.openVaults().some((b) => (b.remote ? !!b.reader.config.recipient : existsSync(b.local.identityPath)))) throw new Error("Private tier not set up. Run `llacer init`.");
     const res = await unlock.request();
     return res.status === "unlocked"
       ? { ...res, ttl_seconds: v.session.remaining }
@@ -658,23 +658,23 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
 
   tool("unlock_status", "Whether private data is readable, and seconds until auto-lock.", {}, async () => {
     const v = await ready();
-    for (const b of brainSet.openBrains()) {
+    for (const b of vaultSet.openVaults()) {
       if (b.remote) continue; // its private data is read on its own computer
-      const x = b.vault;
+      const x = b.local;
       if (x.session.unlocked && x.allEntries(true).length === x.allEntries(false).length) await x.loadPrivate();
     }
     if (!multi) return { unlocked: v.session.unlocked, seconds_left: v.session.remaining, prompt_open: unlock.pending };
-    const tiers = brainSet.openBrains().filter((b) => b.reader.config.recipient);
+    const tiers = vaultSet.openVaults().filter((b) => b.reader.config.recipient);
     return {
       unlocked: tiers.every((b) => b.reader.session.unlocked),
       prompt_open: unlock.pending,
-      brains: tiers.map((b) => ({ id: b.def.id, unlocked: b.reader.session.unlocked, seconds_left: b.reader.session.remaining })),
+      vaults: tiers.map((b) => ({ id: b.def.id, unlocked: b.reader.session.unlocked, seconds_left: b.reader.session.remaining })),
     };
   });
 
-  tool("lock", "Lock private data now (drops decrypted data from memory).", { ...writeBrain }, async ({ brain }) => {
+  tool("lock", "Lock private data now (drops decrypted data from memory).", { ...writeVault }, async ({ vault }) => {
     await ready();
-    for (const b of brainSet.openBrains()) if (!brain || b.def.id === brain) b.reader.session.lock();
+    for (const b of vaultSet.openVaults()) if (!vault || b.def.id === vault) b.reader.session.lock();
     return { unlocked: false };
   });
 
@@ -703,11 +703,11 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
       author: z.enum(["me", "agent"]).optional().describe("me = the user asked for it; agent = llacer raised it"),
       origin: z.string().optional().describe("research | journal | manual | ..."),
       research_run: z.string().optional(),
-      ...writeBrain,
+      ...writeVault,
     },
-    async ({ brain, ...args }) => {
-      const b = await targetOf({ brain, runId: args.research_run });
-      return tagged(b, await b.vault.todos.add(args as any));
+    async ({ vault, ...args }) => {
+      const b = await targetOf({ vault, runId: args.research_run });
+      return tagged(b, await b.local.todos.add(args as any));
     },
   );
 
@@ -717,24 +717,24 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     {
       status: z.enum([...TODO_STATUSES, "all"]).optional(), todo_type: todoType.optional(), about: z.string().optional(), sort: z.enum(TODO_SORTS).optional(),
       research_run: z.string().optional(), author: z.enum(["me", "agent"]).optional(), due_before: z.string().optional(),
-      limit: z.number().int().optional(), offset: z.number().int().optional(), ...readBrains,
+      limit: z.number().int().optional(), offset: z.number().int().optional(), ...readVaults,
     },
-    async ({ brains: sel, ...q }) => {
-      const { items, brainOf } = await ctx.todosOf(sel?.length ? sel : opts.selection);
+    async ({ vaults: sel, ...q }) => {
+      const { items, vaultOf } = await ctx.todosOf(sel?.length ? sel : opts.selection);
       const res = listTodos(items, q as any);
-      return multi ? { ...res, items: res.items.map((t) => ({ ...t, brain: brainOf.get(t.id) })) } : res;
+      return multi ? { ...res, items: res.items.map((t) => ({ ...t, vault: vaultOf.get(t.id) })) } : res;
     },
   );
 
   tool("reorder_todos", "Set the user's own order: these items first, in this order (list_todos sort: order).", { ids: z.array(z.string()) }, async ({ ids }) => {
-    if (!ids.length) return (await targetOf({})).vault.todos.reorder(ids);
-    const b = await ctx.brainOfTodo(ids[0]); // the user's order is kept per brain
-    return b.vault.todos.reorder(ids);
+    if (!ids.length) return (await targetOf({})).local.todos.reorder(ids);
+    const b = await ctx.vaultOfTodo(ids[0]); // the user's order is kept per vault
+    return b.local.todos.reorder(ids);
   });
 
   tool("read_todo", "Read one To Do item with its context and resolution history.", { id: z.string() }, async ({ id }) => {
-    const b = await ctx.brainOfTodo(id);
-    const t = await b.vault.todos.get(id);
+    const b = await ctx.vaultOfTodo(id);
+    const t = await b.local.todos.get(id);
     return tagged(b, { meta: t.meta, body: t.body, path: t.path });
   });
 
@@ -742,40 +742,40 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     "update_todo",
     "Edit a To Do item: retitle, re-prioritize, snooze (due), relink, reopen (status: open), replace `details` or add to them with `append_details`.",
     { id: z.string(), todo_type: todoType.optional(), ...Object.fromEntries(Object.entries(todoFields).map(([k, s]) => [k, (s as any).optional()])), status: z.enum(TODO_STATUSES).optional(), append_details: z.string().optional() },
-    async ({ id, ...patch }: any) => (await ctx.brainOfTodo(id)).vault.todos.update(id, patch),
+    async ({ id, ...patch }: any) => (await ctx.vaultOfTodo(id)).local.todos.update(id, patch),
   );
 
   tool(
     "resolve_todo",
     "Close a To Do item. For a question, first apply the answer to the data it is about (update_entry_meta, update_event, append_to_entry, upsert_topic, set_role...), then record `answer`, a one-line `resolution` and the ids/slugs `changed`. A repeating item opens its next occurrence (returned as `next`) unless `stop_repeating`.",
     { id: z.string(), status: z.enum(["done", "dismissed"]).optional(), answer: z.string().optional(), resolution: z.string().optional(), changed: z.array(z.string()).optional(), stop_repeating: z.boolean().optional() },
-    async ({ id, ...r }) => (await ctx.brainOfTodo(id)).vault.todos.resolve(id, r),
+    async ({ id, ...r }) => (await ctx.vaultOfTodo(id)).local.todos.resolve(id, r),
   );
 
   tool(
     "interview_agenda",
     "Everything worth asking the user about, for an interview: due tasks, open questions, gaps and tasks from the To Do list, plus months with no journal entries, frequently mentioned people with no relationship, low-confidence entries, pending drafts and role conflicts. Each section is {items, total}.",
-    { limit: z.number().int().optional().describe("Items per section (default 10)"), min_gap_months: z.number().int().optional().describe("Shortest run of empty months to report (default 2)"), ...writeBrain },
-    async ({ brain, ...o }) => {
-      const b = await targetOf({ brain });
-      return tagged(b, await interviewAgenda(b.vault, o));
+    { limit: z.number().int().optional().describe("Items per section (default 10)"), min_gap_months: z.number().int().optional().describe("Shortest run of empty months to report (default 2)"), ...writeVault },
+    async ({ vault, ...o }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, await interviewAgenda(b.local, o));
     },
   );
 
   // --- Projects and templates -------------------------------------------------------------
-  tool("list_project_pages", "A project's own pages (Goals, Diagram, Decision log…), in the user's order.", { project: z.string().describe("Project topic slug"), ...writeBrain }, async ({ project, brain }) => {
-    const b = await targetOf({ brain, slug: project });
-    return tagged(b, { project, pages: await b.vault.pages.list(project) });
+  tool("list_project_pages", "A project's own pages (Goals, Diagram, Decision log…), in the user's order.", { project: z.string().describe("Project topic slug"), ...writeVault }, async ({ project, vault }) => {
+    const b = await targetOf({ vault, slug: project });
+    return tagged(b, { project, pages: await b.local.pages.list(project) });
   });
 
-  tool("read_project_page", "Read one project page (Markdown; ```mermaid blocks are diagrams).", { project: z.string(), page: z.string().describe("Page slug from list_project_pages"), ...writeBrain }, async ({ project, page, brain }) => (await targetOf({ brain, slug: project })).vault.pages.get(project, page));
+  tool("read_project_page", "Read one project page (Markdown; ```mermaid blocks are diagrams).", { project: z.string(), page: z.string().describe("Page slug from list_project_pages"), ...writeVault }, async ({ project, page, vault }) => (await targetOf({ vault, slug: project })).local.pages.get(project, page));
 
   tool(
     "write_project_page",
     "Create a project page (omit `page`) or change one: its title and/or whole Markdown text. The previous text is kept in history. Use ```mermaid blocks for diagrams.",
-    { project: z.string(), page: z.string().optional().describe("Slug of an existing page; omit to create"), title: z.string().optional(), body: z.string().optional(), ...writeBrain },
-    async ({ project, page, title, body, brain }) => {
-      const v = (await targetOf({ brain, slug: project })).vault;
+    { project: z.string(), page: z.string().optional().describe("Slug of an existing page; omit to create"), title: z.string().optional(), body: z.string().optional(), ...writeVault },
+    async ({ project, page, title, body, vault }) => {
+      const v = (await targetOf({ vault, slug: project })).local;
       if (!page) {
         if (!title) throw new Error("A new page needs a title.");
         return v.pages.create(project, { title, body });
@@ -784,9 +784,9 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     },
   );
 
-  tool("delete_project_page", "Move a project page to .brain/trash (recoverable).", { project: z.string(), page: z.string(), ...writeBrain }, async ({ project, page, brain }) => (await targetOf({ brain, slug: project })).vault.pages.remove(project, page));
+  tool("delete_project_page", "Move a project page to .llacer/trash (recoverable).", { project: z.string(), page: z.string(), ...writeVault }, async ({ project, page, vault }) => (await targetOf({ vault, slug: project })).local.pages.remove(project, page));
 
-  tool("list_templates", "Entry templates (Meeting, 1:1, Standup, Decision record and the user's own): name, entry type, default project and Markdown body with {{date}}, {{time}}, {{project}}.", { ...writeBrain }, async ({ brain }) => ({ templates: await (await targetOf({ brain })).vault.templates.list() }));
+  tool("list_templates", "Entry templates (Meeting, 1:1, Standup, Decision record and the user's own): name, entry type, default project and Markdown body with {{date}}, {{time}}, {{project}}.", { ...writeVault }, async ({ vault }) => ({ templates: await (await targetOf({ vault })).local.templates.list() }));
 
   // --- Food and health ---------------------------------------------------------------------
   const lookup = opts.foodLookup ?? new FoodLookup();
@@ -798,9 +798,9 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   tool(
     "food_find",
     "Search the food library (foods already looked up) by name, brand or alias. Use it before food_lookup: a food found here needs no lookup.",
-    { query: z.string(), limit: z.number().int().optional(), ...oneBrain },
-    async ({ query, limit, brain }) => {
-      const v = (await targetOf({ brain })).vault;
+    { query: z.string(), limit: z.number().int().optional(), ...oneVault },
+    async ({ query, limit, vault }) => {
+      const v = (await targetOf({ vault })).local;
       const found = await v.foods.find(query, limit ?? 8);
       return {
         matches: await Promise.all(found.map(async ({ food, score }) => {
@@ -846,21 +846,21 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
       pending_note: z.string().nullable().optional(),
       new_version: z.boolean().optional(),
       accept_check_failures: z.string().optional(),
-      ...writeBrain,
+      ...writeVault,
     },
-    async ({ brain, ...input }) => {
-      const b = await targetOf({ brain });
-      const res = await b.vault.foods.upsert(input as any);
-      return tagged(b, { ...res, food: brief(res.food, { revision: res.food.revision }), uses: b.vault.foods.usesOf(res.food.slug).length });
+    async ({ vault, ...input }) => {
+      const b = await targetOf({ vault });
+      const res = await b.local.foods.upsert(input as any);
+      return tagged(b, { ...res, food: brief(res.food, { revision: res.food.revision }), uses: b.local.foods.usesOf(res.food.slug).length });
     },
   );
 
   tool(
     "photo_view",
     "Look at a food photo: an upload's id from the chat ([photo p_…], kept 7 days), a photo in the vault's inbox (photo_inbox), or a kept one (media/…, from an entry's photos or a food's label source). Returns the image.",
-    { photo: z.string(), ...oneBrain },
-    async ({ photo, brain }) => {
-      const v = PHOTO_ID.test(photo) ? defaultVault : (await targetOf({ brain })).vault;
+    { photo: z.string(), ...oneVault },
+    async ({ photo, vault }) => {
+      const v = PHOTO_ID.test(photo) ? defaultVault : (await targetOf({ vault })).local;
       const p = await v.photos.read(photo);
       const when = p.taken ? `, taken ${localIso(new Date(p.taken)).slice(0, 16).replace("T", " ")}` : "";
       return new ToolContent([
@@ -873,58 +873,58 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   tool(
     "photo_inbox",
     "Photos the user dropped in the vault's inbox/ folder (newest first), to read a nutrition label or log a meal from: photo_view one, then use its path as a photo (entries' photos, or food_upsert's label source), which moves it into media/. Photos the user doesn't want kept stay in the inbox.",
-    { ...oneBrain },
-    async ({ brain }) => ({ photos: await (await targetOf({ brain })).vault.photos.inbox() }),
+    { ...oneVault },
+    async ({ vault }) => ({ photos: await (await targetOf({ vault })).local.photos.inbox() }),
   );
 
   tool(
     "food_read",
     "One food: its serving and portions, every nutrient with where its value came from, its revisions and the entries that log it. With `revision` (a file from revisions), that earlier revision.",
-    { slug: z.string(), revision: z.string().optional(), ...oneBrain },
-    async ({ slug, revision, brain }) => {
-      const foods = (await targetOf({ brain })).vault.foods;
+    { slug: z.string(), revision: z.string().optional(), ...oneVault },
+    async ({ slug, revision, vault }) => {
+      const foods = (await targetOf({ vault })).local.foods;
       return revision ? { revision: await foods.revision(slug, revision) } : foods.read(slug);
     },
   );
 
   tool(
     "food_merge",
-    "Fold a duplicate food into another: its name becomes an alias, entries and recipes that log it are re-pointed, and its file goes to .brain/trash. Can't be undone: dry_run first, say what will happen and get a yes.",
-    { from: z.string(), into: z.string(), dry_run: z.boolean().optional(), ...writeBrain },
-    async ({ from, into, dry_run, brain }) => {
-      const b = await targetOf({ brain });
-      return tagged(b, await b.vault.foods.merge(from, into, { dry_run }));
+    "Fold a duplicate food into another: its name becomes an alias, entries and recipes that log it are re-pointed, and its file goes to .llacer/trash. Can't be undone: dry_run first, say what will happen and get a yes.",
+    { from: z.string(), into: z.string(), dry_run: z.boolean().optional(), ...writeVault },
+    async ({ from, into, dry_run, vault }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, await b.local.foods.merge(from, into, { dry_run }));
     },
   );
 
   tool(
     "food_queue",
     "Foods waiting for a web lookup (saved from a database or an estimate with pending: web-lookup), most used first. Resolve one by saving the better values with food_upsert (source web, pending: null): every entry that logged it updates. `drop` clears the flag and keeps the values.",
-    { action: z.enum(["list", "drop"]).optional(), slug: z.string().optional(), ...writeBrain },
-    async ({ action, slug, brain }) => {
-      const b = await targetOf({ brain });
+    { action: z.enum(["list", "drop"]).optional(), slug: z.string().optional(), ...writeVault },
+    async ({ action, slug, vault }) => {
+      const b = await targetOf({ vault });
       if (action === "drop") {
         if (!slug) throw new Error("drop needs the food's slug");
-        await b.vault.foods.upsert({ slug, pending: null });
+        await b.local.foods.upsert({ slug, pending: null });
       }
-      return tagged(b, { pending: await b.vault.foods.pending() });
+      return tagged(b, { pending: await b.local.foods.pending() });
     },
   );
 
   tool(
     "health_summary",
     "What was eaten, burned and weighed, by day, from entries' intake, activity and weight: every nutrient's total, calories in and out, the share that's estimated, the weight and its smoothed trend, and averages over the range. `items`: also each day's foods and activities.",
-    { from: z.string().describe("YYYY-MM-DD"), to: z.string().describe("YYYY-MM-DD"), items: z.boolean().optional(), ...oneBrain },
-    async ({ from, to, items, brain }) => healthSummary((await targetOf({ brain })).vault, { from, to, items }),
+    { from: z.string().describe("YYYY-MM-DD"), to: z.string().describe("YYYY-MM-DD"), items: z.boolean().optional(), ...oneVault },
+    async ({ from, to, items, vault }) => healthSummary((await targetOf({ vault })).local, { from, to, items }),
   );
 
   tool(
     "health_backfill",
     "Log food, exercise and weight on past entries that describe them in text (daily check-ins' Meals and Exercise sections, health and fitness entries), a batch at a time; resumable. next: entries to read, newest first, with their food/exercise/weight sections. done: record the ones you finished (logged or nothing to log). status: how many remain.",
-    { action: z.enum(["next", "done", "status"]), limit: z.number().int().optional(), ids: z.array(z.string()).optional(), from: z.string().optional(), to: z.string().optional(), ...writeBrain },
-    async ({ brain, ...q }) => {
-      const b = await targetOf({ brain });
-      return tagged(b, await healthBackfill(b.vault, q));
+    { action: z.enum(["next", "done", "status"]), limit: z.number().int().optional(), ids: z.array(z.string()).optional(), from: z.string().optional(), to: z.string().optional(), ...writeVault },
+    async ({ vault, ...q }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, await healthBackfill(b.local, q));
     },
   );
 
@@ -950,33 +950,33 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
       basis: z.object({ tdee: z.number(), source: z.enum(["formula", "measured"]).optional(), deficit: z.number().optional() }).nullable().optional(),
       declined_tdee: z.number().optional(),
       dry_run: z.boolean().optional(),
-      ...writeBrain,
+      ...writeVault,
     },
-    async ({ brain, ...input }) => {
-      const b = await targetOf({ brain });
-      return tagged(b, await b.vault.goals.set(input));
+    async ({ vault, ...input }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, await b.local.goals.set(input));
     },
   );
 
   tool(
     "goal_list",
     "Health goals with their current targets (default: active ones).",
-    { status: z.enum([...GOAL_STATUSES, "all"] as [string, ...string[]]).optional(), ...oneBrain },
-    async ({ status, brain }) => {
-      const b = await targetOf({ brain });
-      return b.vault.goals.list((status as any) ?? "active").map((g) => ({ ...g.meta, text: g.body || undefined }));
+    { status: z.enum([...GOAL_STATUSES, "all"] as [string, ...string[]]).optional(), ...oneVault },
+    async ({ status, vault }) => {
+      const b = await targetOf({ vault });
+      return b.local.goals.list((status as any) ?? "active").map((g) => ({ ...g.meta, text: g.body || undefined }));
     },
   );
 
   tool(
     "goal_progress",
     "How the goals are going on a day (default today): weight trend, pace (ahead | on-track | behind) and projected date; each nutrient goal's value today, what's left, the last 7 days, streak and hits; this week's exercise. Also the burn estimates (formula and measured) and a `proposal` when the measured burn has moved more than 150 kcal from the one the calorie budget was set against: it's filed as a question to-do; mention it, and change nothing until the user says yes. Weight goals the trend has reached are marked achieved.",
-    { date: z.string().optional(), slugs: z.array(z.string()).optional(), status: z.enum([...GOAL_STATUSES, "all"] as [string, ...string[]]).optional(), ...writeBrain },
-    async ({ brain, date, slugs, status }) => {
-      const b = await targetOf({ brain });
-      const r = await goalProgress(b.vault, { date, slugs, status: status as any });
-      const reached = await settleReached(b.vault, r.goals);
-      if (r.proposal) r.proposal.todo = await fileProposal(b.vault, r.proposal);
+    { date: z.string().optional(), slugs: z.array(z.string()).optional(), status: z.enum([...GOAL_STATUSES, "all"] as [string, ...string[]]).optional(), ...writeVault },
+    async ({ vault, date, slugs, status }) => {
+      const b = await targetOf({ vault });
+      const r = await goalProgress(b.local, { date, slugs, status: status as any });
+      const reached = await settleReached(b.local, r.goals);
+      if (r.proposal) r.proposal.todo = await fileProposal(b.local, r.proposal);
       return tagged(b, { ...r, reached: reached.length ? reached : undefined });
     },
   );
@@ -984,41 +984,41 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
   tool(
     "goal_close",
     "Mark a goal achieved, dropped or paused (or active again), with an optional note. Reached and dropped goals stay on the timeline.",
-    { slug: z.string(), status: z.enum(GOAL_STATUSES), note: z.string().optional(), on: z.string().optional().describe("YYYY-MM-DD (default today)"), ...writeBrain },
-    async ({ brain, slug, status, note, on }) => {
-      const b = await targetOf({ brain });
-      return tagged(b, await b.vault.goals.close(slug, status, { note, on }));
+    { slug: z.string(), status: z.enum(GOAL_STATUSES), note: z.string().optional(), on: z.string().optional().describe("YYYY-MM-DD (default today)"), ...writeVault },
+    async ({ vault, slug, status, note, on }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, await b.local.goals.close(slug, status, { note, on }));
     },
   );
 
   // --- Research -------------------------------------------------------------------------
-  tool("research_begin", "Start a research run: takes the lock, returns per-source windows (forward: new since the last run; backfill: walks from the most recent to the oldest, with no lower limit), rules.md and source settings.", { mode: z.enum(["interactive", "unattended"]).optional(), force: z.boolean().optional(), ...writeBrain }, async ({ brain, ...o }) => {
-    const b = await targetOf({ brain });
+  tool("research_begin", "Start a research run: takes the lock, returns per-source windows (forward: new since the last run; backfill: walks from the most recent to the oldest, with no lower limit), rules.md and source settings.", { mode: z.enum(["interactive", "unattended"]).optional(), force: z.boolean().optional(), ...writeVault }, async ({ vault, ...o }) => {
+    const b = await targetOf({ vault });
     return tagged(b, await ctx.researchFor(b.def.id).begin(o));
   });
 
-  tool("research_status", "Cursors, reviewed counts, recent runs, lock and pending-review count, and how many foods wait for a web lookup (food_queue).", { ...writeBrain }, async ({ brain }) => {
-    const b = await targetOf({ brain });
+  tool("research_status", "Cursors, reviewed counts, recent runs, lock and pending-review count, and how many foods wait for a web lookup (food_queue).", { ...writeVault }, async ({ vault }) => {
+    const b = await targetOf({ vault });
     return tagged(b, {
       ...(await ctx.researchFor(b.def.id).status()),
-      open_questions: (await b.vault.todos.list({ todo_type: "question", author: "agent", limit: 1 })).total,
-      foods_waiting: (await b.vault.foods.pending()).length,
+      open_questions: (await b.local.todos.list({ todo_type: "question", author: "agent", limit: 1 })).total,
+      foods_waiting: (await b.local.foods.pending()).length,
     });
   });
 
   tool(
     "scan_local",
     "Scan a local source (git | photos | files | contacts) and return compact, not-yet-reviewed candidates plus the checkpoint to save after recording them. forward: new since the last run. backfill: every unreviewed item older than that, newest first, with no lower date limit; `done` is true when this batch is the last. contacts ignores direction: it rereads the vCard exports and offers new or changed contacts, most significant first.",
-    { source: z.enum(LOCAL_SOURCES), direction: z.enum(["forward", "backfill"]).optional(), budget: z.number().int().optional(), ...writeBrain },
-    async ({ source, brain, ...o }) => {
-      const b = await targetOf({ brain });
+    { source: z.enum(LOCAL_SOURCES), direction: z.enum(["forward", "backfill"]).optional(), budget: z.number().int().optional(), ...writeVault },
+    async ({ source, vault, ...o }) => {
+      const b = await targetOf({ vault });
       return ctx.researchFor(b.def.id).scan(source, o);
     },
   );
 
   tool(
     "import_contacts",
-    "Import vCard exports (contacts.paths in sources.yaml, or `paths`) into contact records: one record per person or organization with every field (names, emails, phones, addresses, dates, organization, labels, relationships). Merges field by field: values changed in the record since the last import (by hand or research) are kept, and real disagreements become To Do questions (`conflicts`). The address book's notes are appended to the encrypted private notes (queued while locked). Use dry_run first to check how contacts match existing records; pass `links` {contact_ref: slug | \"new\"} to fix matches. Not everything becomes a person or an org: a label for a kind of person (Developers) and an organization value that is a trade (Plumber) become tags on the contact, alert senders become orgs, nameless contacts are skipped, unclear labels become To Do questions (`labels.unclear`); `classify` records the answers (kept in .brain/research/contacts-map.yaml). What the user removed since the last import (relations, tags, deleted records and orgs) stays removed (`suppressed`). Also reports `reclassify` (records of the wrong type: retype_topic) and `orphaned_orgs` (import-made orgs nothing points at). Returns notes_with_dates (IDs masked) for dates written only in notes.",
+    "Import vCard exports (contacts.paths in sources.yaml, or `paths`) into contact records: one record per person or organization with every field (names, emails, phones, addresses, dates, organization, labels, relationships). Merges field by field: values changed in the record since the last import (by hand or research) are kept, and real disagreements become To Do questions (`conflicts`). The address book's notes are appended to the encrypted private notes (queued while locked). Use dry_run first to check how contacts match existing records; pass `links` {contact_ref: slug | \"new\"} to fix matches. Not everything becomes a person or an org: a label for a kind of person (Developers) and an organization value that is a trade (Plumber) become tags on the contact, alert senders become orgs, nameless contacts are skipped, unclear labels become To Do questions (`labels.unclear`); `classify` records the answers (kept in .llacer/research/contacts-map.yaml). What the user removed since the last import (relations, tags, deleted records and orgs) stays removed (`suppressed`). Also reports `reclassify` (records of the wrong type: retype_topic) and `orphaned_orgs` (import-made orgs nothing points at). Returns notes_with_dates (IDs masked) for dates written only in notes.",
     {
       paths: z.array(z.string()).optional(), links: z.record(z.string(), z.string()).optional(), run_id: z.string().optional(), dry_run: z.boolean().optional(),
       append_only: z.boolean().optional().describe("For an older or secondary address book: existing records only gain values (empty fields filled, new emails/phones/addresses, relations, tags); nothing is replaced or removed, and disagreements become To Do questions"),
@@ -1027,30 +1027,30 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
         organizations: z.record(z.string(), z.string()).optional().describe("A contact's organization value → org | tag | tag:<slug> | ignore"),
         contacts: z.record(z.string(), z.string()).optional().describe("contact_ref or name → people | orgs | skip"),
       }).optional().describe("Answers about what labels, organization values and contacts are; saved before importing (a dry run only tries them)"),
-      ...writeBrain,
+      ...writeVault,
     },
-    async ({ paths, brain, ...o }) => {
-      const b = await targetOf({ brain, runId: o.run_id });
+    async ({ paths, vault, ...o }) => {
+      const b = await targetOf({ vault, runId: o.run_id });
       const research = ctx.researchFor(b.def.id);
-      return tagged(b, await importContacts(b.vault, research, { ...o, paths: paths ?? (await research.sources()).contacts.paths ?? [] }));
+      return tagged(b, await importContacts(b.local, research, { ...o, paths: paths ?? (await research.sources()).contacts.paths ?? [] }));
     },
   );
 
   tool(
     "migrate_contact_cards",
-    "One-time move from the old encrypted contact cards (private/contacts) to contact records: merges each card's fields into its record, appends card notes to the private notes, and moves the cards and the old \"Dates from Google Contacts\" entries to .brain/trash. Needs unlock. Run with dry_run first.",
-    { dry_run: z.boolean().optional(), ...writeBrain },
-    async ({ dry_run, brain }) => {
-      const b = await targetOf({ brain });
-      return tagged(b, await migrateContactCards(b.vault, ctx.researchFor(b.def.id), { dry_run }));
+    "One-time move from the old encrypted contact cards (private/contacts) to contact records: merges each card's fields into its record, appends card notes to the private notes, and moves the cards and the old \"Dates from Google Contacts\" entries to .llacer/trash. Needs unlock. Run with dry_run first.",
+    { dry_run: z.boolean().optional(), ...writeVault },
+    async ({ dry_run, vault }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, await migrateContactCards(b.local, ctx.researchFor(b.def.id), { dry_run }));
     },
   );
 
   tool(
     "connections",
     "How a person (or org) connects to others: stored relationships, shared groups/organizations, and who they appear with in entries (count, first, last). With `other`, how two topics connect: direct relations, shared connections, entries where both appear, and the shortest paths between them.",
-    { slug: z.string(), other: z.string().optional(), limit: z.number().int().optional(), max_depth: z.number().int().optional(), ...readBrains },
-    async ({ brains: sel, ...q }) => connections(await view(sel), q),
+    { slug: z.string(), other: z.string().optional(), limit: z.number().int().optional(), max_depth: z.number().int().optional(), ...readVaults },
+    async ({ vaults: sel, ...q }) => connections(await view(sel), q),
   );
 
   tool(
@@ -1060,19 +1060,19 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
       set: z.array(z.object({ slug: z.string(), gender: z.enum(["female", "male"]).nullable() })).optional(),
       limit: z.number().int().optional(),
       offset: z.number().int().optional(),
-      ...writeBrain,
+      ...writeVault,
     },
-    async ({ brain, ...args }) => {
-      const b = await targetOf({ brain });
-      return tagged(b, await genders(b.vault, args));
+    async ({ vault, ...args }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, await genders(b.local, args));
     },
   );
 
   tool(
     "family",
     "A person's relatives, every generation up and down (or only within `depth` generations): parents, grandparents, aunts and uncles, cousins, in-laws, step-family…, each named (\"grandmother\", \"first cousin once removed\", \"sister-in-law\") with the people the relation goes through. Worked out from family relations (parent, child, spouse, sibling…) on people records and their `relationship` to the vault owner; record a missing link with upsert_topic relations to fill the tree in.",
-    { slug: z.string(), depth: z.number().int().min(1).optional(), ...readBrains },
-    async ({ slug, depth, brains: sel }) => {
+    { slug: z.string(), depth: z.number().int().min(1).optional(), ...readVaults },
+    async ({ slug, depth, vaults: sel }) => {
       const v = await view(sel);
       const t = v.getTopic(slug);
       if (!t || t.meta.type !== "people") throw new Error(`"${slug}" isn't a person.`);
@@ -1080,7 +1080,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     },
   );
 
-  tool("research_seen", "Filter refs (e.g. gmail message ids, calendar event ids) to those not yet reviewed.", { source: z.string(), refs: z.array(z.string()), ...writeBrain }, async ({ source, refs, brain }) => ctx.researchFor((await targetOf({ brain })).def.id).seen(source, refs));
+  tool("research_seen", "Filter refs (e.g. gmail message ids, calendar event ids) to those not yet reviewed.", { source: z.string(), refs: z.array(z.string()), ...writeVault }, async ({ source, refs, vault }) => ctx.researchFor((await targetOf({ vault })).def.id).seen(source, refs));
 
   tool(
     "research_record",
@@ -1089,7 +1089,7 @@ export function createMcpServer(target: Vault | BrainSet, opts: McpServerOptions
     async ({ run_id, source, items }) => ({ recorded: await ctx.researchFor((await targetOf({ runId: run_id })).def.id).record(run_id, source, items) }),
   );
 
-  tool("research_checkpoint", "Advance a source's cursor after its items are recorded (forward and/or backfill timestamps). For gmail/calendar, set backfill_done once a backfill query finds nothing older.", { source: z.string(), forward: z.string().optional(), backfill: z.string().optional(), backfill_done: z.boolean().optional(), ...writeBrain }, async ({ source, brain, ...patch }) => ctx.researchFor((await targetOf({ brain })).def.id).checkpoint(source, patch));
+  tool("research_checkpoint", "Advance a source's cursor after its items are recorded (forward and/or backfill timestamps). For gmail/calendar, set backfill_done once a backfill query finds nothing older.", { source: z.string(), forward: z.string().optional(), backfill: z.string().optional(), backfill_done: z.boolean().optional(), ...writeVault }, async ({ source, vault, ...patch }) => ctx.researchFor((await targetOf({ vault })).def.id).checkpoint(source, patch));
 
   tool("research_end", "Finish a run: writes the run summary and releases the lock.", { run_id: z.string(), summary: z.record(z.string(), z.any()).optional() }, async ({ run_id, summary }) => ctx.researchFor((await targetOf({ runId: run_id })).def.id).end(run_id, summary ?? {}));
 

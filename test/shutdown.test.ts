@@ -67,10 +67,10 @@ for (const sig of ["SIGTERM", "SIGHUP"] as const) {
   });
 }
 
-test("shutdown: brain serve stops cleanly when asked over IPC (how scripts/start.ts asks)", async () => {
+test("shutdown: llacer serve stops cleanly when asked over IPC (how scripts/start.ts asks)", async () => {
   const { index, env } = await setup();
   const port = String(20000 + Math.floor(Math.random() * 20000));
-  const p = spawn(process.execPath, ["src/cli/brain.ts", "serve", "--no-open", "--no-worker", "--port", port],
+  const p = spawn(process.execPath, ["src/cli/llacer.ts", "serve", "--no-open", "--no-worker", "--port", port],
     { cwd: REPO, env, stdio: ["ignore", "pipe", "pipe", "ipc"] });
   await waitFor(p, /Ctrl\+C to stop/);
   assert.ok(existsSync(index + "-wal"));

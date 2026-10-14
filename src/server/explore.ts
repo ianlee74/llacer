@@ -24,10 +24,10 @@ const streamOf = (type?: string): ExploreStream => (type && NAMED.has(type) ? (t
 const ordered = (set: Set<ExploreStream>) => EXPLORE_STREAMS.filter((s) => set.has(s));
 const DAY_PRECISE = new Set([undefined, "exact", "day"]);
 
-/** Several brains read together: results say which brain they're from. */
-const multi = (v: VaultReader) => (v.brainIds?.().length ?? 1) > 1;
-const topicBrains = (v: VaultReader, slug: string): string[] | undefined => (multi(v) ? (v.getTopic(slug) as { brains?: string[] } | undefined)?.brains : undefined);
-const entryBrain = (v: VaultReader, id: string): string | undefined => (multi(v) ? v.brainOfEntry?.(id) : undefined);
+/** Several vaults read together: results say which vault they're from. */
+const multi = (v: VaultReader) => (v.vaultIds?.().length ?? 1) > 1;
+const topicVaults = (v: VaultReader, slug: string): string[] | undefined => (multi(v) ? (v.getTopic(slug) as { vaults?: string[] } | undefined)?.vaults : undefined);
+const entryVault = (v: VaultReader, id: string): string | undefined => (multi(v) ? v.vaultOfEntry?.(id) : undefined);
 
 /** Private entries the vault is hiding right now (0 when unlocked or without a private tier). */
 export async function hiddenPrivate(vault: VaultReader): Promise<number> {
@@ -71,7 +71,7 @@ function items(vault: VaultReader, q: { from?: string; to?: string; topic?: stri
       kind: i.item, id: i.id, entry_id: i.entry_id, topic: i.topic,
       title: i.title, date: i.date, fuzzy: DAY_PRECISE.has(i.precision) ? undefined : true,
       what: i.kind, streams: s.length ? s : ["other"], private: i.private || undefined,
-      brain: multi(vault) ? i.brain : undefined,
+      vault: multi(vault) ? i.vault : undefined,
       start: i.start, end: i.end, precision: i.precision,
       // An event belongs where its entry was too (a place filter finds both).
       about: i.item === "event" ? [...new Set([...about, ...entryTopics])] : about,
@@ -163,7 +163,7 @@ export async function graph(vault: VaultReader, limit = 500, focus: string[] = [
     if (kept.has(e.b) && !kept.has(e.a)) hidden.set(e.b, (hidden.get(e.b) ?? 0) + 1);
   }
   return {
-    nodes: [...kept].map((slug) => ({ slug, title: g.name(slug), type: g.titles.get(slug)!.type, entries: mentions.get(slug) ?? 0, degree: degree.get(slug) ?? 0, hidden: hidden.get(slug), brains: topicBrains(vault, slug) })),
+    nodes: [...kept].map((slug) => ({ slug, title: g.name(slug), type: g.titles.get(slug)!.type, entries: mentions.get(slug) ?? 0, degree: degree.get(slug) ?? 0, hidden: hidden.get(slug), vaults: topicVaults(vault, slug) })),
     edges: edges.filter((e) => kept.has(e.a) && kept.has(e.b)),
     omitted: candidates.filter((s) => !kept.has(s)).length,
     hidden_private: await hiddenPrivate(vault),
@@ -193,10 +193,10 @@ export async function topicRecord(vault: VaultReader, slug: string, limit = 60):
   const timeline = items(vault, { topic: slug }).reverse();
   const m = t.meta;
   const graph = m.type === "people" ? new FamilyGraph(vault.allTopics()) : undefined;
-  const records = multi(vault) && r.records && r.records.length > 1 ? r.records.map((x) => ({ brain: x.brain, summary: x.summary })) : undefined;
+  const records = multi(vault) && r.records && r.records.length > 1 ? r.records.map((x) => ({ vault: x.vault, summary: x.summary })) : undefined;
   return {
     slug, title: m.title, type: m.type,
-    brains: topicBrains(vault, slug), records,
+    vaults: topicVaults(vault, slug), records,
     aliases: m.aliases?.length ? m.aliases : undefined,
     roles: m.roles?.length ? m.roles.map((x) => ({ name: x.name, from: x.from, to: x.to })) : undefined,
     status: typeof m.status === "string" ? m.status : undefined,
@@ -244,7 +244,7 @@ export async function entryRecord(vault: VaultReader, id: string): Promise<Entry
     type: m.type, tags: m.tags?.length ? m.tags : undefined, topics,
     events: m.events?.length ? m.events.map((ev) => ({ id: ev.id, date: ev.date, summary: (ev as any).summary, kind: ev.kind })) : undefined,
     body, private: m.private || undefined, private_parts_hidden: hidden || undefined,
-    brain: entryBrain(vault, id),
+    vault: entryVault(vault, id),
   };
 }
 
@@ -446,16 +446,16 @@ export async function search(vault: VaultReader, q: string, limit = 20): Promise
       .sort((a, b) => b.score - a.score || a.t.meta.title.length - b.t.meta.title.length || a.t.meta.title.localeCompare(b.t.meta.title))
       .slice(0, 8)
       .map(({ t }) => t);
-    for (const t of named) hits.push({ kind: "topic", id: t.meta.slug, title: t.meta.title, type: t.meta.type, brains: topicBrains(vault, t.meta.slug) });
+    for (const t of named) hits.push({ kind: "topic", id: t.meta.slug, title: t.meta.title, type: t.meta.type, vaults: topicVaults(vault, t.meta.slug) });
   }
   for (const r of (await vault.search(query, { limit: limit * 2 })) as any[]) {
     if (r.kind === "topic" || r.kind === "contact") {
       if (!r.slug || hits.some((h) => h.kind === "topic" && h.id === r.slug)) continue;
-      hits.push({ kind: "topic", id: r.slug, title: vault.getTopic(r.slug)?.meta.title ?? r.title, type: r.type, snippet: r.snippet, brains: topicBrains(vault, r.slug) });
+      hits.push({ kind: "topic", id: r.slug, title: vault.getTopic(r.slug)?.meta.title ?? r.title, type: r.type, snippet: r.snippet, vaults: topicVaults(vault, r.slug) });
     } else {
       const e = vault.getEntry(r.id);
       if (!e) continue;
-      hits.push({ kind: "entry", id: r.id, title: r.title, date: r.occurred, snippet: r.snippet, private: e.meta.private || undefined, brains: multi(vault) && r.brain ? [r.brain] : undefined });
+      hits.push({ kind: "entry", id: r.id, title: r.title, date: r.occurred, snippet: r.snippet, private: e.meta.private || undefined, vaults: multi(vault) && r.vault ? [r.vault] : undefined });
     }
     if (hits.length >= limit) break;
   }

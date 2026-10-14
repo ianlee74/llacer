@@ -172,7 +172,7 @@ test("foods: a merge folds a duplicate in and re-points entries", async () => {
   assert.equal(dry.entries, 1);
   assert.ok(existsSync(v.p("foods/bigmac-burger.md")));
   const res = await v.foods.merge("bigmac-burger", "mcdonalds-big-mac");
-  assert.match(res.trashed!, /^\.brain\/trash\/foods\/bigmac-burger/);
+  assert.match(res.trashed!, /^\.llacer\/trash\/foods\/bigmac-burger/);
   assert.equal(v.getEntry(e.id)!.meta.intake![0].food, "mcdonalds-big-mac");
   assert.ok((await v.foods.get("mcdonalds-big-mac"))!.meta.aliases!.includes("Bigmac burger"));
   assert.equal((await v.foods.get("bigmac-burger"))!.meta.slug, "mcdonalds-big-mac", "old references follow the redirect");

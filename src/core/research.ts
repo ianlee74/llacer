@@ -11,7 +11,7 @@ import { atomicWrite, distanceKm, toPosix, ulid, type Coords } from "./util.ts";
 import { localIso } from "./time.ts";
 import { scanContacts } from "./contacts.ts";
 import { cacheDir } from "./app-config.ts";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 
 const run = promisify(execFile);
 const LIST_FILES = fileURLToPath(new URL("./ps/list-files.ps1", import.meta.url));
@@ -74,7 +74,7 @@ function gitIdentity(): string[] {
   return out;
 }
 
-/** First-run defaults. Personal settings live in the vault's .brain/research/sources.yaml. */
+/** First-run defaults. Personal settings live in the vault's .llacer/research/sources.yaml. */
 function defaultSources() {
   const home = os.homedir();
   // Windows can move Documents and Pictures into OneDrive (known-folder backup).
@@ -120,12 +120,12 @@ type SourcesConfig = ReturnType<typeof defaultSources>;
 
 export class Research {
   private ledgers = new Map<string, Set<string>>();
-  private vault: Vault;
-  constructor(vault: Vault) {
+  private vault: LocalVault;
+  constructor(vault: LocalVault) {
     this.vault = vault;
   }
 
-  get dir() { return this.vault.p(".brain", "research"); }
+  get dir() { return this.vault.p(".llacer", "research"); }
   private file(...p: string[]) { return path.join(this.dir, ...p); }
 
   // --- Config & state -----------------------------------------------------
@@ -308,7 +308,7 @@ export class Research {
     else {
       const res = await scanPhotos(this.vault, cfg.photos, from, to);
       if (!res.ready) {
-        return { source, direction, done: false, indexing: res.indexing, candidates: [], advice: "Photo metadata index is still being built. Call scan_local again (or run `brain index-photos`). Do not checkpoint yet." };
+        return { source, direction, done: false, indexing: res.indexing, candidates: [], advice: "Photo metadata index is still being built. Call scan_local again (or run `llacer index-photos`). Do not checkpoint yet." };
       }
       candidates = res.candidates;
       extra = { indexing: res.indexing };
@@ -345,7 +345,7 @@ export class Research {
     if (!files.length) {
       return {
         source: "contacts", candidates: [], files,
-        advice: "No vCard export found. Export from contacts.google.com (Export → vCard) or Google Takeout (Contacts), then put the .vcf under a folder listed in contacts.paths in .brain/research/sources.yaml.",
+        advice: "No vCard export found. Export from contacts.google.com (Export → vCard) or Google Takeout (Contacts), then put the .vcf under a folder listed in contacts.paths in .llacer/research/sources.yaml.",
       };
     }
     const ledger = await this.ledger("contacts");
@@ -562,7 +562,7 @@ export async function indexPhotos(cfg: SourcesConfig["photos"], maxNew = 3000, o
   }
 }
 
-async function scanPhotos(vault: Vault, cfg: SourcesConfig["photos"], from: Date, to: Date) {
+async function scanPhotos(vault: LocalVault, cfg: SourcesConfig["photos"], from: Date, to: Date) {
   const res = await indexPhotos(cfg, 3000);
   if (res.busy) return { ready: false, indexing: { busy: true }, candidates: [] as Candidate[] };
   const indexing = { total: res.total, indexed_now: res.indexed, remaining: res.remaining };

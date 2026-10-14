@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
-// `npm run dev` serves the app with hot reload and forwards the API to `brain serve`
+// `npm run dev` serves the app with hot reload and forwards the API to `llacer serve`
 // (default http://127.0.0.1:4823, or LLACER_SERVER). Sign in once through the dev server
 // (http://localhost:5173/signin?t=<code>) so the cookie lands on its origin.
 const target = process.env.LLACER_SERVER ?? "http://127.0.0.1:4823";

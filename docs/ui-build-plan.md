@@ -33,7 +33,7 @@ Only the Claude plumbing, not its page:
 - **Tool policy and system prompt** built from the skills (`prompts.ts`). Originally three modes
   (Ask read-only, Journal, Private); now one conversation that answers questions, drafts journal
   entries for approval and carries out clear instructions. Merges (topics, tags) and the
-  recoverable deletes (`reject_entry`, `delete_topic`, `delete_project_page`, all to `.brain/trash`)
+  recoverable deletes (`reject_entry`, `delete_topic`, `delete_project_page`, all to `.llacer/trash`)
   are allowed but confirmed first; imports and research runs aren't available there (they need
   files and connectors the chat doesn't have).
   Private data is handled inline (private parts, or a whole private entry when asked).
@@ -61,7 +61,7 @@ flowchart LR
     WEB["React app (PWA)<br/>Converse · Explore · Work"]
   end
   VPN["WireGuard VPN<br/>(home router, split tunnel)"]
-  subgraph PC["Home PC (one Node process: brain serve)"]
+  subgraph PC["Home PC (one Node process: llacer serve)"]
     API["HTTPS API + SSE<br/>llacer.example.com · passkeys"]
     Q["Job queue"]
     MCPH["MCP over HTTP (/mcp)<br/>per-job token + tool policy"]
@@ -135,7 +135,7 @@ interface Engine {
 
 - **Library:** `@simplewebauthn/server` + `@simplewebauthn/browser`. The relying-party ID is the public
   hostname (configurable: `LLACER_PUBLIC_ORIGIN`).
-- **Enrollment** happens only from the PC. `brain passkey add` prints a one-time link valid for
+- **Enrollment** happens only from the PC. `llacer passkey add` prints a one-time link valid for
   10 minutes.
 - **Sessions** use an HttpOnly, Secure, SameSite=Strict cookie, with idle and absolute expiry.
   State-changing requests also require a custom header, as CSRF defense on top of SameSite.
@@ -153,8 +153,8 @@ interface Engine {
 
 ### Remote access and run mode
 
-- `brain service install` registers a Windows scheduled task at sign-in that runs `brain serve`
-  (server + Claude Code worker). There's also `brain service remove|status`. The Claude Code login is the
+- `llacer service install` registers a Windows scheduled task at sign-in that runs `llacer serve`
+  (server + Claude Code worker). There's also `llacer service remove|status`. The Claude Code login is the
   user's own, so the task runs as the user, not as SYSTEM.
 - **Reaching it from away: a VPN, not a public endpoint.** The reference setup is the home router's
   WireGuard server, with the phone's WireGuard client in **split-tunnel** mode (Allowed IPs = the home
@@ -170,7 +170,7 @@ interface Engine {
     (bound to that name) work in both places.
   - **Certificate:** a free Let's Encrypt certificate obtained with the **DNS-01 challenge**, through
     the domain's DNS provider API. Nothing has to be reachable from the internet.
-  - **Serving:** `brain serve` listens on HTTPS using a certificate and key from disk
+  - **Serving:** `llacer serve` listens on HTTPS using a certificate and key from disk
     (`LLACER_TLS_CERT`, `LLACER_TLS_KEY`) and reloads them when they change. Renewal is left to a
     standard ACME client (for example win-acme, certbot or lego with the DNS provider plugin), which
     the setup doc shows. A built-in ACME client for common DNS providers can come later.
@@ -183,7 +183,7 @@ interface Engine {
 - The server reads all config from the environment (`PORT`, `LLACER_VAULT`, `LLACER_DATA`,
   `LLACER_PUBLIC_ORIGIN`, `ANTHROPIC_API_KEY`, …). Windows-only bits (opening a browser,
   scheduled tasks) live in the CLI, not the server.
-- A `Dockerfile` (`node:24-slim`) builds `web/` and runs `brain serve`. In a container the API engine
+- A `Dockerfile` (`node:24-slim`) builds `web/` and runs `llacer serve`. In a container the API engine
   is the norm, since the Claude Code engine needs a signed-in CLI.
 - `/healthz`, structured logs to stdout, a single instance (the in-memory queue and sessions are
   fine for one user).
@@ -209,10 +209,10 @@ set it up for themselves. For now it stays private.
   code comments with the invented cast from the design doc: Maya Ortiz, Theo, June, Priya Raman,
   Aldo Ferretti, Northwind Labs, Pine Lake lodge and so on. That covers names, places, dates, trips,
   file and drive paths and coordinates. Use neutral photo and file names.
-- **Neutral defaults.** No hard-coded personal folders (cloud-sync folders, code roots). `brain setup` asks for the vault path,
+- **Neutral defaults.** No hard-coded personal folders (cloud-sync folders, code roots). `llacer setup` asks for the vault path,
   suggesting `~/llacer`. Research roots are detected or asked for, never hard-coded. Personal routines
   (journal nudge times, the morning brief) become configurable examples.
-- **`brain setup`, a guided first run:**
+- **`llacer setup`, a guided first run:**
   1. Choose the vault folder and passphrase (the current `init`).
   2. Write the app config (`%LOCALAPPDATA%\llacer` / `~/.config/llacer`).
   3. Register the MCP server with Claude Code (`claude mcp add …`) and/or print the Claude Desktop config.
@@ -248,7 +248,7 @@ Built. Notes from building it:
 - Add `/mcp` (Streamable HTTP) to the server, with per-conversation tokens and policy enforcement.
 - Engine interface. ClaudeCodeEngine runs against `/mcp`.
 - Scaffold `web/` (Vite, React, TS), using the design doc's theme tokens and fonts as CSS variables.
-- Add `brain serve`, which serves `web/dist` and the API. Use `vite dev` with a proxy during development.
+- Add `llacer serve`, which serves `web/dist` and the API. Use `vite dev` with a proxy during development.
 - **Verify:** an Ask round trip with the fake `claude` and with the real CLI. The UI's Unlock now also
   unlocks the chat's tools (the same `Vault`).
 
@@ -337,8 +337,8 @@ Built. Notes from building it:
 Built. Notes from building it:
 - **Two listeners.** Plain HTTP on 127.0.0.1 stays as it was (launch-link cookie, no
   certificate). With `LLACER_PUBLIC_ORIGIN` + `LLACER_TLS_CERT`/`LLACER_TLS_KEY` (env, or the
-  app folder's `config.json`), `brain serve` also listens over HTTPS on the origin's port
-  (443 by default) on every interface. A half-done setup stops `brain serve` at start.
+  app folder's `config.json`), `llacer serve` also listens over HTTPS on the origin's port
+  (443 by default) on every interface. A half-done setup stops `llacer serve` at start.
 - **Who's asking** decides everything: a loopback connection naming `127.0.0.1`/`localhost` is
   the PC; a TLS connection naming the public host is remote; anything else gets 403 (the host
   check). `/mcp`, `/worker/*` and `/signin` are local only, and the launch-link cookie means
@@ -350,7 +350,7 @@ Built. Notes from building it:
 - **Passkeys** (`src/server/auth.ts`): discoverable credentials, user verification required for
   enrollment and every sign-in, attestation `none`. `passkeys.json`, `sessions.json` (cookie
   hashes) and `enrollment.json` (link hash) are in the app folder; the server re-reads
-  `passkeys.json` when the CLI changes it, so `brain passkey remove` signs browsers out at once.
+  `passkeys.json` when the CLI changes it, so `llacer passkey remove` signs browsers out at once.
   Challenges are in memory, good once, for 5 minutes. Sessions: `__Host-llacer`, 7 days idle,
   30 days at most (configurable), and they survive a restart.
 - **The fresh check** is the same sign-in ceremony: verifying a passkey while signed in replaces
@@ -361,7 +361,7 @@ Built. Notes from building it:
 - **The audit log** (`unlock.log` + stdout): unlock, lock, auto-lock (from the vault session's
   new lock listeners), refused unlocks, sign-ins, enrollments and sign-outs, with origin, IP and
   passkey name.
-- **`brain service`**: a task XML (logon trigger, `InteractiveToken`, `LeastPrivilege`, no time
+- **`llacer service`**: a task XML (logon trigger, `InteractiveToken`, `LeastPrivilege`, no time
   limit, on battery too) running a PowerShell script in a hidden window. The script keeps the
   output in `service\serve.log` and restarts the server after a crash (up to 10 times), since
   Task Scheduler's restart-on-failure doesn't fire on a non-zero exit.
@@ -373,7 +373,7 @@ Built. Notes from building it:
   options (EC P-256, attestation `none`) and `test/fixtures/self-signed.ts` makes certificates
   with `node:crypto`.
 
-- HTTPS in `brain serve` (certificate files and reload), passkeys (enroll, sign in, sessions), the
+- HTTPS in `llacer serve` (certificate files and reload), passkeys (enroll, sign in, sessions), the
   host check for the configured hostname, passkey-gated remote unlock, the service task, the
   remote-access doc, and the PWA manifest and service worker.
 - Reference setup: router WireGuard server, phone WireGuard client in split tunnel with connect-on-demand
@@ -388,7 +388,7 @@ Built. Notes from building it:
     (213 bytes at M; a typical link is version 4 or 5), all eight masks with the standard penalty.
     Shared by the CLI and the web app. Tests decode it with a separate test-only decoder (format and
     version BCH, Reed–Solomon syndromes) and match the Python `qrcode` package module for module.
-  - **Terminal:** `brain passkey add` draws it with half blocks (two rows per line, about 45×23
+  - **Terminal:** `llacer passkey add` draws it with half blocks (two rows per line, about 45×23
     characters), black on white with ANSI 256 colors whatever the theme. Only on a terminal:
     piped output and `--no-qr` print just the link.
   - **The PC's web app:** an "Add a device" button (on 127.0.0.1, when remote access is set up)
@@ -477,7 +477,7 @@ Built. Notes from building it:
 ### Phase 5: Work
 Built. Notes from building it:
 - **Edits and history** (`Vault.editEntry`, `src/core/work.ts`): an entry's text can be rewritten;
-  the text before an editing burst is kept as `.brain/history/entries/<id>/<stamp>.md` (`.md.age`,
+  the text before an editing burst is kept as `.llacer/history/entries/<id>/<stamp>.md` (`.md.age`,
   encrypted to the vault's key, for a private entry, so editing one needs unlock and leaves nothing
   readable on disk). A burst is 5 minutes, so autosave while typing keeps one version, not hundreds.
   Topics that only the old text linked drop off. `append_to_entry` stays for new information.
@@ -487,7 +487,7 @@ Built. Notes from building it:
   theirs" or "keep mine".
 - **`project`** is a field on the entry (a projects topic, validated), also added to `topics`.
   Moving an entry to another project drops the old one from its topics.
-- **Drafts** (`.brain/drafts/<ulid>.md`) are public only: they're plain text until appended.
+- **Drafts** (`.llacer/drafts/<ulid>.md`) are public only: they're plain text until appended.
   Append makes a journal entry from `started` to now, with the draft's project and type, and turns
   each `- [ ]` line into a task linked to the entry and the project.
 - **Templates:** Meeting, 1:1, Standup and Decision record are built in (no file). Changing one
@@ -495,7 +495,7 @@ Built. Notes from building it:
   `{{time}}`, `{{project}}` are filled in when a draft starts.
 - **Project pages** live in `topics/projects/<slug>/`, which the index now skips (only
   `topics/<type>/<slug>.md` is a topic). Order is a number in each page's frontmatter; deleting
-  moves the page to `.brain/trash/pages/<project>/`. Merging or deleting a project topic doesn't
+  moves the page to `.llacer/trash/pages/<project>/`. Merging or deleting a project topic doesn't
   move its pages yet.
 - **To-do priority** is `P1`–`P3` or none, stored as text. The old 1–5 scale is read as 4–5 → P1,
   3 → none, 1–2 → P3, and rewritten on the item's next save; the MCP tools accept either. A manual
@@ -517,7 +517,7 @@ Built. Notes from building it:
   copies one in, after anything already written, filling {{date}}, {{time}} and {{project}} and
   setting the draft's type and project when it has none (Projects' side-panel drafts too).
   An entry can be deleted there (🗑, then "Delete it?"): `DELETE /api/work/entries/<id>` moves it to
-  `.brain/trash` (`trashEntry`), so it can be recovered. Work, since renamed Projects (`/projects` opens the last project), keeps
+  `.llacer/trash` (`trashEntry`), so it can be recovered. Work, since renamed Projects (`/projects` opens the last project), keeps
   projects, hubs and work to-dos; an entry started there is written in the side panel.
 - **API:** `/api/work/*` (`src/server/work.ts`): `today`, `projects[/<slug>[/entries|/pages…]]`,
   `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423
@@ -535,9 +535,9 @@ Built. Notes from building it:
   to-do).
 
 - Vault model changes, which must also be reflected in the MCP tools and skills:
-  - Entries become editable, with version history (the previous body kept under `.brain/history/`).
+  - Entries become editable, with version history (the previous body kept under `.llacer/history/`).
     Today the body is append-only.
-  - Drafts (`.brain/drafts/`, autosaved) become an entry on Append, with start and end times.
+  - Drafts (`.llacer/drafts/`, autosaved) become an entry on Append, with start and end times.
   - Entry `type` (Meeting, 1:1, …) and one `project` per work entry.
   - Templates as Markdown files (`templates/`).
   - Project pages: a project topic owns ordered pages (`topics/projects/<slug>/<page>.md`).
@@ -571,12 +571,12 @@ Built. Notes from building it:
   `msg`, plus an audit event's fields), through the same calls as the text lines. Neither format
   logs request paths, content, passphrases, cookies or tokens; a test checks it against a locked
   vault, an unlock and a lock.
-- **`brain serve`** stops cleanly on SIGTERM as well as Ctrl+C. It doesn't try to open a browser
+- **`llacer serve`** stops cleanly on SIGTERM as well as Ctrl+C. It doesn't try to open a browser
   behind a proxy, and a missing `xdg-open` no longer crashes it.
 - **Dockerfile:** two `node:24-slim` stages. `web/` is built in the first, and the second gets
   `npm ci --omit=dev`, `src/`, `bin/`, `skills/` and `web/dist`. It runs as `node`, with `/data`
   as the one volume (`/data/vault`, `/data/app`), `PORT=8080`, JSON logs, a `HEALTHCHECK` on
-  `/healthz`, and `brain` as the entry point (`serve --no-open` by default, `init` to create the
+  `/healthz`, and `vault` as the entry point (`serve --no-open` by default, `init` to create the
   vault). The search index stays on the container's disk (SQLite and network shares don't mix).
   No key or remote settings are baked in.
 - **Engines in a container:** the image has no Claude Code, so that engine is "not found" and

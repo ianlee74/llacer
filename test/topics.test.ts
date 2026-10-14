@@ -30,7 +30,7 @@ test("merge_topics folds a duplicate into the topic to keep and re-points everyt
 
   const res = await v.mergeTopics("janie", "jane-doe");
   assert.deepEqual(res.conflicts, [{ field: "birthday", kept: "1980-05-12", dropped: "1980-05-21" }]);
-  assert.ok(res.trashed!.startsWith(".brain/trash/topics/"));
+  assert.ok(res.trashed!.startsWith(".llacer/trash/topics/"));
   assert.equal(v.getTopic("janie"), undefined);
   assert.ok(!existsSync(v.p("topics/people/janie.md")));
 
@@ -117,8 +117,8 @@ test("merging while locked re-points private entries and combines private data a
   const p = v.getContactPrivate("bob-smith")!;
   assert.deepEqual(p.ids.map((x) => x.value).sort(), ["L222", "X111"]);
   assert.match(p.notes, /Allergic to cats\.[\s\S]*Gate code 9999\.[\s\S]*Likes jazz\./);
-  assert.deepEqual(await readdir(v.p(".brain/pending-merge")), [], "merged sidecar applied and removed");
-  assert.deepEqual(await readdir(v.p(".brain/pending-private")), [], "queued change applied");
+  assert.deepEqual(await readdir(v.p(".llacer/pending-merge")), [], "merged sidecar applied and removed");
+  assert.deepEqual(await readdir(v.p(".llacer/pending-private")), [], "queued change applied");
   const entry = await v.loadEntry(secret.id);
   assert.deepEqual(entry.meta.people, ["bob-smith"]);
   assert.equal(entry.body, "Talked with [[bob-smith]].");

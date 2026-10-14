@@ -1,6 +1,6 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
-  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type BrainsResponse, type LinkCreated, type LinksResponse, type UnlockResponse, type ContextResponse, type ConversationDoc, type ConversationInfo, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent, type JobState,
+  CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type VaultsResponse, type LinkCreated, type LinksResponse, type UnlockResponse, type ContextResponse, type ConversationDoc, type ConversationInfo, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent, type JobState,
   type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
   type ContactPatch, type ContactUpdate, type PasskeySetupStep, type PasskeyUnlockState,
@@ -11,7 +11,7 @@ import { startAuthentication, startRegistration } from "@simplewebauthn/browser"
 
 export type { ContactAddress, ContactCard, ContactDate, ContactIdNumber, ContactPatch, ContactRelation, ContactUpdate, ContactValue, Employment } from "../../src/shared/api.ts";
 export type {
-  Access, AuthState, BrainStatus, BrainsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
+  Access, AuthState, VaultStatus, VaultsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
   Opening, Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
   MapTiles, PasskeyUnlockState, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
@@ -41,23 +41,23 @@ export class Unreachable extends Error {}
 /** The server doesn't have it (404). */
 export class NotFound extends Error {}
 
-// The brains this tab reads (null: the enabled ones), sent with every request. Kept for the tab only.
-const BRAINS_KEY = "llacer.brains";
-let brainSelection: string[] | null = (() => {
+// The vaults this tab reads (null: the enabled ones), sent with every request. Kept for the tab only.
+const VAULTS_KEY = "llacer.vaults";
+let vaultSelection: string[] | null = (() => {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(BRAINS_KEY) ?? "null");
+    const saved = JSON.parse(sessionStorage.getItem(VAULTS_KEY) ?? "null");
     return Array.isArray(saved) && saved.length ? saved.map(String) : null;
   } catch {
     return null;
   }
 })();
 
-export const getBrainSelection = () => brainSelection;
-export function setBrainSelection(ids: string[] | null): void {
-  brainSelection = ids?.length ? ids : null;
+export const getVaultSelection = () => vaultSelection;
+export function setVaultSelection(ids: string[] | null): void {
+  vaultSelection = ids?.length ? ids : null;
   try {
-    if (brainSelection) sessionStorage.setItem(BRAINS_KEY, JSON.stringify(brainSelection));
-    else sessionStorage.removeItem(BRAINS_KEY);
+    if (vaultSelection) sessionStorage.setItem(VAULTS_KEY, JSON.stringify(vaultSelection));
+    else sessionStorage.removeItem(VAULTS_KEY);
   } catch {
     // Storage blocked: the selection lasts until the page reloads.
   }
@@ -72,7 +72,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       headers: {
         "Content-Type": "application/json",
         ...(init.method && init.method !== "GET" ? { [CSRF_HEADER]: "1" } : {}),
-        ...(brainSelection ? { "x-llacer-brains": brainSelection.join(",") } : {}),
+        ...(vaultSelection ? { "x-llacer-vaults": vaultSelection.join(",") } : {}),
       },
     });
   } catch {
@@ -82,9 +82,9 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   // A proxy in front of llacer answers for it while it's down.
   if (res.status === 502 || res.status === 503 || res.status === 504) throw new Unreachable("Can't reach llacer.");
   const data = await res.json().catch(() => ({}));
-  // A brain this tab chose was removed (on the PC, or in another tab): go back to the enabled ones.
-  if (res.status === 400 && brainSelection && /^No brain /.test(data.error ?? "")) {
-    setBrainSelection(null);
+  // A vault this tab chose was removed (on the PC, or in another tab): go back to the enabled ones.
+  if (res.status === 400 && vaultSelection && /^No vault /.test(data.error ?? "")) {
+    setVaultSelection(null);
     return call<T>(path, init);
   }
   if (data.passkey_needed) throw new PasskeyNeeded(data.error);
@@ -98,31 +98,31 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const api = {
   context: () => call<ContextResponse>("/api/context"),
   /**
-   * Unlocks with the vault passphrase typed into the web app: every locked brain it opens (or just
-   * `brain`), then the brains whose passphrases are remembered. `still_locked`: brains with another
-   * passphrase; with `remember`, the one typed for `brain` is kept for next time.
+   * Unlocks with the vault passphrase typed into the web app: every locked vault it opens (or just
+   * `vault`), then the vaults whose passphrases are remembered. `still_locked`: vaults with another
+   * passphrase; with `remember`, the one typed for `vault` is kept for next time.
    */
-  unlock: (passphrase: string, brain?: string, remember?: boolean) =>
-    call<UnlockResponse>("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase, brain, remember }) }),
-  lock: (brain?: string) => call<{ unlocked: false }>("/api/lock", { method: "POST", body: JSON.stringify({ brain }) }),
+  unlock: (passphrase: string, vault?: string, remember?: boolean) =>
+    call<UnlockResponse>("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase, vault, remember }) }),
+  lock: (vault?: string) => call<{ unlocked: false }>("/api/lock", { method: "POST", body: JSON.stringify({ vault }) }),
   /** The user is doing something: an unlock about to run out stays open. Use noteActivity(). */
   activity: () => call<{ ok: true }>("/api/activity", { method: "POST", body: "{}" }),
-  brains: {
-    list: () => call<BrainsResponse>("/api/brains"),
-    /** Registers a vault folder (create: a new, empty vault there), or another computer's brain by its connection code (its passphrase, checked there, is remembered). This PC only. */
-    add: (b: { path: string; name?: string; color?: string; create?: boolean; private?: boolean } | { code: string; name?: string; color?: string; passphrase?: string }) => send<BrainsResponse>("POST", "/api/brains", b),
-    /** Remembers a brain's passphrase (checked first) under the default brain's key, or forgets it. This PC only. */
-    rememberPassphrase: (id: string, passphrase: string) => send<BrainsResponse>("POST", `/api/brains/${enc(id)}/passphrase`, { passphrase }),
-    forgetPassphrase: (id: string) => send<BrainsResponse>("DELETE", `/api/brains/${enc(id)}/passphrase`),
-    update: (id: string, patch: { name?: string; color?: string; enabled?: boolean }) => send<BrainsResponse>("PATCH", `/api/brains/${enc(id)}`, patch),
-    setDefault: (id: string) => send<BrainsResponse>("POST", `/api/brains/${enc(id)}/default`, {}),
+  vaults: {
+    list: () => call<VaultsResponse>("/api/vaults"),
+    /** Registers a vault folder (create: a new, empty vault there), or another computer's vault by its connection code (its passphrase, checked there, is remembered). This PC only. */
+    add: (b: { path: string; name?: string; color?: string; create?: boolean; private?: boolean } | { code: string; name?: string; color?: string; passphrase?: string }) => send<VaultsResponse>("POST", "/api/vaults", b),
+    /** Remembers a vault's passphrase (checked first) under the default vault's key, or forgets it. This PC only. */
+    rememberPassphrase: (id: string, passphrase: string) => send<VaultsResponse>("POST", `/api/vaults/${enc(id)}/passphrase`, { passphrase }),
+    forgetPassphrase: (id: string) => send<VaultsResponse>("DELETE", `/api/vaults/${enc(id)}/passphrase`),
+    update: (id: string, patch: { name?: string; color?: string; enabled?: boolean }) => send<VaultsResponse>("PATCH", `/api/vaults/${enc(id)}`, patch),
+    setDefault: (id: string) => send<VaultsResponse>("POST", `/api/vaults/${enc(id)}/default`, {}),
     /** Unregisters it; its files stay where they are. */
-    remove: (id: string) => send<BrainsResponse>("DELETE", `/api/brains/${enc(id)}`),
+    remove: (id: string) => send<VaultsResponse>("DELETE", `/api/vaults/${enc(id)}`),
   },
-  /** Connection codes for other computers' llacer to use this computer's brains. This PC only. */
+  /** Connection codes for other computers' llacer to use this computer's vaults. This PC only. */
   links: {
     list: () => call<LinksResponse>("/api/links"),
-    create: (b: { name: string; brain: string }) => send<LinkCreated>("POST", "/api/links", b),
+    create: (b: { name: string; vault: string }) => send<LinkCreated>("POST", "/api/links", b),
     remove: (id: string) => send<LinksResponse>("DELETE", `/api/links/${enc(id)}`),
   },
   send: (req: JobRequest) => call<JobCreated>("/api/jobs", { method: "POST", body: JSON.stringify(req) }),
@@ -163,8 +163,8 @@ export const api = {
     today: (date?: string, scope: "work" | "all" = "work") =>
       call<TodayResponse>(`/api/work/today?${new URLSearchParams({ ...(date ? { date } : {}), scope })}`),
     projects: () => call<{ items: WorkProject[] }>("/api/work/projects"),
-    /** `brain`: where it goes, when several are read (default: the default brain). */
-    newProject: (title: string, brain?: string) => send<WorkProject>("POST", "/api/work/projects", { title, brain }),
+    /** `vault`: where it goes, when several are read (default: the default vault). */
+    newProject: (title: string, vault?: string) => send<WorkProject>("POST", "/api/work/projects", { title, vault }),
     hub: (slug: string) => call<ProjectHub>(`/api/work/projects/${enc(slug)}`),
     history: (slug: string, q: { q?: string; type?: string; offset?: number } = {}) =>
       call<{ items: WorkEntry[]; total: number; types: string[]; locked: boolean }>(`/api/work/projects/${enc(slug)}/entries?${new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`),
@@ -262,7 +262,7 @@ export const passkeys = {
     }
     await post("/api/auth/signin/verify", { response });
   },
-  /** The options, and the name `brain passkey add --name` gave, if any. */
+  /** The options, and the name `llacer passkey add --name` gave, if any. */
   prepareEnroll: (token: string) => post<{ options: Parameters<typeof startRegistration>[0]["optionsJSON"]; name?: string }>("/api/auth/enroll/options", { token }),
   async enroll(token: string, optionsJSON: Parameters<typeof startRegistration>[0]["optionsJSON"], name: string): Promise<void> {
     let response;
@@ -303,7 +303,7 @@ export const passkeyUnlock = {
    * Sets one up: on the PC a new passkey is made (Windows Hello, a security key); elsewhere the
    * passkey this device signs in with is used. The recovery passphrase is needed once.
    */
-  async setUp(o: { name?: string; pin?: string; passphrase: string }): Promise<{ name: string; brains: string[] }> {
+  async setUp(o: { name?: string; pin?: string; passphrase: string }): Promise<{ name: string; vaults: string[] }> {
     let step = await post<PasskeySetupStep>("/api/unlock/passkeys/new", { name: o.name, passphrase: o.passphrase });
     if (step.create) {
       let response;

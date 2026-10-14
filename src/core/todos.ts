@@ -4,7 +4,7 @@ import path from "node:path";
 import { parseDoc, stringifyDoc } from "./frontmatter.ts";
 import { endKey, localIso, normalizeDate, pathStamp, startKey } from "./time.ts";
 import { atomicWrite, normName, page, slugify, toPosix, ulid, uniq, walk } from "./util.ts";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 
 // The To Do list: questions llacer needs answered, tasks for the user, and gaps
 // in the journal story. One markdown file per item under todos/YYYY/MM/, filed by
@@ -59,7 +59,7 @@ export interface TodoMeta {
   resolution?: string;
   changed?: string[];
   resolved?: string;
-  legacy_ref?: string; // <run>:<line> when imported from .brain/research/questions
+  legacy_ref?: string; // <run>:<line> when imported from .llacer/research/questions
   repeat?: string; // e.g. "6 months": resolving it opens the next one, due one interval later
   repeat_of?: string; // the earlier occurrence this one was created from
   next?: string; // the occurrence created when this one was resolved
@@ -107,8 +107,8 @@ export interface TodoQuery {
 export class Todos {
   private cache = new Map<string, { todo: Todo; mtime: number; size: number }>(); // by vault-relative path
   private legacyChecked = false;
-  private vault: Vault;
-  constructor(vault: Vault) {
+  private vault: LocalVault;
+  constructor(vault: LocalVault) {
     this.vault = vault;
   }
 
@@ -217,12 +217,12 @@ export class Todos {
 
   /**
    * Research used to keep its questions as checklists in
-   * .brain/research/questions/<run>.md. Each "- [ ]" / "- [x]" line becomes a
+   * .llacer/research/questions/<run>.md. Each "- [ ]" / "- [x]" line becomes a
    * question here (answered ones as done, with the answer), and the old file
    * moves to questions/imported/. Safe to re-run: imported lines are skipped.
    */
   async importLegacyQuestions(): Promise<number> {
-    const dir = this.vault.p(".brain", "research", "questions");
+    const dir = this.vault.p(".llacer", "research", "questions");
     if (!existsSync(dir)) return 0;
     const files = (await readdir(dir)).filter((n) => n.endsWith(".md"));
     if (!files.length) return 0;
@@ -254,7 +254,7 @@ export class Todos {
           answer: answerLine?.replace(/^answer:\s*/i, ""), resolved: answered ? now : undefined, legacy_ref: ref,
         };
         const body = [
-          `Imported from \`.brain/research/questions/imported/${name}\`${section ? ` (${section})` : ""}.`,
+          `Imported from \`.llacer/research/questions/imported/${name}\`${section ? ` (${section})` : ""}.`,
           ...sub.filter((l) => l !== answerLine).map((l) => `- ${l}`),
         ].join("\n");
         await this.create(meta, body);
@@ -346,7 +346,7 @@ export class Todos {
     return { id, path: t.path, todo: m, ...(next ? { next } : {}) };
   }
 
-  /** Deletes an item: its file moves to .brain/trash/todos (recoverable). */
+  /** Deletes an item: its file moves to .llacer/trash/todos (recoverable). */
   async remove(id: string): Promise<{ removed: string; trashed: string }> {
     const t = await this.get(id);
     const trashed = await this.vault.trashFile(t.path, "todos");
@@ -474,7 +474,7 @@ const SORTS: Record<TodoSort, (a: Todo, b: Todo) => number> = {
   due: (a, b) => byDue(a, b) || byPriority(a, b) || byAge(a, b),
 };
 
-/** A sort's comparator on bare fields (to merge lists from several brains in the same order). */
+/** A sort's comparator on bare fields (to merge lists from several vaults in the same order). */
 export function compareTodos(sort: TodoSort = "urgency"): (a: Pick<TodoMeta, "due" | "priority" | "created" | "order">, b: Pick<TodoMeta, "due" | "priority" | "created" | "order">) => number {
   const f = SORTS[sort] ?? byUrgency;
   return (a, b) => f({ meta: a } as Todo, { meta: b } as Todo);
@@ -489,7 +489,7 @@ function brief(m: TodoMeta) {
   };
 }
 
-// --- Queries over a set of items: one vault's, or several brains' read together -------------
+// --- Queries over a set of items: one vault's, or several vaults' read together -------------
 
 /** The To Do list's query: open by default, filtered, sorted (urgency unless `sort` says otherwise) and paged. */
 export function listTodos(items: Todo[], q: TodoQuery = {}) {

@@ -104,7 +104,7 @@ Free notes.
   `nutrient_sources`, which lists only the ones that didn't come from the first source.
 - **Basis** isn't stored: a food is *exact* when no label nutrient it has rests on an AI estimate and
   it has calories, otherwise *estimated*.
-- **Revisions:** each save keeps the file as it was in `.brain/history/foods/<slug>/`.
+- **Revisions:** each save keeps the file as it was in `.llacer/history/foods/<slug>/`.
 
 A **composite** food (your shake, your usual breakfast) lists components instead of nutrients. Its
 nutrients are computed from them:
@@ -124,7 +124,7 @@ components:
   entry that uses the food picks up the new numbers, including entries for recipes that contain it.
   This is the point of keeping one record per food.
 - A **recipe change** ("the shake uses a different protein powder now") creates `version: 2`. The
-  old version is kept in `.brain/history/foods/<slug>/versions/v1.md`. Entries pin the version they
+  old version is kept in `.llacer/history/foods/<slug>/versions/v1.md`. Entries pin the version they
   logged (`food: my-protein-shake@1`), so past days don't change. This avoids GoalFueled's bug,
   where editing a meal rewrote every past day.
 - **Only recipes have versions.** A product that changed its recipe is saved as a new food.
@@ -202,7 +202,7 @@ to rebuild.
 | `food_lookup(query, brand?, barcode?)` | Searches USDA FDC and Open Food Facts. Returns candidates mapped to the catalog, with sources, after the checks. Saves nothing. |
 | `food_upsert(…)` | Creates a food, or saves a correction as a new revision. With `new_version: true`, it saves a recipe change instead. `source` says where the values came from; `estimated` lists the ones the AI guessed. |
 | `food_read(slug, revision?)` | One food, where each value came from, its revisions and the entries that log it. |
-| `food_merge(from, into, dry_run?)` | Merges duplicate foods: names become aliases, entries and recipes are re-pointed, the old file goes to `.brain/trash`, and a redirect keeps old references working. |
+| `food_merge(from, into, dry_run?)` | Merges duplicate foods: names become aliases, entries and recipes are re-pointed, the old file goes to `.llacer/trash`, and a redirect keeps old references working. |
 | `food_queue(action?, slug?)` | Foods waiting for a web lookup, most used first; `drop` clears the flag. |
 | `health_summary(from, to, items?)` | Totals for each day: nutrients, calories in and out, the share that's estimated, pending items, weight and its trend, plus averages. `items` adds each day's foods and activities. |
 | `health_backfill(action, …)` | The one-time backfill (*Backfill*, below). |
@@ -326,13 +326,13 @@ The extraction needs the AI, so the backfill is a tool the chat drives, not a CL
 3. Vague food ("leftovers") gets a low-confidence estimate rather than a question. Nobody wants a
    long list of questions about old meals.
 4. `health_backfill({action: "done", ids})` records the batch, nothing-to-log entries included, in
-   `.brain/research/health-backfill.json`, so the backfill resumes where it stopped.
+   `.llacer/research/health-backfill.json`, so the backfill resumes where it stopped.
    `status` counts what's left.
 
 ## Health view
 
 A fourth top-level view, next to Converse, Explore and Projects, with three tabs. It's all public, so
-it works while the brain is locked.
+it works while the vault is locked.
 
 - **Day:**
   - Date picker.
@@ -366,8 +366,8 @@ it works while the brain is locked.
   percentages (for example `Protein 138 g · 276% DV · 86% of 160 g`). A target is a goal's minimum
   or maximum (*Goals* below); nutrients without one show only the FDA column.
 - **Charts** are hand-written SVG, so no chart library is added.
-- **One brain.** The view reads one brain on this computer: the default brain when it's selected,
-  otherwise the first selected. A brain on another computer can't be shown yet.
+- **One vault.** The view reads one vault on this computer: the default vault when it's selected,
+  otherwise the first selected. A vault on another computer can't be shown yet.
 
 ## Goals
 
@@ -459,7 +459,7 @@ change them.
   ```
 - **Changes keep history.** A changed target adds a `schedule` row from that date, so past days are
   still scored against the target in effect then (the same idea as roles with dates). Edits are also
-  kept in `.brain/history/goals/`, like foods.
+  kept in `.llacer/history/goals/`, like foods.
 - **On the timeline.** Starting, reaching and dropping a goal are dated events (kind `goal`), so
   "when did I hit 180?" works with `timeline`.
 
@@ -597,10 +597,10 @@ their own (`test/goals.test.ts`, `test/logged.test.ts` with fixture foods only, 
 - Links between food and mood or energy.
 - Smart scale import.
 - A weekly review entry.
-- The Health view for a brain on another computer.
+- The Health view for a vault on another computer.
 
 ## Open questions
 
 - **Photos from Claude Desktop** can be read but not kept, unless they're dropped in `inbox/`.
-- **Photos in a brain on another computer:** uploads are kept only in a brain on the computer they
+- **Photos in a vault on another computer:** uploads are kept only in a vault on the computer they
   were sent to.

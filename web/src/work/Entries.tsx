@@ -8,7 +8,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, Conflict, type TemplateInfo, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MdEditor, SaveBadge, useAutosave, type EditMode } from "./Editor.tsx";
-import { BrainDot } from "../Brains.tsx";
+import { VaultDot } from "../Vaults.tsx";
 import { DraftReview, reviewMessage } from "./Review.tsx";
 import { fillTemplate, TemplatePick, withTemplate } from "./Templates.tsx";
 
@@ -96,7 +96,7 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onFocus, focu
       <time dateTime={entry.occurred}>{hm(entry.occurred)}{entry.end && hm(entry.end) !== hm(entry.occurred) && <small>{hm(entry.end)}</small>}</time>
       <div className="body">
         <div className="bhead">
-          <BrainDot id={entry.brain} />
+          <VaultDot id={entry.vault} />
           <ProjectPill value={entry.project} projects={projects} onChange={(p) => void meta({ project: p })} />
           <TypePick value={entry.type} onChange={(t) => void meta({ type: t })} />
           {entry.private && <span className="bmeta priv-tag">private</span>}
@@ -240,7 +240,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
         {!panel && <time dateTime={draft.started}>{hm(draft.started)}<small>review</small></time>}
         <div className="body">
           <div className="bhead">
-            <BrainDot id={draft.brain} />
+            <VaultDot id={draft.vault} />
             <span className="draftbadge">Reviewing with llacer</span>
             <span className="rv-title">{draft.title || firstLine(draft.body) || "Untitled"}</span>
             <span className="spacer" />
@@ -271,7 +271,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
       {!panel && <time dateTime={draft.started}>{hm(draft.started)}<small>draft</small></time>}
       <div className="body">
         <div className="bhead">
-          <BrainDot id={draft.brain} />
+          <VaultDot id={draft.vault} />
           <span className="draftbadge">Draft</span>
           <ProjectPill value={draft.project} projects={projects} onChange={(p) => void details({ project: p })} />
           <TypePick value={draft.type} onChange={(t) => void details({ type: t })} />

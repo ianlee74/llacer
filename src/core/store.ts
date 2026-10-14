@@ -29,7 +29,7 @@ export interface Parsers {
 }
 
 /**
- * Where a vault's index lives. $LLACER_INDEX names the file for a single vault; when several brains
+ * Where a vault's index lives. $LLACER_INDEX names the file for a single vault; when several vaults
  * are open (`shared`), each gets its own file next to it so they don't drop each other's index.
  */
 export function defaultIndexPath(root: string, opts: { shared?: boolean } = {}): string {
@@ -359,7 +359,7 @@ export class Store {
       this.watcher = watch(this.root, { recursive: true, persistent: false }, (_event, filename) => {
         if (!filename) { this.fullDirty = true; return; }
         const rel = toPosix(String(filename));
-        if (rel === ".brain/tags.yaml") { this.tagsDirty = true; return; }
+        if (rel === ".llacer/tags.yaml") { this.tagsDirty = true; return; }
         const top = rel.split("/")[0];
         if (top !== "journal" && top !== "topics") return;
         if (path.posix.basename(rel).startsWith(".")) return; // atomic-write temp files

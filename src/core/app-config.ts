@@ -1,5 +1,5 @@
-// Machine-level settings that live outside the vault: which vaults ("brains") this computer uses,
-// and the server's remote-access settings. Written by `brain setup` / `brain brains`; never synced
+// Machine-level settings that live outside the vault: which vaults this computer uses,
+// and the server's remote-access settings. Written by `llacer setup` / `llacer vaults`; never synced
 // with a vault.
 import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -7,16 +7,16 @@ import path from "node:path";
 import { atomicWrite } from "./util.ts";
 
 /**
- * A registered brain (personal, work, demo…): a vault folder on this computer, or a brain that
+ * A registered vault (personal, work, demo…): a vault folder on this computer, or a vault that
  * another computer's llacer serves (`url` and `token`, from its connection code; see link.ts).
  */
-export interface BrainDef {
+export interface VaultDef {
   /** Stable: used in selections, write targets and badges. Never changes. */
   id: string;
   name: string;
-  /** The vault folder. Absent for a brain on another computer (`url`): nothing of it is kept here but its catalogue (remote.ts). */
+  /** The vault folder. Absent for a vault on another computer (`url`): nothing of it is kept here but its catalogue (remote.ts). */
   path?: string;
-  /** Part of the default set of brains that reads span. */
+  /** Part of the default set of vaults that reads span. */
   enabled: boolean;
   color?: string;
   /** On another computer: the llacer server that serves it (http(s)://host:port). */
@@ -26,12 +26,12 @@ export interface BrainDef {
 }
 
 export interface AppConfig {
-  /** Before brains: the one vault to use when neither --vault nor $LLACER_VAULT is given. Read only to migrate. */
+  /** Before multiple vaults: the one vault to use when neither --vault nor $LLACER_VAULT is given. Read only to migrate. */
   vault?: string;
-  /** The registered brains (see readRegistry). */
-  brains?: BrainDef[];
-  /** The brain new entries, to-dos and topics go to unless a write names another. */
-  default_brain?: string;
+  /** The registered vaults (see readRegistry). */
+  vaults?: VaultDef[];
+  /** The vault new entries, to-dos and topics go to unless a write names another. */
+  default_vault?: string;
   /** Remote access (src/server/settings.ts). The matching environment variable wins over each. */
   public_origin?: string;
   tls_cert?: string;
@@ -47,7 +47,7 @@ export interface AppConfig {
   /** Hours without a journal entry before the journal nudge, or "off" (src/server/nudges.ts). */
   journal_nudge_hours?: number | string;
   /**
-   * Where other computers' llacer reach the brains this one serves (links), besides the public
+   * Where other computers' llacer reach the vaults this one serves (links), besides the public
    * origin: "4824" or "0.0.0.0:4824" (plain HTTP; the links are encrypted end to end).
    */
   link_listen?: string;
@@ -150,10 +150,18 @@ export function appConfigPath(): string {
 
 export function readAppConfig(): AppConfig {
   try {
-    return JSON.parse(readFileSync(appConfigPath(), "utf8"));
+    return fromLegacyNames(JSON.parse(readFileSync(appConfigPath(), "utf8")));
   } catch {
     return {};
   }
+}
+
+/** Vaults were once called "brains": a config saved then reads in today's names (and is saved in them on the next change). */
+function fromLegacyNames(raw: AppConfig & { brains?: VaultDef[]; default_brain?: string }): AppConfig {
+  const { brains, default_brain, ...cfg } = raw;
+  if (brains && !cfg.vaults) cfg.vaults = brains;
+  if (default_brain && !cfg.default_vault) cfg.default_vault = default_brain;
+  return cfg;
 }
 
 export async function writeAppConfig(patch: AppConfig): Promise<AppConfig> {
@@ -164,14 +172,14 @@ export async function writeAppConfig(patch: AppConfig): Promise<AppConfig> {
   return next;
 }
 
-// --- Brains -------------------------------------------------------------------------
+// --- Vaults -------------------------------------------------------------------------
 
 export const DEFAULT_VAULT = path.join(os.homedir(), "llacer");
-export const BRAIN_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
+export const VAULT_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 export interface Registry {
-  brains: BrainDef[];
-  default_brain: string;
+  vaults: VaultDef[];
+  default_vault: string;
 }
 
 /** Same folder, compared the way the file system does (case-insensitive on Windows and macOS). */
@@ -184,7 +192,7 @@ export function samePath(a: string, b: string): boolean {
 }
 
 /**
- * Where this computer keeps a remote brain's catalogue (remote.ts): next to the folder brains'
+ * Where this computer keeps a remote vault's catalogue (remote.ts): next to the folder vaults'
  * indexes ($LLACER_INDEX's folder, else the cache folder).
  */
 export function remoteIndexPath(id: string): string {
@@ -192,58 +200,58 @@ export function remoteIndexPath(id: string): string {
   return path.join(dir, `remote-${id}.sqlite`);
 }
 
-/** A brain that another computer's llacer serves. */
-export const isRemoteDef = (b: Pick<BrainDef, "url">) => !!b.url;
+/** A vault that another computer's llacer serves. */
+export const isRemoteDef = (b: Pick<VaultDef, "url">) => !!b.url;
 
 /**
- * The registered brains. A config from before brains (a single `vault`, or nothing) reads as one
- * brain, "personal"; it is saved in the new form only on the first change (writeRegistry).
+ * The registered vaults. A config from before multiple vaults (a single `vault`, or nothing) reads as one
+ * vault, "personal"; it is saved in the new form only on the first change (writeRegistry).
  */
 export function readRegistry(cfg: AppConfig = readAppConfig()): Registry {
-  const brains = cfg.brains?.length
-    ? cfg.brains.map((b) => ({ ...b, enabled: b.enabled !== false }))
+  const vaults = cfg.vaults?.length
+    ? cfg.vaults.map((b) => ({ ...b, enabled: b.enabled !== false }))
     : [{ id: "personal", name: "Personal", path: cfg.vault ?? DEFAULT_VAULT, enabled: true }];
-  const fallback = brains.find((b) => b.enabled) ?? brains[0];
-  const default_brain = brains.some((b) => b.id === cfg.default_brain) ? cfg.default_brain! : fallback.id;
-  return { brains, default_brain };
+  const fallback = vaults.find((b) => b.enabled) ?? vaults[0];
+  const default_vault = vaults.some((b) => b.id === cfg.default_vault) ? cfg.default_vault! : fallback.id;
+  return { vaults, default_vault };
 }
 
 export function validateRegistry(reg: Registry): void {
   const ids = new Set<string>();
-  reg.brains.forEach((b, i) => {
-    if (!BRAIN_ID.test(b.id)) throw new Error(`Brain id "${b.id}" must be lowercase letters, digits and dashes (up to 32).`);
-    if (ids.has(b.id)) throw new Error(`Two brains have the id "${b.id}".`);
+  reg.vaults.forEach((b, i) => {
+    if (!VAULT_ID.test(b.id)) throw new Error(`Vault id "${b.id}" must be lowercase letters, digits and dashes (up to 32).`);
+    if (ids.has(b.id)) throw new Error(`Two vaults have the id "${b.id}".`);
     ids.add(b.id);
-    if (!b.name?.trim()) throw new Error(`Brain "${b.id}" needs a name.`);
+    if (!b.name?.trim()) throw new Error(`Vault "${b.id}" needs a name.`);
     if (b.url !== undefined) {
-      if (!/^https?:\/\/[^/]+$/.test(b.url)) throw new Error(`Brain "${b.id}": the server address must be http(s)://host:port.`);
-      if (!b.token) throw new Error(`Brain "${b.id}" needs its link secret (from the connection code).`);
+      if (!/^https?:\/\/[^/]+$/.test(b.url)) throw new Error(`Vault "${b.id}": the server address must be http(s)://host:port.`);
+      if (!b.token) throw new Error(`Vault "${b.id}" needs its link secret (from the connection code).`);
       return;
     }
-    if (!b.path) throw new Error(`Brain "${b.id}" needs its folder.`);
-    const twin = reg.brains.slice(0, i).find((o) => o.path && samePath(o.path, b.path!));
-    if (twin) throw new Error(`Brains "${twin.id}" and "${b.id}" are the same folder (${b.path}).`);
+    if (!b.path) throw new Error(`Vault "${b.id}" needs its folder.`);
+    const twin = reg.vaults.slice(0, i).find((o) => o.path && samePath(o.path, b.path!));
+    if (twin) throw new Error(`Vaults "${twin.id}" and "${b.id}" are the same folder (${b.path}).`);
   });
-  if (!reg.brains.length) throw new Error("At least one brain must stay registered.");
-  if (!ids.has(reg.default_brain)) throw new Error(`The default brain "${reg.default_brain}" isn't registered.`);
-  if (reg.brains.find((b) => b.id === reg.default_brain)?.url) throw new Error(`The default brain "${reg.default_brain}" is on another computer; the default brain (where new entries go, and whose key keeps the other brains' passphrases) must be a folder on this one.`);
+  if (!reg.vaults.length) throw new Error("At least one vault must stay registered.");
+  if (!ids.has(reg.default_vault)) throw new Error(`The default vault "${reg.default_vault}" isn't registered.`);
+  if (reg.vaults.find((b) => b.id === reg.default_vault)?.url) throw new Error(`The default vault "${reg.default_vault}" is on another computer; the default vault (where new entries go, and whose key keeps the other vaults' passphrases) must be a folder on this one.`);
 }
 
-/** Saves the registry (dropping the pre-brains `vault` key). */
+/** Saves the registry (dropping the single-vault `vault` key). */
 export async function writeRegistry(reg: Registry): Promise<Registry> {
   const clean: Registry = {
-    brains: reg.brains.map((b) => (b.url ? (({ path: _, ...rest }) => rest)(b) : { ...b, path: path.resolve(b.path ?? "") })),
-    default_brain: reg.default_brain,
+    vaults: reg.vaults.map((b) => (b.url ? (({ path: _, ...rest }) => rest)(b) : { ...b, path: path.resolve(b.path ?? "") })),
+    default_vault: reg.default_vault,
   };
   validateRegistry(clean);
-  await writeAppConfig({ brains: clean.brains, default_brain: clean.default_brain, vault: undefined });
+  await writeAppConfig({ vaults: clean.vaults, default_vault: clean.default_vault, vault: undefined });
   return clean;
 }
 
-/** An id for a new brain from its name: "Work stuff" → "work-stuff" (made unique). */
-export function brainIdFor(name: string, taken: Iterable<string>): string {
+/** An id for a new vault from its name: "Work stuff" → "work-stuff" (made unique). */
+export function vaultIdFor(name: string, taken: Iterable<string>): string {
   const used = new Set(taken);
-  const base = name.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28) || "brain";
+  const base = name.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28) || "vault";
   let id = base;
   for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
   return id;

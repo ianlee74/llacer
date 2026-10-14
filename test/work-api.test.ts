@@ -94,7 +94,7 @@ test("Work API: today's log, drafts appended with start and end, edits with conf
     // Deleted: to the trash, and off the day.
     assert.equal((await api(`/entries/${e.id}`, "DELETE", undefined, false)).status, 403, "deleting needs the CSRF header");
     const gone = (await api(`/entries/${e.id}`, "DELETE")).data;
-    assert.match(gone.trashed, /^\.brain\/trash\//);
+    assert.match(gone.trashed, /^\.llacer\/trash\//);
     assert.ok(!(await api("/today?scope=all")).data.entries.some((x: any) => x.id === e.id));
     assert.equal((await api(`/entries/${e.id}`)).status, 404);
     assert.equal((await api(`/entries/${e.id}`, "DELETE")).status, 404);
@@ -227,7 +227,7 @@ test("Work API: today's to-dos are work only; one to-do opened, changed, complet
 
     // Deleted: gone from the list, its file in the trash.
     const del = (await api(`/todos/${quick.id}`, "DELETE")).data;
-    assert.match(del.trashed, /^\.brain\/trash\/todos\//);
+    assert.match(del.trashed, /^\.llacer\/trash\/todos\//);
     assert.equal((await api(`/todos/${quick.id}`)).status, 404);
     assert.equal((await api(`/todos/${quick.id}`, "DELETE")).status, 404);
     assert.ok(!(await api("/today")).data.todos.some((t: any) => t.id === quick.id));

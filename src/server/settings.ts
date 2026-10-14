@@ -1,5 +1,5 @@
 // Remote access settings: environment variables, else the app folder's config.json.
-// Without a public origin, `brain serve` stays as it was: plain HTTP on 127.0.0.1 only.
+// Without a public origin, `llacer serve` stays as it was: plain HTTP on 127.0.0.1 only.
 // With one, HTTPS reaches llacer one of two ways: its own certificate files, or (in a container,
 // LLACER_BEHIND_PROXY) a reverse proxy in front of it that ends TLS and forwards plain HTTP.
 import path from "node:path";
@@ -60,7 +60,7 @@ function flag(env: NodeJS.ProcessEnv, config: AppConfig, name: string): boolean 
 
 /**
  * The remote-access settings, or null when remote access isn't configured. Throws on a
- * half-done setup (an origin without a certificate, or the reverse) so `brain serve` says so at start.
+ * half-done setup (an origin without a certificate, or the reverse) so `llacer serve` says so at start.
  */
 export function remoteSettings(env: NodeJS.ProcessEnv = process.env, config: AppConfig = readAppConfig()): RemoteSettings | null {
   const origin = setting(env, config, "LLACER_PUBLIC_ORIGIN");
@@ -120,7 +120,7 @@ export function mapTiles(env: NodeJS.ProcessEnv = process.env, config: AppConfig
 }
 
 /**
- * Where other computers' llacer reach the brains this one serves (links: src/server/links.ts),
+ * Where other computers' llacer reach the vaults this one serves (links: src/server/links.ts),
  * besides the public origin: LLACER_LINK_LISTEN, else `link_listen`. "4824" listens on every
  * interface; "192.168.1.20:4824" on one. Plain HTTP: each link request is sealed with its own key.
  * Null (the default) when unset or "off".

@@ -185,7 +185,7 @@ test("import: labels become orgs, tags or questions; trades become tags; service
   // The answer, given once, is kept.
   await importContacts(v, r, { paths: [dir], classify: { labels: { "Riverside Folks": "org" } } });
   assert.equal(v.getTopic("riverside-folks")?.meta.type, "orgs");
-  assert.match(await readFile(v.p(".brain", "research", "contacts-map.yaml"), "utf8"), /Riverside Folks: org/);
+  assert.match(await readFile(v.p(".llacer", "research", "contacts-map.yaml"), "utf8"), /Riverside Folks: org/);
   await assert.rejects(importContacts(v, r, { paths: [dir], classify: { labels: { X: "maybe" } } }), /use org, tag/);
 });
 

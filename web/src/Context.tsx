@@ -1,7 +1,7 @@
 // Beside Converse on a wide screen: everything the conversation has touched (what llacer cited
 // and what it changed), and the whole record of whatever is opened from it, in place of the peek
 // sheet. On the widest screens a rail on the other side holds the conversations so far, ideas to
-// ask and the brain's counts.
+// ask and the vault's counts.
 import { useMemo } from "react";
 import type { ContextResponse, Suggestion } from "./api.ts";
 import type { Item } from "./chat.ts";
@@ -102,7 +102,7 @@ export function ConverseRail({ ctx, suggestions, showIdeas, busy, history, onNew
       )}
       {ctx && (
         <section className="cr-group">
-          <h2 className="eyebrow">Your brain</h2>
+          <h2 className="eyebrow">Your vault</h2>
           <dl className="cr-stats">
             <div><dt>Entries</dt><dd className="mono">{ctx.counts.entries}</dd></div>
             <div><dt>Topics</dt><dd className="mono">{ctx.counts.topics}</dd></div>

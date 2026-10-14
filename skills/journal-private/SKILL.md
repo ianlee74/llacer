@@ -25,14 +25,14 @@ encrypted whole, so don't mark `<private>` parts inside one.
   tell me still passes through this conversation; encryption protects it on disk and from
   other agents."
 - If saving fails with "Private tier is not set up", tell them to run
-  `brain init` in a terminal.
+  `llacer init` in a terminal.
 
 ## Reading private entries (when asked)
 1. Call `request_unlock`. A passphrase window opens **on the PC**.
 2. The user types the passphrase there, never in chat. If they paste a passphrase into chat
    anyway:
    - don't use it
-   - tell them it's now in the transcript and they should change it with `brain passphrase`
+   - tell them it's now in the transcript and they should change it with `llacer passphrase`
 3. If the result is `pending`, ask them to enter it on the PC, then call `unlock_status`.
 4. **Remote (phone)**: they can't unlock from the phone. Offer to write new private entries
    now and read them back when they're at the PC.

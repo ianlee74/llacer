@@ -2,7 +2,7 @@
 // written (for the chat and voice mode's end-of-call summary) and when a result left private
 // data out (so the chat can offer Unlock). Worked out here, from the tool results, so every
 // engine gets the same events.
-import type { Vault } from "../core/vault.ts";
+import type { LocalVault } from "../core/vault.ts";
 import type { JobEvent, VaultRef } from "../shared/api.ts";
 
 export type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: string };
@@ -10,7 +10,7 @@ export type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: st
 type Result = Extract<JobEvent, { t: "tool_result" }>;
 
 /** The tool_result event for a finished call: the item it wrote, if it's a write. */
-export function toolResultEvent(vault: Vault, tool: string, args: any, outcome: ToolOutcome): Result {
+export function toolResultEvent(vault: LocalVault, tool: string, args: any, outcome: ToolOutcome): Result {
   const event: Result = { t: "tool_result", name: tool, ok: outcome.ok };
   if (!outcome.ok) return event;
   const r = (outcome.result ?? {}) as any;
@@ -72,7 +72,7 @@ const READS_ENTRIES = new Set(["search", "timeline", "read_topic", "connections"
  * `locked: true`; reading a private entry fails with "unlock first". Others can't tell (see
  * READS_ENTRIES).
  */
-export async function hidesPrivate(vault: Vault, tool: string, args: any, outcome: ToolOutcome): Promise<boolean> {
+export async function hidesPrivate(vault: LocalVault, tool: string, args: any, outcome: ToolOutcome): Promise<boolean> {
   if (UNLOCK_TOOLS.has(tool) || vault.session.unlocked || !vault.config.recipient) return false;
   if (!outcome.ok) return /unlock/i.test(outcome.error);
   const text = JSON.stringify(outcome.result ?? null);

@@ -1,6 +1,6 @@
-// Links: how one computer's llacer reaches a brain that another computer's llacer serves.
+// Links: how one computer's llacer reaches a vault that another computer's llacer serves.
 //
-// The serving computer makes a connection code (`brain link add`, or Manage brains in the web
+// The serving computer makes a connection code (`llacer link add`, or Manage vaults in the web
 // app): its address and a secret, like `http://192.168.1.30:4824#llk1.3f9a1c20.<secret>`. The
 // secret never travels again. Every request and answer is sealed with a key derived from it
 // (AES-256-GCM), so the link is private and tamper-proof even over plain HTTP on a home network,
@@ -101,6 +101,17 @@ export const requestAad = (link: string) => `llacer-link-request:${link}`;
 export const answerAad = (nonce: string) => `llacer-link-answer:${nonce}`;
 
 /** The answer to one request: its result, or the error the server reported. */
+/** The server's answer to "hello": who it is, and the vault the link reaches. */
+export interface HelloAnswer {
+  server: string;
+  link: { id: string; name: string };
+  vault?: { id: string; name: string; private_tier: string };
+  /** The vault, from an llacer of when vaults were called brains. */
+  brain?: { id: string; name: string; private_tier: string };
+}
+
+export const helloVault = (h: HelloAnswer) => (h.vault ?? h.brain)!;
+
 export type LinkAnswer = { ok: true; result: any } | { ok: false; error: string; status?: number };
 
 export class LinkError extends Error {

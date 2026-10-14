@@ -14,8 +14,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { api, noteActivity, NotSignedIn, type ContextResponse, type ConversationInfo, type SearchHit, type Suggestion } from "./api.ts";
 import { useChat, type Reply } from "./chat.ts";
 import { Message, when } from "./Message.tsx";
-import { AddDeviceDialog, ManageBrainsDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
-import { BrainPicker, BrainsProvider } from "./Brains.tsx";
+import { AddDeviceDialog, ManageVaultsDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
+import { VaultPicker, VaultsProvider } from "./Vaults.tsx";
 import { ConversationsSheet, type ConversationListProps } from "./Conversations.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { RefsProvider, type LinkTarget } from "./Markdown.tsx";
@@ -86,7 +86,7 @@ export function App() {
   /** On the PC with remote access set up: the public origin, for "Add a device". */
   const [remoteOrigin, setRemoteOrigin] = useState<string | null>(null);
   const [addDevice, setAddDevice] = useState(false);
-  const [manageBrains, setManageBrains] = useState(false);
+  const [manageVaults, setManageVaults] = useState(false);
   /** Wide Converse: what's opened in the context panel. */
   const [aside, setAside] = useState<LinkTarget | null>(null);
   /** The history (null until loaded), and whether its sheet is open. */
@@ -121,8 +121,8 @@ export function App() {
   // Locking or unlocking changes what the history can show: private titles, a private conversation's turns.
   const tier = ctx?.private_tier;
   const reopen = chat.current.state === "locked" && tier === "unlocked";
-  // Conversations are encrypted with the default brain: its lock is the one that hides them.
-  const convTier = ctx?.brains?.find((b) => b.id === ctx.default_brain)?.private_tier ?? tier;
+  // Conversations are encrypted with the default vault: its lock is the one that hides them.
+  const convTier = ctx?.vaults?.find((b) => b.id === ctx.default_vault)?.private_tier ?? tier;
   const lastConvTier = useRef(convTier);
   useEffect(() => {
     const was = lastConvTier.current;
@@ -458,18 +458,18 @@ export function App() {
     unlock: () => setUnlockAsk({ reason: "The record leaves private entries out while they're locked." }),
   };
   const reloadKey = ctx ? `${ctx.private_tier}:${ctx.counts.entries}:${ctx.counts.topics}:${ctx.selection?.join(",") ?? ""}` : "";
-  /** The brains read changed (picker, default brain, registry): reload what depends on them. */
-  const brainsChanged = () => { void refresh(); loadSuggestions(); };
+  /** The vaults read changed (picker, default vault, registry): reload what depends on them. */
+  const vaultsChanged = () => { void refresh(); loadSuggestions(); };
 
   return (
-    <BrainsProvider ctx={ctx}>
+    <VaultsProvider ctx={ctx}>
     <RefsProvider onOpen={openChip}>
       <div className={`shell ${route.view}`}>
       <header className="masthead">
         <div className="brand"><img src="/favicon.svg" alt="" /><span className="brand-name">llacer</span></div>
         {views}
         <div className="top-right">
-          <BrainPicker ctx={ctx} onChange={brainsChanged} onManage={isLocal && (ctx?.brains?.length ?? 0) > 0 ? () => setManageBrains(true) : undefined} />
+          <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={isLocal && (ctx?.vaults?.length ?? 0) > 0 ? () => setManageVaults(true) : undefined} />
           {nudgeUi}
           {lockUi}
           {isLocal && remoteOrigin && (
@@ -518,7 +518,7 @@ export function App() {
           </div>
         )}
 
-        {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is the PC on and <code>brain serve</code> running? Away from home, check the VPN is connected.</div>}
+        {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is the PC on and <code>llacer serve</code> running? Away from home, check the VPN is connected.</div>}
         {notice && <div className="banner err" role="alert">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
         {engine && !engine.ok && !offline && (engine.api
           ? <div className="banner off" role="status">⚠ Claude Code isn't available: {engine.reason} llacer can use API credits instead ({engine.api.model}); it asks first, in each conversation.</div>
@@ -611,10 +611,10 @@ export function App() {
       )}
       {historyOpen && <ConversationsSheet {...convList} onNew={newConversation} onClose={() => setHistoryOpen(false)} />}
       {addDevice && remoteOrigin && <AddDeviceDialog origin={remoteOrigin} onClose={() => setAddDevice(false)} />}
-      {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} brains={ctx?.brains} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} onProgress={() => void refresh()} />}
-      {manageBrains && <ManageBrainsDialog onClose={() => setManageBrains(false)} onChanged={brainsChanged} />}
+      {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} vaults={ctx?.vaults} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} onProgress={() => void refresh()} />}
+      {manageVaults && <ManageVaultsDialog onClose={() => setManageVaults(false)} onChanged={vaultsChanged} />}
     </RefsProvider>
-    </BrainsProvider>
+    </VaultsProvider>
   );
 }
 

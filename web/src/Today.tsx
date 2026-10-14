@@ -8,7 +8,7 @@
 // scrolls while "Add a to-do" stays at the panel's foot; "+N more" opens a project's list in Projects,
 // or shows the rest that have no project right there. "Check
 // in" starts the daily journal conversation with llacer. On a phone the two columns are tabs.
-// With several brains read, everything comes from all of them, each item with its brain's dot.
+// With several vaults read, everything comes from all of them, each item with its vault's dot.
 // The ask box sits at the foot of the journal's column, so the right panel runs the full height.
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "./api.ts";
@@ -42,7 +42,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const [pane, setPane] = useState<Pane>("log");
   const [focusEntry, setFocusEntry] = useState<{ id: string; mode: "panel" | "full" } | null>(null);
   const [quick, setQuick] = useState("");
-  /** The brains whose "+N more (no project)" list is showing ("" for a single brain). */
+  /** The vaults whose "+N more (no project)" list is showing ("" for a single vault). */
   const [showLater, setShowLater] = useState<Set<string>>(new Set());
   const [fresh, setFresh] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -90,9 +90,9 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const setEntry = (e: WorkEntry) => setDay((cur) => cur && { ...cur, entries: cur.entries.map((x) => (x.id === e.id ? e : x)) });
   const dropEntry = (id: string) => {
     setDay((cur) => cur && { ...cur, entries: cur.entries.filter((x) => x.id !== id) });
-    setNotice("Deleted. It's in the vault's trash (.brain/trash) if you need it back.");
+    setNotice("Deleted. It's in the vault's trash (.llacer/trash) if you need it back.");
   };
-  // A draft given a project in another brain moved there, with a new id (`moved_from`: its old one).
+  // A draft given a project in another vault moved there, with a new id (`moved_from`: its old one).
   const setDraft = (d: WorkDraft) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.map((x) => (x.id === d.id || x.id === d.moved_from ? d : x)) });
   const dropDraft = (id: string) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.filter((x) => x.id !== id) });
   const appended = (draftId: string) => (e: WorkEntry, todos: number) => {
@@ -219,28 +219,28 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
               {day && <TodoItems items={day.todos} setItems={(f) => setDay((cur) => cur && { ...cur, todos: f(cur.todos) })} projects={projects} onError={setNotice} onJournal={journal} />}
               {day && day.todos.length === 0 && <p className="muted small">Nothing urgent today.</p>}
               {day?.more.map((m) => {
-                const brain = m.brain ?? "";
+                const vault = m.vault ?? "";
                 if (m.project) {
                   return (
-                    <button key={`${brain}:${m.project}`} type="button" className="linkbtn more" title="Open this project's to-dos in Projects"
+                    <button key={`${vault}:${m.project}`} type="button" className="linkbtn more" title="Open this project's to-dos in Projects"
                       onClick={() => go({ view: "projects", project: m.project, tab: "todos" })}>
                       +{m.count} more in {m.title ?? m.project}
                     </button>
                   );
                 }
                 // No project, so no page to open: they show here, below today's.
-                const open = showLater.has(brain);
-                const items = day.later.filter((t) => (t.brain ?? "") === brain);
+                const open = showLater.has(vault);
+                const items = day.later.filter((t) => (t.vault ?? "") === vault);
                 return (
-                  <div key={`${brain}:none`} className="later">
+                  <div key={`${vault}:none`} className="later">
                     <button type="button" className="linkbtn more" aria-expanded={open}
-                      onClick={() => setShowLater((cur) => { const next = new Set(cur); if (!next.delete(brain)) next.add(brain); return next; })}>
+                      onClick={() => setShowLater((cur) => { const next = new Set(cur); if (!next.delete(vault)) next.add(vault); return next; })}>
                       {open ? `Hide the ${m.count} with no project` : `+${m.count} more (no project)`}
                     </button>
                     {open && (
                       <TodoItems items={items} projects={projects} onError={setNotice} reorder={false} onJournal={journal}
                         setItems={(f) => {
-                          setDay((cur) => cur && { ...cur, later: [...cur.later.filter((t) => (t.brain ?? "") !== brain), ...f(items)] });
+                          setDay((cur) => cur && { ...cur, later: [...cur.later.filter((t) => (t.vault ?? "") !== vault), ...f(items)] });
                           void loadDay(); // the count, and a to-do made P1 or due soon moves up to today's
                         }} />
                     )}

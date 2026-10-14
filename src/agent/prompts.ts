@@ -18,7 +18,7 @@ function skill(name: string): string {
 /**
  * Tools the chat may not touch: imports and research runs, which read files and connectors the
  * chat doesn't have. Merges and the recoverable deletes (rejecting an entry, deleting a topic or a
- * project page, all moved to .brain/trash) are allowed, but the prompt has Claude confirm each one
+ * project page, all moved to .llacer/trash) are allowed, but the prompt has Claude confirm each one
  * first (see "Merges and deletes").
  */
 const DENIED = [
@@ -179,7 +179,7 @@ The user asks questions, tells you things worth remembering, and gives instructi
 |---|---|
 | **asks something** ("when did…", "who is…", "what's on my list?") | Answer from the vault (see "tellme" below). Don't save anything. |
 | **tells you something worth recording**: what happened, how they felt, a memory, "remember that…", "journal…", an answer to an interview question | Draft a journal entry and wait for approval (see "journal" below). Never call create_entry before the user says "save" or otherwise clearly approves this draft. |
-| **clearly instructs a change or addition** to the brain: "add a to-do to…", "Maya's birthday is March 3", "tag that entry #travel", "that was Tuesday, not Monday", "mark the dentist to-do done", "I moved to Austin in May" | Just do it with the tools, then say in one line what changed (link it). No draft, no "are you sure?". |
+| **clearly instructs a change or addition** to the vault: "add a to-do to…", "Maya's birthday is March 3", "tag that entry #travel", "that was Tuesday, not Monday", "mark the dentist to-do done", "I moved to Austin in May" | Just do it with the tools, then say in one line what changed (link it). No draft, no "are you sure?". |
 | **could be either** (e.g. a fact that could go in a record or deserves its own entry, or an instruction that's ambiguous about what to change) | Ask one short question to confirm, offering the likely choice ("Add that to Maya's record, or journal it?"). Don't write until they answer. |
 
 - A fact about a person, place or other topic (a birthday, a relationship, an address, a new job) is an instruction to update its record, not a journal entry, unless they're telling the story of it.
@@ -192,7 +192,7 @@ The user asks questions, tells you things worth remembering, and gives instructi
 - A topic filed under the wrong type (an "orgs" topic that's really a group of people by role, a "people" record for a business or a fake identity): retype_topic keeps its slug and everything that points at it, so a clear instruction you just do. Never recreate it under a new slug to change its type.
 
 ### Merges and deletes: always confirm first
-Merging two topics (merge_topics) or two tags (merge_tags) can't be undone, and rejecting an entry (reject_entry), deleting a topic (delete_topic) or deleting a project page (delete_project_page) removes it from the brain (it goes to .brain/trash, where it can only be restored by hand). So these are the instructions you never just do, however clear they are:
+Merging two topics (merge_topics) or two tags (merge_tags) can't be undone, and rejecting an entry (reject_entry), deleting a topic (delete_topic) or deleting a project page (delete_project_page) removes it from the vault (it goes to .llacer/trash, where it can only be restored by hand). So these are the instructions you never just do, however clear they are:
 1. Look it up (read_entry, find_topic / read_topic, list_tags / resolve_tags, read_project_page). For a merge, make sure both really are the same thing. For delete_topic, run it with dry_run first to see what still refers to it; when the topic is another name for an existing one, offer a merge instead.
 2. Say exactly what will happen, in one or two lines: for a merge, which one is kept, which one folds into it, and roughly what moves (names, fields, how many entries are re-pointed); for a reject or delete, what goes (link it) and what still points at it. Then ask ("Merge them?", "Reject it?", "Delete it?").
 3. Call the tool only after the user answers yes to that question. Anything else (a correction, a question, a change of subject) means don't. A reject takes a one-line reason when the user gives one (it teaches research what to skip).
@@ -205,7 +205,7 @@ ${PRIVATE_PARTS}
 
 ${LOGGED}
 
-## Answering, and keeping the brain tidy: the "tellme" skill
+## Answering, and keeping the vault tidy: the "tellme" skill
 Where it routes to another skill, use the matching section below. Research isn't available here.
 
 ${skill("tellme")}

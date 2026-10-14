@@ -9,17 +9,17 @@ anywhere, without putting llacer on the internet:
   address and has a free Let's Encrypt certificate. Passkeys, the microphone and the installable
   app all need HTTPS, and a bare `http://192.168…` address doesn't count.
 - **Passkeys** to sign in, added from the PC with a one-time link.
-- **A background task** that starts `brain serve` when you sign in to Windows.
+- **A background task** that starts `llacer serve` when you sign in to Windows.
 
 ```mermaid
 flowchart LR
   P["Phone<br/>(WireGuard on, off home Wi-Fi)"] -- "VPN, home subnet only" --> R["Home router<br/>WireGuard server"]
-  R --> PC["PC: brain serve<br/>https://llacer.example.com (192.168.1.20:443)<br/>http://127.0.0.1:4823"]
+  R --> PC["PC: llacer serve<br/>https://llacer.example.com (192.168.1.20:443)<br/>http://127.0.0.1:4823"]
   P -. "everything else: straight to the internet" .-> I((Internet))
 ```
 
 On the PC itself nothing changes: `http://127.0.0.1:4823` keeps working without a certificate
-or a passkey, signed in by the link `brain serve` prints.
+or a passkey, signed in by the link `llacer serve` prints.
 
 Everything below uses `example.com`, the LAN `192.168.1.0/24` with the router at `192.168.1.1`
 and the PC at `192.168.1.20`. Use your own.
@@ -32,7 +32,7 @@ and the PC at `192.168.1.20`. Use your own.
 - A router that can run a WireGuard server (UniFi, OPNsense, pfSense, OpenWrt, GL.iNet, FRITZ!Box,
   ASUS and others), and a public IP address on it. If your ISP puts you behind CGNAT (no
   public address), use a mesh VPN such as Tailscale instead; the rest of this guide is the same.
-- llacer set up and working on the PC (`brain setup`, `npm run web:build`, `brain serve`).
+- llacer set up and working on the PC (`llacer setup`, `npm run web:build`, `llacer serve`).
 
 ## 1. A fixed address for the PC
 
@@ -117,7 +117,7 @@ Set three settings, as user environment variables or in the app folder's `config
 }
 ```
 
-Restart `brain serve`. It now also listens on **port 443 on every network interface**, for the
+Restart `llacer serve`. It now also listens on **port 443 on every network interface**, for the
 name `llacer.example.com` only, and prints:
 
 ```
@@ -138,17 +138,17 @@ From the phone, on home Wi-Fi, `https://llacer.example.com` should now show llac
 ## 5. Start llacer when you sign in
 
 ```bash
-brain service install
+llacer service install
 ```
 
-This creates a Windows scheduled task, `llacer`, that runs `brain serve` each time you sign in
+This creates a Windows scheduled task, `llacer`, that runs `llacer serve` each time you sign in
 to Windows, **as you** (Claude Code's login is yours), never as SYSTEM, in a hidden window, with
-no time limit, also on battery. It restarts the server if it crashes. `brain service status`
-shows whether it's running, `brain service remove` removes it, and the server's output goes to
+no time limit, also on battery. It restarts the server if it crashes. `llacer service status`
+shows whether it's running, `llacer service remove` removes it, and the server's output goes to
 `%USERPROFILE%\.llacer\service\serve.log`.
 
 It uses the vault from when you installed it (`--vault`) and reads the remote settings from
-`config.json`. Run `brain service install` again after changing the vault or moving the repository.
+`config.json`. Run `llacer service install` again after changing the vault or moving the repository.
 The PC must be on and signed in; set Windows not to sleep while plugged in if you want llacer
 available all day.
 
@@ -157,7 +157,7 @@ available all day.
 On the PC:
 
 ```bash
-brain passkey add --name "Maya's phone"
+llacer passkey add --name "Maya's phone"
 ```
 
 It prints a one-time link like `https://llacer.example.com/enroll#…`, valid for 10 minutes, and
@@ -168,9 +168,9 @@ use `https://llacer.example.com`, never the IP address.
 
 - The PC's web app does the same: the phone button at the top right (on `127.0.0.1`, once remote
   access is set up) asks for an optional name and shows the code. It isn't offered from afar: a
-  new passkey is always added from the PC. `brain passkey add --no-qr` prints only the link.
+  new passkey is always added from the PC. `llacer passkey add --no-qr` prints only the link.
   Treat the link like a password until it's used or expires.
-- `brain passkey list` shows the passkeys; `brain passkey remove "Maya's phone"` removes one and
+- `llacer passkey list` shows the passkeys; `llacer passkey remove "Maya's phone"` removes one and
   signs out the browsers that used it.
 - A sign-in lasts until it's unused for 7 days, and 30 days at most
   (`LLACER_SESSION_IDLE_HOURS`, `LLACER_SESSION_MAX_DAYS`). The ⏻ button signs a browser out.
@@ -235,7 +235,7 @@ From the phone on cellular, with the VPN on:
    3 minutes at a time).
 5. Split tunnel: a "what's my IP" site shows your mobile carrier's address, not your home's.
 6. Turn the VPN off: llacer is unreachable.
-7. Restart the PC and sign in: llacer comes back on its own (`brain service status`).
+7. Restart the PC and sign in: llacer comes back on its own (`llacer service status`).
 
 ## What's protected, and how
 
@@ -284,7 +284,7 @@ Know what you give up:
 - **The certificate warning at start** ("isn't for llacer.example.com", "expired"): the files in
   `LLACER_TLS_CERT`/`LLACER_TLS_KEY` aren't the ones the ACME client renews, or the renewal failed.
 - **The passkey sheet doesn't appear** or says the operation isn't allowed: the page isn't the
-  HTTPS name, or the enrollment link expired (run `brain passkey add` again).
+  HTTPS name, or the enrollment link expired (run `llacer passkey add` again).
 - **Works at home, not over the VPN:** check `AllowedIPs` covers the PC's subnet, the router lets
   VPN clients reach the LAN, and the phone can resolve the name (step 2).
 - **Nothing on port 443:** another program has it (IIS, Skype for Business), or the firewall rule

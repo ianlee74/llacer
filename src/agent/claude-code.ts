@@ -233,7 +233,7 @@ export function cliToolFlags(opts: { web?: boolean } = {}): { allowed: string[];
 }
 
 /**
- * The environment without a parent Claude Code session's variables. When `brain serve` is
+ * The environment without a parent Claude Code session's variables. When `llacer serve` is
  * started from inside Claude Code, those would point the child at the parent's session (its
  * API proxy and tokens) instead of the CLI's own claude.ai login.
  *
@@ -252,7 +252,7 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
 export function explain(error: string): string {
   if (AUTH_ERROR.test(error)) return `${error}\n\n${SIGNED_OUT}`;
   if (/thinking\.type\.enabled\\?" is not supported/.test(error)) {
-    return `${error}\n\nYour Claude Code CLI is too old for the current model. Run \`claude update\`, then restart \`brain serve\`.`;
+    return `${error}\n\nYour Claude Code CLI is too old for the current model. Run \`claude update\`, then restart \`llacer serve\`.`;
   }
   return error;
 }

@@ -4,12 +4,12 @@
 // in it copies a template in); the day's
 // journal itself is on the Today view. On a phone the three columns are tabs, and the side panel
 // is full screen. The To do panel shows work to-dos only (about a project, tagged work, or about
-// a work entry); click one to change it. With several brains read, everything comes from all of
-// them, each item with its brain's dot, and new things go to their project's brain (a new project
-// to the brain picked for it).
+// a work entry); click one to change it. With several vaults read, everything comes from all of
+// them, each item with its vault's dot, and new things go to their project's vault (a new project
+// to the vault picked for it).
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
-import { BrainDot, useBrains } from "../Brains.tsx";
+import { VaultDot, useVaults } from "../Vaults.tsx";
 import type { Route, WorkTab } from "../router.ts";
 import { localNow as local } from "../Today.tsx";
 import { DraftCard } from "./Entries.tsx";
@@ -33,9 +33,9 @@ export function Work({ project, tab, go, reloadKey }: {
   const [lastProject, setLastProject] = useState<string | undefined>(() => project ?? remembered());
   const [quick, setQuick] = useState("");
   const [newProject, setNewProject] = useState<string | null>(null);
-  const brains = useBrains();
-  const readable = brains.list.filter((b) => b.selected);
-  const [projectBrain, setProjectBrain] = useState("");
+  const vaults = useVaults();
+  const readable = vaults.list.filter((b) => b.selected);
+  const [projectVault, setProjectVault] = useState("");
   const [notice, setNotice] = useState("");
   const [now, setNow] = useState(() => local().slice(11, 16));
 
@@ -84,7 +84,7 @@ export function Work({ project, tab, go, reloadKey }: {
     return () => document.removeEventListener("keydown", k);
   }, [newDraft]);
 
-  // A draft given a project in another brain moved there, with a new id (`moved_from`: its old one).
+  // A draft given a project in another vault moved there, with a new id (`moved_from`: its old one).
   const setDraft = (d: WorkDraft) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.map((x) => (x.id === d.id || x.id === d.moved_from ? d : x)) });
   const dropDraft = (id: string) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.filter((x) => x.id !== id) });
   const appended = (draftId: string) => (_e: WorkEntry, todos: number) => {
@@ -120,7 +120,7 @@ export function Work({ project, tab, go, reloadKey }: {
     e.preventDefault();
     if (!newProject?.trim()) return setNewProject(null);
     try {
-      const p = await api.work.newProject(newProject.trim(), brains.mixed ? projectBrain || undefined : undefined);
+      const p = await api.work.newProject(newProject.trim(), vaults.mixed ? projectVault || undefined : undefined);
       setNewProject(null);
       await loadProjects();
       go({ view: "projects", project: p.slug });
@@ -161,9 +161,9 @@ export function Work({ project, tab, go, reloadKey }: {
             <form className="newproj" onSubmit={createProject}>
               <input className="fin" autoFocus value={newProject} placeholder="Project name" aria-label="New project name"
                 onChange={(e) => setNewProject(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setNewProject(null); }} />
-              {brains.mixed && (
-                <select className="fin" aria-label="Brain for the new project" value={projectBrain || readable.find((b) => b.default)?.id || readable[0]?.id}
-                  onChange={(e) => setProjectBrain(e.target.value)}>
+              {vaults.mixed && (
+                <select className="fin" aria-label="Vault for the new project" value={projectVault || readable.find((b) => b.default)?.id || readable[0]?.id}
+                  onChange={(e) => setProjectVault(e.target.value)}>
                   {readable.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
               )}
@@ -171,9 +171,9 @@ export function Work({ project, tab, go, reloadKey }: {
             </form>
           )}
           {projects.map((p) => (
-            <button key={`${p.brain ?? ""}:${p.slug}`} type="button" className="proj" aria-pressed={project === p.slug} onClick={() => { go({ view: "projects", project: p.slug }); setPane("log"); }}>
+            <button key={`${p.vault ?? ""}:${p.slug}`} type="button" className="proj" aria-pressed={project === p.slug} onClick={() => { go({ view: "projects", project: p.slug }); setPane("log"); }}>
               <span className="mono-badge" aria-hidden="true">{p.title.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()}</span>
-              <span className="nm"><BrainDot id={p.brain} />{p.title}</span><span className="ct">{p.open_todos || ""}</span>
+              <span className="nm"><VaultDot id={p.vault} />{p.title}</span><span className="ct">{p.open_todos || ""}</span>
               <span className="meta">{[p.status, `${p.entries} entr${p.entries === 1 ? "y" : "ies"}`].filter(Boolean).join(" · ")}</span>
             </button>
           ))}
@@ -194,7 +194,7 @@ export function Work({ project, tab, go, reloadKey }: {
             {day && <TodoItems items={day.todos} setItems={(f) => setDay((cur) => cur && { ...cur, todos: f(cur.todos) })} projects={projects} onError={setNotice} />}
             {day && day.todos.length === 0 && <p className="muted small">Nothing urgent today.</p>}
             {day?.more.map((m) => (
-              <button key={`${m.brain ?? ""}:${m.project ?? "none"}`} type="button" className="linkbtn more" disabled={!m.project}
+              <button key={`${m.vault ?? ""}:${m.project ?? "none"}`} type="button" className="linkbtn more" disabled={!m.project}
                 onClick={() => m.project && go({ view: "projects", project: m.project, tab: "todos" })}>
                 +{m.count} more{m.title ? ` in ${m.title}` : " (no project)"}
               </button>

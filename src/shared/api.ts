@@ -70,26 +70,26 @@ export interface EngineStatus extends Availability {
   online: boolean;
 }
 
-/** A registered brain (personal, work, demo…) as the web app sees it. */
-export interface BrainStatus {
+/** A registered vault (personal, work, demo…) as the web app sees it. */
+export interface VaultStatus {
   id: string;
   name: string;
   color?: string;
-  /** In the default set of brains reads span. */
+  /** In the default set of vaults reads span. */
   enabled: boolean;
   /** Where new entries, to-dos and topics go. */
   default: boolean;
-  /** Part of what this request read (the selection, else the enabled brains). */
+  /** Part of what this request read (the selection, else the enabled vaults). */
   selected: boolean;
   /** Its vault is open in this server (it was enabled or selected). */
   open: boolean;
   private_tier: "unlocked" | "locked" | "not set up";
   unlock_seconds_left: number;
-  /** Open brains only. */
+  /** Open vaults only. */
   counts?: { entries: number; topics: number; tags: number };
-  /** The folder (this PC only); none for a brain on another computer. */
+  /** The folder (this PC only); none for a vault on another computer. */
   path?: string;
-  /** False when the folder holds no llacer vault (moved, or a drive that isn't there), or a remote brain's catalogue was never fetched. */
+  /** False when the folder holds no llacer vault (moved, or a drive that isn't there), or a remote vault's catalogue was never fetched. */
   exists?: boolean;
   /** Served by another computer's llacer: its address and whether it can be reached. */
   remote?: {
@@ -101,7 +101,7 @@ export interface BrainStatus {
   };
   /** Why it couldn't be opened. */
   problem?: string;
-  /** Its passphrase is remembered here, under the default brain's key (this PC only). */
+  /** Its passphrase is remembered here, under the default vault's key (this PC only). */
   remembered?: boolean;
 }
 
@@ -110,25 +110,25 @@ export interface UnlockResponse {
   status: "unlocked";
   private_entries?: number;
   ttl_minutes: number;
-  /** Brains this passphrase (or a remembered one) opened; several brains only. */
+  /** Vaults this passphrase (or a remembered one) opened; several vaults only. */
   unlocked?: string[];
-  /** Brains still locked (another passphrase): the dialog asks for them one by one. */
+  /** Vaults still locked (another passphrase): the dialog asks for them one by one. */
   still_locked?: string[];
-  /** Brains on other computers that couldn't be reached. */
+  /** Vaults on other computers that couldn't be reached. */
   unreachable?: string[];
-  /** Brains whose remembered passphrase no longer works. */
+  /** Vaults whose remembered passphrase no longer works. */
   forgotten?: string[];
-  /** The passphrase just typed for `brain` was remembered (or couldn't be). */
+  /** The passphrase just typed for `vault` was remembered (or couldn't be). */
   remembered?: boolean;
-  /** Passphrases can be remembered here (the default brain is on this PC with a private tier). */
+  /** Passphrases can be remembered here (the default vault is on this PC with a private tier). */
   can_remember?: boolean;
 }
 
-/** A connection code made here, for another computer to reach one of this computer's brains. */
+/** A connection code made here, for another computer to reach one of this computer's vaults. */
 export interface LinkInfo {
   id: string;
   name: string;
-  brain: string;
+  vault: string;
   created: string;
   last_used?: string;
 }
@@ -146,23 +146,23 @@ export interface LinkCreated {
   codes: { label: string; code: string }[];
 }
 
-/** GET /api/brains. */
-export interface BrainsResponse {
-  brains: BrainStatus[];
-  default_brain: string;
-  /** Started with --vault (or LLACER_VAULT): one brain, and the registry can't be changed here. */
+/** GET /api/vaults. */
+export interface VaultsResponse {
+  vaults: VaultStatus[];
+  default_vault: string;
+  /** Started with --vault (or LLACER_VAULT): one vault, and the registry can't be changed here. */
   pinned: boolean;
   /** Creating a vault: its generated recovery passphrase, shown once. */
   recovery_phrase?: string;
   /** …and passkey + PIN unlock opens it too. */
   passkey_unlock?: boolean;
-  /** …and its passphrase was remembered under the default brain's key. */
+  /** …and its passphrase was remembered under the default vault's key. */
   remembered?: boolean;
 }
 
 export interface ContextResponse {
   now: string;
-  /** Across the brains read: "locked" while any of them is. */
+  /** Across the vaults read: "locked" while any of them is. */
   private_tier: "unlocked" | "locked" | "not set up";
   unlock_seconds_left: number;
   counts: { entries: number; topics: number; tags: number };
@@ -171,14 +171,14 @@ export interface ContextResponse {
   access: Access;
   /** Active nudges (src/server/nudges.ts): at most one of each kind. */
   nudges: Nudge[];
-  /** Every registered brain; counts and topics above are across the selected ones. */
-  brains?: BrainStatus[];
-  default_brain?: string;
-  /** The brains this request read. */
+  /** Every registered vault; counts and topics above are across the selected ones. */
+  vaults?: VaultStatus[];
+  default_vault?: string;
+  /** The vaults this request read. */
   selection?: string[];
 }
 
-/** A reminder `brain serve` raised by itself, e.g. no journal entry for a few hours. */
+/** A reminder `llacer serve` raised by itself, e.g. no journal entry for a few hours. */
 export interface Nudge {
   kind: "journal";
   title: string;
@@ -228,13 +228,13 @@ export interface PasskeySetupStep {
 export interface AuthState {
   where: "local" | "remote";
   signed_in: boolean;
-  /** Remote only: enrolled passkeys (none yet: `brain passkey add` on the PC). */
+  /** Remote only: enrolled passkeys (none yet: `llacer passkey add` on the PC). */
   passkeys?: number;
   /** The public origin, when remote access is set up. */
   remote_origin?: string;
 }
 
-/** POST /api/passkeys/link (this PC only): a one-time `/enroll#…` link, as `brain passkey add` prints. */
+/** POST /api/passkeys/link (this PC only): a one-time `/enroll#…` link, as `llacer passkey add` prints. */
 export interface PasskeyLink {
   url: string;
   /** ISO time it stops working. */
@@ -266,8 +266,8 @@ export interface JobRequest {
    * event). Kept in the server's memory for this conversation only.
    */
   approve_api?: boolean;
-  /** The brains the turn's tools read (the web app's selection); absent: the enabled ones. */
-  brains?: string[];
+  /** The vaults the turn's tools read (the web app's selection); absent: the enabled ones. */
+  vaults?: string[];
   /** Sent again after the server lost the turn mid-answer (it restarted): Claude checks what already ran. */
   interrupted?: boolean;
   /** Sent again after losing the server: if the conversation has a turn queued or running, that's the answer. */
@@ -385,8 +385,8 @@ export interface ConversationDoc {
 
 /** What to do when Claude Code isn't available (the router's error, and the chat after a "no" to API credits). */
 export const FIX_CLAUDE_CODE = [
-  "To use your Claude subscription, install Claude Code (https://claude.com/claude-code), run `claude` in a terminal and sign in with /login, then send the message again. If it's installed somewhere else, start `brain serve --claude <path>`.",
-  "Or set ANTHROPIC_API_KEY before starting `brain serve` to use API credits instead; llacer asks before using them.",
+  "To use your Claude subscription, install Claude Code (https://claude.com/claude-code), run `claude` in a terminal and sign in with /login, then send the message again. If it's installed somewhere else, start `llacer serve --claude <path>`.",
+  "Or set ANTHROPIC_API_KEY before starting `llacer serve` to use API credits instead; llacer asks before using them.",
 ].join("\n\n");
 
 /** State-changing API calls must carry this header (on top of the SameSite cookie). */
@@ -418,8 +418,8 @@ export interface ExploreItem {
   what?: string;
   streams: ExploreStream[];
   private?: boolean;
-  /** Which brain it's from (when several are read). */
-  brain?: string;
+  /** Which vault it's from (when several are read). */
+  vault?: string;
 }
 
 export interface RiverYear {
@@ -466,8 +466,8 @@ export interface GraphNode {
   degree: number;
   /** Edges to topics the node limit left off the graph. */
   hidden?: number;
-  /** The brains it's in (when several are read). */
-  brains?: string[];
+  /** The vaults it's in (when several are read). */
+  vaults?: string[];
 }
 
 export interface GraphEdge {
@@ -508,10 +508,10 @@ export interface TopicRecord {
   slug: string;
   title: string;
   type: string;
-  /** The brains it's in (when several are read); the first one's record is the primary. */
-  brains?: string[];
-  /** In more than one brain: each brain's own text. */
-  records?: { brain: string; summary: string }[];
+  /** The vaults it's in (when several are read); the first one's record is the primary. */
+  vaults?: string[];
+  /** In more than one vault: each vault's own text. */
+  records?: { vault: string; summary: string }[];
   aliases?: string[];
   roles?: { name: string; from?: string; to?: string }[];
   status?: string;
@@ -708,8 +708,8 @@ export interface EntryRecord {
   locked?: boolean;
   /** Private parts of a public entry left out (as placeholders) because the private tier is locked. */
   private_parts_hidden?: number;
-  /** Which brain it's in (when several are read). */
-  brain?: string;
+  /** Which vault it's in (when several are read). */
+  vault?: string;
 }
 
 /** An item on the zoomable timeline: an ExploreItem with the interval its date can mean. */
@@ -826,8 +826,8 @@ export interface SearchHit {
   date?: string;
   snippet?: string;
   private?: boolean;
-  /** The brains it's in (when several are read). */
-  brains?: string[];
+  /** The vaults it's in (when several are read). */
+  vaults?: string[];
 }
 
 /**
@@ -868,8 +868,8 @@ export interface WorkEntry {
   updated: string;
   /** The content fingerprint to send back as `expected_rev` when saving. */
   rev?: string;
-  /** The brain it's in (when the Projects view reads several). */
-  brain?: string;
+  /** The vault it's in (when the Projects view reads several). */
+  vault?: string;
 }
 
 export interface WorkDraft {
@@ -885,8 +885,8 @@ export interface WorkDraft {
   conversation?: string;
   body: string;
   rev: string;
-  brain?: string;
-  /** Saved with a project in another brain: the draft moved there, with a new id (this was its old one). */
+  vault?: string;
+  /** Saved with a project in another vault: the draft moved there, with a new id (this was its old one). */
   moved_from?: string;
 }
 
@@ -905,7 +905,7 @@ export interface WorkTodo {
   tags?: string[];
   /** Its details (Markdown): only when one to-do is fetched (GET /api/work/todos/<id>). */
   notes?: string;
-  brain?: string;
+  vault?: string;
 }
 
 /**
@@ -920,7 +920,7 @@ export interface Reminder {
   /** "HH:mm", or absent for all day. */
   time?: string;
   project?: string;
-  brain?: string;
+  vault?: string;
 }
 
 /** GET /api/work/today?date=&scope=work|all (Work: work to-dos only; Today: all of them) */
@@ -933,7 +933,7 @@ export interface TodayResponse {
   /** To-dos that matter today: P1s, due within two days, questions, and anything added today (scope=all: questions only when P1 or due). */
   todos: WorkTodo[];
   /** Open to-dos in scope not shown above, per project ("+6 more"). */
-  more: { project?: string; title?: string; count: number; brain?: string }[];
+  more: { project?: string; title?: string; count: number; vault?: string }[];
   /** The open to-dos with no project that aren't shown above (the "+N more (no project)" list), in your order. */
   later: WorkTodo[];
   /** The private tier is locked: private entries aren't shown. */
@@ -947,7 +947,7 @@ export interface WorkProject {
   entries: number;
   last?: string;
   open_todos: number;
-  brain?: string;
+  vault?: string;
 }
 
 export interface PageInfo { slug: string; title: string; order: number; created: string; updated: string }
@@ -973,7 +973,7 @@ export interface ProjectHub {
   related: { slug: string; title: string; type: string; count: number }[];
   pages: PageInfo[];
   locked: boolean;
-  brain?: string;
+  vault?: string;
 }
 
 export interface TemplateInfo {
@@ -984,8 +984,8 @@ export interface TemplateInfo {
   panel?: boolean;
   body: string;
   builtin?: boolean;
-  /** The brain a template of the user's own is in (built-ins are in every brain). */
-  brain?: string;
+  /** The vault a template of the user's own is in (built-ins are in every vault). */
+  vault?: string;
 }
 
 export interface VersionInfo { at: string; file: string; encrypted?: boolean }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, openSync, readFileSync, statSync, writeFileSync, writeSync, closeSync } from "node:fs";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { Vault } from "../src/core/vault.ts";
+import { LocalVault } from "../src/core/vault.ts";
 import { isCorrupt } from "../src/core/store.ts";
 import { indexPathOf, tempVault } from "./helpers.ts";
 
@@ -20,7 +20,7 @@ const reopen = (root: string, index: string, log: string[]) => {
   const err = console.error;
   console.error = (m: string) => log.push(m);
   try {
-    const v = new Vault(root, { indexPath: index });
+    const v = new LocalVault(root, { indexPath: index });
     v.store.log = (m) => log.push(m);
     return v;
   } finally {

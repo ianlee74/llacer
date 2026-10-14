@@ -35,7 +35,7 @@ test("migrating the old app folders: newest copy of each file, never overwriting
   await put(plain, "browser-token", "plain token");
   await put(plain, "passkeys.json", "old", 100);
   await put(packaged, "passkeys.json", "new");
-  await put(packaged, "config.json", '{"vault":"X:/brain"}');
+  await put(packaged, "config.json", '{"vault":"X:/vault"}');
   await put(plain, "service/serve.log", "log");
   await put(packaged, "index-abc123.sqlite", "cache");
   await put(plain, "server.json", "{}");
@@ -44,7 +44,7 @@ test("migrating the old app folders: newest copy of each file, never overwriting
 
   migrateLegacyAppData(target, [plain, packaged, path.join(root, "missing")]);
   const read = (rel: string) => readFile(path.join(target, rel), "utf8");
-  assert.equal(await read("config.json"), '{"vault":"X:/brain"}', "only in the packaged copy");
+  assert.equal(await read("config.json"), '{"vault":"X:/vault"}', "only in the packaged copy");
   assert.equal(await read("passkeys.json"), "new", "the newest copy wins");
   assert.equal(await read("service/serve.log"), "log", "folders too");
   assert.equal(await read("browser-token"), "already here", "never overwrites");

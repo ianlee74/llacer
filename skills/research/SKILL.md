@@ -25,19 +25,19 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
   - **Never wait on the user.** When something only they can settle comes up, file a
     question (see "Questions" below) and keep going.
 
-## Several brains
-The user may keep separate vaults ("brains"), e.g. personal and work. `get_context` lists them
-under `brains` (with one brain there's no list, and none of this applies). Each brain has its own
-sources (its `.brain/research/sources.yaml`: the work Gmail and calendar in the work brain, the
-personal ones in the personal brain), rules, cursors and ledger.
-- Run the protocol below **once per brain**, passing `brain` to `research_begin`; a nightly run
-  goes through every brain in turn. Ask which brain only when the user names a source and it's
+## Several vaults
+The user may keep separate vaults, e.g. personal and work. `get_context` lists them
+under `vaults` (with one vault there's no list, and none of this applies). Each vault has its own
+sources (its `.llacer/research/sources.yaml`: the work Gmail and calendar in the work vault, the
+personal ones in the personal vault), rules, cursors and ledger.
+- Run the protocol below **once per vault**, passing `vault` to `research_begin`; a nightly run
+  goes through every vault in turn. Ask which vault only when the user names a source and it's
   unclear.
-- Entries and to-dos created with the run's `research_run` go to that brain by themselves. Pass
-  the same `brain` to `research_status`, `scan_local`, `research_seen`, `research_checkpoint` and
-  `import_contacts`; `research_record` and `research_end` find the brain from `run_id`.
-- Never write what one brain's sources found into another brain.
-- A brain on another computer (`get_context` shows it with the rest) works the same: its research
+- Entries and to-dos created with the run's `research_run` go to that vault by themselves. Pass
+  the same `vault` to `research_status`, `scan_local`, `research_seen`, `research_checkpoint` and
+  `import_contacts`; `research_record` and `research_end` find the vault from `run_id`.
+- Never write what one vault's sources found into another vault.
+- A vault on another computer (`get_context` shows it with the rest) works the same: its research
   tools run on that computer's server, so `scan_local` scans that computer's repos, photos and files.
   If it can't be reached, skip it and say so in the report.
 
@@ -46,7 +46,7 @@ Foods logged from the web app's chat can't always be looked up there (no web sea
 mode), so they're saved from a database or an estimate and marked `pending: "web-lookup"`. The
 day's totals rest on them, so they come before everything else, and they don't need a run (no
 `research_begin`):
-1. `food_queue` (per brain) lists them, most used first, with a `pending_note` saying what's
+1. `food_queue` (per vault) lists them, most used first, with a `pending_note` saying what's
    missing. `research_status` counts them as `foods_waiting`.
 2. For each (up to about 10 a run): search the web for the food's official nutrition facts (the
    restaurant's or brand's own nutrition page or PDF first; a retailer's label photo or listing
@@ -63,7 +63,7 @@ day's totals rest on them, so they come before everything else, and they don't n
 5. Unattended runs do this without asking; interactive runs say what changed in one line per food.
 
 ## Run protocol
-1. Call `research_begin` with `{ mode }` (and `brain`, with several brains). It returns the `run_id`, per-source `windows`
+1. Call `research_begin` with `{ mode }` (and `vault`, with several vaults). It returns the `run_id`, per-source `windows`
    (`forward`: new since last run; `backfill`: walks from the most recent to the oldest,
    with no lower date limit), `rules`, and `sources`.
    - **Always work newest → oldest.** Backfill keeps going back until the source has nothing
@@ -160,7 +160,7 @@ day's totals rest on them, so they come before everything else, and they don't n
           on each member; `unclear` ones become To Do questions instead of guesses. When
           the user answers (or the dry run shows a wrong call), pass
           `classify: {labels: {"<label>": "org" | "tag" | "tag:<slug>" | "ignore"}}`; the
-          answer is kept in `.brain/research/contacts-map.yaml`. `classify.organizations`
+          answer is kept in `.llacer/research/contacts-map.yaml`. `classify.organizations`
           does the same for organization values (trades such as "Plumber" become tags
           automatically), and `classify.contacts` ({contact_ref: people | orgs | skip})
           for contacts.

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 import { localIso } from "./time.ts";
 
 const run = promisify(execFile);
@@ -34,7 +34,7 @@ export async function readDevice(): Promise<DeviceReading> {
  *  2. otherwise "ask": they are probably remote (phone via Remote Control)
  *  3. the default role ("home") resolved for today, as a fallback suggestion
  */
-export async function currentLocation(vault: Vault, reading?: DeviceReading) {
+export async function currentLocation(vault: LocalVault, reading?: DeviceReading) {
   const r = reading ?? (await readDevice());
   const now = localIso();
   const threshold = vault.config.idle_threshold_seconds ?? 600;

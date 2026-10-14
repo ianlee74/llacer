@@ -25,7 +25,7 @@ task, it only fires while the Claude app is open.
 
 ````markdown
 ---
-name: dejavu-research-nightly
+name: llacer-research-nightly
 description: Opportunistic, unattended llacer research run over Gmail, Calendar, git, photos and documents; runs near the session reset when budget is spare and the machine is idle
 ---
 
@@ -51,7 +51,7 @@ Load the schemas for both `get_usage` and `list_sessions` (ccd_session_mgmt) in 
 
 Follow the `llacer:research` skill exactly, in **unattended** mode, using the `llacer` MCP server plus the Gmail and Google Calendar connectors.
 
-1. Call `get_context`. If it errors with "No llacer vault", stop and report that `brain init` hasn't been run.
+1. Call `get_context`. If it errors with "No llacer vault", stop and report that `llacer init` hasn't been run.
 2. Call `research_begin({mode: "unattended"})`. If another run holds the lock, stop and report it. Do not force.
 3. For each enabled source (gmail, calendar, git, photos, files):
    - Process the **forward** window first, then **one backfill chunk**.

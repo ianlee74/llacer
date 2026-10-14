@@ -1,9 +1,9 @@
 // What the Projects view adds to the vault: version history for edited text, drafts that become
 // entries when appended, Markdown templates, and a project's own ordered pages.
 //
-//   .brain/history/entries/<id>/<stamp>.md[.age]       an entry before an edit (encrypted if private)
-//   .brain/history/pages/<project>/<page>/<stamp>.md   a project page before an edit
-//   .brain/drafts/<id>.md                               a draft (public only), until appended
+//   .llacer/history/entries/<id>/<stamp>.md[.age]      an entry before an edit (encrypted if private)
+//   .llacer/history/pages/<project>/<page>/<stamp>.md  a project page before an edit
+//   .llacer/drafts/<id>.md                              a draft (public only), until appended
 //   templates/<slug>.md                                 templates (the built-ins need no file)
 //   topics/projects/<project>/<page>.md                 project pages (not topics: the index skips them)
 import { createHash } from "node:crypto";
@@ -14,10 +14,10 @@ import { parseDoc, stringifyDoc, wikilinks } from "./frontmatter.ts";
 import { decryptText, encryptText } from "./crypto.ts";
 import { localIso, pathStamp } from "./time.ts";
 import { atomicWrite, slugify, toPosix, ulid, uniq } from "./util.ts";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 
-export const HISTORY_DIR = ".brain/history";
-export const DRAFTS_DIR = ".brain/drafts";
+export const HISTORY_DIR = ".llacer/history";
+export const DRAFTS_DIR = ".llacer/drafts";
 export const TEMPLATES_DIR = "templates";
 
 /** Thrown when text changed since the caller read it (another tab, or Claude). */
@@ -60,10 +60,10 @@ export interface Version { at: string; file: string; encrypted?: boolean }
  * version: the text as it was before the burst began, so typing doesn't flood the folder.
  */
 export class History {
-  private vault: Vault;
+  private vault: LocalVault;
   /** How long an editing burst lasts: no new version within this long of the last one. */
   burstMs = 5 * 60_000;
-  constructor(vault: Vault) {
+  constructor(vault: LocalVault) {
     this.vault = vault;
   }
 
@@ -139,8 +139,8 @@ export type DraftPatch = Partial<Pick<DraftMeta, "title" | "type" | "project" | 
 
 /** Drafts autosave into the vault and become an entry on Append. Public entries only. */
 export class Drafts {
-  private vault: Vault;
-  constructor(vault: Vault) {
+  private vault: LocalVault;
+  constructor(vault: LocalVault) {
     this.vault = vault;
   }
 
@@ -284,8 +284,8 @@ export const BUILTIN_TEMPLATES: Template[] = [
 
 /** Markdown templates in `templates/`; the built-ins apply until a file of the same name replaces them. */
 export class Templates {
-  private vault: Vault;
-  constructor(vault: Vault) {
+  private vault: LocalVault;
+  constructor(vault: LocalVault) {
     this.vault = vault;
   }
 
@@ -357,8 +357,8 @@ export interface ProjectPage extends PageMeta { body: string; rev: string }
 
 /** A project's own pages (Goals, a diagram, a decision log…), in the user's order. */
 export class ProjectPages {
-  private vault: Vault;
-  constructor(vault: Vault) {
+  private vault: LocalVault;
+  constructor(vault: LocalVault) {
     this.vault = vault;
   }
 

@@ -3,7 +3,7 @@
 // and the draft card's Logged preview. A thin layer over src/core/health.ts and src/core/foods.ts;
 // nothing here calls the model. All of it is public data (private entries count only while
 // unlocked, like everywhere else).
-import type { Vault } from "../core/vault.ts";
+import type { LocalVault } from "../core/vault.ts";
 import { FoodError, parseFoodRef } from "../core/foods.ts";
 import { dayOf, healthSummary, healthUnits, loggedPreview, weightTrend } from "../core/health.ts";
 import { parseLogged } from "../shared/logged.ts";
@@ -33,7 +33,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** The longest range Trends adds up at once. */
 const MAX_DAYS = 3 * 366;
 
-export async function handleHealth(vault: Vault, req: HealthRequest): Promise<HealthReply> {
+export async function handleHealth(vault: LocalVault, req: HealthRequest): Promise<HealthReply> {
   try {
     return { status: 200, data: await route(vault, req) };
   } catch (err: any) {
@@ -50,7 +50,7 @@ function day(raw: string | null, fallback?: string): string {
   return d;
 }
 
-async function route(vault: Vault, req: HealthRequest): Promise<unknown> {
+async function route(vault: LocalVault, req: HealthRequest): Promise<unknown> {
   const { method, query } = req;
   const GET = method === "GET", PUT = method === "PUT", POST = method === "POST";
   const seg = req.path.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
@@ -86,7 +86,7 @@ async function route(vault: Vault, req: HealthRequest): Promise<unknown> {
   throw new HealthError(404, "Not found.");
 }
 
-async function dayView(vault: Vault, d: string): Promise<HealthDayResponse> {
+async function dayView(vault: LocalVault, d: string): Promise<HealthDayResponse> {
   const s = await healthSummary(vault, { from: d, to: d, items: true });
   const t = s.days[0];
   const detail = s.detail?.[d];
@@ -112,7 +112,7 @@ async function dayView(vault: Vault, d: string): Promise<HealthDayResponse> {
 }
 
 /** Meal photos on the entries of a day (an entry's photos belong to the day it happened). */
-function dayPhotos(vault: Vault, d: string): HealthPhoto[] {
+function dayPhotos(vault: LocalVault, d: string): HealthPhoto[] {
   const out: HealthPhoto[] = [];
   for (const e of vault.allEntries()) {
     if (!e.meta.photos?.length || dayOf(e.meta.occurred) !== d) continue;
@@ -125,7 +125,7 @@ function dayPhotos(vault: Vault, d: string): HealthPhoto[] {
  * Goals and how they're going. Like goal_progress, a weight goal the trend has reached is marked
  * achieved, and a budget proposal is filed as a question (once), so it waits for the user either way.
  */
-async function goals(vault: Vault, d: string): Promise<HealthGoalsResponse> {
+async function goals(vault: LocalVault, d: string): Promise<HealthGoalsResponse> {
   const r = await goalProgress(vault, { date: d });
   await settleReached(vault, r.goals);
   if (r.proposal && d === localIso().slice(0, 10)) r.proposal.todo = await fileProposal(vault, r.proposal);
@@ -145,7 +145,7 @@ function nonEmpty<T extends object>(o: T): T | undefined {
   return Object.keys(o).length ? o : undefined;
 }
 
-async function trends(vault: Vault, from: string, to: string): Promise<HealthTrendsResponse> {
+async function trends(vault: LocalVault, from: string, to: string): Promise<HealthTrendsResponse> {
   const s = await healthSummary(vault, { from, to });
   const all = weightTrend(vault, to);
   // The trend coming into the range starts its line, so a range without weigh-ins still shows it.
@@ -161,7 +161,7 @@ async function trends(vault: Vault, from: string, to: string): Promise<HealthTre
 }
 
 /** The active weight goal at the end of a range, with its pace, for the Trends chart. */
-async function weightGoal(vault: Vault, to: string): Promise<HealthTrendsResponse["weight_goal"]> {
+async function weightGoal(vault: LocalVault, to: string): Promise<HealthTrendsResponse["weight_goal"]> {
   const g = vault.goals.activeOn(to).find((x) => x.meta.kind === "weight" && x.meta.status === "active");
   if (!g) return undefined;
   const w = (await goalProgress(vault, { date: to, slugs: [g.meta.slug] })).goals[0]?.weight;
@@ -169,7 +169,7 @@ async function weightGoal(vault: Vault, to: string): Promise<HealthTrendsRespons
   return { slug: g.meta.slug, name: g.meta.name, target_kg: w.target_kg, by: w.by, projected: w.projected, trend_kg: w.trend_kg, pace_kg_week: w.pace_kg_week };
 }
 
-async function foodList(vault: Vault, q: string, filter: string): Promise<FoodListItem[]> {
+async function foodList(vault: LocalVault, q: string, filter: string): Promise<FoodListItem[]> {
   const counts = vault.foods.useCounts();
   const foods = q.trim() ? (await vault.foods.find(q, 200)).map((x) => x.food) : await vault.foods.all();
   // "recent": the foods logged lately, latest first (the draft card's swap list).
@@ -199,7 +199,7 @@ async function foodList(vault: Vault, q: string, filter: string): Promise<FoodLi
 const RECENT = 12;
 
 /** The day each food was last logged (slug → YYYY-MM-DD). */
-function lastLogged(vault: Vault): Map<string, string> {
+function lastLogged(vault: LocalVault): Map<string, string> {
   const last = new Map<string, string>();
   for (const e of vault.allEntries()) {
     for (const i of e.meta.intake ?? []) {
@@ -211,7 +211,7 @@ function lastLogged(vault: Vault): Map<string, string> {
   return last;
 }
 
-async function foodDetail(vault: Vault, slug: string): Promise<FoodDetailResponse> {
+async function foodDetail(vault: LocalVault, slug: string): Promise<FoodDetailResponse> {
   const r = await vault.foods.read(slug);
   const { food } = r;
   return {
@@ -227,7 +227,7 @@ async function foodDetail(vault: Vault, slug: string): Promise<FoodDetailRespons
 }
 
 /** A correction from the Health view: values typed there are the user's own. */
-async function correctFood(vault: Vault, slug: string, patch: FoodPatch): Promise<void> {
+async function correctFood(vault: LocalVault, slug: string, patch: FoodPatch): Promise<void> {
   if (!patch || typeof patch !== "object") throw new HealthError(400, "Send the changes as JSON.");
   const nutrients = patch.nutrients && Object.keys(patch.nutrients).length ? patch.nutrients : undefined;
   if (nutrients) {

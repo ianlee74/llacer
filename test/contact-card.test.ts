@@ -9,9 +9,9 @@ import { UnlockPrompt } from "../src/core/unlock.ts";
 import { McpContext } from "../src/mcp/tools.ts";
 import { ContactError, contactCard, updateContact } from "../src/server/contact.ts";
 import { LlacerServer } from "../src/server/server.ts";
-import type { Vault } from "../src/core/vault.ts";
+import type { LocalVault } from "../src/core/vault.ts";
 
-async function seed(v: Vault) {
+async function seed(v: LocalVault) {
   await v.upsertTopic({ type: "orgs", slug: "northwind-labs", title: "Northwind Labs" });
   await v.upsertTopic({ type: "orgs", slug: "contoso", title: "Contoso" });
   await v.upsertTopic({

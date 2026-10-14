@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { Vault } from "../src/core/vault.ts";
+import { LocalVault } from "../src/core/vault.ts";
 import { interval, normalizeDate, pathStamp } from "../src/core/time.ts";
 import { parseDoc, stringifyDoc } from "../src/core/frontmatter.ts";
 import { generateKeypair, openIdentity, protectIdentity } from "../src/core/crypto.ts";
@@ -39,7 +39,7 @@ test("journal entry: path, wikilink topics, append-only addendum", async () => {
   assert.deepEqual(after.meta.topics, ["jane-doe", "lake-trip"]);
   // A fresh vault instance reads the same data back from disk.
   v.close();
-  const v2 = await new Vault(v.root, { indexPath: indexPathOf(v) }).open();
+  const v2 = await new LocalVault(v.root, { indexPath: indexPathOf(v) }).open();
   assert.equal(v2.getEntry(res.id)!.meta.title, "Lunch with Jane");
 });
 
@@ -204,7 +204,7 @@ test("persisted index: hydrates on restart, picks up external edits, adds and de
   const file = v.p(rel);
   const text = (await readFile(file, "utf8")).replace("title: Original title", "title: Edited in Obsidian");
   await writeFile(file, text);
-  const v2 = await new Vault(v.root, { indexPath: indexPathOf(v) }).open();
+  const v2 = await new LocalVault(v.root, { indexPath: indexPathOf(v) }).open();
   assert.equal(v2.getEntry(id)!.meta.title, "Edited in Obsidian");
   assert.equal(v2.search("dog").length, 1);
 

@@ -2,12 +2,12 @@
 // entries across 2024–2026 (some private, some tagged), a home before the lodge, and the role
 // history between them. `extra` adds that many more ordinary
 // entries (deterministic), for trying Explore by hand.
-import type { Vault } from "../../src/core/vault.ts";
+import type { LocalVault } from "../../src/core/vault.ts";
 
 /** A word that appears only in private entries, to check nothing private leaks while locked. */
 export const SECRET = "Zephyrine";
 
-export async function seedExplore(v: Vault, opts: { extra?: number } = {}) {
+export async function seedExplore(v: LocalVault, opts: { extra?: number } = {}) {
   const topic = (type: string, slug: string, title: string, summary: string, fields: Record<string, any> = {}) =>
     v.upsertTopic({ type, slug, title, summary, fields });
   await topic("people", "maya-ortiz", "Maya Ortiz", "Lives by Pine Lake. Works at [[northwind-labs]].", {

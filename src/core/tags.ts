@@ -10,7 +10,7 @@ export interface TagWarning {
 }
 
 /**
- * The tag registry (.brain/tags.yaml). Tags are plain data: entries store slugs,
+ * The tag registry (.llacer/tags.yaml). Tags are plain data: entries store slugs,
  * and the hierarchy (a DAG via `parents`) lives only here.
  */
 export class TagRegistry {

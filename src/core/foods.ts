@@ -2,9 +2,9 @@
 // a label, the web or an estimate) and reused by every journal entry that logs it.
 //
 //   foods/<slug>.md                                  a food: name, serving, nutrients, sources
-//   .brain/history/foods/<slug>/<stamp>.md           the food before each correction
-//   .brain/history/foods/<slug>/versions/v<N>.md     a recipe's earlier versions, which old entries pin
-//   .brain/food-redirects.json                       merged foods → the food they became
+//   .llacer/history/foods/<slug>/<stamp>.md          the food before each correction
+//   .llacer/history/foods/<slug>/versions/v<N>.md    a recipe's earlier versions, which old entries pin
+//   .llacer/food-redirects.json                      merged foods → the food they became
 //
 // Nutrients are per serving. A correction (better data about the same food) changes every entry
 // that logs it; a new version (the recipe itself changed) doesn't: entries pin `slug@N`.
@@ -18,7 +18,7 @@ import { History } from "./work.ts";
 import { LABEL_NUTRIENTS, NUTRIENT_IDS, addNutrients, convertNutrientUnit, nutrient, roundAll, type Nutrients } from "../shared/nutrients.ts";
 import { normalizeUnit, toGrams, toMl, unitKind } from "../shared/units.ts";
 import { INBOX_DIR, PHOTO_ID } from "./photos.ts";
-import type { Vault } from "./vault.ts";
+import type { LocalVault } from "./vault.ts";
 
 export const FOODS_DIR = "foods";
 export const FOOD_KINDS = ["branded", "generic", "composite", "supplement"] as const;
@@ -142,13 +142,13 @@ export class Foods {
   private redirects: Record<string, string> | null = null;
   /** When the folder was last read: within a second, the cache is current enough (a day's totals read many foods). */
   private loadedAt = 0;
-  private vault: Vault;
-  constructor(vault: Vault) {
+  private vault: LocalVault;
+  constructor(vault: LocalVault) {
     this.vault = vault;
   }
 
   get dir() { return this.vault.p(FOODS_DIR); }
-  private get redirectsPath() { return this.vault.p(".brain", "food-redirects.json"); }
+  private get redirectsPath() { return this.vault.p(".llacer", "food-redirects.json"); }
   private get history() { return this.vault.history as History; }
 
   /** Every food, re-reading files changed elsewhere (Obsidian, OneDrive). */
@@ -214,7 +214,7 @@ export class Foods {
     const key = `${food.meta.slug}@${version}`;
     let meta = this.versions.get(key);
     if (!meta) {
-      const file = this.vault.p(".brain", "history", "foods", food.meta.slug, "versions", `v${version}.md`);
+      const file = this.vault.p(".llacer", "history", "foods", food.meta.slug, "versions", `v${version}.md`);
       if (!existsSync(file)) return food.meta; // an unknown old version reads as the current one
       meta = parseFood(food.path, await readFile(file, "utf8")).meta;
       this.versions.set(key, meta);
@@ -272,7 +272,7 @@ export class Foods {
       if (!existing) throw new FoodError("new_version needs an existing food");
       if (existing.meta.kind !== "composite") throw new FoodError("Only a recipe (composite food) gets versions. A product that changed is a new food: save it under a new name.");
       const v = meta.version ?? 1;
-      await atomicWrite(this.vault.p(".brain", "history", "foods", meta.slug, "versions", `v${v}.md`), before!);
+      await atomicWrite(this.vault.p(".llacer", "history", "foods", meta.slug, "versions", `v${v}.md`), before!);
       this.versions.delete(`${meta.slug}@${v}`);
       meta.version = v + 1;
     }
@@ -491,7 +491,7 @@ export class Foods {
 
   /**
    * Folds `from` into `into`: its name and aliases become aliases, entries and recipes that log it
-   * point at `into`, and its file goes to .brain/trash (a redirect keeps old references working).
+   * point at `into`, and its file goes to .llacer/trash (a redirect keeps old references working).
    */
   async merge(from: string, into: string, opts: { dry_run?: boolean } = {}): Promise<{ dry_run: boolean; from: string; into: string; entries: number; recipes: string[]; added_aliases: string[]; trashed?: string }> {
     const a = await this.require(from);

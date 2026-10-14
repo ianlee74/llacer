@@ -2,7 +2,7 @@
   "name": "llacer-web",
   "private": true,
   "version": "0.1.0",
-  "description": "llacer's web app, served by `brain serve` from web/dist",
+  "description": "llacer's web app, served by `llacer serve` from web/dist",
   "license": "MIT",
   "type": "module",
   "scripts": {

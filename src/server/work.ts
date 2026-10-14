@@ -1,7 +1,7 @@
 // The browser API behind the Projects and Today views (/api/work/*): a day's log, drafts, templates, project
 // hubs and pages, entry edits and to-dos. A thin layer over the vault; nothing here calls the
 // model. Private entries come only from the vault, which leaves them out while locked.
-import type { Vault } from "../core/vault.ts";
+import type { LocalVault } from "../core/vault.ts";
 import type { EntryRef } from "../core/store.ts";
 import type { Entry } from "../core/types.ts";
 import { ConflictError } from "../core/work.ts";
@@ -38,7 +38,7 @@ const excerpt = (body: string, max = 160) => {
   return line.length > max ? `${line.slice(0, max).replace(/\s+\S*$/, "")}…` : line || undefined;
 };
 
-function workEntry(vault: Vault, e: EntryRef | Entry, body?: string): WorkEntry {
+function workEntry(vault: LocalVault, e: EntryRef | Entry, body?: string): WorkEntry {
   const m = e.meta;
   return {
     id: m.id, title: m.title, occurred: m.occurred, end: m.end, type: m.type, project: m.project, tags: m.tags ?? [],
@@ -49,21 +49,21 @@ function workEntry(vault: Vault, e: EntryRef | Entry, body?: string): WorkEntry 
 }
 
 /** An entry with its text as the reader sees it (private parts in place while unlocked). */
-async function shownEntry(vault: Vault, e: Entry): Promise<WorkEntry> {
+async function shownEntry(vault: LocalVault, e: Entry): Promise<WorkEntry> {
   return workEntry(vault, e, (await vault.revealBody(e)).body);
 }
 
-function draftView(d: Awaited<ReturnType<Vault["drafts"]["get"]>>): WorkDraft {
+function draftView(d: Awaited<ReturnType<LocalVault["drafts"]["get"]>>): WorkDraft {
   const { kind, ...meta } = d.meta;
   return { ...meta, body: d.body, rev: d.rev };
 }
 
 /** The project a to-do is about: the first projects topic it links. */
-function projectOf(vault: Vault, m: { about_topics?: string[] }): string | undefined {
+function projectOf(vault: LocalVault, m: { about_topics?: string[] }): string | undefined {
   return m.about_topics?.find((s) => vault.getTopic(s)?.meta.type === "projects");
 }
 
-function workTodo(vault: Vault, m: Partial<TodoMeta> & { id: string }): WorkTodo {
+function workTodo(vault: LocalVault, m: Partial<TodoMeta> & { id: string }): WorkTodo {
   return {
     id: m.id, todo_type: m.todo_type!, status: m.status!, title: m.title!, created: m.created!, due: m.due, priority: m.priority,
     order: m.order, project: projectOf(vault, m), about_entries: m.about_entries, tags: m.tags?.length ? m.tags : undefined,
@@ -74,7 +74,7 @@ function workTodo(vault: Vault, m: Partial<TodoMeta> & { id: string }): WorkTodo
  * Whether a to-do belongs on the Projects view: it's about a project, tagged work (or a tag under
  * it, like acme), or about a work entry (one with a project, or tagged work).
  */
-function workFilter(vault: Vault): (m: Pick<TodoMeta, "about_topics" | "about_entries" | "tags">) => boolean {
+function workFilter(vault: LocalVault): (m: Pick<TodoMeta, "about_topics" | "about_entries" | "tags">) => boolean {
   const work = new Set(vault.tags.descendants("work"));
   const tagged = (tags?: string[]) => (tags ?? []).some((t) => work.has(t));
   return (m) => !!projectOf(vault, m) || tagged(m.tags) ||
@@ -84,7 +84,7 @@ function workFilter(vault: Vault): (m: Pick<TodoMeta, "about_topics" | "about_en
     });
 }
 
-const lockedNow = (vault: Vault) => !!vault.config.recipient && !vault.session.unlocked;
+const lockedNow = (vault: LocalVault) => !!vault.config.recipient && !vault.session.unlocked;
 
 /** Reminders by day, then time (all day first). */
 export const byWhen = (a: Reminder, b: Reminder) => a.due.localeCompare(b.due) || (a.time ?? "").localeCompare(b.time ?? "");
@@ -100,7 +100,7 @@ function weekOf(date: string): string {
  * view) keeps to work to-dos; "all" (the Today view) takes every open to-do, though llacer's
  * questions only when they're P1 or due (the rest wait for an interview).
  */
-async function today(vault: Vault, date: string, scope: "work" | "all" = "work"): Promise<TodayResponse> {
+async function today(vault: LocalVault, date: string, scope: "work" | "all" = "work"): Promise<TodayResponse> {
   const refs = vault.allEntries().filter((e) => e.meta.occurred.slice(0, 10) === date)
     .sort((a, b) => a.meta.occurred.localeCompare(b.meta.occurred));
   const entries: WorkEntry[] = [];
@@ -146,11 +146,11 @@ async function today(vault: Vault, date: string, scope: "work" | "all" = "work")
   };
 }
 
-function projectEntries(vault: Vault, slug: string): EntryRef[] {
+function projectEntries(vault: LocalVault, slug: string): EntryRef[] {
   return vault.allEntries().filter((e) => e.meta.project === slug).sort((a, b) => b.meta.occurred.localeCompare(a.meta.occurred));
 }
 
-async function projects(vault: Vault): Promise<WorkProject[]> {
+async function projects(vault: LocalVault): Promise<WorkProject[]> {
   const open = (await vault.todos.all()).filter((t) => t.meta.status === "open");
   return vault.allTopics().filter((t) => t.meta.type === "projects").map((t) => {
     const list = projectEntries(vault, t.meta.slug);
@@ -162,7 +162,7 @@ async function projects(vault: Vault): Promise<WorkProject[]> {
 }
 
 /** A new projects topic, active from today. */
-async function newProject(vault: Vault, b: any): Promise<WorkProject> {
+async function newProject(vault: LocalVault, b: any): Promise<WorkProject> {
   const title = String(b.title ?? "").trim();
   if (!title) throw new WorkError(400, "A project needs a name.");
   const slug = slugify(title, 80);
@@ -172,14 +172,14 @@ async function newProject(vault: Vault, b: any): Promise<WorkProject> {
   return (await projects(vault)).find((p) => p.slug === r.slug)!;
 }
 
-function project(vault: Vault, slug: string) {
+function project(vault: LocalVault, slug: string) {
   const t = vault.getTopic(slug);
   if (!t) throw new WorkError(404, `No project "${slug}".`);
   if (t.meta.type !== "projects") throw new WorkError(400, `"${slug}" is a ${t.meta.type} topic, not a project.`);
   return t;
 }
 
-async function hub(vault: Vault, slug: string): Promise<ProjectHub> {
+async function hub(vault: LocalVault, slug: string): Promise<ProjectHub> {
   const t = project(vault, slug);
   const list = projectEntries(vault, slug);
   const now = localIso().slice(0, 10);
@@ -211,7 +211,7 @@ async function hub(vault: Vault, slug: string): Promise<ProjectHub> {
   };
 }
 
-async function history(vault: Vault, slug: string, q: URLSearchParams) {
+async function history(vault: LocalVault, slug: string, q: URLSearchParams) {
   project(vault, slug);
   const words = (q.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   const type = q.get("type") || undefined;
@@ -237,7 +237,7 @@ async function history(vault: Vault, slug: string, q: URLSearchParams) {
   return { items, total: list.length, types, locked: lockedNow(vault) };
 }
 
-async function editEntry(vault: Vault, id: string, b: any): Promise<WorkEntry> {
+async function editEntry(vault: LocalVault, id: string, b: any): Promise<WorkEntry> {
   if (b.body !== undefined || b.title !== undefined) {
     await vault.editEntry(id, { body: str(b.body), title: str(b.title), expected_rev: str(b.expected_rev) });
   }
@@ -250,12 +250,12 @@ async function editEntry(vault: Vault, id: string, b: any): Promise<WorkEntry> {
 
 const str = (v: unknown) => (v === undefined || v === null ? undefined : String(v));
 
-function todoView(vault: Vault, r: { todo: TodoMeta } | TodoMeta): WorkTodo {
+function todoView(vault: LocalVault, r: { todo: TodoMeta } | TodoMeta): WorkTodo {
   const m = "todo" in r ? r.todo : r;
   return workTodo(vault, m);
 }
 
-async function addTodo(vault: Vault, b: any): Promise<WorkTodo> {
+async function addTodo(vault: LocalVault, b: any): Promise<WorkTodo> {
   if (b.project) project(vault, String(b.project));
   const r = await vault.todos.add({
     todo_type: b.todo_type ?? "task", title: String(b.title ?? ""), due: str(b.due), priority: b.priority, origin: "manual", author: "me",
@@ -266,12 +266,12 @@ async function addTodo(vault: Vault, b: any): Promise<WorkTodo> {
   return todoView(vault, r.todo);
 }
 
-async function getTodo(vault: Vault, id: string): Promise<WorkTodo> {
+async function getTodo(vault: LocalVault, id: string): Promise<WorkTodo> {
   const t = await vault.todos.get(id).catch(() => { throw new WorkError(404, "Not found."); });
   return { ...workTodo(vault, t.meta), notes: t.body };
 }
 
-async function patchTodo(vault: Vault, id: string, b: any): Promise<WorkTodo> {
+async function patchTodo(vault: LocalVault, id: string, b: any): Promise<WorkTodo> {
   await vault.todos.get(id).catch(() => { throw new WorkError(404, "Not found."); });
   if (b.status !== undefined && !TODO_STATUSES.includes(b.status)) throw new WorkError(400, "Bad status.");
   const patch: any = {};
@@ -295,7 +295,7 @@ async function patchTodo(vault: Vault, id: string, b: any): Promise<WorkTodo> {
 const pageDoc = (p: any): ProjectPageDoc => ({ slug: p.slug, title: p.title, order: p.order, created: p.created, updated: p.updated, body: p.body, rev: p.rev });
 
 /** Answers one /api/work/* request. */
-export async function handleWork(vault: Vault, req: WorkRequest): Promise<WorkReply> {
+export async function handleWork(vault: LocalVault, req: WorkRequest): Promise<WorkReply> {
   try {
     return { status: 200, data: await route(vault, req) };
   } catch (err: any) {
@@ -308,7 +308,7 @@ export async function handleWork(vault: Vault, req: WorkRequest): Promise<WorkRe
   }
 }
 
-async function route(vault: Vault, req: WorkRequest): Promise<unknown> {
+async function route(vault: LocalVault, req: WorkRequest): Promise<unknown> {
   const { method, path: p, query } = req;
   const GET = method === "GET", POST = method === "POST", PUT = method === "PUT", PATCH = method === "PATCH", DELETE = method === "DELETE";
   const seg = p.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
@@ -352,7 +352,7 @@ async function route(vault: Vault, req: WorkRequest): Promise<unknown> {
       return await shownEntry(vault, e);
     }
     if (PATCH && !c) return editEntry(vault, b, await req.body());
-    // Deleted: moved to .brain/trash, where it can be recovered.
+    // Deleted: moved to .llacer/trash, where it can be recovered.
     if (DELETE && !c) return { trashed: await vault.trashEntry(b) };
     if (GET && c === "history") {
       const file = query.get("file");

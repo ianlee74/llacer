@@ -1,5 +1,5 @@
-// Signing in. On the PC: the code from `brain serve` (its launch link sets it for you). From
-// another device: a passkey, added once with the link `brain passkey add` prints (/enroll#…).
+// Signing in. On the PC: the code from `llacer serve` (its launch link sets it for you). From
+// another device: a passkey, added once with the link `llacer passkey add` prints (/enroll#…).
 import { useEffect, useState, type FormEvent } from "react";
 import { api, passkeys, type AuthState } from "./api.ts";
 
@@ -19,9 +19,9 @@ function CodeSignIn() {
     <div className="app">
       <form className="signin" method="get" action="/signin">
         <h1>Sign in to llacer</h1>
-        <p>Open the link <code>brain serve</code> printed, or enter the <b>sign-in code</b> from it (the part after <code>t=</code>). This browser stays signed in.</p>
+        <p>Open the link <code>llacer serve</code> printed, or enter the <b>sign-in code</b> from it (the part after <code>t=</code>). This browser stays signed in.</p>
         <p className="fine">This isn't your vault passphrase. That one only unlocks private entries, later.</p>
-        {failed && <p className="error">That code didn't match. Copy it from the <code>brain serve</code> window.</p>}
+        {failed && <p className="error">That code didn't match. Copy it from the <code>llacer serve</code> window.</p>}
         <label className="field">
           <span>Sign-in code</span>
           <input name="t" autoComplete="off" autoCapitalize="off" spellCheck={false} placeholder="e.g. 3f9a…" required autoFocus />
@@ -62,19 +62,19 @@ function PasskeySignIn({ state }: { state: AuthState }) {
         {!passkeys.supported()
           ? <p className="error">This browser doesn't support passkeys. Use a current Safari, Chrome, Edge or Firefox.</p>
           : none
-            ? <p>No passkeys yet. On the PC, run <code>brain passkey add</code> and open the link it prints on this device.</p>
+            ? <p>No passkeys yet. On the PC, run <code>llacer passkey add</code> and open the link it prints on this device.</p>
             : <p>Use the passkey you added for llacer on this device (or one synced to it).</p>}
         {error && <p className="error" role="alert">{error}</p>}
         {!none && passkeys.supported() && (
           <button type="button" className="btn-primary" onClick={signIn} disabled={busy || !options}>{busy ? "Checking…" : "Sign in with passkey"}</button>
         )}
-        <p className="fine">New device? Run <code>brain passkey add</code> on the PC for a one-time link.</p>
+        <p className="fine">New device? Run <code>llacer passkey add</code> on the PC for a one-time link.</p>
       </div>
     </div>
   );
 }
 
-/** The page `brain passkey add`'s link opens: adds a passkey on this device and signs it in. */
+/** The page `llacer passkey add`'s link opens: adds a passkey on this device and signs it in. */
 export function Enroll() {
   const token = location.hash.slice(1);
   const [options, setOptions] = useState<Awaited<ReturnType<typeof passkeys.prepareEnroll>>["options"] | null>(null);
@@ -107,7 +107,7 @@ export function Enroll() {
     }
   }
 
-  const problem = !token ? "This link is incomplete. Copy the whole link `brain passkey add` printed."
+  const problem = !token ? "This link is incomplete. Copy the whole link `llacer passkey add` printed."
     : state?.where === "local" ? `Open the link at ${state.remote_origin ?? "your llacer host name"} on the device that should get the passkey. This PC doesn't need one.`
     : !passkeys.supported() ? "This browser doesn't support passkeys. Use a current Safari, Chrome, Edge or Firefox." : "";
   return (
@@ -125,7 +125,7 @@ export function Enroll() {
             <button className="btn-primary" disabled={busy || !options}>{busy ? "Adding…" : "Add passkey"}</button>
           </>
         )}
-        <p className="fine">The link works once, for 10 minutes. Manage passkeys on the PC with <code>brain passkey list</code> and <code>brain passkey remove</code>.</p>
+        <p className="fine">The link works once, for 10 minutes. Manage passkeys on the PC with <code>llacer passkey list</code> and <code>llacer passkey remove</code>.</p>
       </form>
     </div>
   );
