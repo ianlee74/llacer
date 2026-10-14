@@ -435,13 +435,14 @@ export async function search(vault: VaultReader, q: string, limit = 20): Promise
     } catch { /* not a real date */ }
   }
   // Titles and aliases first: "maya" should find Maya Ortiz before entries that mention her.
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  // Punctuation aside: "bobs" finds Bob's Auto Repair, and "maya's" finds Maya.
+  const words = wordsOf(query);
+  const has = (n: unknown, w: string) => { const s = squash(String(n)); return s.includes(w) || (w.length > 3 && w.endsWith("s") && s.includes(w.slice(0, -1))); };
   if (words.length) {
     // Best match first: the name itself, then names it begins, then names it's inside.
-    const said = wordsOf(query);
     const named = vault.allTopics()
-      .filter((t) => words.every((w) => [t.meta.title, ...(t.meta.aliases ?? []), t.meta.slug].some((n) => String(n).toLowerCase().includes(w))))
-      .map((t) => ({ t, score: nameScore(said, true, namesOf(t)) }))
+      .filter((t) => words.every((w) => [t.meta.title, ...(t.meta.aliases ?? []), t.meta.slug].some((n) => has(n, w))))
+      .map((t) => ({ t, score: nameScore(words, true, namesOf(t)) }))
       .sort((a, b) => b.score - a.score || a.t.meta.title.length - b.t.meta.title.length || a.t.meta.title.localeCompare(b.t.meta.title))
       .slice(0, 8)
       .map(({ t }) => t);
@@ -467,7 +468,17 @@ const STOP = new Set(("the and for with what when where who whom why how did doe
   + "all any can could would should will just some last next day days week weeks month months year years time today "
   + "tomorrow yesterday home work new old one two get got see saw tell told me my mine").split(" "));
 const DATE_IN_TEXT = /\b((?:18|19|20|21)\d{2}(?:-\d{2}(?:-\d{2})?)?)\b/g;
-const wordsOf = (s: string) => s.toLowerCase().replace(/[’']s\b/g, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/**
+ * Text for matching names: lowercase, with punctuation inside words dropped, so "Bob's" is "bobs"
+ * and "A&W" is "aw". Spaces, hyphens, slashes and underscores still separate words.
+ */
+const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s\-/_]+/gu, "");
+const wordsOf = (s: string) => squash(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** One word for another, a possessive or plural "s" aside: "mayas" (Maya's) is "maya", "bob" is "bobs" (Bob's). */
+const same = (w: string, n: string) => w === n || (Math.min(w.length, n.length) >= 3 && (w === `${n}s` || n === `${w}s`));
+/** The name's words appear in a row somewhere in what was said. */
+const saysName = (said: string[], name: string[]) =>
+  said.some((_, i) => i + name.length <= said.length && name.every((n, j) => same(said[i + j], n)));
 /** A topic's names (title and aliases), each as its words. */
 const namesOf = (t: { meta: { title: string; aliases?: string[] } }) =>
   [t.meta.title, ...(t.meta.aliases ?? [])].map((n) => wordsOf(String(n))).filter((n) => n.length);
@@ -489,10 +500,13 @@ function nameScore(said: string[], typing: boolean, names: string[][]): number {
       if (!whole && !typing) continue;
       if (k === 1 && !whole && (STOP.has(tail[0]) || tail[0].length < 2)) continue;
       for (let at = 0; at + k <= name.length; at++) {
-        const fits = tail.every((w, j) => (j === k - 1 && typing ? name[at + j].startsWith(w) : name[at + j] === w));
-        if (!fits) continue;
-        const cover = tail.reduce((n, w) => n + w.length, 0) / chars;
-        const score = whole && at === 0 && cover === 1 ? 100 : (at === 0 ? 50 : 30) + (whole ? 20 : 0) + 19 * cover;
+        // A whole word counts all of the name's word; one still being typed, what's typed of it.
+        const got = tail.map((w, j) => (same(w, name[at + j]) ? name[at + j].length : j === k - 1 && typing && name[at + j].startsWith(w) ? w.length : -1));
+        if (got.includes(-1)) continue;
+        const cover = got.reduce((n, c) => n + c, 0) / chars;
+        // Only an "s" apart ("bobs" for Bob) ranks below the words exactly ("bobs" for Bob's Auto Repair).
+        const loose = tail.some((w, j) => w !== name[at + j] && same(w, name[at + j])) ? 20 : 0;
+        const score = whole && at === 0 && cover === 1 && !loose ? 100 : (at === 0 ? 50 : 30) + (whole ? 20 : 0) + 19 * cover - loose;
         best = Math.max(best, score);
       }
       if (best) break; // the longest run that fits is the match
@@ -509,9 +523,8 @@ function nameScore(said: string[], typing: boolean, names: string[][]): number {
 export async function mentions(vault: VaultReader, q: string, limit = 8): Promise<SearchResponse> {
   const text = q.slice(0, 500);
   const said = wordsOf(text);
-  const padded = ` ${said.join(" ")} `;
   // The word under the caret (the text doesn't end in a space or punctuation): match it as a prefix.
-  const typing = /[\p{L}\p{N}]$/u.test(text) ? said.at(-1) ?? "" : "";
+  const typing = /[\p{L}\p{N}]$/u.test(squash(text)) ? said.at(-1) ?? "" : "";
   const scored: { hit: SearchHit; score: number }[] = [];
   const add = (hit: SearchHit, score: number) => {
     const had = scored.find((s) => s.hit.kind === hit.kind && s.hit.id === hit.id);
@@ -532,8 +545,8 @@ export async function mentions(vault: VaultReader, q: string, limit = 8): Promis
     if (typed) { add(hit, typed); continue; }
     // Named earlier in the sentence: the whole name, or its first word (a first name, "maya" for
     // Maya Ortiz, or "northwind" for Northwind Labs).
-    if (names.some((n) => padded.includes(` ${n.join(" ")} `))) { add(hit, 28); continue; }
-    const first = names.map((n) => n[0]).find((w) => w.length >= 3 && !STOP.has(w) && padded.includes(` ${w} `));
+    if (names.some((n) => saysName(said, n))) { add(hit, 28); continue; }
+    const first = names.map((n) => n[0]).find((w) => w.length >= 3 && !STOP.has(w) && said.some((s) => same(s, w)));
     if (first) add(hit, t.meta.type === "people" || t.meta.type === "pets" ? 20 : 12);
   }
   // A few words: what Ctrl K used to find, entries included (below the names above).
