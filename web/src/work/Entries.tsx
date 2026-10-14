@@ -145,7 +145,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
   draft: WorkDraft; projects: WorkProject[]; onChanged(d: WorkDraft): void; onAppended(e: WorkEntry, todos: number): void; onDiscarded(): void;
   /** Just started: put the cursor in it. */ fresh?: boolean;
   onFocus?: (mode: "panel" | "full" | "inline") => void; panel?: "panel" | "full";
-  /** "Review with llacer" becomes the way to save it ("Append as written" stays). */
+  /** "Review with llacer" becomes the way to save it ("Append as written" stays, and is tagged in the background). */
   review?: ReviewOptions;
   /** Offers "Template ▾", which copies one into the text. */
   templates?: TemplateInfo[]; onManageTemplates?: () => void;
@@ -299,7 +299,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
           <button type="button" className={`btn-ghost${confirm ? " warn" : ""}`} onClick={() => void discard()} onBlur={() => setConfirm(false)}>{confirm ? "Discard for good?" : "Discard"}</button>
           {review
             ? <>
-                <button type="button" className="btn-ghost" disabled={busy} onClick={() => void append()} title="Save it to the journal exactly as written, without a review">Append as written</button>
+                <button type="button" className="btn-ghost" disabled={busy} onClick={() => void append()} title="Save it to the journal now, exactly as written; llacer then links the people, places and topics it mentions in the background">Append as written</button>
                 <button type="button" className="btn-primary" disabled={busy} onClick={() => void startReview()} title="llacer asks about anything unclear, then drafts the entry for you to approve">{busy ? "Starting…" : "Review with llacer"}</button>
               </>
             : <button type="button" className="btn-primary" disabled={busy} onClick={() => void append()}>{busy ? "Appending…" : "Append to log"}</button>}
