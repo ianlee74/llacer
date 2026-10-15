@@ -178,3 +178,28 @@ test("to-dos: P1–P3 priority (the old 1–5 scale reads as P1/none/P3), sorts 
   await assert.rejects(v.todos.reorder(["nope"]), /not found/);
   assert.ok((await readdir(v.p("todos"))).length);
 });
+
+test("todos: by due day, then priority, then your order; placed in place among themselves", async () => {
+  const v = await tempVault();
+  const add = (title: string, more: { due?: string; priority?: "P1" | "P2" | "P3" } = {}) => v.todos.add({ todo_type: "task", title, ...more });
+  const late = await add("Late P3, 9am", { due: "2026-10-14T09:00", priority: "P3" });
+  const early = await add("Late P1, 5pm", { due: "2026-10-14T17:00", priority: "P1" });
+  const a = await add("Undated P2 a", { priority: "P2" });
+  const b = await add("Undated P2 b", { priority: "P2" });
+  const c = await add("Undated, none");
+  const d = await add("Undated P2 c", { priority: "P2" });
+  const titles = async (sort: any) => (await v.todos.list({ sort })).items.map((t) => t.title);
+  // A time of day doesn't split a due day: priority comes first.
+  assert.deepEqual(await titles("due"), ["Late P1, 5pm", "Late P3, 9am", "Undated P2 a", "Undated P2 b", "Undated P2 c", "Undated, none"]);
+
+  // Your own order elsewhere (a project's list): c, early first.
+  await v.todos.reorder([c.id, early.id]);
+  // Today moves c before a among the undated P2s: they trade places; c and early keep theirs.
+  await v.todos.place([d.id, a.id, b.id]);
+  assert.deepEqual(await titles("due"), ["Late P1, 5pm", "Late P3, 9am", "Undated P2 c", "Undated P2 a", "Undated P2 b", "Undated, none"]);
+  const order = await titles("order");
+  assert.deepEqual(order.slice(0, 2), ["Undated, none", "Late P1, 5pm"], "the rest of your order stays put");
+  assert.ok(order.indexOf("Undated P2 c") < order.indexOf("Undated P2 a") && order.indexOf("Undated P2 a") < order.indexOf("Undated P2 b"));
+  assert.equal((await v.todos.get(late.id)).meta.order !== undefined, true);
+  await assert.rejects(v.todos.place(["nope"]), /not found/);
+});

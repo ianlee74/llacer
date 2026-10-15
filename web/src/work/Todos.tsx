@@ -18,9 +18,11 @@ const dueLabel = (due?: string) => {
 type Drag = { onDragStart(e: DragEvent): void; onDragOver(e: DragEvent): void; onDrop(e: DragEvent): void; onKey(e: KeyboardEvent): void };
 type Patch = Parameters<typeof api.work.patchTodo>[1];
 
-export function TodoRow({ t, projects, onChange, drag, onMove, onJournal, showProject = true }: {
+export function TodoRow({ t, projects, onChange, drag, gutter, onMove, onJournal, showProject = true }: {
   t: WorkTodo; projects: WorkProject[]; onChange(next: WorkTodo | null): void; showProject?: boolean;
   drag?: Drag;
+  /** Without `drag`, keeps the grip's space (so it lines up with rows that have one). */
+  gutter?: boolean;
   /** Clicking the to-do starts a journal entry about it; ✎ opens it instead. */
   onJournal?(t: WorkTodo): void;
   /** Moves it up (-1) or down (1) in the list; absent when the list can't be reordered. */
@@ -45,8 +47,9 @@ export function TodoRow({ t, projects, onChange, drag, onMove, onJournal, showPr
   </>;
   return (
     <div className={`todo-wrap${open ? " open" : ""}`}>
-      <div className={`todo${t.todo_type === "question" ? " q" : ""}${drag ? " has-grip" : ""}`} draggable={!!drag && !open} onDragStart={drag?.onDragStart} onDragOver={drag?.onDragOver} onDrop={drag?.onDrop}>
+      <div className={`todo${t.todo_type === "question" ? " q" : ""}${drag || gutter ? " has-grip" : ""}`} draggable={!!drag && !open} onDragStart={drag?.onDragStart} onDragOver={drag?.onDragOver} onDrop={drag?.onDrop}>
         {drag && <button type="button" className="grip" aria-label={`Move "${t.title}" (Alt ↑ / ↓)`} title="Drag, or Alt ↑ / ↓" onKeyDown={drag.onKey}>⋮⋮</button>}
+        {!drag && gutter && <span aria-hidden="true" />}
         {t.todo_type === "question"
           ? <span className="qmark" title="A question llacer has for you" aria-hidden="true">?</span>
           : <input type="checkbox" aria-label={`Done: ${t.title}`} disabled={busy} onChange={() => void patch({ status: "done" })} />}
@@ -171,33 +174,49 @@ function TodoEditor({ t, projects, onChange, onClose, onMove }: {
   );
 }
 
+/** P1 first, no priority last. */
+export const PRIORITY_RANK = (p?: Priority) => (p ? PRIORITIES.indexOf(p) : PRIORITIES.length);
+
+/** Which of Today's to-dos can trade places: the same due day (or none), priority and vault. */
+export const sameDayAndPriority = (t: WorkTodo) => `${t.vault ?? ""}|${t.due?.slice(0, 10) ?? ""}|${t.priority ?? ""}`;
+
 /**
  * To-dos you can put in your own order: drag ⋮⋮, Alt ↑/↓ on it, or ↑/↓ in an opened one.
  * `keep` says whether a changed item still belongs here (not if it moved to another project).
+ * With `group`, a to-do only trades places with others in its group (the rest of your order stays put).
  */
-export function TodoItems({ items, setItems, projects, showProject = true, reorder = true, keep, onError, onJournal }: {
+export function TodoItems({ items, setItems, projects, showProject = true, reorder = true, group, keep, onError, onJournal }: {
   items: WorkTodo[]; setItems(next: (cur: WorkTodo[]) => WorkTodo[]): void; projects: WorkProject[];
-  showProject?: boolean; reorder?: boolean; keep?(t: WorkTodo): boolean; onError(message: string): void;
+  showProject?: boolean; reorder?: boolean; group?(t: WorkTodo): string; keep?(t: WorkTodo): boolean; onError(message: string): void;
   onJournal?(t: WorkTodo): void;
 }) {
   const [dragging, setDragging] = useState<string | null>(null);
-  async function order(ids: string[]) {
+  const groupOf = (id: string) => { const t = items.find((x) => x.id === id); return t && group ? group(t) : ""; };
+  const sizes = new Map<string, number>();
+  if (group) for (const t of items) sizes.set(group(t), (sizes.get(group(t)) ?? 0) + 1);
+  async function order(ids: string[], moved: string) {
     setItems((cur) => ids.flatMap((id) => cur.filter((t) => t.id === id)));
-    await api.work.orderTodos(ids).catch((e) => onError(e.message));
+    // In groups, only that group's new order is saved, in place.
+    const g = groupOf(moved);
+    const save = group ? ids.filter((id) => groupOf(id) === g) : ids;
+    await api.work.orderTodos(save, !!group).catch((e) => onError(e.message));
   }
   function move(id: string, dir: -1 | 1) {
     const ids = items.map((t) => t.id);
     const i = ids.indexOf(id), j = i + dir;
-    if (i < 0 || j < 0 || j >= ids.length) return Promise.resolve();
+    if (i < 0 || j < 0 || j >= ids.length || groupOf(ids[j]) !== groupOf(id)) return Promise.resolve();
     [ids[i], ids[j]] = [ids[j], ids[i]];
-    return order(ids);
+    return order(ids, id);
   }
   function drop(target: string) {
-    if (!dragging || dragging === target) return;
-    const ids = items.map((t) => t.id).filter((id) => id !== dragging);
-    ids.splice(ids.indexOf(target), 0, dragging);
+    const from = dragging;
     setDragging(null);
-    void order(ids);
+    if (!from || from === target || groupOf(from) !== groupOf(target)) return;
+    const ids = items.map((t) => t.id);
+    const down = ids.indexOf(from) < ids.indexOf(target);
+    ids.splice(ids.indexOf(from), 1);
+    ids.splice(ids.indexOf(target) + (down ? 1 : 0), 0, from);
+    void order(ids, from);
   }
   function key(id: string, e: KeyboardEvent) {
     if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
@@ -206,19 +225,23 @@ export function TodoItems({ items, setItems, projects, showProject = true, reord
   }
   return (
     <>
-      {items.map((t) => (
-        <div key={t.id} data-todo={t.id} className={dragging === t.id ? "dragging" : ""}>
-          <TodoRow t={t} projects={projects} showProject={showProject} onJournal={onJournal}
-            onChange={(next) => setItems((cur) => (next && (!keep || keep(next)) ? cur.map((x) => (x.id === t.id ? next : x)) : cur.filter((x) => x.id !== t.id)))}
-            onMove={reorder ? (dir) => void move(t.id, dir) : undefined}
-            drag={reorder ? {
-              onDragStart: (e) => { setDragging(t.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); },
-              onDragOver: (e) => { e.preventDefault(); },
-              onDrop: (e) => { e.preventDefault(); drop(t.id); },
-              onKey: (e) => key(t.id, e),
-            } : undefined} />
-        </div>
-      ))}
+      {items.map((t) => {
+        const can = reorder && (!group || (sizes.get(group(t)) ?? 0) > 1);
+        return (
+          <div key={t.id} data-todo={t.id} className={dragging === t.id ? "dragging" : ""}>
+            <TodoRow t={t} projects={projects} showProject={showProject} onJournal={onJournal} gutter={reorder}
+              onChange={(next) => setItems((cur) => (next && (!keep || keep(next)) ? cur.map((x) => (x.id === t.id ? next : x)) : cur.filter((x) => x.id !== t.id)))}
+              onMove={can ? (dir) => void move(t.id, dir) : undefined}
+              drag={can ? {
+                onDragStart: (e) => { setDragging(t.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); },
+                // Only a place in its own group takes it.
+                onDragOver: (e) => { if (!dragging || groupOf(dragging) === groupOf(t.id)) e.preventDefault(); },
+                onDrop: (e) => { e.preventDefault(); drop(t.id); },
+                onKey: (e) => key(t.id, e),
+              } : undefined} />
+          </div>
+        );
+      })}
     </>
   );
 }

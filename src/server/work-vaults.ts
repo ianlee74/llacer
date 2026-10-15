@@ -188,14 +188,15 @@ class Across {
       if (POST && !b) return this.to(await this.newIn((await this.req.body())?.project));
       if (POST && b === "order") {
         // The user's order is kept per vault: each vault orders its own.
-        const ids: string[] = ((await this.req.body())?.ids ?? []).map(String);
+        const body = await this.req.body();
+        const ids: string[] = (body?.ids ?? []).map(String);
         const groups = new Map<Vault, string[]>();
         for (const id of ids) {
           const owner = await this.todoVault(id);
           if (owner) groups.set(owner, [...(groups.get(owner) ?? []), id]);
         }
         for (const [owner, list] of groups) {
-          const r = await this.ask(owner, { body: async () => ({ ids: list }) });
+          const r = await this.ask(owner, { body: async () => ({ ids: list, in_place: !!body?.in_place }) });
           if (r.status >= 300) return r;
         }
         return ok({ ids });
@@ -240,7 +241,12 @@ class Across {
     if (!(TODO_SORTS as readonly string[]).includes(sort)) return fail(400, "Bad sort.");
     const asked = project ? this.picked.filter((b) => b.local.getTopic(project)?.meta.type === "projects") : this.picked;
     if (!asked.length) return fail(404, `No project "${project}".`);
-    const replies = await Promise.all(asked.map(async (vault) => ({ vault, reply: await this.ask(vault) })));
+    // A page from several vaults: each one's first offset+limit, merged, then the page cut from that.
+    const limit = Math.min(500, Number(this.req.query.get("limit")) || 200), offset = Math.max(0, Number(this.req.query.get("offset")) || 0);
+    const query = new URLSearchParams(this.req.query);
+    query.set("limit", String(offset + limit));
+    query.delete("offset");
+    const replies = await Promise.all(asked.map(async (vault) => ({ vault, reply: await this.ask(vault, this.one ? {} : { query }) })));
     const bad = replies.find((r) => r.reply.status >= 300);
     if (bad && replies.length === 1) return bad.reply;
     let items: Tagged<WorkTodo>[] = [];
@@ -252,8 +258,8 @@ class Across {
       total += d.total;
     }
     if (sort !== "order") items = items.sort(compareTodos(sort));
-    const limit = Math.min(500, Number(this.req.query.get("limit")) || 200);
-    return ok({ items: items.slice(0, limit), total });
+    if (this.one) return ok({ items, total });
+    return ok({ items: items.slice(offset, offset + limit), total });
   }
 
   /** Moves a draft to another vault (its project's): a new draft there with the same text, then the old one goes. */

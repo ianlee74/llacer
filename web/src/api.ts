@@ -191,7 +191,8 @@ export const api = {
     savePage: (project: string, page: string, patch: { title?: string; body?: string; expected_rev?: string }) => send<ProjectPageDoc>("PUT", `/api/work/projects/${enc(project)}/pages/${enc(page)}`, patch),
     deletePage: (project: string, page: string) => send<{ trashed: string }>("DELETE", `/api/work/projects/${enc(project)}/pages/${enc(page)}`),
     orderPages: (project: string, slugs: string[]) => send<{ pages: PageInfo[] }>("POST", `/api/work/projects/${enc(project)}/pages/order`, { slugs }),
-    todos: (q: { project?: string; sort?: string; status?: string } = {}) =>
+    /** `scope: "today"`: every open to-do but llacer's questions that can wait (Today's list); `offset`/`limit` page it. */
+    todos: (q: { project?: string; sort?: string; status?: string; scope?: "today"; offset?: number; limit?: number } = {}) =>
       call<{ items: WorkTodo[]; total: number }>(`/api/work/todos?${new URLSearchParams(Object.entries(q).filter(([, v]) => v).map(([k, v]) => [k, String(v)]))}`),
     /** Without a project or `tags`, it's tagged work; `tags: []` keeps it personal. */
     addTodo: (t: { title: string; project?: string; priority?: string; due?: string; todo_type?: string; tags?: string[] }) => send<WorkTodo>("POST", "/api/work/todos", t),
@@ -199,7 +200,8 @@ export const api = {
     patchTodo: (id: string, patch: { title?: string; priority?: string; due?: string | null; status?: string; notes?: string; project?: string }) =>
       send<WorkTodo>("PATCH", `/api/work/todos/${enc(id)}`, patch),
     deleteTodo: (id: string) => send<{ removed: string; trashed: string }>("DELETE", `/api/work/todos/${enc(id)}`),
-    orderTodos: (ids: string[]) => send<{ ids: string[] }>("POST", "/api/work/todos/order", { ids }),
+    /** Puts these first in your order; `inPlace` only swaps them among themselves (everything else keeps its place). */
+    orderTodos: (ids: string[], inPlace = false) => send<{ ids: string[] }>("POST", "/api/work/todos/order", { ids, ...(inPlace ? { in_place: true } : {}) }),
   },
   explore: {
     river: () => call<RiverResponse>("/api/explore/river"),

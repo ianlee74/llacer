@@ -392,11 +392,25 @@ async function route(vault: LocalVault, req: WorkRequest): Promise<unknown> {
       const pr = query.get("project") || undefined;
       if (pr) project(vault, pr);
       const status = (query.get("status") ?? "open") as any;
-      const r = await vault.todos.list({ about: pr, sort: sort as any, status, limit: Math.min(500, Number(query.get("limit")) || 200) });
+      const limit = Math.min(500, Number(query.get("limit")) || 200), offset = Math.max(0, Number(query.get("offset")) || 0);
+      const scope = query.get("scope") ?? "";
+      if (scope && scope !== "today") throw new WorkError(400, "scope must be today.");
+      if (scope === "today") {
+        // Today's list: every open to-do but llacer's questions that can wait (for an interview).
+        const soon = addDays(localIso().slice(0, 10), 2);
+        const r = await vault.todos.list({ about: pr, sort: sort as any, status, limit: 100_000 });
+        const items = r.items.filter((t) => t.todo_type !== "question" || t.priority === "P1" || (!!t.due && t.due.slice(0, 10) <= soon));
+        return { items: items.slice(offset, offset + limit).map((t) => workTodo(vault, t as any)), total: items.length };
+      }
+      const r = await vault.todos.list({ about: pr, sort: sort as any, status, limit, offset });
       return { items: r.items.map((t) => workTodo(vault, t as any)), total: r.total };
     }
     if (POST && !b) return addTodo(vault, await req.body());
-    if (POST && b === "order") return vault.todos.reorder(((await req.body()).ids ?? []).map(String));
+    if (POST && b === "order") {
+      const body = await req.body();
+      const ids = (body.ids ?? []).map(String);
+      return body.in_place ? vault.todos.place(ids) : vault.todos.reorder(ids);
+    }
     if (GET && b && !c) return getTodo(vault, b);
     if (PATCH && b && !c) return patchTodo(vault, b, await req.body());
     if (DELETE && b && !c) return vault.todos.remove(b).catch((err) => { throw /not found/i.test(err.message) ? new WorkError(404, "Not found.") : err; });

@@ -98,7 +98,7 @@ export interface TodoQuery {
   research_run?: string;
   author?: "me" | "agent";
   due_before?: string;
-  /** urgency (default: due, then priority, then oldest), order (the user's own), priority or due. */
+  /** urgency (default: due, then priority, then oldest), order (the user's own), priority, or due (due day, then priority, then the user's order). */
   sort?: TodoSort;
   limit?: number;
   offset?: number;
@@ -370,6 +370,28 @@ export class Todos {
     return { ids };
   }
 
+  /**
+   * Reorders these items among themselves: they swap places in the user's order and everything
+   * else keeps its own (Today's drag within one due day and priority, which shouldn't move them
+   * to the top of a project's list).
+   */
+  async place(ids: string[]): Promise<{ ids: string[] }> {
+    const all = await this.all();
+    const byId = new Map(all.map((t) => [t.meta.id, t]));
+    for (const id of ids) if (!byId.has(id)) throw new Error(`To-do ${id} not found.`);
+    const seq = all.filter((t) => t.meta.status === "open" || t.meta.order !== undefined).sort(SORTS.order);
+    const slots = ids.map((id) => seq.indexOf(byId.get(id)!)).sort((a, b) => a - b);
+    for (const [i, s] of slots.entries()) seq[s] = byId.get(ids[i])!;
+    // Up to the last one moved, everything gets a place; after it, only the ones that had one.
+    const last = slots.at(-1) ?? -1;
+    for (const [i, t] of seq.entries()) {
+      if ((i > last && t.meta.order === undefined) || t.meta.order === (i + 1) * 10) continue;
+      t.meta.order = (i + 1) * 10;
+      await this.write(t, { keepUpdated: true });
+    }
+    return { ids };
+  }
+
   private async write(t: Todo, opts: { keepUpdated?: boolean } = {}): Promise<void> {
     if (!opts.keepUpdated) t.meta.updated = localIso();
     const file = this.vault.p(t.path);
@@ -458,6 +480,12 @@ const byDue = (a: Todo, b: Todo) => {
   const da = a.meta.due ? startKey(a.meta.due) : null, db = b.meta.due ? startKey(b.meta.due) : null;
   return da && db ? da.localeCompare(db) : da ? -1 : db ? 1 : 0;
 };
+/** By due day only (a time of day doesn't split a day); undated last. */
+const byDueDay = (a: Todo, b: Todo) => {
+  const da = a.meta.due ? startKey(a.meta.due).slice(0, 10) : null, db = b.meta.due ? startKey(b.meta.due).slice(0, 10) : null;
+  return da && db ? da.localeCompare(db) : da ? -1 : db ? 1 : 0;
+};
+const byOrder = (a: Todo, b: Todo) => (a.meta.order ?? Infinity) - (b.meta.order ?? Infinity) || 0;
 const byPriority = (a: Todo, b: Todo) => rank(a.meta.priority) - rank(b.meta.priority);
 const byAge = (a: Todo, b: Todo) => a.meta.created.localeCompare(b.meta.created);
 
@@ -471,7 +499,8 @@ const SORTS: Record<TodoSort, (a: Todo, b: Todo) => number> = {
   // The user's order; items never placed come after, most urgent first.
   order: (a, b) => (a.meta.order ?? Infinity) - (b.meta.order ?? Infinity) || byUrgency(a, b),
   priority: (a, b) => byPriority(a, b) || byDue(a, b) || byAge(a, b),
-  due: (a, b) => byDue(a, b) || byPriority(a, b) || byAge(a, b),
+  // Due day, then priority; within those, the user's order, then time of day, then oldest.
+  due: (a, b) => byDueDay(a, b) || byPriority(a, b) || byOrder(a, b) || byDue(a, b) || byAge(a, b),
 };
 
 /** A sort's comparator on bare fields (to merge lists from several vaults in the same order). */

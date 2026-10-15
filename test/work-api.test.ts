@@ -301,3 +301,32 @@ test("Work API: llacer's flags on an entry show on Today and clear with []", asy
     await close();
   }
 });
+
+test("Work API: Today's to-do list pages by due day and priority, and reorders in place", async () => {
+  const { v, api, close } = await setup();
+  try {
+    for (let i = 0; i < 5; i++) await v.todos.add({ todo_type: "task", title: `Someday ${i}`, tags: [] });
+    const soon = await v.todos.add({ todo_type: "task", title: "Dentist", due: addDays(today, 1) });
+    const p1 = await v.todos.add({ todo_type: "task", title: "Call the bank", priority: "P1", tags: [] });
+    await v.todos.add({ todo_type: "question", title: "Where did you live in 2009?" });
+    const urgentQ = await v.todos.add({ todo_type: "question", title: "Who is Sam?", priority: "P1" });
+
+    const first = (await api("/todos?scope=today&sort=due&limit=3")).data;
+    assert.equal(first.total, 8, "llacer's questions that can wait stay off");
+    assert.deepEqual(first.items.map((t: any) => t.id).slice(0, 1), [soon.id], "dated first");
+    assert.deepEqual(new Set(first.items.slice(1).map((t: any) => t.id)), new Set([p1.id, urgentQ.id]), "then P1s");
+    const next = (await api("/todos?scope=today&sort=due&offset=3&limit=10")).data;
+    assert.equal(next.items.length, 5);
+    assert.ok(next.items.every((t: any) => /^Someday/.test(t.title)));
+    assert.equal((await api("/todos?scope=nope")).status, 400);
+
+    // Moving the last "Someday" first among them: they trade places, the rest stays.
+    const ids = next.items.map((t: any) => t.id);
+    assert.equal((await api("/todos/order", "POST", { ids: [ids[4], ...ids.slice(0, 4)], in_place: true })).status, 200);
+    const after = (await api("/todos?scope=today&sort=due&limit=50")).data.items.map((t: any) => t.id);
+    assert.deepEqual(after.slice(3), [ids[4], ...ids.slice(0, 4)]);
+    assert.equal(after[0], soon.id);
+  } finally {
+    await close();
+  }
+});
