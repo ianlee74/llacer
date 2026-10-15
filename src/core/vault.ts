@@ -21,7 +21,7 @@ import { readRegistry } from "./app-config.ts";
 import { CONTACT_TYPES } from "./types.ts";
 import type { Relation } from "./connections.ts";
 import type {
-  ContactId, ContactPrivate, ContactPrivatePatch, Entry, EntryEvent, EntryMeta, EntryPhoto, Meal, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
+  ContactId, ContactPrivate, ContactPrivatePatch, Entry, EntryEvent, EntryMeta, EntryMoment, EntryPhoto, Meal, PlaceRef, Role, Source, Stop, TagDef, Topic, TopicMeta, VaultConfig,
 } from "./types.ts";
 import { applyPrivatePatch, dateKind, emptyPrivate, normalizeGender, privateSearchText } from "./contact-record.ts";
 import { isBlock, parseParts, placeholder, replaceParts, revealed } from "../shared/private-parts.ts";
@@ -66,6 +66,8 @@ export interface EntryInput {
   written_at?: PlaceRef;
   itinerary?: Stop[];
   events?: Omit<EntryEvent, "id">[] | EntryEvent[];
+  /** The entry picked apart into what happened when (replaces the list; [] once done with nothing to show). */
+  moments?: EntryMoment[];
   sources?: Source[];
   importance?: number;
   mood?: number;
@@ -479,6 +481,7 @@ export class LocalVault {
       flags: cleanFlags(input.flags),
     };
     meta.events = this.normalizeEvents(input.events ?? [], []);
+    if (input.moments) meta.moments = normalizeMoments(input.moments);
     await this.applyHealth(meta, input);
     this.resolvePlaceRefs(meta, warnings);
     const body = opts.private ? unwrapParts((input.body ?? "").trim()) : await this.sealParts(meta, (input.body ?? "").trim(), warnings);
@@ -871,6 +874,7 @@ export class LocalVault {
       if (created.length) await this.saveTags();
     }
     if (patch.events) m.events = this.normalizeEvents(patch.events, []);
+    if (patch.moments) m.moments = normalizeMoments(patch.moments);
     await this.applyHealth(m, patch);
     this.resolvePlaceRefs(m, warnings);
     m.topics = this.linkedTopics(m, entry.body, uniq([...(patch.topics ?? []), ...m.topics]), warnings);
@@ -2022,6 +2026,30 @@ function renderLogged(m: EntryMeta, vault: LocalVault): string[] {
 function unwrapParts(body: string): string {
   return replaceParts(body, (p) => p.text?.trim() ?? "");
 }
+
+/** An entry's moments, checked, in time order (ones at the same time keep the order given). */
+export function normalizeMoments(moments: Partial<EntryMoment>[]): EntryMoment[] {
+  const out = moments.map((raw) => {
+    if (!raw.at || !raw.summary?.trim()) throw new Error("Each moment needs at least at and summary.");
+    const m: EntryMoment = { at: normalizeDate(String(raw.at)), summary: raw.summary.trim() };
+    if (m.at.length < 10) throw new Error(`A moment's at is a day or a time, not "${raw.at}".`);
+    if (raw.approx) m.approx = true;
+    if (raw.end) m.end = normalizeDate(String(raw.end));
+    if (raw.time_of_day && m.at.length === 10) m.time_of_day = String(raw.time_of_day).trim().toLowerCase();
+    if (raw.people?.length) m.people = raw.people;
+    if (raw.place) m.place = raw.place;
+    return m;
+  });
+  return out.map((m, i) => ({ m, i })).sort((a, b) => momentKey(a.m).localeCompare(momentKey(b.m)) || a.i - b.i).map((x) => x.m);
+}
+
+/** The wall-clock time a moment sorts by: its time, or for a day alone, its part of the day (else the day's start). */
+export function momentKey(m: Pick<EntryMoment, "at" | "time_of_day">): string {
+  if (m.at.length > 10) return startKey(m.at);
+  return `${m.at}T${PART_OF_DAY[m.time_of_day ?? ""] ?? "00:00"}:00`;
+}
+
+const PART_OF_DAY: Record<string, string> = { morning: "08:00", midday: "12:00", noon: "12:00", afternoon: "15:00", evening: "19:00", night: "22:00" };
 
 /** An entry's flags, trimmed; none at all is no field. */
 function cleanFlags(flags?: string[]): string[] | undefined {

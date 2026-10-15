@@ -9,7 +9,7 @@
 // With one vault read, requests pass straight through and answers are exactly as before.
 import { VaultSet, type Vault } from "../core/vaults.ts";
 import { compareTodos, TODO_SORTS, type TodoSort } from "../core/todos.ts";
-import { byWhen, handleWork, type WorkReply, type WorkRequest } from "./work.ts";
+import { byMoment, byWhen, handleWork, type WorkReply, type WorkRequest } from "./work.ts";
 import type { TemplateInfo, TodayResponse, WorkDraft, WorkEntry, WorkProject, WorkTodo } from "../shared/api.ts";
 
 const ok = (data: unknown): WorkReply => ({ status: 200, data });
@@ -216,7 +216,7 @@ class Across {
     const good = days.filter((d) => d.reply.status === 200);
     if (!good.length) return days[0].reply;
     const first = good[0].reply.data as TodayResponse;
-    const merged: TodayResponse = { date: first.date, entries: [], drafts: [], reminders: [], todos: [], more: [], later: [], locked: false };
+    const merged: TodayResponse = { date: first.date, entries: [], drafts: [], reminders: [], todos: [], more: [], later: [], locked: false, moments: [], unsplit: [] };
     for (const { vault, reply } of good) {
       const d = reply.data as TodayResponse;
       merged.entries.push(...d.entries.map((e) => this.tag(vault, e)));
@@ -226,7 +226,11 @@ class Across {
       merged.more.push(...d.more.map((m) => this.tag(vault, m)));
       merged.later.push(...(d.later ?? []).map((t) => this.tag(vault, t)));
       merged.locked ||= d.locked;
+      merged.moments.push(...(d.moments ?? []).map((x) => this.tag(vault, x)));
+      merged.unsplit.push(...(d.unsplit ?? []).map((x) => this.tag(vault, x)));
     }
+    merged.moments.sort(byMoment);
+    merged.unsplit.sort((x, y) => x.occurred.localeCompare(y.occurred));
     merged.entries.sort((x: WorkEntry, y: WorkEntry) => x.occurred.localeCompare(y.occurred));
     merged.drafts.sort((x, y) => x.started.localeCompare(y.started));
     merged.reminders.sort(byWhen);

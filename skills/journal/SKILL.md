@@ -82,6 +82,22 @@ Build the `create_entry` arguments:
   - "Last week her bike was stolen" → resolve against occurred:
     `{date: <occurred - 7d>, precision: "week", date_range: [..], estimated: true, kind: "incident"}`.
   - Use `source.said_by` whenever the fact is hearsay.
+- **moments**: the entry picked apart into what happened when, so Today's "by when it
+  happened" view shows each day only what happened on it, whenever it was written. One
+  short past-tense line per thing the entry says happened, everyday things included
+  (meals, work, a show watched, games, going to bed), each `{at, approx?, summary, people?}`.
+  - Resolve times against `occurred` and each other: in a 10/15 entry, "last night at
+    6:30 we had brats… then I worked for about an hour and came down about 8" gives
+    `2026-10-14T18:30` dinner, `~19:00` worked, `~20:00` ice cream, `~20:00` the show.
+    Mark worked-out or "about" times `approx`. No time at all: the date, with
+    `time_of_day` (morning, afternoon, evening, night) when the text says.
+  - What happened earlier on the entry's own day ("lunch today") is a moment too. Don't
+    put it at the time the entry was written: a meal with no time goes at a usual time
+    for it (breakfast ~08:00, lunch ~12:00, dinner ~18:00), `approx`.
+  - Name what's specific ("Watched S1.E4 of [[y-marshals]] with Cameron"), but keep it to a
+    line; the entry has the rest. Never put a private part's content in a moment.
+  - Moments cover everyday things; `events` stay for dated facts worth putting on the
+    timeline (a birth, a move, a trip). A notable one can be both.
 - **tags**:
   1. Call `resolve_tags` with candidate names, `occurred`, and the text.
   2. Use the resolved slugs. Implied parents are automatic (acme ⇒ work), so don't

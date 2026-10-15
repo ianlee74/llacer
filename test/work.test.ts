@@ -212,3 +212,41 @@ test("todos: by due day, then priority, then your order; placed in place among t
   await v.todos.place([x.id, y.id]);
   assert.deepEqual((await titles("due")).slice(0, 2), ["Do today, undated", "Do today, due next year"]);
 });
+
+test("today by when it happened: an entry's moments land on their own days; one not picked apart stands in", async () => {
+  const { dayMoments } = await import("../src/server/work.ts");
+  const v = await tempVault();
+  // Written the next day, picked apart: last night's moments go on the 14th, lunch on the 15th.
+  const { id } = await v.createEntry({
+    title: "Brats two nights running", occurred: "2026-10-15T14:24:00-05:00", body: "Last night… Lunch today…",
+    moments: [
+      { at: "2026-10-15T12:00:00-05:00", approx: true, summary: "Two brats and corn for lunch" },
+      { at: "2026-10-14T18:30:00-05:00", summary: "Had brats for dinner" },
+      { at: "2026-10-14T20:00:00-05:00", approx: true, summary: "Had Mint Moose Tracks ice cream" },
+      { at: "2026-10-14T20:00:00-05:00", approx: true, summary: "Watched S1.E4 of [[y-marshals]] with Cameron" },
+      { at: "2026-10-14", time_of_day: "Night", summary: "Went to sleep" },
+    ],
+  });
+  assert.deepEqual(v.getEntry(id)!.meta.moments!.map((m) => m.summary).slice(0, 3), ["Had brats for dinner", "Had Mint Moose Tracks ice cream", "Watched S1.E4 of [[y-marshals]] with Cameron"], "kept in time order, ties as given");
+  // Not picked apart: written on the 14th, with an event dated the 13th.
+  const old = await v.createEntry({ title: "Errands", occurred: "2026-10-14T09:00:00-05:00", events: [{ date: "2026-10-13", summary: "Car went in for service" }] });
+
+  const d14 = dayMoments(v, "2026-10-14");
+  assert.deepEqual(d14.moments.map((m) => m.summary), ["Errands", "Had brats for dinner", "Had Mint Moose Tracks ice cream", "Watched S1.E4 of [[y-marshals]] with Cameron", "Went to sleep"]);
+  assert.equal(d14.moments[0].from, "entry");
+  assert.equal(d14.moments[1].entry.id, id);
+  assert.equal(d14.moments[4].time_of_day, "night");
+  assert.deepEqual(d14.unsplit.map((u) => u.id), [old.id]);
+
+  const d15 = dayMoments(v, "2026-10-15");
+  assert.deepEqual(d15.moments.map((m) => m.summary), ["Two brats and corn for lunch"], "a picked-apart entry shows only its own day's part");
+  assert.deepEqual(d15.unsplit, []);
+
+  const d13 = dayMoments(v, "2026-10-13");
+  assert.deepEqual(d13.moments.map((m) => [m.summary, m.from]), [["Car went in for service", "event"]]);
+  assert.deepEqual(d13.unsplit.map((u) => u.id), [old.id], "the next day's entry may tell of it");
+
+  await v.updateEntryMeta(old.id, { moments: [] });
+  assert.deepEqual(dayMoments(v, "2026-10-14").unsplit, [], "picked apart with nothing to show");
+  await assert.rejects(v.updateEntryMeta(old.id, { moments: [{ at: "2026-10", summary: "x" }] }), /a day or a time/);
+});

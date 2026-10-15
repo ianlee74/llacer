@@ -23,6 +23,26 @@ export interface EntryEvent {
   confidence?: "high" | "medium" | "low";
 }
 
+/**
+ * One thing the entry says happened, at the time it happened: the entry picked apart, so a day can
+ * show what happened on it whenever it was written ("last night we had brats" in the next day's
+ * entry is a moment the night before). Unlike events, these cover the everyday too.
+ */
+export interface EntryMoment {
+  /** When: a local ISO timestamp, or a date (YYYY-MM-DD) when the text gives no time. */
+  at: string;
+  /** The time is a guess ("about 8", or worked out from "then I worked for about an hour"). */
+  approx?: boolean;
+  /** When it ended, if the text says. */
+  end?: string;
+  /** For a date with no time: morning | afternoon | evening | night. */
+  time_of_day?: string;
+  /** A short line in the user's voice, past tense ("Had two brats on potato buns for dinner"). */
+  summary: string;
+  people?: string[];
+  place?: string;
+}
+
 /** A reference to a place, optionally via a time-bound role ("home"). */
 export interface PlaceRef {
   place?: string; // place topic slug
@@ -64,6 +84,8 @@ export interface EntryMeta {
   written_at?: PlaceRef;
   itinerary?: Stop[];
   events?: EntryEvent[];
+  /** The entry picked apart into what happened when; [] when it's been done and found nothing. */
+  moments?: EntryMoment[];
   sources?: Source[];
   importance?: number;
   mood?: number;
