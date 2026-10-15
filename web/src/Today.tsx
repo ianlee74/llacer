@@ -6,25 +6,37 @@
 // timeline; then the review leaves the page. "Append as written" saves it straight away instead,
 // and llacer links the people, places and topics it mentions in the background, flagging (⚑) the
 // entry when it has questions or suggestions; ⚑ talks them through in the side panel. On the
-// right: the next reminder, then the to-dos that matter today, personal ones too; click one to
-// write an entry about it, or ✎ to change it. The list scrolls while "Add a to-do" stays at the
-// panel's foot; "+N more" opens a project's list in Projects, or shows the rest that have no project
-// right there. "Check in" (or the journal nudge) starts the daily journal conversation with llacer in the side panel,
+// right: the next reminder, then every open to-do, personal ones too (llacer's questions only when
+// they're pressing): "!!!" (do today) first whatever the date, then by due date (undated last)
+// under a heading per day, then priority, and within those in your own order (drag ⋮⋮ or Alt ↑/↓;
+// a to-do only moves among the ones with its due day and priority). Click one to write an entry about it, or ✎ to change it. The list scrolls,
+// loading more as it nears the end, while "Add a to-do" stays at the panel's foot. "Check in" (or the journal nudge) starts the daily journal conversation with llacer in the side panel,
 // beside the journal it writes into. On a phone the two columns are tabs.
 // With several vaults read, everything comes from all of them, each item with its vault's dot.
 // The ask box sits at the foot of the journal's column, so the right panel runs the full height.
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "./api.ts";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo } from "./api.ts";
 import type { Route } from "./router.ts";
 import { CheckIn } from "./work/CheckIn.tsx";
 import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager } from "./work/Templates.tsx";
-import { NextReminder, TodoItems } from "./work/Todos.tsx";
+import { NextReminder, PRIORITY_RANK, sameDayAndPriority, TodoItems } from "./work/Todos.tsx";
+
+/** The heading a to-do goes under in Today's list: "!!!", then its due day, or none. */
+function dueHeading(t: WorkTodo, today: string): string {
+  if (t.priority === "P0") return "!!! Do today";
+  const d = t.due?.slice(0, 10);
+  if (!d) return "No due date";
+  const label = new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  return d < today ? `Overdue · ${label}` : d === today ? "Today" : d === shift(today, 1) ? "Tomorrow" : label;
+}
 import { discussMessage } from "./work/Review.tsx";
 
 type Pane = "log" | "todos";
 export const localNow = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString();
 const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+/** To-dos fetched at a time: the first page, and each one loaded as the list nears its end. */
+const PAGE = 30;
 const shift = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return localNow(d).slice(0, 10); };
 
 export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSignedOut, onCheckIn, onDiscuss, checkIn, onConverse, onCloseCheckIn, onTurnDone, dock }: {
@@ -56,14 +68,54 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const [pane, setPane] = useState<Pane>("log");
   const [focusEntry, setFocusEntry] = useState<{ id: string; mode: "panel" | "full" } | null>(null);
   const [quick, setQuick] = useState("");
-  /** The vaults whose "+N more (no project)" list is showing ("" for a single vault). */
-  const [showLater, setShowLater] = useState<Set<string>>(new Set());
+  /** The to-do list, as far as it's loaded, and how many there are in all. */
+  const [todos, setTodos] = useState<{ items: WorkTodo[]; total: number } | null>(null);
+  const shownTodos = useRef(0);
+  shownTodos.current = todos?.items.length ?? 0;
+  const loadingMore = useRef(false);
+  const moreRef = useRef<HTMLDivElement>(null);
   const [fresh, setFresh] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [now, setNow] = useState(() => localNow().slice(11, 16));
 
-  const loadDay = useCallback(() => api.work.today(date, "all").then(setDay, (e) => setNotice(e.message)), [date]);
+  // A reload keeps as many to-dos as were loaded, so the list doesn't jump back while scrolled.
+  const loadTodos = useCallback(() => api.work.todos({ scope: "today", sort: "due", limit: Math.max(PAGE, shownTodos.current) })
+    .then((r) => setTodos({ items: r.items, total: r.total }), (e) => setNotice(e.message)), []);
+  const loadDay = useCallback(() => Promise.all([
+    api.work.today(date, "all").then(setDay, (e) => setNotice(e.message)),
+    loadTodos(),
+  ]), [date, loadTodos]);
   useEffect(() => { setDay(null); void loadDay(); }, [loadDay, reloadKey]);
+  const loadMore = useCallback(async () => {
+    if (loadingMore.current || !todos || todos.items.length >= todos.total) return;
+    loadingMore.current = true;
+    try {
+      const r = await api.work.todos({ scope: "today", sort: "due", offset: todos.items.length, limit: PAGE });
+      setTodos((cur) => cur && { items: [...cur.items, ...r.items.filter((t) => !cur.items.some((x) => x.id === t.id && x.vault === t.vault))], total: r.total });
+    } catch (e) {
+      setNotice((e as Error).message);
+    } finally {
+      loadingMore.current = false;
+    }
+  }, [todos]);
+  // The marker at the list's end: in sight (or nearly), the next page loads.
+  useEffect(() => {
+    const el = moreRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) void loadMore(); }, { rootMargin: "200px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [loadMore]);
+  /** A change from the list (an edit, a drag, one done): keeps it in order ("!!!", due day, priority), then as it stands. */
+  const setTodoItems = (f: (cur: WorkTodo[]) => WorkTodo[]) => setTodos((cur) => {
+    if (!cur) return cur;
+    const next = f(cur.items);
+    const at = new Map(next.map((t, i) => [t, i]));
+    const dueDay = (t: WorkTodo) => t.due?.slice(0, 10) ?? "9999"; // undated last
+    const p0 = (t: WorkTodo) => (t.priority === "P0" ? 0 : 1);
+    next.sort((a, b) => p0(a) - p0(b) || (a.priority === "P0" && b.priority === "P0" ? 0 : dueDay(a).localeCompare(dueDay(b))) || PRIORITY_RANK(a.priority) - PRIORITY_RANK(b.priority) || at.get(a)! - at.get(b)!);
+    return { items: next, total: cur.total + next.length - cur.items.length };
+  });
   useEffect(() => {
     void api.work.projects().then((r) => setProjects(r.items), () => {});
     void api.work.templates().then((r) => setTemplates(r.items), () => {});
@@ -249,39 +301,11 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
             </section>
           )}
           <section className="tsec todos">
-            <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{day?.todos.length ?? ""}</span></div>
+            <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{todos?.total ?? ""}</span></div>
             <div className="tlist">
-              {day && <TodoItems items={day.todos} setItems={(f) => setDay((cur) => cur && { ...cur, todos: f(cur.todos) })} projects={projects} onError={setNotice} onJournal={journal} />}
-              {day && day.todos.length === 0 && <p className="muted small">Nothing urgent today.</p>}
-              {day?.more.map((m) => {
-                const vault = m.vault ?? "";
-                if (m.project) {
-                  return (
-                    <button key={`${vault}:${m.project}`} type="button" className="linkbtn more" title="Open this project's to-dos in Projects"
-                      onClick={() => go({ view: "projects", project: m.project, tab: "todos" })}>
-                      +{m.count} more in {m.title ?? m.project}
-                    </button>
-                  );
-                }
-                // No project, so no page to open: they show here, below today's.
-                const open = showLater.has(vault);
-                const items = day.later.filter((t) => (t.vault ?? "") === vault);
-                return (
-                  <div key={`${vault}:none`} className="later">
-                    <button type="button" className="linkbtn more" aria-expanded={open}
-                      onClick={() => setShowLater((cur) => { const next = new Set(cur); if (!next.delete(vault)) next.add(vault); return next; })}>
-                      {open ? `Hide the ${m.count} with no project` : `+${m.count} more (no project)`}
-                    </button>
-                    {open && (
-                      <TodoItems items={items} projects={projects} onError={setNotice} reorder={false} onJournal={journal}
-                        setItems={(f) => {
-                          setDay((cur) => cur && { ...cur, later: [...cur.later.filter((t) => (t.vault ?? "") !== vault), ...f(items)] });
-                          void loadDay(); // the count, and a to-do made P1 or due soon moves up to today's
-                        }} />
-                    )}
-                  </div>
-                );
-              })}
+              {todos && <TodoItems items={todos.items} setItems={setTodoItems} group={sameDayAndPriority} heading={(t) => dueHeading(t, todayDate)} projects={projects} onError={setNotice} onJournal={journal} />}
+              {todos && todos.total === 0 && <p className="muted small">Nothing to do.</p>}
+              {todos && todos.items.length < todos.total && <div ref={moreRef} className="muted small tmore">Loading more…</div>}
             </div>
             <form onSubmit={addQuick}>
               <input className="quickadd" value={quick} onChange={(e) => setQuick(e.target.value)} aria-label="Add a to-do" placeholder="Add a to-do" />

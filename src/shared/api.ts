@@ -846,7 +846,8 @@ export interface SearchResponse {
 // appended), project hubs, templates and to-dos. Private entries show only while unlocked;
 // drafts are never private.
 
-export const PRIORITIES = ["P1", "P2", "P3"] as const;
+/** P0 is "!!!" (do today): first, whatever the due date. */
+export const PRIORITIES = ["P0", "P1", "P2", "P3"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
 /** An entry as the Projects view shows and edits it. */
