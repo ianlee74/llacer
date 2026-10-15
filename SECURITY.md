@@ -125,7 +125,9 @@ Both chat engines send the conversation to Anthropic:
   only while the private tier is unlocked.
 
 With Claude Code that's under your Claude subscription's terms; with `ANTHROPIC_API_KEY`, under
-the API's. The API key is used only after you approve it for a conversation, and it's never
+the API's. A `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) is a sign-in to your own
+subscription: it's for your own llacer only. Anthropic doesn't allow routing other people's
+requests through a Claude subscription, so an instance that serves other people needs API keys. The API key is used only after you approve it for a conversation, and it's never
 passed to Claude Code. Explore, Projects and the rest of the app don't send anything to Anthropic.
 
 ### Others who can see things

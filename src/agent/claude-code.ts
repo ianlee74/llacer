@@ -39,6 +39,8 @@ interface Conversation {
 
 const VERSION_TTL_MS = 60_000;
 const SIGNED_OUT = "Claude Code isn't signed in. Run `claude` in a terminal and /login, then try again.";
+const TOKEN_REJECTED = "Claude Code rejected CLAUDE_CODE_OAUTH_TOKEN. A token from `claude setup-token` lasts a year: "
+  + "make a new one, update the secret, then restart `llacer serve`.";
 const AUTH_ERROR = /Failed to authenticate|OAuth|\/login|\b401\b/i;
 
 export class ClaudeCodeEngine implements Engine {
@@ -68,7 +70,7 @@ export class ClaudeCodeEngine implements Engine {
       const version = await this.checkVersion();
       const signedIn = version.ok ? await this.checkSignIn() : undefined;
       if (signedIn === true) this.authFailure = null; // signed in again since the failed run
-      this.version = { result: signedIn === false ? { ok: false, reason: SIGNED_OUT } : version, at: Date.now() };
+      this.version = { result: signedIn === false ? { ok: false, reason: signInHelp() } : version, at: Date.now() };
     }
     if (!this.version.result.ok) return this.version.result;
     if (this.authFailure) return { ok: false, reason: this.authFailure };
@@ -118,7 +120,7 @@ export class ClaudeCodeEngine implements Engine {
         conv.onLine = (msg) => {
           if ((msg.type === "system" && msg.subtype === "api_retry" && msg.error_status === 401)
             || (msg.type === "result" && msg.is_error && AUTH_ERROR.test(String(msg.result)))) {
-            this.authFailure = SIGNED_OUT;
+            this.authFailure = signInHelp();
           }
           for (const e of translate(msg, turn)) emit(e);
           if (msg.type === "result") {
@@ -240,17 +242,27 @@ export function cliToolFlags(opts: { web?: boolean } = {}): { allowed: string[];
  * ANTHROPIC_API_KEY (and ANTHROPIC_AUTH_TOKEN) are left out too: Claude Code would use the key
  * instead of the subscription, spending API credits without the user's per-conversation OK.
  * The key is for the API engine only.
+ *
+ * CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) is kept unless llacer was started from
+ * inside Claude Code: it's the operator's own subscription sign-in, for a container or server
+ * where no one can run /login.
  */
 export function childEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const nested = !!env.CLAUDECODE;
   return Object.fromEntries(Object.entries(env).filter(([k]) =>
-    !(k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_") || k.startsWith("CLAUDE_AGENT_SDK_")
+    (!nested && k === "CLAUDE_CODE_OAUTH_TOKEN")
+    || !(k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_") || k.startsWith("CLAUDE_AGENT_SDK_")
       || k === "ANTHROPIC_API_KEY" || k === "ANTHROPIC_AUTH_TOKEN" || (nested && k === "ANTHROPIC_BASE_URL"))));
+}
+
+/** How to sign Claude Code in again: a new setup-token when it runs on one, else /login. */
+export function signInHelp(env: NodeJS.ProcessEnv = process.env): string {
+  return childEnv(env).CLAUDE_CODE_OAUTH_TOKEN?.trim() ? TOKEN_REJECTED : SIGNED_OUT;
 }
 
 /** Adds what to do about errors with a known cause. */
 export function explain(error: string): string {
-  if (AUTH_ERROR.test(error)) return `${error}\n\n${SIGNED_OUT}`;
+  if (AUTH_ERROR.test(error)) return `${error}\n\n${signInHelp()}`;
   if (/thinking\.type\.enabled\\?" is not supported/.test(error)) {
     return `${error}\n\nYour Claude Code CLI is too old for the current model. Run \`claude update\`, then restart \`llacer serve\`.`;
   }
@@ -291,7 +303,7 @@ export function translate(msg: any, turn: TurnState = {}): JobEvent[] {
     }));
   }
   if (msg.type === "system" && msg.subtype === "api_retry") {
-    const auth = msg.error_status === 401 ? " Is Claude Code signed in? Run `claude` in a terminal and /login." : "";
+    const auth = msg.error_status === 401 ? ` ${signInHelp()}` : "";
     return [{ t: "status", text: `Claude API error (${msg.error ?? msg.error_status}), retry ${msg.attempt} of ${msg.max_retries}.${auth}` }];
   }
   if (msg.type === "result") {
