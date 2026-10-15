@@ -145,7 +145,7 @@ Research files questions when it can't settle something on its own (who's in the
 which trip this was). The check-in is a good moment to answer one.
 1. **Pick the most important one.** `list_todos({todo_type: "question", author: "agent"})`
    (open ones). Rank them:
-   1. due or overdue first, then by `priority` (P1 before P2 before P3 before none);
+   1. "!!!" (`P0`) first, then due or overdue, then by `priority` (P1 before P2 before P3 before none);
    2. then the one whose answer fixes the most: the most linked entries, events and topics
       (`about_entries`, `about_events`, `about_topics`), or a person who keeps coming up;
    3. then the oldest.

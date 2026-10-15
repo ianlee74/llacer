@@ -685,7 +685,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     title: z.string().describe("The question, task or gap, phrased so it makes sense on its own months later"),
     details: z.string().optional().describe("Markdown context: what is known, what is uncertain, what will change once answered"),
     due: z.string().optional().describe("Date or timestamp"),
-    priority: z.union([z.enum([...PRIORITIES, "none"]), z.number().int().min(1).max(5)]).optional().describe("P1 (most urgent), P2, P3, or none (the default). The old 1–5 scale is accepted (4–5 → P1, 1–2 → P3)."),
+    priority: z.union([z.enum([...PRIORITIES, "!!!", "none"]), z.number().int().min(1).max(5)]).optional().describe("P0 (\"!!!\": do today, listed before everything whatever the due date), P1 (urgent), P2, P3, or none (the default). \"!!!\" is accepted for P0. The old 1–5 scale is accepted (4–5 → P1, 1–2 → P3)."),
     about_entries: z.array(z.string()).optional().describe("Entry ids this is about"),
     about_events: z.array(z.string()).optional().describe("Event ids, <entry-id>#e1"),
     about_topics: z.array(z.string()).optional().describe("Topic slugs"),

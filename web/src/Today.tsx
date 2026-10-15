@@ -7,8 +7,9 @@
 // and llacer links the people, places and topics it mentions in the background, flagging (⚑) the
 // entry when it has questions or suggestions; ⚑ talks them through in the side panel. On the
 // right: the next reminder, then every open to-do, personal ones too (llacer's questions only when
-// they're pressing): by due date (undated last), then priority, and within those in your own order
-// (drag ⋮⋮ or Alt ↑/↓). Click one to write an entry about it, or ✎ to change it. The list scrolls,
+// they're pressing): "!!!" (do today) first whatever the date, then by due date (undated last)
+// under a heading per day, then priority, and within those in your own order (drag ⋮⋮ or Alt ↑/↓;
+// a to-do only moves among the ones with its due day and priority). Click one to write an entry about it, or ✎ to change it. The list scrolls,
 // loading more as it nears the end, while "Add a to-do" stays at the panel's foot. "Check in" (or the journal nudge) starts the daily journal conversation with llacer in the side panel,
 // beside the journal it writes into. On a phone the two columns are tabs.
 // With several vaults read, everything comes from all of them, each item with its vault's dot.
@@ -20,6 +21,15 @@ import { CheckIn } from "./work/CheckIn.tsx";
 import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager } from "./work/Templates.tsx";
 import { NextReminder, PRIORITY_RANK, sameDayAndPriority, TodoItems } from "./work/Todos.tsx";
+
+/** The heading a to-do goes under in Today's list: "!!!", then its due day, or none. */
+function dueHeading(t: WorkTodo, today: string): string {
+  if (t.priority === "P0") return "!!! Do today";
+  const d = t.due?.slice(0, 10);
+  if (!d) return "No due date";
+  const label = new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  return d < today ? `Overdue · ${label}` : d === today ? "Today" : d === shift(today, 1) ? "Tomorrow" : label;
+}
 import { discussMessage } from "./work/Review.tsx";
 
 type Pane = "log" | "todos";
@@ -96,13 +106,14 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     io.observe(el);
     return () => io.disconnect();
   }, [loadMore]);
-  /** A change from the list (an edit, a drag, one done): keeps it in order, by due day and priority, then as it stands. */
+  /** A change from the list (an edit, a drag, one done): keeps it in order ("!!!", due day, priority), then as it stands. */
   const setTodoItems = (f: (cur: WorkTodo[]) => WorkTodo[]) => setTodos((cur) => {
     if (!cur) return cur;
     const next = f(cur.items);
     const at = new Map(next.map((t, i) => [t, i]));
     const dueDay = (t: WorkTodo) => t.due?.slice(0, 10) ?? "9999"; // undated last
-    next.sort((a, b) => dueDay(a).localeCompare(dueDay(b)) || PRIORITY_RANK(a.priority) - PRIORITY_RANK(b.priority) || at.get(a)! - at.get(b)!);
+    const p0 = (t: WorkTodo) => (t.priority === "P0" ? 0 : 1);
+    next.sort((a, b) => p0(a) - p0(b) || (a.priority === "P0" && b.priority === "P0" ? 0 : dueDay(a).localeCompare(dueDay(b))) || PRIORITY_RANK(a.priority) - PRIORITY_RANK(b.priority) || at.get(a)! - at.get(b)!);
     return { items: next, total: cur.total + next.length - cur.items.length };
   });
   useEffect(() => {
@@ -292,7 +303,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
           <section className="tsec todos">
             <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{todos?.total ?? ""}</span></div>
             <div className="tlist">
-              {todos && <TodoItems items={todos.items} setItems={setTodoItems} group={sameDayAndPriority} projects={projects} onError={setNotice} onJournal={journal} />}
+              {todos && <TodoItems items={todos.items} setItems={setTodoItems} group={sameDayAndPriority} heading={(t) => dueHeading(t, todayDate)} projects={projects} onError={setNotice} onJournal={journal} />}
               {todos && todos.total === 0 && <p className="muted small">Nothing to do.</p>}
               {todos && todos.items.length < todos.total && <div ref={moreRef} className="muted small tmore">Loading more…</div>}
             </div>

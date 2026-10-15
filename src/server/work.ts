@@ -120,7 +120,7 @@ async function today(vault: LocalVault, date: string, scope: "work" | "all" = "w
     .filter((t) => remind(t.meta))
     .map((t) => ({ todo: t.meta.id, title: t.meta.title, due: t.meta.due!.slice(0, 10), time: t.meta.due!.length > 10 ? t.meta.due!.slice(11, 16) : undefined, project: projectOf(vault, t.meta) }))
     .sort(byWhen);
-  const pressing = (m: TodoMeta) => m.priority === "P1" || (!!m.due && m.due.slice(0, 10) <= soon);
+  const pressing = (m: TodoMeta) => m.priority === "P0" || m.priority === "P1" || (!!m.due && m.due.slice(0, 10) <= soon);
   const matters = (m: TodoMeta) => pressing(m) || m.todo_type === "question" || m.created.slice(0, 10) === date;
   // On Work, only work to-dos: personal ones and llacer's questions about your life stay off it.
   // On Today, everything but questions that can wait.
@@ -399,7 +399,7 @@ async function route(vault: LocalVault, req: WorkRequest): Promise<unknown> {
         // Today's list: every open to-do but llacer's questions that can wait (for an interview).
         const soon = addDays(localIso().slice(0, 10), 2);
         const r = await vault.todos.list({ about: pr, sort: sort as any, status, limit: 100_000 });
-        const items = r.items.filter((t) => t.todo_type !== "question" || t.priority === "P1" || (!!t.due && t.due.slice(0, 10) <= soon));
+        const items = r.items.filter((t) => t.todo_type !== "question" || t.priority === "P0" || t.priority === "P1" || (!!t.due && t.due.slice(0, 10) <= soon));
         return { items: items.slice(offset, offset + limit).map((t) => workTodo(vault, t as any)), total: items.length };
       }
       const r = await vault.todos.list({ about: pr, sort: sort as any, status, limit, offset });

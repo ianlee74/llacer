@@ -7,7 +7,7 @@ import { tempVault } from "./helpers.ts";
 import { parseDoc, stringifyDoc } from "../src/core/frontmatter.ts";
 import { generateKeypair, protectIdentity, openIdentity } from "../src/core/crypto.ts";
 import { ConflictError, openTasks } from "../src/core/work.ts";
-import { normalizePriority } from "../src/core/todos.ts";
+import { normalizePriority, type Priority } from "../src/core/todos.ts";
 
 async function withProject() {
   const v = await tempVault();
@@ -181,7 +181,7 @@ test("to-dos: P1–P3 priority (the old 1–5 scale reads as P1/none/P3), sorts 
 
 test("todos: by due day, then priority, then your order; placed in place among themselves", async () => {
   const v = await tempVault();
-  const add = (title: string, more: { due?: string; priority?: "P1" | "P2" | "P3" } = {}) => v.todos.add({ todo_type: "task", title, ...more });
+  const add = (title: string, more: { due?: string; priority?: Priority } = {}) => v.todos.add({ todo_type: "task", title, ...more });
   const late = await add("Late P3, 9am", { due: "2026-10-14T09:00", priority: "P3" });
   const early = await add("Late P1, 5pm", { due: "2026-10-14T17:00", priority: "P1" });
   const a = await add("Undated P2 a", { priority: "P2" });
@@ -202,4 +202,13 @@ test("todos: by due day, then priority, then your order; placed in place among t
   assert.ok(order.indexOf("Undated P2 c") < order.indexOf("Undated P2 a") && order.indexOf("Undated P2 a") < order.indexOf("Undated P2 b"));
   assert.equal((await v.todos.get(late.id)).meta.order !== undefined, true);
   await assert.rejects(v.todos.place(["nope"]), /not found/);
+
+  // "!!!" (P0): first, whatever the due date, in your order among themselves.
+  assert.equal(normalizePriority("!!!"), "P0");
+  const x = await add("Do today, undated", { priority: "!!!" as any });
+  const y = await add("Do today, due next year", { due: "2027-10-01", priority: "P0" });
+  assert.deepEqual((await titles("due")).slice(0, 3), ["Do today, due next year", "Do today, undated", "Late P1, 5pm"]);
+  assert.deepEqual((await titles("urgency")).slice(0, 2), ["Do today, due next year", "Do today, undated"]);
+  await v.todos.place([x.id, y.id]);
+  assert.deepEqual((await titles("due")).slice(0, 2), ["Do today, undated", "Do today, due next year"]);
 });

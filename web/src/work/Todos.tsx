@@ -3,11 +3,14 @@
 // date and time, priority or project, mark it done, delete it, or move it. Click a priority to
 // cycle P1, P2, P3 or none; drag ⋮⋮ or press Alt ↑/↓ to set your own order. Where the view
 // offers it (Today), clicking a to-do starts a journal entry about it and ✎ opens it instead.
-import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api, PRIORITIES, type Priority, type Reminder, type WorkProject, type WorkTodo } from "../api.ts";
 import { VaultDot } from "../Vaults.tsx";
 
-const NEXT: Record<string, Priority | "none"> = { none: "P1", P1: "P2", P2: "P3", P3: "none" };
+// Clicking a priority: none, then "!!!" (do today), P1, P2, P3, and back to none.
+const NEXT: Record<string, Priority | "none"> = { none: "P0", P0: "P1", P1: "P2", P2: "P3", P3: "none" };
+/** How a priority reads: P0 is "!!!" (do today). */
+export const prioLabel = (p?: Priority) => (p === "P0" ? "!!!" : p ?? "–");
 const dueLabel = (due?: string) => {
   if (!due) return "";
   const d = due.slice(0, 10), today = new Date().toISOString().slice(0, 10);
@@ -15,7 +18,7 @@ const dueLabel = (due?: string) => {
   return d < today ? `overdue · ${d}` : d === today ? `today${t}` : `${d.slice(5)}${t}`;
 };
 
-type Drag = { onDragStart(e: DragEvent): void; onDragOver(e: DragEvent): void; onDrop(e: DragEvent): void; onKey(e: KeyboardEvent): void };
+type Drag = { onDragStart(e: DragEvent): void; onDragOver(e: DragEvent): void; onDrop(e: DragEvent): void; onDragEnd(): void; onKey(e: KeyboardEvent): void };
 type Patch = Parameters<typeof api.work.patchTodo>[1];
 
 export function TodoRow({ t, projects, onChange, drag, gutter, onMove, onJournal, showProject = true }: {
@@ -47,7 +50,7 @@ export function TodoRow({ t, projects, onChange, drag, gutter, onMove, onJournal
   </>;
   return (
     <div className={`todo-wrap${open ? " open" : ""}`}>
-      <div className={`todo${t.todo_type === "question" ? " q" : ""}${drag || gutter ? " has-grip" : ""}`} draggable={!!drag && !open} onDragStart={drag?.onDragStart} onDragOver={drag?.onDragOver} onDrop={drag?.onDrop}>
+      <div className={`todo${t.todo_type === "question" ? " q" : ""}${drag || gutter ? " has-grip" : ""}`} draggable={!!drag && !open} onDragStart={drag?.onDragStart} onDragOver={drag?.onDragOver} onDrop={drag?.onDrop} onDragEnd={drag?.onDragEnd}>
         {drag && <button type="button" className="grip" aria-label={`Move "${t.title}" (Alt ↑ / ↓)`} title="Drag, or Alt ↑ / ↓" onKeyDown={drag.onKey}>⋮⋮</button>}
         {!drag && gutter && <span aria-hidden="true" />}
         {t.todo_type === "question"
@@ -58,8 +61,8 @@ export function TodoRow({ t, projects, onChange, drag, gutter, onMove, onJournal
           : <button type="button" className="todo-main" aria-expanded={open} title={open ? "Close" : "Open this to-do"} onClick={toggle}>{label}</button>}
         <span className="todo-acts">
           {onJournal && <button type="button" className="bicon jot" aria-expanded={open} title={open ? "Close" : "Edit this to-do"} aria-label={`Edit "${t.title}"`} onClick={toggle}>✎</button>}
-          <button type="button" className={`prio ${t.priority ?? "none"}`} disabled={busy} title="Priority: click to change" aria-label={`Priority ${t.priority ?? "none"}; change`}
-            onClick={() => void patch({ priority: NEXT[t.priority ?? "none"] })}>{t.priority ?? "–"}</button>
+          <button type="button" className={`prio ${t.priority ?? "none"}`} disabled={busy} title={t.priority === "P0" ? "Do today. Click to change the priority" : "Priority: click to change"} aria-label={`Priority ${t.priority === "P0" ? "do today" : t.priority ?? "none"}; change`}
+            onClick={() => void patch({ priority: NEXT[t.priority ?? "none"] })}>{prioLabel(t.priority)}</button>
         </span>
       </div>
       {open && <TodoEditor t={t} projects={projects} onMove={onMove} onClose={() => setOpen(false)}
@@ -146,7 +149,7 @@ function TodoEditor({ t, projects, onChange, onClose, onMove }: {
         <label className="fl">Priority
           <select className="fin" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value as Priority | "" })}>
             <option value="">None</option>
-            {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
+            {PRIORITIES.map((p) => <option key={p} value={p}>{p === "P0" ? "!!! Do today" : p}</option>)}
           </select>
         </label>
         <label className="fl">Project
@@ -174,23 +177,26 @@ function TodoEditor({ t, projects, onChange, onClose, onMove }: {
   );
 }
 
-/** P1 first, no priority last. */
+/** "!!!" (P0) first, then P1, no priority last. */
 export const PRIORITY_RANK = (p?: Priority) => (p ? PRIORITIES.indexOf(p) : PRIORITIES.length);
 
-/** Which of Today's to-dos can trade places: the same due day (or none), priority and vault. */
-export const sameDayAndPriority = (t: WorkTodo) => `${t.vault ?? ""}|${t.due?.slice(0, 10) ?? ""}|${t.priority ?? ""}`;
+/** Which of Today's to-dos can trade places: the same due day (or none), priority and vault; every "!!!" one together, whatever its date. */
+export const sameDayAndPriority = (t: WorkTodo) => t.priority === "P0" ? `${t.vault ?? ""}|P0` : `${t.vault ?? ""}|${t.due?.slice(0, 10) ?? ""}|${t.priority ?? ""}`;
 
 /**
  * To-dos you can put in your own order: drag ⋮⋮, Alt ↑/↓ on it, or ↑/↓ in an opened one.
  * `keep` says whether a changed item still belongs here (not if it moved to another project).
- * With `group`, a to-do only trades places with others in its group (the rest of your order stays put).
+ * With `group`, a to-do only trades places with others in its group (the rest of your order stays put):
+ * while one is dragged, the rest of the list dims and only its group takes it. `heading` puts a
+ * heading above a to-do whose heading differs from the one before it.
  */
-export function TodoItems({ items, setItems, projects, showProject = true, reorder = true, group, keep, onError, onJournal }: {
+export function TodoItems({ items, setItems, projects, showProject = true, reorder = true, group, heading, keep, onError, onJournal }: {
   items: WorkTodo[]; setItems(next: (cur: WorkTodo[]) => WorkTodo[]): void; projects: WorkProject[];
-  showProject?: boolean; reorder?: boolean; group?(t: WorkTodo): string; keep?(t: WorkTodo): boolean; onError(message: string): void;
+  showProject?: boolean; reorder?: boolean; group?(t: WorkTodo): string; heading?(t: WorkTodo): string; keep?(t: WorkTodo): boolean; onError(message: string): void;
   onJournal?(t: WorkTodo): void;
 }) {
   const [dragging, setDragging] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
   const groupOf = (id: string) => { const t = items.find((x) => x.id === id); return t && group ? group(t) : ""; };
   const sizes = new Map<string, number>();
   if (group) for (const t of items) sizes.set(group(t), (sizes.get(group(t)) ?? 0) + 1);
@@ -211,6 +217,7 @@ export function TodoItems({ items, setItems, projects, showProject = true, reord
   function drop(target: string) {
     const from = dragging;
     setDragging(null);
+    setOver(null);
     if (!from || from === target || groupOf(from) !== groupOf(target)) return;
     const ids = items.map((t) => t.id);
     const down = ids.indexOf(from) < ids.indexOf(target);
@@ -225,21 +232,32 @@ export function TodoItems({ items, setItems, projects, showProject = true, reord
   }
   return (
     <>
-      {items.map((t) => {
+      {items.map((t, i) => {
         const can = reorder && (!group || (sizes.get(group(t)) ?? 0) > 1);
+        const h = heading?.(t);
+        const off = !!dragging && !!group && groupOf(dragging) !== groupOf(t.id);
+        const cls = [dragging === t.id && "dragging", off && "off", over === t.id && dragging !== t.id && "over"].filter(Boolean).join(" ");
         return (
-          <div key={t.id} data-todo={t.id} className={dragging === t.id ? "dragging" : ""}>
+          <Fragment key={t.id}>
+          {h && (i === 0 || h !== heading!(items[i - 1])) && <div className="todo-h">{h}</div>}
+          <div data-todo={t.id} className={cls}>
             <TodoRow t={t} projects={projects} showProject={showProject} onJournal={onJournal} gutter={reorder}
               onChange={(next) => setItems((cur) => (next && (!keep || keep(next)) ? cur.map((x) => (x.id === t.id ? next : x)) : cur.filter((x) => x.id !== t.id)))}
               onMove={can ? (dir) => void move(t.id, dir) : undefined}
               drag={can ? {
                 onDragStart: (e) => { setDragging(t.id); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); },
                 // Only a place in its own group takes it.
-                onDragOver: (e) => { if (!dragging || groupOf(dragging) === groupOf(t.id)) e.preventDefault(); },
+                onDragOver: (e) => {
+                  if (dragging && groupOf(dragging) !== groupOf(t.id)) { e.dataTransfer.dropEffect = "none"; return; }
+                  e.preventDefault();
+                  if (over !== t.id) setOver(t.id);
+                },
                 onDrop: (e) => { e.preventDefault(); drop(t.id); },
+                onDragEnd: () => { setDragging(null); setOver(null); },
                 onKey: (e) => key(t.id, e),
               } : undefined} />
           </div>
+          </Fragment>
         );
       })}
     </>

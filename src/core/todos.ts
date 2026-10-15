@@ -14,23 +14,24 @@ export const TODO_TYPES = ["question", "task", "gap"] as const;
 export type TodoType = (typeof TODO_TYPES)[number];
 export const TODO_STATUSES = ["open", "done", "dismissed"] as const;
 export type TodoStatus = (typeof TODO_STATUSES)[number];
-/** P1 is the most urgent. No priority is ordinary. */
-export const PRIORITIES = ["P1", "P2", "P3"] as const;
+/** P0 ("!!!", do today) comes before everything, whatever the due date; then P1 (urgent) to P3. No priority is ordinary. */
+export const PRIORITIES = ["P0", "P1", "P2", "P3"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 export const TODO_SORTS = ["urgency", "order", "priority", "due"] as const;
 export type TodoSort = (typeof TODO_SORTS)[number];
 
 /**
- * Accepts "P1".."P3" (any case), "none"/"" to clear, and the old 1 (low) .. 5 (urgent) scale:
+ * Accepts "P0".."P3" (any case), "!!!" (P0), "none"/"" to clear, and the old 1 (low) .. 5 (urgent) scale:
  * 5 and 4 were urgent (P1), 3 was the default (none), 2 and 1 were low (P3).
  */
 export function normalizePriority(value: unknown): Priority | undefined {
   if (value === undefined || value === null || value === "" || value === "none") return undefined;
   if (typeof value === "number") return value >= 4 ? "P1" : value <= 2 ? "P3" : undefined;
   const v = String(value).trim().toUpperCase();
+  if (v === "!!!") return "P0";
   if ((PRIORITIES as readonly string[]).includes(v)) return v as Priority;
   if (/^[1-5]$/.test(v)) return normalizePriority(Number(v));
-  throw new Error(`priority must be one of ${PRIORITIES.join(", ")} or "none"`);
+  throw new Error(`priority must be one of ${PRIORITIES.join(", ")} ("!!!" is P0) or "none"`);
 }
 
 export interface TodoMeta {
@@ -488,10 +489,16 @@ const byDueDay = (a: Todo, b: Todo) => {
 const byOrder = (a: Todo, b: Todo) => (a.meta.order ?? Infinity) - (b.meta.order ?? Infinity) || 0;
 const byPriority = (a: Todo, b: Todo) => rank(a.meta.priority) - rank(b.meta.priority);
 const byAge = (a: Todo, b: Todo) => a.meta.created.localeCompare(b.meta.created);
+/** "!!!" (P0) first, whatever the due date; among them, the user's order, then due, then oldest. */
+const doToday = (a: Todo, b: Todo) => {
+  const pa = a.meta.priority === "P0", pb = b.meta.priority === "P0";
+  if (pa !== pb) return pa ? -1 : 1;
+  return pa ? byOrder(a, b) || byDue(a, b) || byAge(a, b) : 0;
+};
 
-/** Due items first (soonest first), then higher priority, then oldest. */
+/** "!!!" first, then due items (soonest first), then higher priority, then oldest. */
 function byUrgency(a: Todo, b: Todo): number {
-  return byDue(a, b) || byPriority(a, b) || byAge(a, b);
+  return doToday(a, b) || byDue(a, b) || byPriority(a, b) || byAge(a, b);
 }
 
 const SORTS: Record<TodoSort, (a: Todo, b: Todo) => number> = {
@@ -499,8 +506,8 @@ const SORTS: Record<TodoSort, (a: Todo, b: Todo) => number> = {
   // The user's order; items never placed come after, most urgent first.
   order: (a, b) => (a.meta.order ?? Infinity) - (b.meta.order ?? Infinity) || byUrgency(a, b),
   priority: (a, b) => byPriority(a, b) || byDue(a, b) || byAge(a, b),
-  // Due day, then priority; within those, the user's order, then time of day, then oldest.
-  due: (a, b) => byDueDay(a, b) || byPriority(a, b) || byOrder(a, b) || byDue(a, b) || byAge(a, b),
+  // "!!!" first; then due day, then priority; within those, the user's order, then time of day, then oldest.
+  due: (a, b) => doToday(a, b) || byDueDay(a, b) || byPriority(a, b) || byOrder(a, b) || byDue(a, b) || byAge(a, b),
 };
 
 /** A sort's comparator on bare fields (to merge lists from several vaults in the same order). */

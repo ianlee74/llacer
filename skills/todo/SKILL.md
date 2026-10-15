@@ -24,8 +24,9 @@ Start with `get_context`. Its `todos` field shows open counts and how many are d
    about the referral", not "call them".
 3. Resolve relative dates ("Friday", "next month") against `get_context.now`.
    - Set `due` only when they give one or clearly imply it.
-   - Set `priority` only when they signal it: `P1` (urgent, do first), `P2`, `P3` (some
-     day). Most items have none.
+   - Set `priority` only when they signal it: `P0` ("!!!", do today: it goes to the top of the
+     list whatever the due date), `P1` (urgent, do first), `P2`, `P3` (some day). Most items
+     have none.
    - "every 6 months", "each year", "monthly" → also set `repeat` ("6 months", "1 year",
      "1 month"). A repeating item needs a `due` date: the first time it should come up.
      Resolving it opens the next one automatically. The daily journal catch-up announces
