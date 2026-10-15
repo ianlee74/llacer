@@ -1,21 +1,34 @@
 // Today's background review of an entry appended as written: a turn of its own in which llacer
-// links the people, places and topics the entry mentions, and flags it (⚑) with whatever it would
-// like to ask or suggest. One per entry at a time: editing the entry stops it (so llacer doesn't
-// write to an entry that's changing under it), and saving the edit starts it over. Its conversation
-// is archived from the start (it's still in Converse's history). Memory only, like the job queue.
+// does what "Review with llacer" does to a draft (the journal skill's "Structure it": people,
+// places, events, tags, topics, food and exercise, to-dos) on the saved entry, without asking:
+// it links what the entry mentions, adds the people and places that are new, closes the to-dos it
+// says are done, and flags it (⚑) with whatever it would have asked. One per entry at a time:
+// editing the entry stops it (so llacer doesn't write to an entry that's changing under it), and
+// saving the edit starts it over. Its conversation is archived from the start (it's still in
+// Converse's history). Memory only, like the job queue.
 import { randomUUID } from "node:crypto";
 import type { JobQueue } from "./jobs.ts";
 
-/** What a background review is told: read the entry, link what's known, flag the rest. */
+/** What a background review is told: structure the saved entry the journal way, flag what it would have asked. */
 export function tagMessage(entryId: string): string {
-  return `Tag journal entry ${entryId}: it's already saved as I wrote it. Read it with read_entry.`
-    + "\n\n[From the Today page, in the background: nobody is reading this conversation, so don't ask anything."
-    + " Find the people (contacts), places and other topics the entry mentions that are already in the vault (find_topic, resolve_place),"
-    + " and add them to the entry with update_entry_meta (people, topics, and written_at or itinerary for places it was written at or visited)."
-    + " Don't change its text, title, date, type or project, and don't create new topics."
-    + " If it mentions people or places that aren't in the vault yet, or you have questions or suggestions about it (something unclear, a match you aren't sure of),"
-    + " flag it for me instead: update_entry_meta with flags, one short line each (\"New person: Sam, from the climbing gym?\"). I'll talk them through with you later."
-    + " Then reply in one short line with what you linked and flagged.]";
+  return `Review journal entry ${entryId}: it's already saved as I wrote it. Read it with read_entry.`
+    + "\n\n[From the Today page, in the background (I chose \"Append as written\" instead of \"Review with llacer\"). Do everything you'd do reviewing it with me before saving:"
+    + " the journal skill's \"Structure it\" (people, places, events, tags, topics, importance, food, exercise and weight, to-dos), applied to this saved entry."
+    + " Nobody is reading this conversation, so don't ask anything and don't show a draft: where you'd ask, flag it instead (step 6). Don't change its title, date, type or project."
+    + "\n1. People: find_topic (type people) for everyone it names; most are already in the vault. A clear match is them."
+    + " Someone named in full who isn't there: add them with upsert_topic (type people, title = the name, no guessed fields). A first name alone with no clear match: flag it, don't add anyone."
+    + "\n2. Places: every place it mentions, visited or only talked about (\"cleaning up mom's house\"), with resolve_place at the entry's date; roles resolve there (\"mom's house\" is the role \"mom's\", \"my house\" is \"home\")."
+    + " Every place it mentions is linked as a mention (step 3); also give it as written_at or an itinerary stop when I wrote it there or went there."
+    + " Not in the vault: geocode_place, then upsert_place with the best match (or the title alone when nothing matches), using what the entry, an open to-do or a linked person's record says about where it is."
+    + " A role no place has had yet: give the new place that role with set_role (no from date unless one is known). A role another place had before means a move: flag it (since when?) and link the place it resolves to."
+    + "\n3. Link them in the text, the way you would in a draft: edit_entry with the same text, word for word, except that each first mention of a person, place or other topic in the vault becomes a wikilink keeping my words: \"[[andrea-estep|Andrea Estep]]\", \"[[<slug>|mom's house]]\"."
+    + " Change nothing else in the text (keep private parts and their placeholders exactly as they are; don't link inside them). Then update_entry_meta with people, topics, written_at, itinerary, events, tags, importance, mood, energy, intake, activity and weight, as the journal skill says."
+    + "\n4. Other topics (projects, orgs, pets, hobbies, media): link the ones in the vault (find_topic); flag new ones."
+    + "\n5. To-dos: list_todos (open; also about = each person and place you linked). A task this entry says is done (\"Contact Andrea Estep about cleaning mom's house\", when I write that I texted her about it):"
+    + " resolve_todo, status done, a one-line resolution naming this entry, changed = [this entry's id]. Partly done: leave it open, update_todo append_details."
+    + " New tasks and gaps the entry gives (\"I need to remember to…\"): add_todo as the journal skill says (author me, origin journal, about_entries [this entry])."
+    + "\n6. Flags: update_entry_meta with flags, one short line each, keeping the ones already there: what you'd have asked me (unclear people or places, a match you aren't sure of, a part you'd suggest keeping private) and what you added (\"Added Andrea Estep: how do you know her?\")."
+    + "\nThen reply in one short line with what you linked, added, closed and flagged.]";
 }
 
 export interface TaggingHooks {
