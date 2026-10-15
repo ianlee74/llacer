@@ -285,7 +285,7 @@ export class LlacerServer {
       return s ? { ...e, tagging: s } : e;
     };
     if (!data || typeof data !== "object") return data;
-    if (Array.isArray(data.entries)) return { ...data, entries: data.entries.map(mark) };
+    if (Array.isArray(data.entries)) return { ...data, entries: data.entries.map(mark), ...(Array.isArray(data.unsplit) ? { unsplit: data.unsplit.map(mark) } : {}) };
     if (data.entry && typeof data.entry === "object") return { ...data, entry: mark(data.entry) };
     if (typeof data.id === "string" && typeof data.occurred === "string" && typeof data.rev === "string") return mark(data);
     return data;
@@ -793,14 +793,16 @@ export class LlacerServer {
     // the selected vaults (work-vaults.ts).
     if (p.startsWith("/api/work/")) {
       await view();
-      // An entry's background review (Today, after "Append as written"): start it (over), or stop it.
+      // An entry's background review (Today, after "Append as written"), or its breakdown into
+      // moments (`what: "moments"`, Today's "By when it happened"): start it (over), or stop it.
       if ((m = /^\/api\/work\/entries\/([0-9A-Z]{26})\/tagging$/.exec(p)) && (POST || req.method === "DELETE")) {
         const id = m[1];
         if (req.method === "DELETE") return send(res, 200, { stopped: this.tagging.stop(id) });
-        const { vault } = await body(req).catch(() => ({} as any));
+        const { vault, what } = await body(req).catch(() => ({} as any));
         if (vault !== undefined && (typeof vault !== "string" || !this.vaults.has(vault))) throw new HttpError(400, "No such vault.");
+        if (what !== undefined && what !== "tag" && what !== "moments") throw new HttpError(400, "what must be tag or moments.");
         this.lastActivity = Date.now();
-        await this.tagging.start(id, vault ? [vault] : selection);
+        await this.tagging.start(id, vault ? [vault] : selection, what);
         return send(res, 200, { tagging: this.tagging.status(id) ?? null });
       }
       const r = await handleWorkAcross(this.vaults, selection, { method: req.method ?? "GET", path: p.slice("/api/work".length), query: url.searchParams, body: () => body(req) });

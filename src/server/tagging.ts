@@ -5,7 +5,8 @@
 // says are done, and flags it (⚑) with whatever it would have asked. One per entry at a time:
 // editing the entry stops it (so llacer doesn't write to an entry that's changing under it), and
 // saving the edit starts it over. Its conversation is archived from the start (it's still in
-// Converse's history). Memory only, like the job queue.
+// Converse's history). Memory only, like the job queue. The same runs pick an older entry apart
+// into its moments (for Today's "By when it happened"), changing nothing else.
 import { randomUUID } from "node:crypto";
 import type { JobQueue } from "./jobs.ts";
 
@@ -13,7 +14,7 @@ import type { JobQueue } from "./jobs.ts";
 export function tagMessage(entryId: string): string {
   return `Review journal entry ${entryId}: it's already saved as I wrote it. Read it with read_entry.`
     + "\n\n[From the Today page, in the background (I chose \"Append as written\" instead of \"Review with llacer\"). Do everything you'd do reviewing it with me before saving:"
-    + " the journal skill's \"Structure it\" (people, places, events, tags, topics, importance, food, exercise and weight, to-dos), applied to this saved entry."
+    + " the journal skill's \"Structure it\" (people, places, events, moments, tags, topics, importance, food, exercise and weight, to-dos), applied to this saved entry."
     + " Nobody is reading this conversation, so don't ask anything and don't show a draft: where you'd ask, flag it instead (step 6). Don't change its title, date, type or project."
     + "\n1. People: find_topic (type people) for everyone it names; most are already in the vault. A clear match is them."
     + " Someone named in full who isn't there: add them with upsert_topic (type people, title = the name, no guessed fields). A first name alone with no clear match: flag it, don't add anyone."
@@ -22,13 +23,23 @@ export function tagMessage(entryId: string): string {
     + " Not in the vault: geocode_place, then upsert_place with the best match (or the title alone when nothing matches), using what the entry, an open to-do or a linked person's record says about where it is."
     + " A role no place has had yet: give the new place that role with set_role (no from date unless one is known). A role another place had before means a move: flag it (since when?) and link the place it resolves to."
     + "\n3. Link them in the text, the way you would in a draft: edit_entry with the same text, word for word, except that each first mention of a person, place or other topic in the vault becomes a wikilink keeping my words: \"[[andrea-estep|Andrea Estep]]\", \"[[<slug>|mom's house]]\"."
-    + " Change nothing else in the text (keep private parts and their placeholders exactly as they are; don't link inside them). Then update_entry_meta with people, topics, written_at, itinerary, events, tags, importance, mood, energy, intake, activity and weight, as the journal skill says."
+    + " Change nothing else in the text (keep private parts and their placeholders exactly as they are; don't link inside them). Then update_entry_meta with people, topics, written_at, itinerary, events, moments, tags, importance, mood, energy, intake, activity and weight, as the journal skill says."
     + "\n4. Other topics (projects, orgs, pets, hobbies, media): link the ones in the vault (find_topic); flag new ones."
     + "\n5. To-dos: list_todos (open; also about = each person and place you linked). A task this entry says is done (\"Contact Andrea Estep about cleaning mom's house\", when I write that I texted her about it):"
     + " resolve_todo, status done, a one-line resolution naming this entry, changed = [this entry's id]. Partly done: leave it open, update_todo append_details."
     + " New tasks and gaps the entry gives (\"I need to remember to…\"): add_todo as the journal skill says (author me, origin journal, about_entries [this entry])."
     + "\n6. Flags: update_entry_meta with flags, one short line each, keeping the ones already there: what you'd have asked me (unclear people or places, a match you aren't sure of, a part you'd suggest keeping private) and what you added (\"Added Andrea Estep: how do you know her?\")."
     + "\nThen reply in one short line with what you linked, added, closed and flagged.]";
+}
+
+/** What a breakdown is told: pick a saved entry apart into its moments, and change nothing else. */
+export function momentsMessage(entryId: string): string {
+  return `Pick journal entry ${entryId} apart into its moments: read it with read_entry.`
+    + "\n\n[From the Today page, in the background, for its \"By when it happened\" view. Nobody is reading this conversation, so don't ask anything."
+    + " Follow the journal skill's \"moments\": one short past-tense line per thing the entry says happened, each at its own time, resolved against the entry's occurred date and each other (\"last night\", \"then\", \"about an hour later\"), approx when worked out or \"about\"."
+    + " Use the people and places the entry already links. Never put a private part's content in a moment."
+    + " Then update_entry_meta with id and moments only (moments: [] when there's nothing to pick apart). Change nothing else: not the text, title, date, tags, events or anything else."
+    + "\nThen reply in one short line with how many moments, on which days.]";
 }
 
 export interface TaggingHooks {
@@ -52,13 +63,13 @@ export class BackgroundTagging {
     this.hooks = hooks;
   }
 
-  /** Starts (or starts over) the entry's review, reading `vaults` (the entry's vault). */
-  async start(entryId: string, vaults?: string[]): Promise<{ job: string; conversation: string }> {
+  /** Starts (or starts over) the entry's review, or its breakdown into moments, reading `vaults` (the entry's vault). */
+  async start(entryId: string, vaults?: string[], what: "tag" | "moments" = "tag"): Promise<{ job: string; conversation: string }> {
     this.stop(entryId);
     const conversation = randomUUID();
-    const job = this.jobs.add({ conversation, text: tagMessage(entryId), vaults });
+    const job = this.jobs.add({ conversation, text: what === "moments" ? momentsMessage(entryId) : tagMessage(entryId), vaults });
     this.runs.set(entryId, { job: job.id, conversation });
-    await this.hooks.opened(conversation, `Tagging entry ${entryId}`);
+    await this.hooks.opened(conversation, what === "moments" ? `Picking apart entry ${entryId}` : `Tagging entry ${entryId}`);
     return { job: job.id, conversation };
   }
 

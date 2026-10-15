@@ -314,6 +314,15 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     source: z.object({ said_by: z.string().optional(), ref: z.string().optional() }).optional().describe("said_by: person slug when this is hearsay"),
     confidence: z.enum(["high", "medium", "low"]).optional(),
   });
+  const moment = z.object({
+    at: z.string().describe("When it happened: a local ISO timestamp (2026-10-14T18:30), or the date (YYYY-MM-DD) when there's no telling the time"),
+    approx: z.boolean().optional().describe("The time is a guess: \"about 8\", or worked out (\"then I worked for about an hour\" after a 6:30 dinner → ~7:00)"),
+    end: z.string().optional(),
+    time_of_day: z.string().optional().describe("For a date with no time: morning | afternoon | evening | night"),
+    summary: z.string().describe("One short line, past tense, in the user's voice: \"Had two brats on potato buns for dinner\""),
+    people: z.array(z.string()).optional().describe("Person topic slugs"),
+    place: z.string().optional().describe("Place topic slug"),
+  });
   const source = z.object({ type: z.string().describe("file | email | calendar | drive | url | photo | git"), ref: z.string(), title: z.string().optional() });
   const intakeItem = z.object({
     food: z.string().describe("Food library slug (food_find / food_upsert). A recipe is pinned to its current version."),
@@ -359,6 +368,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     written_at: placeRef.optional(),
     itinerary: z.array(stop).optional(),
     events: z.array(event).optional(),
+    moments: z.array(moment).optional().describe("The entry picked apart into what happened when, for Today's \"by when it happened\" view: one per thing it says happened (meals, what they did, who they were with, going to bed), each at its own time, including what happened at the entry's own time. Resolve \"last night\", \"then\", \"after an hour\" against the entry's occurred date and each other. Never put a private part's content in one. Replaces the list; [] when there's nothing to pick apart."),
     sources: z.array(source).optional(),
     importance: z.number().int().min(1).max(5).optional(),
     mood: z.number().int().min(1).max(5).optional(),

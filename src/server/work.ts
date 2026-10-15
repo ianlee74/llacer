@@ -1,16 +1,16 @@
 // The browser API behind the Projects and Today views (/api/work/*): a day's log, drafts, templates, project
 // hubs and pages, entry edits and to-dos. A thin layer over the vault; nothing here calls the
 // model. Private entries come only from the vault, which leaves them out while locked.
-import type { LocalVault } from "../core/vault.ts";
+import { momentKey, type LocalVault } from "../core/vault.ts";
 import type { EntryRef } from "../core/store.ts";
-import type { Entry } from "../core/types.ts";
+import type { Entry, EntryMeta } from "../core/types.ts";
 import { ConflictError } from "../core/work.ts";
 import { addDays, localIso, normalizeDate } from "../core/time.ts";
 import { TODO_SORTS, TODO_STATUSES, type TodoMeta } from "../core/todos.ts";
 import { slugify } from "../core/util.ts";
 import { plainParts } from "../shared/private-parts.ts";
 import type {
-  ProjectHub, ProjectPageDoc, Reminder, TemplateInfo, TodayResponse, WorkDraft, WorkEntry, WorkProject, WorkTodo,
+  DayMoment, ProjectHub, ProjectPageDoc, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../shared/api.ts";
 
 export interface WorkRequest {
@@ -143,8 +143,44 @@ async function today(vault: LocalVault, date: string, scope: "work" | "all" = "w
     more: [...rest].map(([p, count]) => ({ project: p || undefined, title: p ? vault.getTopic(p)?.meta.title : undefined, count })).sort((a, b) => b.count - a.count),
     later: later.map((t) => workTodo(vault, t as any)),
     locked: lockedNow(vault),
+    ...dayMoments(vault, date),
   };
 }
+
+/**
+ * What happened on `date`, from every entry that tells of it, whenever it was written: the
+ * entries' moments dated that day. An entry not picked apart into moments yet stands in with its
+ * events dated that day and, written that day, itself; it's in `unsplit` (with the next day's,
+ * which often tell of the day before) so llacer can pick it apart.
+ */
+export function dayMoments(vault: LocalVault, date: string): { moments: DayMoment[]; unsplit: UnsplitEntry[] } {
+  const on = (at?: string) => !!at && at.length >= 10 && at.slice(0, 10) === date;
+  const next = addDays(date, 1);
+  const moments: DayMoment[] = [];
+  const unsplit: UnsplitEntry[] = [];
+  for (const { meta: m } of vault.allEntries() as { meta: EntryMeta }[]) {
+    const entry = { id: m.id, title: m.title, occurred: m.occurred, private: m.private || undefined };
+    if (m.moments) {
+      for (const x of m.moments) if (on(x.at)) moments.push({ ...x, from: "moment", entry });
+      continue;
+    }
+    const day = m.occurred.slice(0, 10);
+    const events = (m.events ?? []).filter((e) => on(e.date) && (!e.date_range || on(e.date_range[1])));
+    const tells = day === date || day === next || events.length > 0 || (m.intake ?? []).some((i) => on(i.at));
+    if (!tells) continue;
+    unsplit.push({ id: m.id, title: m.title, occurred: m.occurred });
+    for (const e of events) {
+      moments.push({ at: e.date, approx: e.estimated || e.precision === "approx" || undefined, time_of_day: e.date.length === 10 ? e.time_of_day : undefined, summary: e.summary, people: e.people, from: "event", entry });
+    }
+    if (day === date) moments.push({ at: m.occurred, end: m.end, summary: m.title, people: m.people, from: "entry", entry });
+  }
+  moments.sort(byMoment);
+  unsplit.sort((a, b) => a.occurred.localeCompare(b.occurred));
+  return { moments, unsplit };
+}
+
+/** Moments in time order; at the same time, in their entry's order (moments are kept in order). */
+export const byMoment = (a: DayMoment, b: DayMoment) => momentKey(a).localeCompare(momentKey(b)) || a.entry.occurred.localeCompare(b.entry.occurred);
 
 function projectEntries(vault: LocalVault, slug: string): EntryRef[] {
   return vault.allEntries().filter((e) => e.meta.project === slug).sort((a, b) => b.meta.occurred.localeCompare(a.meta.occurred));

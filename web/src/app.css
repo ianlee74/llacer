@@ -898,6 +898,12 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .blk.editing .body { border-color: var(--live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 16%, transparent); }
 .blk.priv .body { border-style: dashed; border-color: var(--line-strong); }
 .blk.rem .body { background: none; border-style: dashed; color: var(--fg-2); font-size: 13px; padding: 7px 12px; }
+/* Today, by when it happened: a moment, and the entry that tells of it. */
+.blk.moment .body { padding: 8px 12px; gap: 4px; }
+.blk.moment .body > :first-child > p { margin: 0; }
+.blk.moment .mfrom { justify-self: start; text-align: left; font-size: 11.5px; color: var(--fg-3); }
+.blk.moment.whole .body { border-style: dashed; }
+.banner.split { color: var(--fg-2); border-color: var(--line-strong); margin: 0 0 12px; }
 .blk.draft time { color: var(--accent); }
 .blk.draft .body { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: linear-gradient(var(--accent-soft), transparent 70px), var(--surface); }
 .bhead { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

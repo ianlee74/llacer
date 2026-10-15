@@ -928,6 +928,37 @@ export interface Reminder {
   vault?: string;
 }
 
+/**
+ * Something that happened on the day, picked out of an entry written then or later (Today's "By
+ * when it happened"): one of the entry's moments, or for an entry not picked apart yet, one of its
+ * events dated that day, or the entry itself.
+ */
+export interface DayMoment {
+  /** A local ISO timestamp, or the date when there's no time. */
+  at: string;
+  approx?: boolean;
+  end?: string;
+  /** For a date alone: morning | afternoon | evening | night. */
+  time_of_day?: string;
+  summary: string;
+  people?: string[];
+  /** Where it came from: a moment, an event, or the whole entry (not picked apart yet). */
+  from: "moment" | "event" | "entry";
+  /** The entry it's in. */
+  entry: { id: string; title: string; occurred: string; private?: boolean };
+  vault?: string;
+}
+
+/** An entry that may tell of the day but hasn't been picked apart into moments yet. */
+export interface UnsplitEntry {
+  id: string;
+  title: string;
+  occurred: string;
+  vault?: string;
+  /** llacer is picking it apart (or reviewing it), or couldn't. */
+  tagging?: { going?: true; error?: string };
+}
+
 /** GET /api/work/today?date=&scope=work|all (Work: work to-dos only; Today: all of them) */
 export interface TodayResponse {
   date: string;
@@ -943,6 +974,10 @@ export interface TodayResponse {
   later: WorkTodo[];
   /** The private tier is locked: private entries aren't shown. */
   locked: boolean;
+  /** What happened that day, from entries written then or later, in time order. */
+  moments: DayMoment[];
+  /** Entries that may tell of the day but aren't picked apart yet (their moments above are a stand-in). */
+  unsplit: UnsplitEntry[];
 }
 
 export interface WorkProject {

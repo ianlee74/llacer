@@ -18,7 +18,7 @@ export type {
 export { EXPLORE_STREAMS, PRIORITIES } from "../../src/shared/api.ts";
 export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthPhoto, HealthTarget, HealthTrendsResponse, PhotoUploaded } from "../../src/shared/api.ts";
 export type {
-  Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
+  DayMoment, Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../../src/shared/api.ts";
 
 export { FIX_CLAUDE_CODE };
@@ -171,8 +171,8 @@ export const api = {
     entry: (id: string) => call<WorkEntry>(`/api/work/entries/${enc(id)}`),
     editEntry: (id: string, patch: { body?: string; title?: string; project?: string; type?: string; expected_rev?: string }) =>
       send<WorkEntry>("PATCH", `/api/work/entries/${enc(id)}`, patch),
-    /** Starts (over) llacer's background review of it (as "Review with llacer" would): links what it mentions, closes done to-dos, flags (⚑) the rest. */
-    tag: (id: string, vault?: string) => send<{ tagging: WorkEntry["tagging"] | null }>("POST", `/api/work/entries/${enc(id)}/tagging`, vault ? { vault } : {}),
+    /** Starts (over) llacer's background review of it (as "Review with llacer" would): links what it mentions, closes done to-dos, flags (⚑) the rest. `what: "moments"` only picks it apart into moments. */
+    tag: (id: string, vault?: string, what?: "moments") => send<{ tagging: WorkEntry["tagging"] | null }>("POST", `/api/work/entries/${enc(id)}/tagging`, { ...(vault ? { vault } : {}), ...(what ? { what } : {}) }),
     /** Stops that review (it was going: `stopped`). */
     stopTagging: (id: string) => send<{ stopped: boolean }>("DELETE", `/api/work/entries/${enc(id)}/tagging`),
     /** Moves it to the vault's trash (recoverable). */

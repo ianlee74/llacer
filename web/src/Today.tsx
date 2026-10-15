@@ -14,8 +14,14 @@
 // beside the journal it writes into. On a phone the two columns are tabs.
 // With several vaults read, everything comes from all of them, each item with its vault's dot.
 // The ask box sits at the foot of the journal's column, so the right panel runs the full height.
+// "By when it happened" shows the day as what happened on it instead of the entries written on it:
+// each entry is picked apart into moments (its `moments`, which llacer fills in when it reviews
+// one), and the day gathers the moments dated to it whenever they were written ("last night we had
+// brats" in the next day's entry is a moment the night before). An entry not picked apart yet
+// stands in whole (and with its events dated that day) until llacer picks it apart, on request.
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo } from "./api.ts";
+import { Markdown } from "./Markdown.tsx";
+import { api, type DayMoment, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo } from "./api.ts";
 import type { Route } from "./router.ts";
 import { CheckIn } from "./work/CheckIn.tsx";
 import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
@@ -34,7 +40,33 @@ function dueHeading(t: WorkTodo, today: string): string {
 }
 import { discussMessage } from "./work/Review.tsx";
 
+/** A moment's sort key: its wall-clock time, or for a day alone, its part of the day. */
+const PART: Record<string, string> = { morning: "08:00", midday: "12:00", noon: "12:00", afternoon: "15:00", evening: "19:00", night: "22:00" };
+const momentAt = (m: DayMoment) => (m.at.length > 10 ? m.at.slice(0, 16) : `${m.at}T${PART[m.time_of_day ?? ""] ?? "00:00"}`);
+const shortDay = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+/** One thing that happened, at its time (~ when that's a guess), and the entry that tells of it. */
+function MomentRow({ m, date, onOpen }: { m: DayMoment; date: string; onOpen(): void }) {
+  const time = m.at.length > 10 ? `${m.approx ? "~" : ""}${m.at.slice(11, 16)}` : m.time_of_day ? m.time_of_day[0].toUpperCase() + m.time_of_day.slice(1) : "—";
+  const written = m.entry.occurred.slice(0, 10) === date ? m.entry.occurred.slice(11, 16) : `${shortDay(m.entry.occurred)}, ${m.entry.occurred.slice(11, 16)}`;
+  return (
+    <div className={`blk moment${m.from === "entry" ? " whole" : ""}${m.entry.private ? " priv" : ""}`}>
+      <time>{time}{m.end && m.end.length > 10 && <small>–{m.end.slice(11, 16)}</small>}</time>
+      <div className="body">
+        <Markdown text={m.summary} />
+        <button type="button" className="linkbtn mfrom" onClick={onOpen}>
+          {m.from === "entry" ? "The whole entry, not picked apart yet: " : "From "}“{m.entry.title}” · written {written}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 type Pane = "log" | "todos";
+/** How the journal shows the day: the entries written on it, or what happened on it. */
+type By = "entry" | "happened";
+const BY_KEY = "llacer.today.by";
+const savedBy = (): By => { try { return localStorage.getItem(BY_KEY) === "happened" ? "happened" : "entry"; } catch { return "entry"; } };
 export const localNow = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString();
 const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 /** To-dos fetched at a time: the first page, and each one loaded as the list nears its end. */
@@ -68,6 +100,13 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
   const [manage, setManage] = useState(false);
   const [pane, setPane] = useState<Pane>("log");
+  const [by, setByState] = useState<By>(savedBy);
+  const setBy = (b: By) => {
+    setByState(b);
+    try { localStorage.setItem(BY_KEY, b); } catch { /* private window */ }
+  };
+  /** An entry to scroll to once its day shows (a moment's "From …" went there). */
+  const seek = useRef<string | null>(null);
   const [focusEntry, setFocusEntry] = useState<{ id: string; mode: "panel" | "full" } | null>(null);
   const [quick, setQuick] = useState("");
   /** The to-do list, as far as it's loaded, and how many there are in all. */
@@ -135,6 +174,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
       setDay((cur) => cur && { ...cur, drafts: [...cur.drafts, d] });
       setFresh(d.id);
       setPane("log");
+      setBy("entry"); // it's written among the entries
       if (!isToday) go({ view: "today" }); // it's written in today's journal
       requestAnimationFrame(() => document.getElementById(`draft-${d.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
     } catch (err) {
@@ -182,7 +222,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     },
   });
   // While llacer reviews an entry, the day reloads now and then, to show what it linked and flagged.
-  const reviewing = !!day?.entries.some((e) => e.tagging?.going);
+  const reviewing = !!day?.entries.some((e) => e.tagging?.going) || !!day?.unsplit?.some((e) => e.tagging?.going);
   useEffect(() => {
     if (!reviewing) return;
     const t = setInterval(() => void loadDay(), 4_000);
@@ -243,6 +283,47 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     return items;
   }, [day, dueToday, projects, templates, now, isToday, panelDraft, panelEntry?.id, fresh, unlocked]);
 
+  // What happened that day, and the reminders that have fired, in time order.
+  const happened = useMemo(() => {
+    if (!day) return [];
+    const items: { at: string; node: ReactNode }[] = (day.moments ?? []).map((m, i) => ({
+      at: momentAt(m), node: <MomentRow key={`m-${i}`} m={m} date={date} onOpen={() => openEntry(m)} />,
+    }));
+    if (isToday) {
+      for (const r of dueToday.filter((r) => r.time && r.time <= now)) {
+        items.push({ at: `${date}T${r.time}`, node: <div key={`rem-${r.todo}`} className="blk rem"><time>{r.time}</time><div className="body">⏰ {r.title}</div></div> });
+      }
+    }
+    return items.sort((a, b) => a.at.localeCompare(b.at)); // stable: moments at one time keep their order
+  }, [day, dueToday, now, isToday, date]);
+  /** A moment's entry, among the entries on the day it was written. */
+  function openEntry(m: DayMoment) {
+    seek.current = m.entry.id;
+    setBy("entry");
+    goDay(m.entry.occurred.slice(0, 10));
+  }
+  useEffect(() => {
+    if (!day || by !== "entry" || !seek.current) return;
+    const el = document.getElementById(`entry-${seek.current}`);
+    if (!el) return;
+    seek.current = null;
+    requestAnimationFrame(() => el.scrollIntoView({ block: "start", behavior: "smooth" }));
+  }, [day, by]);
+  const unsplit = day?.unsplit ?? [];
+  const splitting = unsplit.filter((u) => u.tagging?.going).length;
+  const toSplit = unsplit.filter((u) => !u.tagging?.going);
+  const splitError = toSplit.find((u) => u.tagging?.error)?.tagging?.error;
+  /** llacer picks apart the entries that tell of the day into their moments, in the background. */
+  async function pickApart() {
+    try {
+      await Promise.all(toSplit.map((u) => api.work.tag(u.id, u.vault, "moments")));
+    } catch (err) {
+      setNotice((err as Error).message);
+    }
+    void loadDay();
+  }
+  const entries = (n: number) => `${n} entr${n === 1 ? "y" : "ies"}`;
+
   async function addQuick(e: FormEvent) {
     e.preventDefault();
     if (!quick.trim()) return;
@@ -261,9 +342,13 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
       <header className="whead">
         <div className="date">
           <button type="button" className="iconbtn" aria-label="Previous day" onClick={() => goDay(shift(date, -1))}>‹</button>
-          <span>{dayTitle(date)}<small>{day ? `${day.entries.length} entr${day.entries.length === 1 ? "y" : "ies"}${isToday ? ` · ${remindersLeft} reminder${remindersLeft === 1 ? "" : "s"} left` : ""}` : " "}</small></span>
+          <span>{dayTitle(date)}<small>{day ? `${by === "happened" ? `${day.moments.length} moment${day.moments.length === 1 ? "" : "s"}` : entries(day.entries.length)}${isToday ? ` · ${remindersLeft} reminder${remindersLeft === 1 ? "" : "s"} left` : ""}` : " "}</small></span>
           <button type="button" className="iconbtn" aria-label="Next day" onClick={() => goDay(shift(date, 1))} disabled={isToday}>›</button>
           {!isToday && <button type="button" className="pill-btn" onClick={() => goDay(todayDate)}>Today</button>}
+        </div>
+        <div className="seg" role="group" aria-label="Show the day">
+          <button type="button" aria-pressed={by === "entry"} onClick={() => setBy("entry")} title="The entries written this day">By entry</button>
+          <button type="button" aria-pressed={by === "happened"} onClick={() => setBy("happened")} title="What happened this day, picked out of the entries that tell of it, whenever they were written">By when it happened</button>
         </div>
         {isToday && (
           <button type="button" className="pill-btn checkin" onClick={onCheckIn} disabled={showCheckIn} title="Talk through your day with llacer; it writes the entry">
@@ -283,8 +368,19 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
             <div className="log" aria-live="polite">
               {!day && <div className="skel" />}
               {day?.locked && <div className="banner lock">◌ Private entries aren't shown while locked. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>}
-              {day && log.length === 0 && <p className="muted log-empty">{isToday ? "Nothing in the journal yet today." : "Nothing in the journal that day."}</p>}
-              {log.map((i) => i.node)}
+              {by === "entry" && day && log.length === 0 && <p className="muted log-empty">{isToday ? "Nothing in the journal yet today." : "Nothing in the journal that day."}</p>}
+              {by === "entry" && log.map((i) => i.node)}
+              {by === "happened" && day && (splitting > 0 || toSplit.length > 0) && (
+                <div className="banner split" role="status">
+                  {splitting > 0
+                    ? `◔ llacer is picking apart ${entries(splitting)} into what happened when…`
+                    : `${entries(toSplit.length)} that may tell of this day ${toSplit.length === 1 ? "isn't" : "aren't"} picked apart yet, so ${toSplit.length === 1 ? "it shows" : "they show"} whole.`}
+                  {splitError && <span className="fine"> Last try: {splitError}.</span>}
+                  {toSplit.length > 0 && <button type="button" className="linkbtn" onClick={() => void pickApart()}>{splitting > 0 ? `Pick apart ${toSplit.length} more` : "Pick apart with llacer"}</button>}
+                </div>
+              )}
+              {by === "happened" && day && happened.length === 0 && <p className="muted log-empty">{isToday ? "Nothing's happened yet today, as far as the journal says." : "Nothing in the journal tells of that day."}</p>}
+              {by === "happened" && happened.map((i) => i.node)}
               {isToday && (
                 <div className="newrow">
                   <button type="button" className="ghost" onClick={() => void newDraft()}><span>+ Write an entry</span><span className="kbd">N</span></button>
