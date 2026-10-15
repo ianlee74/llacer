@@ -435,7 +435,7 @@ Built. Notes from building it:
   voice mode. (The fuzzy bars and the day-level zoom came later, in the zoomable timeline below.)
 - **More lenses** (issue #26): River, Timeline, Constellation, Places and Tags.
   - **Timeline** (`Timeline.tsx`, `GET /api/explore/timeline?from=&to=&people=&tags=&places=&limit=`):
-    one axis that zooms continuously from decades to days (buttons, keys 1–4, `+`/`-`, Ctrl + scroll,
+    one axis that zooms continuously from decades to days (buttons, keys 1–4, `+`/`-`, the scroll wheel,
     which is also a trackpad pinch, and two-finger pinch). Drag, a sideways scroll or the arrow keys
     pan; Home fits everything. Entries are above the axis and events below. Each label gets its own
     room in a lane, and items without room are unlabeled marks by the axis (still clickable and in

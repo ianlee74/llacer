@@ -569,6 +569,7 @@ button.kbd { cursor: pointer; }
 .rv-plot { position: relative; min-width: 0; }
 .rv-plot svg { display: block; width: 100%; height: auto; overflow: visible; cursor: pointer; touch-action: pan-y; }
 .rv-plot svg:focus-visible { outline: 2px solid var(--live); }
+.rv-all { position: absolute; top: 0; right: 12px; }
 .rv-layer { stroke: var(--bg-2); stroke-width: 2; stroke-linejoin: round; }
 .rv-labels text { font: 600 10px var(--f-mono); fill: var(--bg); letter-spacing: .06em; pointer-events: none; }
 .rv-axis text { font: 400 11px var(--f-mono); fill: var(--fg-3); font-variant-numeric: tabular-nums; }

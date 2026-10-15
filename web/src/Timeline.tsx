@@ -1,7 +1,7 @@
 // The zoomable timeline: one horizontal axis from decades down to days. Entries sit above the
 // line and dated events below it. A date known only to the month, year or decade is a blurred
-// bar as wide as what it could mean. Zoom with the buttons, keys 1–4, Ctrl + scroll or a
-// pinch; drag (or the arrow keys) to move. Filters narrow it to people, tags and places.
+// bar as wide as what it could mean. Zoom with the buttons, keys 1–4, the scroll wheel or
+// a pinch; drag (or the arrow keys) to move. Filters narrow it to people, tags and places.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type TimelineFacet, type TimelineLensItem, type TimelineResponse } from "./api.ts";
 import { useWidth } from "./River.tsx";
@@ -107,6 +107,9 @@ export function Timeline({ reloadKey, zoom, at, filter, sel, onView, onFilter, o
   const onViewNow = useRef(onView);
   onViewNow.current = onView;
   const anim = useRef<number>(0);
+  /** The view as of the last change, so a burst of wheel events in one frame each builds on the one before. */
+  const cur = useRef(view);
+  cur.current = view;
   const filterKey = JSON.stringify([filter?.people ?? [], filter?.tags ?? [], filter?.places ?? []]);
 
   // Where the address says to look, once we know how wide the canvas is (and, to fit, the extent).
@@ -187,38 +190,42 @@ export function Timeline({ reloadKey, zoom, at, filter, sel, onView, onFilter, o
     animateTo(f);
     fitted.current = true;
   }
-  const zoomTo = (k: number, aroundX = W / 2, animate = true) => {
-    if (!view) return;
-    const nk = clampK(k);
-    const tAt = view.c + (aroundX - W / 2) / view.k;
+  const zoomTo = (k: number | ((k: number) => number), aroundX = W / 2, animate = true) => {
+    const v = cur.current;
+    if (!v) return;
+    const nk = clampK(typeof k === "function" ? k(v.k) : k);
+    const tAt = v.c + (aroundX - W / 2) / v.k;
     const next = { k: nk, c: tAt - (aroundX - W / 2) / nk };
     fitted.current = false;
     if (animate) animateTo(next);
-    else setView(next);
+    else setView(cur.current = next);
   };
   const panBy = (px: number, animate = false) => {
-    if (!view) return;
-    const next = { ...view, c: view.c + px / view.k };
+    const v = cur.current;
+    if (!v) return;
+    const next = { ...v, c: v.c + px / v.k };
     fitted.current = false;
     if (animate) animateTo(next);
-    else setView(next);
+    else setView(cur.current = next);
   };
 
-  // Ctrl + scroll (and a trackpad pinch, which browsers send as one) zooms where it points;
-  // a sideways scroll pans; an ordinary scroll scrolls the page.
+  // The scroll wheel (and a trackpad pinch, which browsers send as Ctrl + scroll) zooms where it
+  // points; a sideways or Shift + scroll pans.
   useEffect(() => {
     const el = box.current;
     if (!el) return;
     const wheel = (e: WheelEvent) => {
       if (!view) return;
-      const r = el.getBoundingClientRect();
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault();
+      e.preventDefault();
+      // Firefox can count in lines or pages rather than pixels.
+      const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? W : 1;
+      const dx = e.deltaX * unit, dy = e.deltaY * unit;
+      if (e.shiftKey || Math.abs(dx) > Math.abs(dy)) {
+        panBy(e.shiftKey && !dx ? dy : dx);
+      } else {
         cancelAnimationFrame(anim.current);
-        zoomTo(view.k * Math.exp(-e.deltaY * 0.004), e.clientX - r.left, false);
-      } else if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) {
-        e.preventDefault();
-        panBy(e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX);
+        // A pinch sends small deltas, so it gets more zoom per pixel than a wheel notch (~100 px).
+        zoomTo((k) => k * Math.exp(-dy * (e.ctrlKey || e.metaKey ? 0.004 : 0.0025)), e.clientX - el.getBoundingClientRect().left, false);
       }
     };
     el.addEventListener("wheel", wheel, { passive: false });
@@ -341,7 +348,7 @@ export function Timeline({ reloadKey, zoom, at, filter, sel, onView, onFilter, o
         {!view && !error && <div className="skel" />}
         {view && (
           <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="group" tabIndex={0}
-            aria-label={`Timeline, ${ZOOM_LABEL[level].toLowerCase()}, ${span}. Keys 1 to 4 zoom from decades to days, arrows move, Home fits everything. The list below has the same items.`}
+            aria-label={`Timeline, ${ZOOM_LABEL[level].toLowerCase()}, ${span}. Scroll or keys 1 to 4 zoom from decades to days, arrows move, Home fits everything. The list below has the same items.`}
             aria-describedby="tl-status">
             <defs>
               <filter id="tl-blur" x="-20%" y="-200%" width="140%" height="500%"><feGaussianBlur stdDeviation="2.4" /></filter>
