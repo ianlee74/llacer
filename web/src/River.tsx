@@ -1,6 +1,7 @@
 // The timeline river: a streamgraph of everything in the vault by year (entries and dated
 // events), split into streams by the kind of topic involved. Empty years pinch it shut, so
-// gaps show. Clicking a year opens its months; clicking a month lists what happened then.
+// gaps show. Clicking a year opens its months; clicking a month lists what happened then. The
+// scroll wheel zooms into a stretch of years where it points; a sideways or Shift + scroll pans.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { area, curveMonotoneX, stack, stackOffsetSilhouette, stackOrderNone } from "d3-shape";
 import { api, EXPLORE_STREAMS, type ExploreItem, type ExploreStream, type RiverResponse, type RiverYearResponse, type StreamCounts } from "./api.ts";
@@ -96,12 +97,46 @@ export function River({ reloadKey, year, onYear, onDate, onItem, onUnlock }: {
 function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: Set<ExploreStream>; year?: number; onYear(y: number): void }) {
   const [box, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
+  /** The stretch of years in view, when zoomed in; null shows them all. */
+  const [win, setWin] = useState<[number, number] | null>(null);
   const W = Math.max(280, width), narrow = W < 560;
   const H = narrow ? 210 : 270, M = { l: 12, r: 12, t: 26, b: 28 };
   const axisY = H - M.b, CY = (M.t + axisY) / 2, HALF = (axisY - M.t) / 2 - 4;
   const Y0 = data.years[0].year, Y1 = data.years.at(-1)!.year;
-  const x = (t: number) => M.l + ((t - Y0) / (Y1 + 1 - Y0)) * (W - M.l - M.r);
-  const yearAt = (px: number) => Math.max(Y0, Math.min(Y1, Math.floor(Y0 + ((px - M.l) / (W - M.l - M.r)) * (Y1 + 1 - Y0))));
+  const [lo, hi] = win ?? [Y0, Y1 + 1];
+  const PW = W - M.l - M.r;
+  const x = (t: number) => M.l + ((t - lo) / (hi - lo)) * PW;
+  const yearAt = (px: number) => Math.max(Y0, Math.min(Y1, Math.floor(lo + ((px - M.l) / PW) * (hi - lo))));
+
+  /** Show the stretch `to` picks from the one in view, kept within the river and at least a few
+   *  years wide; all of it is null. (A function, so a burst of wheel events in one frame adds up.) */
+  const show = (to: (lo: number, hi: number) => [number, number]) => setWin((w) => {
+    const [a, b] = to(...(w ?? [Y0, Y1 + 1]));
+    const full = Y1 + 1 - Y0, span = Math.max(Math.min(3, full), Math.min(full, b - a));
+    if (span >= full) return null;
+    const start = Math.max(Y0, Math.min(Y1 + 1 - span, a));
+    return [start, start + span];
+  });
+  // The scroll wheel zooms where it points; a sideways or Shift + scroll pans.
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? W : 1;
+      const dx = e.deltaX * unit, dy = e.deltaY * unit;
+      if (e.shiftKey || Math.abs(dx) > Math.abs(dy)) {
+        const px = e.shiftKey && !dx ? dy : dx;
+        show((lo, hi) => { const dt = (px / PW) * (hi - lo); return [lo + dt, hi + dt]; });
+      } else {
+        const p = (e.clientX - el.getBoundingClientRect().left - M.l) / PW;
+        const f = Math.exp(dy * (e.ctrlKey || e.metaKey ? 0.004 : 0.0025));
+        show((lo, hi) => { const t = lo + p * (hi - lo); return [t - (t - lo) * f, t + (hi - t) * f]; });
+      }
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  });
 
   const { layers, yOf, max } = useMemo(() => {
     type Row = { t: number } & Record<ExploreStream, number>;
@@ -119,8 +154,8 @@ function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: S
   }, [data, hidden, Y0, Y1, CY, HALF]);
 
   const path = area<any>().x((d) => x(d.data.t)).y0((d) => yOf(d[0])).y1((d) => yOf(d[1])).curve(curveMonotoneX);
-  const step = Math.max(1, Math.ceil((Y1 - Y0 + 1) / Math.floor((W - 24) / 48)));
-  const ticks = data.years.filter((y) => (y.year - Y0) % step === 0).map((y) => y.year);
+  const step = Math.max(1, Math.ceil((hi - lo) / Math.floor((W - 24) / 48)));
+  const ticks = data.years.filter((y) => (y.year - Y0) % step === 0 && y.year + 0.5 >= lo && y.year + 0.5 <= hi).map((y) => y.year);
   // Runs of empty years: gaps worth a look.
   const gaps: [number, number][] = [];
   for (const y of data.years) {
@@ -134,6 +169,7 @@ function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: S
     if (hidden.has(l.key)) return [];
     let best: { t: number; mid: number; th: number } | null = null;
     for (const d of l.slice(1, -1)) {
+      if (d.data.t < lo + 0.5 || d.data.t > hi - 0.5) continue;
       const th = yOf(d[0]) - yOf(d[1]);
       if (!best || th > best.th) best = { t: d.data.t, mid: (yOf(d[0]) + yOf(d[1])) / 2, th };
     }
@@ -145,16 +181,19 @@ function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: S
   const tipRow = tipYear !== null ? data.years.find((y) => y.year === tipYear) : undefined;
 
   function key(e: ReactKeyboardEvent) {
+    if (e.key === "Home") { e.preventDefault(); setWin(null); return; }
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const base = year ?? Y1;
-    onYear(Math.max(Y0, Math.min(Y1, base + (e.key === "ArrowLeft" ? -1 : 1))));
+    const next = Math.max(Y0, Math.min(Y1, base + (e.key === "ArrowLeft" ? -1 : 1)));
+    onYear(next);
+    if (win && (next < lo || next + 1 > hi)) show((lo, hi) => (next < lo ? [next, next + hi - lo] : [next + 1 - (hi - lo), next + 1])); // keep it in view
   }
 
   return (
     <div className="rv-plot" ref={box}>
       <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" tabIndex={0} onKeyDown={key}
-        aria-label={`The river, ${Y0} to ${Y1}. Arrow keys move between years; the table below has the same numbers.`}
+        aria-label={`The river, ${Y0} to ${Y1}${win ? `, zoomed to ${Math.ceil(lo)}–${Math.floor(hi) - 1}` : ""}. Scroll to zoom, Home shows every year, arrow keys move between years; the table below has the same numbers.`}
         onPointerMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); setHover(yearAt(((e.clientX - r.left) / r.width) * W)); }}
         onPointerLeave={() => setHover(null)}
         onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onYear(yearAt(((e.clientX - r.left) / r.width) * W)); }}>
@@ -162,7 +201,9 @@ function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: S
           <pattern id="rv-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <line x1="0" y1="0" x2="0" y2="7" className="rv-hatch-line" />
           </pattern>
+          <clipPath id="rv-clip"><rect x={M.l} y={0} width={PW} height={H} /></clipPath>
         </defs>
+        <g clipPath="url(#rv-clip)">
         {year !== undefined && year >= Y0 && year <= Y1 && <rect className="rv-sel" x={x(year)} width={x(year + 1) - x(year)} y={M.t - 8} height={axisY - M.t + 8} rx={4} />}
         <g className="rv-gap">
           {gaps.map(([a, b]) => (
@@ -174,6 +215,7 @@ function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: S
         </g>
         <g>{layers.map((l) => <path key={l.key} className="rv-layer" d={path(l) ?? ""} style={{ fill: color(l.key) }} />)}</g>
         <g className="rv-labels">{labels.map((l) => <text key={l.key} x={x(l.t)} y={l.mid + 4} textAnchor="middle">{STREAM_LABELS[l.key].toUpperCase()}</text>)}</g>
+        </g>
         <g className="rv-axis">
           <line x1={M.l} x2={W - M.r} y1={axisY} y2={axisY} />
           {ticks.map((t) => (
@@ -183,10 +225,10 @@ function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: S
             </g>
           ))}
         </g>
-        {nowT >= Y0 && nowT <= Y1 + 1 && (
+        {nowT >= lo && nowT <= hi && (
           <g className="rv-now"><line x1={x(nowT)} x2={x(nowT)} y1={M.t - 4} y2={axisY} /><text x={x(nowT) - 4} y={M.t - 9} textAnchor="end">NOW</text></g>
         )}
-        {tipYear !== null && <line className="rv-cross" x1={x(tipYear + 0.5)} x2={x(tipYear + 0.5)} y1={M.t - 8} y2={axisY} />}
+        {tipYear !== null && tipYear + 0.5 >= lo && tipYear + 0.5 <= hi && <line className="rv-cross" x1={x(tipYear + 0.5)} x2={x(tipYear + 0.5)} y1={M.t - 8} y2={axisY} />}
       </svg>
       {tipYear !== null && tipRow && (
         <div className="rv-tip" style={{ left: Math.min(W - 180, Math.max(0, x(tipYear + 0.5) + 14 > W - 190 ? x(tipYear + 0.5) - 190 : x(tipYear + 0.5) + 14)) }}>
@@ -201,6 +243,7 @@ function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: S
               </>}
         </div>
       )}
+      {win && <button type="button" className="linkbtn fine rv-all" onClick={() => setWin(null)} title="Show every year (Home)">Show all years</button>}
       <span className="sr-only">Largest year: {max} topic mentions.</span>
     </div>
   );
