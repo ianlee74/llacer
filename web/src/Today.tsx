@@ -4,37 +4,39 @@
 // the side panel (or full width). A new entry is reviewed with llacer before it's saved: it asks
 // about what's unclear, shows a draft to approve, and saves it with its dated facts on the
 // timeline; then the review leaves the page. "Append as written" saves it straight away instead,
-// and llacer links the people, places and topics it mentions in the background. On the right: the
-// next reminder, then the to-dos that matter today, personal ones too; click one to write an entry about it, or ✎ to change it. The list
-// scrolls while "Add a to-do" stays at the panel's foot; "+N more" opens a project's list in Projects,
-// or shows the rest that have no project right there. "Check
-// in" (or the journal nudge) starts the daily journal conversation with llacer in the side panel,
+// and llacer links the people, places and topics it mentions in the background, flagging (⚑) the
+// entry when it has questions or suggestions; ⚑ talks them through in the side panel. On the
+// right: the next reminder, then the to-dos that matter today, personal ones too; click one to
+// write an entry about it, or ✎ to change it. The list scrolls while "Add a to-do" stays at the
+// panel's foot; "+N more" opens a project's list in Projects, or shows the rest that have no project
+// right there. "Check in" (or the journal nudge) starts the daily journal conversation with llacer in the side panel,
 // beside the journal it writes into. On a phone the two columns are tabs.
 // With several vaults read, everything comes from all of them, each item with its vault's dot.
 // The ask box sits at the foot of the journal's column, so the right panel runs the full height.
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { api, follow, type JobEvent, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "./api.ts";
-import { newId } from "./chat.ts";
+import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject } from "./api.ts";
 import type { Route } from "./router.ts";
 import { CheckIn } from "./work/CheckIn.tsx";
 import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager } from "./work/Templates.tsx";
 import { NextReminder, TodoItems } from "./work/Todos.tsx";
-import { tagMessage } from "./work/Review.tsx";
+import { discussMessage } from "./work/Review.tsx";
 
 type Pane = "log" | "todos";
 export const localNow = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString();
 const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 const shift = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return localNow(d).slice(0, 10); };
 
-export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSignedOut, onCheckIn, checkIn, onConverse, onCloseCheckIn, onTurnDone, dock }: {
+export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSignedOut, onCheckIn, onDiscuss, checkIn, onConverse, onCloseCheckIn, onTurnDone, dock }: {
   date?: string; go(r: Route): void; reloadKey: string; onUnlock(): void;
   /** The private tier is unlocked (a review's private data shows). */
   unlocked: boolean; onSignedOut(): void;
   /** Starts the daily check-in (journal-today), here in the side panel. */
   onCheckIn(): void;
-  /** The check-in showing in the side panel: its conversation, and its first message when it starts now. */
-  checkIn?: { id: string; seed?: string } | null;
+  /** Starts a talk about a flagged entry (its ⚑), in the side panel: the first message, and the panel's heading. */
+  onDiscuss(seed: string, title: string): void;
+  /** The check-in (or a talk about a flagged entry, with its heading) showing in the side panel: its conversation, and its first message when it starts now. */
+  checkIn?: { id: string; seed?: string; title?: string } | null;
   /** Carries the check-in on in Converse. */
   onConverse(id: string): void;
   onCloseCheckIn(): void;
@@ -112,34 +114,26 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     dropDraft(draftId);
     setDay((cur) => cur && { ...cur, entries: [...cur.entries, e].sort((a, b) => a.occurred.localeCompare(b.occurred)) });
     setNotice(todos ? `Appended. ${todos} to-do${todos === 1 ? "" : "s"} added from its checklist.` : "");
-    void loadDay();
-    void tagInBackground(e);
+    void tagging(e).start().catch((err) => setNotice(`“${e.title}” is saved, but llacer couldn't review it: ${(err as Error).message}`)).finally(() => void loadDay());
   };
-  /**
-   * A turn of its own, archived from the start (it's still in Converse's history), that links the
-   * people, places and topics the entry mentions. Runs on the server, so leaving the page doesn't
-   * stop it; when it ends here, the day reloads to show them.
-   */
-  async function tagInBackground(e: WorkEntry) {
-    try {
-      const job = await api.send({ conversation: newId(), text: tagMessage(e), vaults: e.vault ? [e.vault] : undefined });
-      void api.archiveConversation(job.conversation, true).catch(() => {});
-      let failed = "";
-      follow(job.id, {
-        event: (ev: JobEvent) => {
-          if (ev.t === "approval_needed") failed = "llacer needs your OK to use API credits";
-          else if (ev.t === "result" && !ev.ok && !failed) failed = ev.error ?? "it stopped";
-        },
-        end: () => {
-          if (failed) setNotice(`“${e.title}” is saved, but llacer couldn't tag it: ${failed}. Review it with llacer to link people and places.`);
-          void loadDay();
-        },
-        lost: () => {},
-      });
-    } catch (err) {
-      setNotice(`“${e.title}” is saved, but llacer couldn't tag it: ${(err as Error).message}`);
-    }
-  }
+  /** llacer's background review of an entry (tagging.ts on the server), for its card. */
+  const tagging = (e: WorkEntry) => ({
+    start: async () => {
+      const r = await api.work.tag(e.id, e.vault);
+      setDay((cur) => cur && { ...cur, entries: cur.entries.map((x) => (x.id === e.id ? { ...x, tagging: r.tagging ?? undefined } : x)) });
+    },
+    stop: async () => {
+      await api.work.stopTagging(e.id);
+      setDay((cur) => cur && { ...cur, entries: cur.entries.map((x) => (x.id === e.id ? { ...x, tagging: undefined } : x)) });
+    },
+  });
+  // While llacer reviews an entry, the day reloads now and then, to show what it linked and flagged.
+  const reviewing = !!day?.entries.some((e) => e.tagging?.going);
+  useEffect(() => {
+    if (!reviewing) return;
+    const t = setInterval(() => void loadDay(), 4_000);
+    return () => clearInterval(t);
+  }, [reviewing, loadDay]);
   // A reviewed draft became an entry: the review leaves, and the day shows what was saved.
   const review = (draftId: string): ReviewOptions => ({
     unlockedNow: unlocked, onUnlock, onSignedOut,
@@ -155,7 +149,8 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   }
 
   // The side panel: the check-in, a draft that asked for it, or an entry moved there.
-  const showCheckIn = isToday && !!checkIn;
+  // The check-in is today's; a talk about a flagged entry shows on the entry's day too.
+  const showCheckIn = !!checkIn && (isToday || !!checkIn.title);
   const panelDraft = showCheckIn ? undefined : day?.drafts.find((d) => d.view === "panel" || d.view === "full");
   const panelEntry = !showCheckIn && !panelDraft && focusEntry ? day?.entries.find((e) => e.id === focusEntry.id) : undefined;
   const focusMode = showCheckIn ? "panel" : panelDraft ? (panelDraft.view as "panel" | "full") : panelEntry ? focusEntry!.mode : undefined;
@@ -172,7 +167,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
       items.push({
         at: e.occurred.slice(11, 16), node: (
           <EntryCard key={e.id} entry={e} projects={projects} onChanged={setEntry} onDeleted={() => dropEntry(e.id)}
-            focused={panelEntry?.id === e.id} onFocus={(mode) => setFocusEntry({ id: e.id, mode })} />
+            onDiscuss={() => onDiscuss(discussMessage(e), `About “${e.title}”`)} tagging={tagging(e)} focused={panelEntry?.id === e.id} onFocus={(mode) => setFocusEntry({ id: e.id, mode })} />
         ),
       });
     }
@@ -300,7 +295,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
               <div className="fnext">Next: {nextReminder ? <b>{nextReminder.time} {nextReminder.title}</b> : "no more reminders today"}</div>
             )}
             {showCheckIn && (
-              <CheckIn key={checkIn!.id} id={checkIn!.id} seed={checkIn!.seed} unlockedNow={unlocked} onUnlock={onUnlock} onSignedOut={onSignedOut}
+              <CheckIn key={checkIn!.id} id={checkIn!.id} seed={checkIn!.seed} title={checkIn!.title} unlockedNow={unlocked} onUnlock={onUnlock} onSignedOut={onSignedOut}
                 onTurnDone={() => { onTurnDone(); void loadDay(); }} onConverse={() => onConverse(checkIn!.id)} onClose={onCloseCheckIn} />
             )}
             {panelDraft && (
@@ -315,7 +310,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
                   <button type="button" className="bicon" aria-label={focusEntry!.mode === "full" ? "Side panel" : "Full width"} onClick={() => setFocusEntry({ id: panelEntry.id, mode: focusEntry!.mode === "full" ? "panel" : "full" })}>{focusEntry!.mode === "full" ? "⇥" : "⇤"}</button>
                   <button type="button" className="bicon" aria-label="Close the side panel" onClick={() => setFocusEntry(null)}>✕</button>
                 </div>
-                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} onDeleted={() => dropEntry(panelEntry.id)} startEditing focused /></div>
+                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} onDeleted={() => dropEntry(panelEntry.id)} tagging={tagging(panelEntry)} startEditing focused /></div>
               </div>
             )}
             {focusMode === "full" && dock}

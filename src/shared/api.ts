@@ -870,6 +870,10 @@ export interface WorkEntry {
   rev?: string;
   /** The vault it's in (when the Projects view reads several). */
   vault?: string;
+  /** llacer's questions or suggestions about it, to talk through (⚑). */
+  flags?: string[];
+  /** llacer is reviewing it in the background (Today, after "Append as written"), or couldn't (why). */
+  tagging?: { going?: true; error?: string };
 }
 
 export interface WorkDraft {

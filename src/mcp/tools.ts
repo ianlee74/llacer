@@ -368,6 +368,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     review: z.enum(["pending", "approved"]).optional(),
     research_run: z.string().optional(),
     follow_ups: z.array(z.string()).optional().describe("Shortcut: each becomes a To Do task linked to this entry (see todos_created). Use add_todo for gaps, questions or due dates."),
+    flags: z.array(z.string()).optional().describe("Flags the entry for the user to talk through with you: one short line per question or suggestion (a person or place not in the vault yet, something unclear). Shown as ⚑ on Today; replaces the list, [] clears it once discussed."),
     intake: z.array(intakeItem).optional().describe("What was eaten or drunk (replaces the list on update_entry_meta; [] clears it)"),
     activity: z.array(activityItem).optional().describe("Exercise (replaces the list on update_entry_meta)"),
     weight: weightField.nullable().optional(),

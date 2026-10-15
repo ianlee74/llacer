@@ -511,3 +511,56 @@ test("Converse API: suggestions, chip refs and peeks", async () => {
     await close();
   }
 });
+
+test("a turn stopped on the server ends now, and the worker lets go of it for the next one", async () => {
+  const { server, api, cookie, close } = await setup();
+  try {
+    const job = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ text: "hang" }) })).data;
+    const res = await fetch(`${server.origin}/api/jobs/${job.id}/stream`, { headers: { cookie } });
+    const reader = res.body!.getReader();
+    let seen = "";
+    while (!seen.includes("working")) seen += new TextDecoder().decode((await reader.read()).value);
+    server.jobs.cancel(job.id);
+    for (let r = await reader.read(); !r.done; r = await reader.read()) seen += new TextDecoder().decode(r.value);
+    assert.match(seen, /Stopped\./);
+    assert.match(seen, /event: end/);
+    assert.equal((await api(`/api/jobs/${job.id}`)).data.status, "error");
+    // The worker heard (on its next check-in) and is free: the next turn runs.
+    const next = (await api("/api/jobs", { method: "POST", body: JSON.stringify({ text: "hello" }) })).data;
+    const replay = await (await fetch(`${server.origin}/api/jobs/${next.id}/stream`, { headers: { cookie } })).text();
+    assert.match(replay, /"ok":true/);
+  } finally {
+    await close();
+  }
+});
+
+test("Today's background review of an entry: shows on the entry, stops, starts over, and says when it can't run", async () => {
+  const { v, server, api, close } = await setup({ worker: false });
+  try {
+    const e = await v.createEntry({ title: "Climbing", body: "Climbed with Sam." });
+    const tagging = `/api/work/entries/${e.id}/tagging`;
+    server.jobs.workerSeen = Date.now(); // a worker is about
+    assert.deepEqual((await api(tagging, { method: "POST", body: "{}" })).data, { tagging: { going: true } });
+    const shown = (await api(`/api/work/entries/${e.id}`)).data;
+    assert.deepEqual(shown.tagging, { going: true });
+    const conv = (await api("/api/conversations")).data.items;
+    assert.ok(conv.some((c: any) => c.archived && c.running), "its conversation is archived from the start");
+
+    // Starting over stops the first; stopping leaves nothing going.
+    await api(tagging, { method: "POST", body: "{}" });
+    const jobs = [...(server.jobs as any).jobs.values()];
+    assert.equal(jobs.filter((j: any) => j.status === "queued").length, 1);
+    assert.equal(jobs.filter((j: any) => j.status === "error").length, 1);
+    assert.match(jobs[0].text, new RegExp(`Tag journal entry ${e.id}`));
+    assert.deepEqual((await api(tagging, { method: "DELETE" })).data, { stopped: true });
+    assert.equal((await api(`/api/work/entries/${e.id}`)).data.tagging, undefined);
+
+    // No worker to run it: it says so instead of spinning.
+    server.jobs.workerSeen = 0;
+    await api(tagging, { method: "POST", body: "{}" });
+    const day = (await api("/api/work/today")).data;
+    assert.deepEqual(day.entries.find((x: any) => x.id === e.id).tagging, { error: "the worker isn't running" });
+  } finally {
+    await close();
+  }
+});

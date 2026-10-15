@@ -76,6 +76,8 @@ export interface EntryInput {
   research_run?: string;
   /** Each becomes a To Do task linked to the entry (kept encrypted on private entries). */
   follow_ups?: string[];
+  /** llacer's questions or suggestions about the entry, one line each; [] clears them. */
+  flags?: string[];
   /** What was eaten or drunk: foods from the food library (see Foods). */
   intake?: IntakeInput[];
   /** Exercise; calories come from METs when not given. */
@@ -474,6 +476,7 @@ export class LocalVault {
       review: input.review,
       research_run: input.research_run,
       follow_ups: opts.private ? input.follow_ups : undefined, // public: tracked as to-dos instead
+      flags: cleanFlags(input.flags),
     };
     meta.events = this.normalizeEvents(input.events ?? [], []);
     await this.applyHealth(meta, input);
@@ -854,6 +857,7 @@ export class LocalVault {
       // A move to another project takes the old one out of the entry's topics (unless the text links it).
       if (oldProject && oldProject !== m.project && !wikilinks(entry.body).includes(oldProject)) m.topics = m.topics.filter((t) => t !== oldProject);
     }
+    if (patch.flags !== undefined) m.flags = cleanFlags(patch.flags);
     if (patch.occurred) m.occurred = normalizeDate(patch.occurred);
     if (patch.end) m.end = normalizeDate(patch.end);
     if (patch.tags || patch.add_tags || patch.remove_tags) {
@@ -2017,6 +2021,12 @@ function renderLogged(m: EntryMeta, vault: LocalVault): string[] {
 /** A private entry is encrypted whole, so its own `<private>` marks are just text. */
 function unwrapParts(body: string): string {
   return replaceParts(body, (p) => p.text?.trim() ?? "");
+}
+
+/** An entry's flags, trimmed; none at all is no field. */
+function cleanFlags(flags?: string[]): string[] | undefined {
+  const out = uniq((flags ?? []).map((f) => String(f).trim()).filter(Boolean));
+  return out.length ? out : undefined;
 }
 
 /** Entry metadata to hand out: the private parts' ciphertext becomes their count. */

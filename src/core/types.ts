@@ -73,6 +73,8 @@ export interface EntryMeta {
   review?: "pending" | "approved";
   research_run?: string;
   follow_ups?: string[];
+  /** What llacer would like to ask or suggest about the entry (new people or places, questions); cleared once talked through. */
+  flags?: string[];
   /** What was eaten or drunk (foods in the food library; see src/core/health.ts). */
   intake?: IntakeItem[];
   /** Exercise. */

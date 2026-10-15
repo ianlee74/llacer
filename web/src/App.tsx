@@ -24,7 +24,7 @@ import { canListen, canSpeak, Listener, listenProblem, useReadAloud } from "./sp
 import { VoiceMode } from "./VoiceMode.tsx";
 import { Explore } from "./Explore.tsx";
 import { Today } from "./Today.tsx";
-import { newCheckIn, storeCheckIn, storedCheckIn, type OpenCheckIn } from "./work/CheckIn.tsx";
+import { newCheckIn, newDiscussion, storeCheckIn, storedCheckIn, type OpenCheckIn } from "./work/CheckIn.tsx";
 import { Work } from "./work/Work.tsx";
 import { Health } from "./Health.tsx";
 import { SearchPalette } from "./Search.tsx";
@@ -261,15 +261,21 @@ export function App() {
   const journalToday = useCallback(() => {
     go({ view: "today" });
     setCheckIn((open) => {
-      if (open && storedCheckIn()?.id === open.id) return open;
+      if (open && !open.title && storedCheckIn()?.id === open.id) return open;
       const next = newCheckIn(newId());
       storeCheckIn(next);
       return next;
     });
   }, [go]);
+  /** A talk about a flagged entry (its ⚑ on Today), in the check-in's panel. */
+  const discuss = useCallback((seed: string, title: string) => {
+    const next = newDiscussion(newId(), seed, title);
+    storeCheckIn(next);
+    setCheckIn(next);
+  }, []);
   // Once the check-in has sent its first message, it mustn't send it again (Today remounting).
   useEffect(() => {
-    if (checkIn?.seed && route.view === "today") setCheckIn({ id: checkIn.id, date: checkIn.date });
+    if (checkIn?.seed && route.view === "today") setCheckIn({ id: checkIn.id, date: checkIn.date, title: checkIn.title });
   }, [checkIn, route.view]);
   const closeCheckIn = () => { setCheckIn(null); storeCheckIn(null); };
   // The toast's "Journal now" opens /?journal: start the check-in once, then tidy the address.
@@ -597,7 +603,7 @@ export function App() {
         )}
       </div>
       {route.view === "today" && (
-        <Today date={route.date} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} onCheckIn={journalToday}
+        <Today date={route.date} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} onCheckIn={journalToday} onDiscuss={discuss}
           checkIn={checkIn} onCloseCheckIn={closeCheckIn} onTurnDone={() => { void refresh(); loadConversations(); }}
           onConverse={(id) => { setAside(null); setPlaceholder(null); chat.open(id); closeCheckIn(); go({ view: "converse" }); }}
           unlocked={isUnlocked} onSignedOut={() => setSignedIn(false)} dock={phone ? undefined : dock}

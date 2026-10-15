@@ -1,6 +1,7 @@
 // The daily check-in (journal-today) on Today: a conversation with llacer in Today's side panel,
 // beside the journal it writes into. The journal nudge, its toast and "Check in with llacer" open
-// it. It's an ordinary conversation, so it's in Converse's history too ("Open in Converse").
+// it. It's an ordinary conversation, so it's in Converse's history too ("Open in Converse"). A
+// flagged entry's ⚑ opens a talk about it in the same panel.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useChat, type Reply } from "../chat.ts";
 import { Message } from "../Message.tsx";
@@ -9,27 +10,35 @@ import { Message } from "../Message.tsx";
 export const CHECK_IN = "Journal today";
 
 /** The check-in open on Today, kept across a reload for the rest of the day (`date`: when it started). */
-export interface OpenCheckIn { id: string; date: string; seed?: string }
+export interface OpenCheckIn {
+  id: string; date: string; seed?: string;
+  /** A talk about a flagged entry instead of the check-in: the panel's heading. */
+  title?: string;
+}
 const KEY = "llacer.checkin";
 const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10); };
 export function storedCheckIn(): OpenCheckIn | null {
   try {
     const c = JSON.parse(localStorage.getItem(KEY) ?? "null") as OpenCheckIn | null;
-    return c?.id && c.date === today() ? { id: c.id, date: c.date } : null;
+    return c?.id && c.date === today() ? { id: c.id, date: c.date, title: c.title } : null;
   } catch { return null; }
 }
 export function storeCheckIn(c: OpenCheckIn | null) {
   try {
-    if (c) localStorage.setItem(KEY, JSON.stringify({ id: c.id, date: c.date }));
+    if (c) localStorage.setItem(KEY, JSON.stringify({ id: c.id, date: c.date, title: c.title }));
     else localStorage.removeItem(KEY);
   } catch { /* private window: it lasts until the page reloads */ }
 }
 /** A new check-in, starting now. */
 export const newCheckIn = (id: string): OpenCheckIn => ({ id, date: today(), seed: CHECK_IN });
+/** A talk about a flagged entry, in the same panel, starting with `seed`. */
+export const newDiscussion = (id: string, seed: string, title: string): OpenCheckIn => ({ id, date: today(), seed, title });
 
-export function CheckIn({ id, seed, unlockedNow, onUnlock, onSignedOut, onTurnDone, onConverse, onClose }: {
+export function CheckIn({ id, seed, title, unlockedNow, onUnlock, onSignedOut, onTurnDone, onConverse, onClose }: {
   /** The check-in's conversation. */
   id: string;
+  /** The heading, for a talk about a flagged entry (default: the check-in's). */
+  title?: string;
   /** The first message, when the check-in starts now (otherwise it's read back from the server). */
   seed?: string;
   unlockedNow: boolean; onUnlock(): void; onSignedOut(): void;
@@ -71,7 +80,7 @@ export function CheckIn({ id, seed, unlockedNow, onUnlock, onSignedOut, onTurnDo
   return (
     <div className="checkin-panel">
       <div className="fhead">
-        <span className="ttl">Check-in with llacer</span>
+        <span className="ttl">{title ?? "Check-in with llacer"}</span>
         <button type="button" className="pill-btn" onClick={onConverse} title="Carry on in Converse">Open in Converse</button>
         <button type="button" className="bicon" aria-label="Close the check-in" title="Close (it stays in Converse's history)" onClick={onClose}>✕</button>
       </div>
