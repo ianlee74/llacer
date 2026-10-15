@@ -1314,8 +1314,15 @@ textarea.fin { height: auto; padding: 8px 10px; }
 
 /* Health: a day's food, exercise and weight; trends; the food library (Health.tsx) */
 .health-view { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; container-type: inline-size; }
-.health-view .whead { justify-content: space-between; }
-.health-view .whead .date span { min-width: 12ch; text-align: center; }
+/* Header: the date (or the Trends range) on the left like Today's; the tabs centered on the page. */
+.health-view .whead { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+.health-view .whead > :not(.h-tabs) { grid-column: 1; grid-row: 1; justify-self: start; }
+.health-view .whead .h-tabs { grid-column: 2; grid-row: 1; }
+@container (max-width: 640px) {
+  .health-view .whead { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+  .health-view .whead .h-tabs { grid-column: 1; grid-row: 1; }
+  .health-view .whead > :not(.h-tabs) { grid-row: 2; justify-self: center; }
+}
 .health-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 28px; }
 .health-day, .health-trends { max-width: 960px; margin: 0 auto; display: grid; gap: 12px; }
 .health-loading { padding: 16px; }
