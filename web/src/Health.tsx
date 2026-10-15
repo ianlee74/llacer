@@ -42,12 +42,6 @@ export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }:
   return (
     <div className="health-view">
       <div className="whead">
-        <nav className="seg" aria-label="Health">
-          {tabs.map((t) => (
-            <button key={t.id} type="button" aria-pressed={tab === t.id}
-              onClick={() => go(t.id === "day" ? { view: "health", date } : t.id === "trends" ? { view: "health", tab: "trends", range } : { view: "health", tab: t.id })}>{t.label}</button>
-          ))}
-        </nav>
         {tab === "day" && (
           <div className="date">
             <button type="button" className="iconbtn" aria-label="The day before" onClick={() => go({ view: "health", date: shift(day, -1) })}>‹</button>
@@ -65,6 +59,12 @@ export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }:
             ))}
           </nav>
         )}
+        <nav className="seg h-tabs" aria-label="Health">
+          {tabs.map((t) => (
+            <button key={t.id} type="button" aria-pressed={tab === t.id}
+              onClick={() => go(t.id === "day" ? { view: "health", date } : t.id === "trends" ? { view: "health", tab: "trends", range } : { view: "health", tab: t.id })}>{t.label}</button>
+          ))}
+        </nav>
       </div>
       <div className="health-body">
         {tab === "day" && <DayView day={day} go={go} reloadKey={reloadKey} />}
