@@ -12,7 +12,7 @@ import { generateKeypair, protectIdentity } from "../src/core/crypto.ts";
 import { UnlockPrompt } from "../src/core/unlock.ts";
 import { McpContext } from "../src/mcp/tools.ts";
 import { LlacerServer, browserToken } from "../src/server/server.ts";
-import { ClaudeCodeEngine, childEnv, cliToolFlags, explain, translate } from "../src/agent/claude-code.ts";
+import { ClaudeCodeEngine, childEnv, cliToolFlags, explain, signInHelp, translate } from "../src/agent/claude-code.ts";
 import { Worker } from "../src/agent/worker.ts";
 import { systemPrompt, toolPolicy } from "../src/agent/prompts.ts";
 
@@ -379,6 +379,12 @@ test("prompts, tool policy and stream-json translation", () => {
   assert.match(explain('API Error: 400 {"message":"\\"thinking.type.enabled\\" is not supported for this model."}'), /claude update/);
   assert.deepEqual(childEnv({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "x", ANTHROPIC_BASE_URL: "http://proxy", PATH: "p" }), { PATH: "p" });
   assert.deepEqual(childEnv({ ANTHROPIC_BASE_URL: "http://mine", PATH: "p" }), { ANTHROPIC_BASE_URL: "http://mine", PATH: "p" });
+  // A setup-token is the operator's own sign-in (a container), unless it's a parent session's.
+  assert.deepEqual(childEnv({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x", CLAUDE_CODE_SESSION_ID: "x", PATH: "p" }), { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x", PATH: "p" });
+  assert.deepEqual(childEnv({ CLAUDECODE: "1", CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x", PATH: "p" }), { PATH: "p" });
+  assert.match(signInHelp({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" }), /claude setup-token/);
+  assert.match(signInHelp({ CLAUDECODE: "1", CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" }), /\/login/);
+  assert.match(signInHelp({}), /\/login/);
   assert.deepEqual(translate({ type: "result", is_error: true, result: "boom", num_turns: 1, duration_ms: 3 }), [{ t: "result", ok: false, turns: 1, duration_ms: 3, error: "boom" }]);
 });
 

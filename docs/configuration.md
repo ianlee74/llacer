@@ -21,6 +21,7 @@ in the app folder. Nothing here lives in the vault.
 | `LLACER_LINK_LISTEN` | `llacer serve`, `llacer link add` | not set (off) | Lets other computers' llacer reach this one's vaults over the local network (see *Vaults on other computers*): a port (`4824`, every interface) or `host:port` (`192.168.1.20:4824`). Plain HTTP that serves only `/link` and `/healthz`; every link request is encrypted and authenticated with its own key. Allow the port through the firewall for your home network only. Not needed between two llacers on one computer, or over `LLACER_PUBLIC_ORIGIN`. |
 | `LLACER_LISTEN_HOST` | `llacer serve` | `0.0.0.0` | With `LLACER_BEHIND_PROXY`: the address the proxy's listener binds to (`127.0.0.1` when the proxy runs beside llacer, for example). Not allowed without it. |
 | `LLACER_LOG_FORMAT` | `llacer serve`, `llacer worker` | `text` (`json` in the container image) | `json` prints one JSON object per line on stdout (`time`, `level`, `source`, `msg`, and an audit event's fields) for a log collector. Neither format ever includes request paths, vault content, passphrases, cookies or tokens. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | `llacer serve`, `llacer worker` | not set | Signs Claude Code in with your own Claude subscription where no one can run /login (a container or server): a one-year token from `claude setup-token`. Passed to Claude Code only, and not when llacer is started from inside a Claude Code session. Never share it or bake it into an image; see [container.md](container.md#chat-engines-in-a-container). |
 | `ANTHROPIC_API_KEY` | `llacer serve`, `llacer worker` | not set | Turns on the API-key fallback (below). Never passed to Claude Code. |
 | `LLACER_API_MODEL` | the API fallback | `claude-sonnet-5-5` | The model the fallback uses. |
 | `LLACER_API_EFFORT` | the API fallback | `medium` | `low`, `medium`, `high`, `xhigh` or `max`. Lower is cheaper and faster; higher thinks harder. |
@@ -257,9 +258,10 @@ container's IP); on 127.0.0.1 it keeps the host check. See [container.md](contai
 Chat turns run in one of two engines:
 
 1. **Claude Code** (`claude -p`) on your Claude subscription. This is always preferred.
-   It's unavailable when the `claude` command isn't found, when it isn't signed in
-   (`claude auth status`), or after a run failed to authenticate. Those checks never make a
-   model call.
+   It signs in with the CLI's own claude.ai login, or with `CLAUDE_CODE_OAUTH_TOKEN` where
+   there's no one to run /login (a container). It's unavailable when the `claude` command isn't
+   found, when it isn't signed in (`claude auth status`), or after a run failed to authenticate
+   (with a token, usually because it expired). Those checks never make a model call.
 2. **The Claude API**, with `ANTHROPIC_API_KEY`. This spends API credits, so it's only a
    fallback:
    - It's used only while Claude Code is unavailable.
@@ -281,7 +283,8 @@ Chat turns run in one of two engines:
 Without a key, a turn that can't run on Claude Code ends with how to fix Claude Code.
 
 `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are removed from Claude Code's environment, so it
-always uses your claude.ai login and never bills the key without asking.
+always uses your claude.ai login (or `CLAUDE_CODE_OAUTH_TOKEN`) and never bills the key without
+asking.
 
 ## What goes to Anthropic
 

@@ -30,7 +30,11 @@ docker build -t llacer .
 - `HEALTHCHECK` calls `/healthz` (below) every 30 seconds.
 - `.dockerignore` keeps `.env`, `*.pem`, `*.key`, `.git`, `.claude`, `node_modules`, `test/` and
   `docs/` out of the build context.
-- The image bakes in no API key and no remote-access settings. You set them when you run it.
+- Claude Code (`@anthropic-ai/claude-code`) is installed at a pinned version
+  (`CLAUDE_CODE_VERSION`, a build argument), with its auto-updater off. Rebuild the image to
+  update it.
+- The image bakes in no token, no API key and no remote-access settings. You set them when you
+  run it.
 
 ## First run: the vault
 
@@ -55,7 +59,7 @@ llacer that's the setup:
 docker run -d --name llacer -p 127.0.0.1:8080:8080 -v llacer-data:/data \
   -e LLACER_PUBLIC_ORIGIN=https://llacer.example.com \
   -e LLACER_BEHIND_PROXY=true \
-  -e ANTHROPIC_API_KEY \
+  -e CLAUDE_CODE_OAUTH_TOKEN \
   llacer
 ```
 
@@ -164,25 +168,41 @@ keeps the audit events too.
 
 `llacer serve` runs the chat worker in the same process, as on the PC. In the container:
 
-- **The API engine is the norm.** The image doesn't include Claude Code, so the Claude Code
-  engine reports "`claude` not found" and is unavailable. Nothing else is needed for that: the
-  check is `claude --version`, never a model call. With `ANTHROPIC_API_KEY` set, the first
-  message of each conversation asks "Use API credits for this conversation?", and a yes runs the
-  rest of that conversation on the API. The rules are the same as on the PC; see
-  [configuration.md](configuration.md#chat-engines). Pass the key from your host's secret store
-  (`-e ANTHROPIC_API_KEY` reads it from your shell; on Azure, a secret reference). Never put it
-  in the image.
-- **Without a key** chat turns end with how to fix Claude Code. Explore, Projects, unlocking and
-  everything else still work.
+- **Claude Code, on your subscription, is the norm.** The image includes Claude Code, but no one
+  can run /login inside a container. Instead, on any computer where you're signed in to Claude,
+  run:
+
+  ```bash
+  claude setup-token
+  ```
+
+  It prints a token that lasts a year (it needs a Pro, Max, Team or Enterprise plan). Pass it as
+  `CLAUDE_CODE_OAUTH_TOKEN` from your host's secret store (`-e CLAUDE_CODE_OAUTH_TOKEN` reads it
+  from your shell; on Azure, a secret reference). Chat, including from your phone, then runs on
+  your subscription with no API credits and no "Use API credits?" question. llacer passes the
+  token to Claude Code and nothing else. When it expires or is revoked, chat turns say so: make a
+  new one, update the secret and restart the container.
+- **The token is yours alone.** It signs in to your Claude account, so use it only for your own
+  llacer. Never put it in an image, a repository or a shared config, and don't hand it to anyone
+  else. Anthropic doesn't allow routing other people's requests through a Claude subscription,
+  so an instance that serves other people must run on API keys (below). Everyone who runs their
+  own llacer uses their own token.
+- **The API key is the fallback.** With `ANTHROPIC_API_KEY` set and Claude Code unavailable (no
+  token, or a rejected one), the first message of each conversation asks "Use API credits for
+  this conversation?", and a yes runs the rest of that conversation on the API. The rules are
+  the same as on the PC; see [configuration.md](configuration.md#chat-engines). Pass the key the
+  same way as the token, never in the image. Setting both is fine: Claude Code is always
+  preferred.
+- **With neither,** chat turns end with how to sign Claude Code in. Explore, Projects, unlocking
+  and everything else still work. The availability check is `claude --version` and
+  `claude auth status`, never a model call.
 - **The worker stays inside the container.** `/worker/*` and `/mcp` only listen on the
   container's 127.0.0.1, so a `llacer worker` on another machine can't reach them. There's no
   need for one either: run `llacer serve` without `--no-worker`.
-- **Claude Code in a container is possible but not supported out of the box.** Build your own
-  image `FROM llacer` that installs the `claude` CLI. Keep the user's home folder on a volume so
-  its claude.ai login survives restarts, and sign in once with `docker exec -it llacer claude`.
-  llacer removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and every `CLAUDE_CODE_*` variable
-  from Claude Code's environment. So a login has to come from that saved sign-in, not from a
-  variable.
+- **Other variables stay out.** llacer removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and
+  every other `CLAUDE_CODE_*` variable from Claude Code's environment, so the key is never
+  billed without asking. Claude Code keeps its settings and session files in the container's
+  `/home/node/.claude`, which isn't on the volume. Nothing in it needs to survive a restart.
 
 ## One instance
 
@@ -207,7 +227,8 @@ which is a different trust decision from the home PC. Read [SECURITY.md](../SECU
    - minimum and maximum replicas `1`;
    - a custom domain `llacer.example.com` with a managed certificate;
    - environment variables `LLACER_PUBLIC_ORIGIN=https://llacer.example.com` and
-     `LLACER_BEHIND_PROXY=true`, and `ANTHROPIC_API_KEY` as a secret reference (or from Key Vault).
+     `LLACER_BEHIND_PROXY=true`, and `CLAUDE_CODE_OAUTH_TOKEN` (and optionally `ANTHROPIC_API_KEY`)
+     as a secret reference (or from Key Vault).
 
    The ingress keeps `Host`, sets `X-Forwarded-Proto` and appends `X-Forwarded-For`, which is
    what llacer needs. Its health probes can use `/healthz`.
