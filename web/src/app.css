@@ -1004,6 +1004,13 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .prio.P3 { color: var(--fg-2); }
 /* a to-do's actions: ✎ (write an entry about it, on Today) shows on hover or focus, then its priority */
 .todo-acts { display: inline-flex; align-items: center; gap: 2px; }
+.prio-wrap { position: relative; display: inline-flex; }
+.prio-menu { width: 170px; }
+.prio-menu.down { bottom: auto; top: calc(100% + 4px); }
+.prio-menu.up { bottom: calc(100% + 4px); }
+.prio-menu .mi { display: flex; align-items: center; gap: 10px; padding: 6px 8px; }
+.prio-menu .mi .prio { pointer-events: none; }
+.prio-menu .mi.on { background: var(--surface); }
 .todo .jot { min-width: 24px; height: 22px; font-size: 13px; opacity: 0; }
 .todo:hover .jot, .todo .jot:focus-visible, .todo-wrap.open .jot { opacity: 1; }
 @media (hover: none) { .todo .jot { opacity: 1; } }

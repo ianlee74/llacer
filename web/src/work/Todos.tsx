@@ -1,14 +1,16 @@
 // To-dos in the Projects view: today's panel (reminders with a NOW line, and the work to-dos that
 // matter today) and a project's full list. Click a to-do to open it: change its title, notes, due
 // date and time, priority or project, mark it done, delete it, or move it. Click a priority to
-// cycle P1, P2, P3 or none; drag ⋮⋮ or press Alt ↑/↓ to set your own order. Where the view
+// pick another from its menu; drag ⋮⋮ or press Alt ↑/↓ to set your own order. Where the view
 // offers it (Today), clicking a to-do starts a journal entry about it and ✎ opens it instead.
 import { Fragment, useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api, PRIORITIES, type Priority, type Reminder, type WorkProject, type WorkTodo } from "../api.ts";
 import { VaultDot } from "../Vaults.tsx";
 
-// Clicking a priority: none, then "!!!" (do today), P1, P2, P3, and back to none.
-const NEXT: Record<string, Priority | "none"> = { none: "P0", P0: "P1", P1: "P2", P2: "P3", P3: "none" };
+// The priority menu's choices, in order.
+const PRIO_CHOICES: { p: Priority | "none"; label: string }[] = [
+  { p: "P0", label: "Do today" }, { p: "P1", label: "High" }, { p: "P2", label: "Medium" }, { p: "P3", label: "Low" }, { p: "none", label: "No priority" },
+];
 /** How a priority reads: P0 is "!!!" (do today). */
 export const prioLabel = (p?: Priority) => (p === "P0" ? "!!!" : p ?? "–");
 const dueLabel = (due?: string) => {
@@ -61,13 +63,53 @@ export function TodoRow({ t, projects, onChange, drag, gutter, onMove, onJournal
           : <button type="button" className="todo-main" aria-expanded={open} title={open ? "Close" : "Open this to-do"} onClick={toggle}>{label}</button>}
         <span className="todo-acts">
           {onJournal && <button type="button" className="bicon jot" aria-expanded={open} title={open ? "Close" : "Edit this to-do"} aria-label={`Edit "${t.title}"`} onClick={toggle}>✎</button>}
-          <button type="button" className={`prio ${t.priority ?? "none"}`} disabled={busy} title={t.priority === "P0" ? "Do today. Click to change the priority" : "Priority: click to change"} aria-label={`Priority ${t.priority === "P0" ? "do today" : t.priority ?? "none"}; change`}
-            onClick={() => void patch({ priority: NEXT[t.priority ?? "none"] })}>{prioLabel(t.priority)}</button>
+          <PrioMenu value={t.priority} disabled={busy} onPick={(priority) => void patch({ priority })} />
         </span>
       </div>
       {open && <TodoEditor t={t} projects={projects} onMove={onMove} onClose={() => setOpen(false)}
         onChange={(next) => onChange(next && next.status === "open" ? next : null)} />}
     </div>
+  );
+}
+
+/** A to-do's priority chip; clicking it opens a menu of the priorities to pick from. */
+function PrioMenu({ value, disabled, onPick }: { value?: Priority; disabled: boolean; onPick(p: Priority | "none"): void }) {
+  const [open, setOpen] = useState<false | "down" | "up">(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+  // Opens upward when the list it's in (or the window) hasn't room for it below.
+  function toggle() {
+    if (open) return setOpen(false);
+    let bottom = window.innerHeight;
+    for (let el = wrap.current?.parentElement; el; el = el.parentElement) {
+      if (/(auto|scroll|hidden)/.test(getComputedStyle(el).overflowY)) { bottom = Math.min(bottom, el.getBoundingClientRect().bottom); break; }
+    }
+    setOpen((wrap.current?.getBoundingClientRect().bottom ?? 0) + 200 > bottom ? "up" : "down");
+  }
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  const current = value ?? "none";
+  return (
+    <span className="prio-wrap" ref={wrap}>
+      <button type="button" className={`prio ${current}`} disabled={disabled} aria-haspopup="menu" aria-expanded={!!open}
+        title={value === "P0" ? "Do today. Click to change the priority" : "Priority: click to change"} aria-label={`Priority ${value === "P0" ? "do today" : value ?? "none"}; change`}
+        onClick={toggle}>{prioLabel(value)}</button>
+      {open && (
+        <span className={`menu prio-menu ${open}`} role="menu">
+          {PRIO_CHOICES.map((c) => (
+            <button key={c.p} type="button" role="menuitemradio" aria-checked={c.p === current} className={`mi${c.p === current ? " on" : ""}`}
+              onClick={() => { setOpen(false); if (c.p !== current) onPick(c.p); }}>
+              <span className={`prio ${c.p}`}>{prioLabel(c.p === "none" ? undefined : c.p)}</span>{c.label}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
   );
 }
 
