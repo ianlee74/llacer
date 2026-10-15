@@ -4,7 +4,7 @@
 #   docker run -it --rm -v llacer-data:/data llacer init          # once: the vault and its passphrase
 #   docker run -d --name llacer -p 8080:8080 -v llacer-data:/data \
 #     -e LLACER_PUBLIC_ORIGIN=https://llacer.example.com -e LLACER_BEHIND_PROXY=true \
-#     -e ANTHROPIC_API_KEY llacer
+#     -e CLAUDE_CODE_OAUTH_TOKEN llacer        # or -e ANTHROPIC_API_KEY, or both
 #
 # Node 24 runs the TypeScript directly, so the server needs no build; only web/ is built.
 
@@ -22,6 +22,12 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+# Claude Code, so chat can run on the operator's own Claude subscription: pass a token from
+# `claude setup-token` as CLAUDE_CODE_OAUTH_TOKEN at run time. Without one it reports itself
+# signed out and the API key (if any) is the fallback. Pinned; the image is rebuilt to update it.
+ARG CLAUDE_CODE_VERSION=2.1.294
+RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
+ENV DISABLE_AUTOUPDATER=1
 COPY LICENSE ./
 COPY bin/ bin/
 COPY src/ src/

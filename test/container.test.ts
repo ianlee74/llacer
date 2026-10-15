@@ -304,7 +304,7 @@ test("logs: JSON lines for a container, and nothing from a locked vault in them"
   }
 });
 
-test("the image: node:24-slim, web/ built, llacer serve as a non-root user, /healthz checked, no local secrets copied", () => {
+test("the image: node:24-slim, web/ built, Claude Code pinned, llacer serve as a non-root user, /healthz checked, no local secrets copied", () => {
   const docker = readFileSync(path.join(REPO, "Dockerfile"), "utf8");
   const froms = [...docker.matchAll(/^FROM (\S+)/gm)].map((m) => m[1]);
   assert.ok(froms.length > 0 && froms.every((f) => f === "node:24-slim"), froms.join(", "));
@@ -316,7 +316,9 @@ test("the image: node:24-slim, web/ built, llacer serve as a non-root user, /hea
   assert.match(docker, /^CMD \["serve", "--no-open"\]$/m);
   assert.match(docker, /LLACER_LOG_FORMAT=json/);
   const code = docker.split("\n").filter((l) => !l.startsWith("#")).join("\n");
-  assert.doesNotMatch(code, /ANTHROPIC_API_KEY|LLACER_BEHIND_PROXY|LLACER_PUBLIC_ORIGIN/, "no key or remote access baked in: both are the operator's choice at run time");
+  assert.doesNotMatch(code, /ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN|LLACER_BEHIND_PROXY|LLACER_PUBLIC_ORIGIN/, "no key, token or remote access baked in: all are the operator's choice at run time");
+  assert.match(code, /npm install -g [^\n]*@anthropic-ai\/claude-code@\$\{CLAUDE_CODE_VERSION\}/, "Claude Code is in the image, at a pinned version");
+  assert.match(code, /^ARG CLAUDE_CODE_VERSION=\d+\.\d+\.\d+$/m);
   const ignore = readFileSync(path.join(REPO, ".dockerignore"), "utf8").split("\n").map((l) => l.trim());
   for (const p of [".env", "*.pem", "*.key", ".git", "**/node_modules", ".claude"]) assert.ok(ignore.includes(p), p);
 });
