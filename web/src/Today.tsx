@@ -22,13 +22,15 @@ import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager } from "./work/Templates.tsx";
 import { NextReminder, PRIORITY_RANK, sameDayAndPriority, TodoItems } from "./work/Todos.tsx";
 
-/** The heading a to-do goes under in Today's list: "!!!", then its due day, or none. */
+/** The heading a to-do goes under in Today's list: "!!!", overdue (all together), then its due day, or none. */
 function dueHeading(t: WorkTodo, today: string): string {
   if (t.priority === "P0") return "!!! Do today";
   const d = t.due?.slice(0, 10);
   if (!d) return "No due date";
-  const label = new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-  return d < today ? `Overdue · ${label}` : d === today ? "Today" : d === shift(today, 1) ? "Tomorrow" : label;
+  if (d < today) return "Overdue";
+  if (d === today) return "Today";
+  if (d === shift(today, 1)) return "Tomorrow";
+  return new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 }
 import { discussMessage } from "./work/Review.tsx";
 
