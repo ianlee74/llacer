@@ -551,8 +551,8 @@ test("Today's background review of an entry: shows on the entry, stops, starts o
     const jobs = [...(server.jobs as any).jobs.values()];
     assert.equal(jobs.filter((j: any) => j.status === "queued").length, 1);
     assert.equal(jobs.filter((j: any) => j.status === "error").length, 1);
-    assert.match(jobs[0].text, new RegExp(`Tag journal entry ${e.id}`));
-    for (const tool of ["upsert_topic", "upsert_place", "resolve_place", "list_todos", "resolve_todo"]) assert.match(jobs[0].text, new RegExp(tool), `the review may use ${tool}`);
+    assert.match(jobs[0].text, new RegExp(`Review journal entry ${e.id}`));
+    for (const tool of ["find_topic", "upsert_topic", "resolve_place", "upsert_place", "edit_entry", "update_entry_meta", "list_todos", "resolve_todo"]) assert.match(jobs[0].text, new RegExp(tool), `the review may use ${tool}`);
     assert.deepEqual((await api(tagging, { method: "DELETE" })).data, { stopped: true });
     assert.equal((await api(`/api/work/entries/${e.id}`)).data.tagging, undefined);
 

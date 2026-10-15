@@ -128,7 +128,7 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, ta
           {entry.private && <span className="bmeta priv-tag">private</span>}
           <b className="btitle">{entry.title}</b>
           <span className="spacer" />
-          {entry.tagging?.going && <span className="bmeta tagging" role="status" title="llacer is linking the people, places and topics it mentions (adding new people and places), and closing to-dos it says are done. Editing the entry stops it; saving a change starts it over.">llacer is reviewing…</span>}
+          {entry.tagging?.going && <span className="bmeta tagging" role="status" title="llacer is reviewing it the way it reviews a draft: linking the people, places and topics it mentions (adding new ones), and closing to-dos it says are done. Editing the entry stops it; saving a change starts it over.">llacer is reviewing…</span>}
           {entry.tagging?.error && tagging && (
             <button type="button" className="linkbtn bmeta warn" title={`llacer couldn't review it: ${entry.tagging.error}. Click to try again.`}
               onClick={() => void tagging.start().catch((err) => setNotice((err as Error).message))}>Review didn't run · retry</button>
@@ -335,7 +335,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
           <button type="button" className={`btn-ghost${confirm ? " warn" : ""}`} onClick={() => void discard()} onBlur={() => setConfirm(false)}>{confirm ? "Discard for good?" : "Discard"}</button>
           {review
             ? <>
-                <button type="button" className="btn-ghost" disabled={busy} onClick={() => void append()} title="Save it to the journal now, exactly as written; llacer then links the people, places and topics it mentions, and closes to-dos it says are done, in the background">Append as written</button>
+                <button type="button" className="btn-ghost" disabled={busy} onClick={() => void append()} title="Save it to the journal now, exactly as written; llacer then reviews it in the background, the way it reviews a draft, flagging (⚑) what it would have asked">Append as written</button>
                 <button type="button" className="btn-primary" disabled={busy} onClick={() => void startReview()} title="llacer asks about anything unclear, then drafts the entry for you to approve">{busy ? "Starting…" : "Review with llacer"}</button>
               </>
             : <button type="button" className="btn-primary" disabled={busy} onClick={() => void append()}>{busy ? "Appending…" : "Append to log"}</button>}
