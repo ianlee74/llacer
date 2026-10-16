@@ -875,6 +875,8 @@ export interface WorkEntry {
   flags?: string[];
   /** llacer is reviewing it in the background (Today, after "Append as written"), or couldn't (why). */
   tagging?: { going?: true; error?: string };
+  /** Private parts of its text hidden while locked (each a `<private id="…"/>` placeholder in `body`). */
+  hidden_parts?: number;
 }
 
 export interface WorkDraft {
@@ -945,7 +947,7 @@ export interface DayMoment {
   /** Where it came from: a moment, an event, or the whole entry (not picked apart yet). */
   from: "moment" | "event" | "entry";
   /** The entry it's in. */
-  entry: { id: string; title: string; occurred: string; private?: boolean };
+  entry: { id: string; title: string; occurred: string; private?: boolean; /** Its private parts hidden while locked. */ hidden_parts?: number };
   vault?: string;
 }
 

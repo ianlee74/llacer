@@ -46,7 +46,7 @@ const momentAt = (m: DayMoment) => (m.at.length > 10 ? m.at.slice(0, 16) : `${m.
 const shortDay = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 /** One thing that happened, at its time (~ when that's a guess), and the entry that tells of it. */
-function MomentRow({ m, date, onOpen }: { m: DayMoment; date: string; onOpen(): void }) {
+function MomentRow({ m, date, onOpen, onUnlock }: { m: DayMoment; date: string; onOpen(): void; onUnlock(): void }) {
   const time = m.at.length > 10 ? `${m.approx ? "~" : ""}${m.at.slice(11, 16)}` : m.time_of_day ? m.time_of_day[0].toUpperCase() + m.time_of_day.slice(1) : "—";
   const written = m.entry.occurred.slice(0, 10) === date ? m.entry.occurred.slice(11, 16) : `${shortDay(m.entry.occurred)}, ${m.entry.occurred.slice(11, 16)}`;
   return (
@@ -57,6 +57,11 @@ function MomentRow({ m, date, onOpen }: { m: DayMoment; date: string; onOpen(): 
         <button type="button" className="linkbtn mfrom" onClick={onOpen}>
           {m.from === "entry" ? "The whole entry, not picked apart yet: " : "From "}“{m.entry.title}” · written {written}
         </button>
+        {!!m.entry.hidden_parts && (
+          <button type="button" className="linkbtn bmeta hidden-parts" onClick={onUnlock} title="Parts of the entry this comes from are private and hidden while locked. Click to unlock.">
+            ◌ {m.entry.hidden_parts} private part{m.entry.hidden_parts === 1 ? "" : "s"} · unlock
+          </button>
+        )}
       </div>
     </div>
   );
@@ -261,7 +266,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
       items.push({
         at: e.occurred.slice(11, 16), node: (
           <EntryCard key={e.id} entry={e} projects={projects} onChanged={setEntry} onDeleted={() => dropEntry(e.id)}
-            onDiscuss={() => onDiscuss(discussMessage(e), `About “${e.title}”`)} tagging={tagging(e)} focused={panelEntry?.id === e.id} onFocus={(mode) => setFocusEntry({ id: e.id, mode })} />
+            onDiscuss={() => onDiscuss(discussMessage(e), `About “${e.title}”`)} tagging={tagging(e)} focused={panelEntry?.id === e.id} onFocus={(mode) => setFocusEntry({ id: e.id, mode })} onUnlock={onUnlock} />
         ),
       });
     }
@@ -281,13 +286,13 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
       }
     }
     return items;
-  }, [day, dueToday, projects, templates, now, isToday, panelDraft, panelEntry?.id, fresh, unlocked]);
+  }, [day, dueToday, projects, templates, now, isToday, panelDraft, panelEntry?.id, fresh, unlocked, onUnlock]);
 
   // What happened that day, and the reminders that have fired, in time order.
   const happened = useMemo(() => {
     if (!day) return [];
     const items: { at: string; node: ReactNode }[] = (day.moments ?? []).map((m, i) => ({
-      at: momentAt(m), node: <MomentRow key={`m-${i}`} m={m} date={date} onOpen={() => openEntry(m)} />,
+      at: momentAt(m), node: <MomentRow key={`m-${i}`} m={m} date={date} onOpen={() => openEntry(m)} onUnlock={onUnlock} />,
     }));
     if (isToday) {
       for (const r of dueToday.filter((r) => r.time && r.time <= now)) {
@@ -295,7 +300,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
       }
     }
     return items.sort((a, b) => a.at.localeCompare(b.at)); // stable: moments at one time keep their order
-  }, [day, dueToday, now, isToday, date]);
+  }, [day, dueToday, now, isToday, date, onUnlock]);
   /** A moment's entry, among the entries on the day it was written. */
   function openEntry(m: DayMoment) {
     seek.current = m.entry.id;
@@ -323,6 +328,10 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     void loadDay();
   }
   const entries = (n: number) => `${n} entr${n === 1 ? "y" : "ies"}`;
+  /** Entries shown with private parts hidden (while locked). */
+  const hiddenIn = by === "happened"
+    ? new Set((day?.moments ?? []).filter((m) => m.entry.hidden_parts).map((m) => m.entry.id)).size
+    : (day?.entries ?? []).filter((e) => e.hidden_parts).length;
 
   async function addQuick(e: FormEvent) {
     e.preventDefault();
@@ -367,7 +376,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
           <div className="logwrap">
             <div className="log" aria-live="polite">
               {!day && <div className="skel" />}
-              {day?.locked && <div className="banner lock">◌ Private entries aren't shown while locked. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>}
+              {day?.locked && <div className="banner lock">◌ Private entries aren't shown while locked{hiddenIn > 0 ? `, and ${entries(hiddenIn)} here ${hiddenIn === 1 ? "has" : "have"} private parts hidden` : ""}. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>}
               {by === "entry" && day && log.length === 0 && <p className="muted log-empty">{isToday ? "Nothing in the journal yet today." : "Nothing in the journal that day."}</p>}
               {by === "entry" && log.map((i) => i.node)}
               {by === "happened" && day && (splitting > 0 || toSplit.length > 0) && (
@@ -432,7 +441,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
                   <button type="button" className="bicon" aria-label={focusEntry!.mode === "full" ? "Side panel" : "Full width"} onClick={() => setFocusEntry({ id: panelEntry.id, mode: focusEntry!.mode === "full" ? "panel" : "full" })}>{focusEntry!.mode === "full" ? "⇥" : "⇤"}</button>
                   <button type="button" className="bicon" aria-label="Close the side panel" onClick={() => setFocusEntry(null)}>✕</button>
                 </div>
-                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} onDeleted={() => dropEntry(panelEntry.id)} tagging={tagging(panelEntry)} startEditing focused /></div>
+                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} onDeleted={() => dropEntry(panelEntry.id)} tagging={tagging(panelEntry)} startEditing focused onUnlock={onUnlock} /></div>
               </div>
             )}
             {focusMode === "full" && dock}

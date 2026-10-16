@@ -275,6 +275,34 @@ test("Work API: private entries only while unlocked; locked, nothing about them 
   }
 });
 
+test("Work API: private parts are counted while locked, and made public by editing the marks away", async () => {
+  const { v, api, unlock, close } = await setup();
+  try {
+    const { id } = await v.createEntry({ title: "Checkup", occurred: `${today}T09:30:00`, body: "Saw Dr. Lin. <private>Blood pressure 150/95.</private> Then lunch." });
+    let day = (await api("/today?scope=all")).data;
+    let e = day.entries.find((x: any) => x.id === id);
+    assert.equal(e.hidden_parts, 1);
+    assert.doesNotMatch(JSON.stringify(day), /150\/95/);
+    assert.equal(day.moments.find((m: any) => m.entry.id === id).entry.hidden_parts, 1);
+
+    await unlock();
+    v.history.burstMs = 0;
+    day = (await api("/today?scope=all")).data;
+    e = day.entries.find((x: any) => x.id === id);
+    assert.equal(e.hidden_parts, undefined);
+    assert.match(e.body, /<private id="p1">Blood pressure 150\/95\.<\/private>/);
+    assert.equal(day.moments.find((m: any) => m.entry.id === id).entry.hidden_parts, undefined);
+    // Made public: the words stay, no longer encrypted.
+    const edited = (await api(`/entries/${id}`, "PATCH", { body: "Saw Dr. Lin. Blood pressure 150/95. Then <private>lunch</private>.", expected_rev: e.rev })).data;
+    assert.match(edited.body, /Blood pressure 150\/95\. Then <private id="p\d+">lunch<\/private>/);
+    const raw = await readFile(v.p((await v.loadEntry(id)).path), "utf8");
+    assert.match(raw, /Blood pressure 150\/95/);
+    assert.doesNotMatch(raw, /lunch/);
+  } finally {
+    await close();
+  }
+});
+
 test("Work API: behind sign-in", async () => {
   const { server, close } = await setup();
   try {

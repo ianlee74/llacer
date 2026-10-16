@@ -1,10 +1,13 @@
 // The one editor the Projects view uses everywhere (log entries, drafts, project pages): Markdown
 // in a textarea that grows as you type, a small toolbar, and Edit / Split / View. Ctrl E flips
 // between writing and reading. Saving is the caller's: useAutosave saves a moment after typing
-// stops and every 30 seconds regardless.
+// stops and every 30 seconds regardless. Where the text can hold private parts (journal entries and
+// drafts), ◌ keeps the selected words private (`<private>…</private>`, encrypted when saved), or,
+// with the caret in a private part, makes that part public again.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Conflict } from "../api.ts";
 import { Markdown } from "../Markdown.tsx";
+import { isBlock, parseParts } from "../../../src/shared/private-parts.ts";
 
 export type EditMode = "edit" | "split" | "view";
 
@@ -17,12 +20,28 @@ const SNIPPETS: { label: string; title: string; md: string }[] = [
   { label: "◇", title: "Mermaid diagram", md: "```mermaid\nflowchart LR\n  A[Start] --> B[Next step]\n```\n|" },
 ];
 
-export function MdEditor({ value, onChange, mode, onMode, label, autoFocus, minHeight = 120, fill, onKeyDown, splitOk = true }: {
+/** The private part (or locked placeholder) the selection is in, if any. */
+const partAt = (md: string, a: number, b: number) => parseParts(md).find((p) => p.start <= a && b <= p.end && (a !== b || (p.start < a && a < p.end)));
+
+/** The text with a private part made public: its words stay, the marks go. */
+export function unwrapPart(md: string, start: number): string {
+  const p = parseParts(md).find((x) => x.start === start);
+  if (!p || p.text === undefined) return md;
+  const text = isBlock(md, p) ? p.text.trim() : p.text;
+  return md.slice(0, p.start) + text + md.slice(p.end);
+}
+
+export function MdEditor({ value, onChange, mode, onMode, label, autoFocus, minHeight = 120, fill, onKeyDown, splitOk = true, privateParts }: {
   value: string; onChange(v: string): void; mode: EditMode; onMode(m: EditMode): void; label: string;
   autoFocus?: boolean; minHeight?: number; /** Fill the parent's height (side panel, pages) instead of growing. */ fill?: boolean;
   onKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void; splitOk?: boolean;
+  /** Offers ◌: keep the selection private, or make the private part at the caret public. */
+  privateParts?: boolean;
 }) {
   const ta = useRef<HTMLTextAreaElement>(null);
+  /** The selection, to show whether ◌ keeps it private or makes the part it's in public. */
+  const [sel, setSel] = useState<[number, number]>([0, 0]);
+  const [hint, setHint] = useState("");
   const view = useRef<HTMLDivElement>(null);
   const caret = useRef(0);
   /** Ctrl E flipped the mode: keep the keyboard in the editor (on the text, or on the reading view). */
@@ -60,6 +79,39 @@ export function MdEditor({ value, onChange, mode, onMode, label, autoFocus, minH
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(at, at); });
   }
 
+  const inPart = privateParts ? partAt(value, sel[0], sel[1]) : undefined;
+  /** ◌: the private part at the caret becomes public; otherwise the selected words become private. */
+  function togglePrivate() {
+    const el = ta.current;
+    if (!el) return;
+    const [a, b] = [el.selectionStart, el.selectionEnd];
+    const p = partAt(value, a, b);
+    if (p && p.text === undefined) { setHint("That private part is locked. Unlock to read it or make it public."); return; }
+    if (p) {
+      const next = unwrapPart(value, p.start);
+      onChange(next);
+      // The caret stays on the same words, now without the marks around them.
+      const inner = value.indexOf(">", p.start) + 1;
+      const textEnd = next.length - (value.length - p.end);
+      const at = Math.min(p.start + Math.max(0, a - inner), textEnd);
+      setHint("");
+      requestAnimationFrame(() => { el.focus(); el.setSelectionRange(at, at); setSel([at, at]); });
+      return;
+    }
+    // Spaces at the selection's edges stay outside the part.
+    let [s, e] = [a, b];
+    while (s < e && /\s/.test(value[s])) s++;
+    while (e > s && /\s/.test(value[e - 1])) e--;
+    if (s === e) { setHint("Select the words to keep private first, or put the caret in a private part to make it public."); return; }
+    if (parseParts(value).some((x) => x.start < e && s < x.end)) { setHint("The selection overlaps a private part. Make that one public first, or select within it."); return; }
+    const words = value.slice(s, e);
+    const wrapped = /\n\s*\n/.test(words) ? `<private>\n\n${words}\n\n</private>` : `<private>${words}</private>`;
+    onChange(value.slice(0, s) + wrapped + value.slice(e));
+    const end = s + wrapped.length;
+    setHint("");
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(end, end); setSel([end, end]); });
+  }
+
   function key(e: KeyboardEvent<HTMLTextAreaElement>) {
     caret.current = e.currentTarget.selectionStart;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "e") {
@@ -82,6 +134,12 @@ export function MdEditor({ value, onChange, mode, onMode, label, autoFocus, minH
         {mode !== "view" && (
           <div className="ed-tools" role="toolbar" aria-label="Formatting">
             {SNIPPETS.map((s) => <button key={s.label} type="button" title={s.title} aria-label={s.title} onMouseDown={(e) => e.preventDefault()} onClick={() => insert(s.md)}>{s.label}</button>)}
+            {privateParts && (
+              <button type="button" className={`ed-private${inPart ? " on" : ""}`} aria-pressed={!!inPart} onMouseDown={(e) => e.preventDefault()} onClick={togglePrivate}
+                title={inPart ? (inPart.text === undefined ? "A locked private part: unlock to make it public" : "Make this private part public (its words stay)") : "Keep the selected words private (encrypted when saved)"}>
+                {inPart ? "◌ Make public" : "◌ Private"}
+              </button>
+            )}
           </div>
         )}
         <span className="spacer" />
@@ -90,11 +148,13 @@ export function MdEditor({ value, onChange, mode, onMode, label, autoFocus, minH
           {splitOk && <button type="button" className="split-only" aria-pressed={mode === "split"} onClick={() => onMode("split")}>Split</button>}
           <button type="button" aria-pressed={mode === "view"} onClick={() => onMode("view")} title="Ctrl E">View</button>
         </div>
+        {hint && <p className="ed-hint" role="status">{hint}</p>}
       </div>
       <div className="ed-body">
         {mode !== "view" && (
           <textarea ref={ta} className="mdedit" value={value} aria-label={label} spellCheck
             onChange={(e) => { caret.current = e.target.selectionStart; onChange(e.target.value); }} onKeyDown={key}
+            onSelect={privateParts ? (e) => { setSel([e.currentTarget.selectionStart, e.currentTarget.selectionEnd]); setHint(""); } : undefined}
             style={fill ? undefined : { minHeight }} />
         )}
         {mode !== "edit" && (
