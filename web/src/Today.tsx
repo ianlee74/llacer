@@ -8,7 +8,7 @@
 // entry when it has questions or suggestions; ⚑ talks them through in the side panel. On the
 // right: the next reminder, then every open to-do, personal ones too (llacer's questions only when
 // they're pressing): "!!!" (do today) first whatever the date, then by due date (undated last)
-// under a heading per day, then priority, and within those in your own order (drag ⋮⋮ or Alt ↑/↓;
+// (under headings for overdue, today, this week, next week and eventually), then priority, and within those in your own order (drag ⋮⋮ or Alt ↑/↓;
 // a to-do only moves among the ones with its due day and priority). Click one to write an entry about it, or ✎ to change it. The list scrolls,
 // loading more as it nears the end, while "Add a to-do" stays at the panel's foot. "Check in" (or the journal nudge) starts the daily journal conversation with llacer in the side panel,
 // beside the journal it writes into. On a phone the two columns are tabs.
@@ -28,15 +28,18 @@ import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager } from "./work/Templates.tsx";
 import { NextReminder, PRIORITY_RANK, sameDayAndPriority, TodoItems } from "./work/Todos.tsx";
 
-/** The heading a to-do goes under in Today's list: "!!!", overdue (all together), then its due day, or none. */
+/** The heading a to-do goes under in Today's list: "!!!", overdue, today, this week, next week
+ *  (weeks start on Monday), then everything later or undated. */
 function dueHeading(t: WorkTodo, today: string): string {
   if (t.priority === "P0") return "!!! Do today";
   const d = t.due?.slice(0, 10);
-  if (!d) return "No due date";
+  if (!d) return "Eventually";
   if (d < today) return "Overdue";
   if (d === today) return "Today";
-  if (d === shift(today, 1)) return "Tomorrow";
-  return new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  const nextMonday = shift(today, 7 - ((new Date(`${today}T12:00:00`).getDay() + 6) % 7));
+  if (d < nextMonday) return "This week";
+  if (d < shift(nextMonday, 7)) return "Next week";
+  return "Eventually";
 }
 import { discussMessage } from "./work/Review.tsx";
 
