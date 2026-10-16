@@ -6,11 +6,14 @@
 // starts it over. A draft is always
 // being written until it's appended (or, on Today, reviewed with llacer first: see Review.tsx).
 // Both can move to the side panel (⤢) or full width. A draft's "Template ▾" copies a template into
-// its text, after anything already written.
+// its text, after anything already written. In the editor, ◌ keeps selected words private, and
+// the list under it makes a part public again (one marked private by mistake). While locked, an
+// entry with private parts says how many are hidden, and unlocking shows them.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, Conflict, type TemplateInfo, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
 import { Markdown } from "../Markdown.tsx";
-import { MdEditor, SaveBadge, useAutosave, type EditMode } from "./Editor.tsx";
+import { MdEditor, SaveBadge, unwrapPart, useAutosave, type EditMode } from "./Editor.tsx";
+import { parseParts } from "../../../src/shared/private-parts.ts";
 import { VaultDot } from "../Vaults.tsx";
 import { DraftReview, reviewMessage } from "./Review.tsx";
 import { fillTemplate, TemplatePick, withTemplate } from "./Templates.tsx";
@@ -41,9 +44,37 @@ export function TypePick({ value, onChange }: { value?: string; onChange(t: stri
   );
 }
 
+const parts = (n: number) => `${n} private part${n === 1 ? "" : "s"}`;
+const firstWords = (t: string) => { const w = t.replace(/\s+/g, " ").trim(); return w.length > 48 ? `${w.slice(0, 48).replace(/\s+\S*$/, "")}…` : w; };
+
+/** Under the editor: the text's private parts, each of which can be made public again; locked ones counted. */
+function PartsNote({ text, onChange, onUnlock }: { text: string; onChange(t: string): void; onUnlock?: () => void }) {
+  const all = parseParts(text);
+  if (!all.length) return null;
+  const shown = all.filter((p) => p.text !== undefined && p.text.trim());
+  const locked = all.length - shown.length;
+  return (
+    <div className="parts-note" role="group" aria-label="Private parts">
+      {shown.map((p) => (
+        <div key={p.start}>
+          <span className="priv-tag">◌</span> “{firstWords(p.text!)}” <button type="button" className="linkbtn" onClick={() => onChange(unwrapPart(text, p.start))}
+            title="Its words stay in the entry, public, no longer encrypted">Make public</button>
+        </div>
+      ))}
+      {locked > 0 && (
+        <div>
+          <span className="priv-tag">◌</span> {parts(locked)} locked: {locked === 1 ? "its placeholder" : "their placeholders"} (&lt;private id=…/&gt;) {locked === 1 ? "keeps" : "keep"} {locked === 1 ? "it" : "them"}; deleting one deletes the part.
+          {onUnlock && <> <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button> to read or make {locked === 1 ? "it" : "them"} public.</>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** A logged entry: read it, or edit it in place. */
-export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, tagging, onFocus, focused, dim, startEditing }: {
+export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, tagging, onFocus, focused, dim, startEditing, onUnlock }: {
   entry: WorkEntry; projects: WorkProject[]; onChanged(e: WorkEntry): void;
+  /** Offers to unlock when its private parts are hidden. */ onUnlock?: () => void;
   /** Offers 🗑; called once it's in the trash. */ onDeleted?: () => void;
   /** Offers ⚑ when llacer flagged the entry: talks its flags through. */ onDiscuss?: () => void;
   /**
@@ -126,6 +157,9 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, ta
           <ProjectPill value={entry.project} projects={projects} onChange={(p) => void meta({ project: p })} />
           <TypePick value={entry.type} onChange={(t) => void meta({ type: t })} />
           {entry.private && <span className="bmeta priv-tag">private</span>}
+          {!!entry.hidden_parts && !editing && (onUnlock
+            ? <button type="button" className="linkbtn bmeta hidden-parts" onClick={onUnlock} title="Parts of this entry are private and hidden while locked. Click to unlock and read them.">◌ {parts(entry.hidden_parts)} · unlock</button>
+            : <span className="bmeta hidden-parts priv-tag" title="Parts of this entry are private and hidden while locked">◌ {parts(entry.hidden_parts)} hidden</span>)}
           <b className="btitle">{entry.title}</b>
           <span className="spacer" />
           {entry.tagging?.going && <span className="bmeta tagging" role="status" title="llacer is reviewing it the way it reviews a draft: linking the people, places and topics it mentions (adding new ones), and closing to-dos it says are done. Editing the entry stops it; saving a change starts it over.">llacer is reviewing…</span>}
@@ -154,8 +188,9 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, ta
         )}
         {editing
           ? <>
-              <MdEditor value={text} onChange={setText} mode={mode} onMode={setMode} label={`Text of ${entry.title}`} autoFocus
+              <MdEditor value={text} onChange={setText} mode={mode} onMode={setMode} label={`Text of ${entry.title}`} autoFocus privateParts={!entry.private}
                 onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); void close(); } }} />
+              {!entry.private && <PartsNote text={text} onChange={setText} onUnlock={onUnlock} />}
               <div className="bfoot"><span className="fine">Saves as you type. The earlier text is kept.</span><span className="spacer" /><button type="button" className="btn-ghost" onClick={() => void close()}>Done</button></div>
             </>
           : <div className="md-wrap" onDoubleClick={() => setEditing(true)}>
@@ -326,8 +361,9 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
         {auto.state.state === "conflict" && (
           <div className="banner err">This draft changed in another tab. <button type="button" className="linkbtn" onClick={() => { void api.work.drafts().then((r) => { const d = r.items.find((x) => x.id === draft.id); if (d) { rev.current = d.rev; setText(d.body); setTitle(d.title); auto.reset(JSON.stringify([d.title, d.body])); onChanged(d); } }); }}>Load theirs</button></div>
         )}
-        <MdEditor value={text} onChange={setText} mode={mode} onMode={setMode} label="Draft text" autoFocus={fresh || !!panel} fill={!!panel} minHeight={150}
+        <MdEditor value={text} onChange={setText} mode={mode} onMode={setMode} label="Draft text" autoFocus={fresh || !!panel} fill={!!panel} minHeight={150} privateParts
           onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); submit(); } }} />
+        <PartsNote text={text} onChange={setText} />
         {error && <p className="error">{error}</p>}
         <div className="bfoot">
           <span className="fine">Started {hm(draft.started)} · autosaves · Ctrl Enter {review ? "reviews" : "appends"}</span>

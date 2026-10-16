@@ -922,6 +922,10 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 @media (prefers-reduced-motion: reduce) { .bmeta.tagging { animation: none; } }
 .linkbtn.bmeta.warn { color: var(--danger); }
 .priv-tag { color: var(--t-private); }
+.linkbtn.bmeta.hidden-parts { justify-self: start; width: fit-content; color: var(--t-private); border: 1px dashed color-mix(in srgb, var(--t-private) 55%, transparent); border-radius: 999px; padding: 3px 8px; text-decoration: none; white-space: nowrap; }
+.linkbtn.bmeta.hidden-parts:hover { border-style: solid; }
+.parts-note { margin: 0; font: 400 11px var(--f-mono); color: var(--fg-2); }
+.parts-note .linkbtn { font: inherit; }
 .bicon { border: 0; background: none; min-width: 28px; height: 28px; border-radius: 7px; color: var(--fg-3); cursor: pointer; font-size: 14px; }
 .bicon:hover:not(:disabled) { background: var(--surface-solid); color: var(--fg); }
 .bicon:disabled { opacity: .35; cursor: default; }
@@ -953,6 +957,9 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .ed-tools { display: flex; gap: 2px; flex-wrap: wrap; }
 .ed-tools button { border: 0; background: none; min-width: 28px; height: 28px; border-radius: 6px; font: 600 12px var(--f-mono); color: var(--fg-2); cursor: pointer; padding: 0 6px; }
 .ed-tools button:hover { background: var(--surface-solid); color: var(--fg); }
+.ed-tools .ed-private { color: var(--t-private); border: 1px dashed color-mix(in srgb, var(--t-private) 50%, transparent); font-weight: 500; margin-left: 4px; }
+.ed-tools .ed-private.on { border-style: solid; background: color-mix(in srgb, var(--t-private) 16%, transparent); }
+.ed-hint { flex-basis: 100%; margin: 0; font: 400 11px var(--f-mono); color: var(--fg-2); }
 .mode { display: flex; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
 .mode button { border: 0; background: none; padding: 5px 10px; border-radius: 6px; font: 600 11.5px var(--f-body); color: var(--fg-3); cursor: pointer; }
 .mode button[aria-pressed="true"] { background: var(--surface-solid); color: var(--fg); box-shadow: 0 0 0 1px var(--line-strong); }

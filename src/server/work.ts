@@ -50,7 +50,8 @@ function workEntry(vault: LocalVault, e: EntryRef | Entry, body?: string): WorkE
 
 /** An entry with its text as the reader sees it (private parts in place while unlocked). */
 async function shownEntry(vault: LocalVault, e: Entry): Promise<WorkEntry> {
-  return workEntry(vault, e, (await vault.revealBody(e)).body);
+  const { body, hidden } = await vault.revealBody(e);
+  return { ...workEntry(vault, e, body), hidden_parts: hidden || undefined };
 }
 
 function draftView(d: Awaited<ReturnType<LocalVault["drafts"]["get"]>>): WorkDraft {
@@ -158,8 +159,10 @@ export function dayMoments(vault: LocalVault, date: string): { moments: DayMomen
   const next = addDays(date, 1);
   const moments: DayMoment[] = [];
   const unsplit: UnsplitEntry[] = [];
+  const locked = lockedNow(vault);
   for (const { meta: m } of vault.allEntries() as { meta: EntryMeta }[]) {
-    const entry = { id: m.id, title: m.title, occurred: m.occurred, private: m.private || undefined };
+    const hidden = locked && !m.private ? Object.keys(m.private_parts ?? {}).length : 0;
+    const entry = { id: m.id, title: m.title, occurred: m.occurred, private: m.private || undefined, hidden_parts: hidden || undefined };
     if (m.moments) {
       for (const x of m.moments) if (on(x.at)) moments.push({ ...x, from: "moment", entry });
       continue;
