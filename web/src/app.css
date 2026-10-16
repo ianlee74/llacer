@@ -1055,6 +1055,16 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .whead .ghost { flex: 0 0 auto; padding: 7px 12px; font-size: 13px; border-radius: 10px; min-width: 200px; }
 .whead .menu { bottom: auto; top: calc(100% + 6px); left: 0; right: auto; }
 /* Today: the journal and the day's to-dos (no project rail). */
+/* Header: the date on the left, the By entry / By when it happened switch centered on the page whatever's beside it, Check in on the right. */
+.today-view .whead { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+.today-view .whead > .date { grid-column: 1; grid-row: 1; justify-self: start; }
+.today-view .whead > .seg { grid-column: 2; grid-row: 1; }
+.today-view .whead > .checkin { grid-column: 3; grid-row: 1; justify-self: end; }
+@container (max-width: 640px) {
+  .today-view .whead { grid-template-columns: minmax(0, 1fr) auto; }
+  .today-view .whead > .checkin { grid-column: 2; }
+  .today-view .whead > .seg { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
+}
 .today-view .wgrid { grid-template-columns: minmax(0, 1fr) 320px; }
 .today-view .wgrid[data-focus="panel"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
 .today-view .wgrid[data-focus="full"] { grid-template-columns: minmax(0, 1fr); }
