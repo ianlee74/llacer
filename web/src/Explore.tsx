@@ -1,5 +1,5 @@
-// Explore: one canvas with six lenses (the river, the zoomable timeline, the constellation,
-// places, tags and the family tree) and a record panel for whatever is selected, running the page's
+// Explore: one canvas with seven lenses (the river, the zoomable timeline, the constellation,
+// people over time, places, tags and the family tree) and a record panel for whatever is selected, running the page's
 // height (the ask box sits at the foot of the canvas). On a phone the record panel is a bottom sheet. Everything is in the address bar (router.ts), so chips, Back and reloads land
 // in the same place.
 import { useEffect, useState, type ReactNode } from "react";
@@ -11,6 +11,7 @@ import { Timeline, zoomForSpan } from "./Timeline.tsx";
 import { Places } from "./Places.tsx";
 import { Tags } from "./Tags.tsx";
 import { Family } from "./Family.tsx";
+import { People } from "./People.tsx";
 import { RecordPanel, type RecordActions } from "./Record.tsx";
 import { lensOf, type ExploreRoute, type Lens, type Route, type Selection, type TimelineFilter } from "./router.ts";
 
@@ -18,12 +19,13 @@ const LENS_TABS: { lens: Lens; label: string; short?: string }[] = [
   { lens: "river", label: "River" },
   { lens: "timeline", label: "Timeline" },
   { lens: "graph", label: "Constellation", short: "Graph" },
+  { lens: "people", label: "People" },
   { lens: "places", label: "Places" },
   { lens: "tags", label: "Tags" },
   { lens: "family", label: "Family" },
 ];
 /** Lenses that stay put when something is selected (the river and graph pick their own). */
-const KEEPS = new Set<Lens>(["timeline", "places", "tags", "family"]);
+const KEEPS = new Set<Lens>(["timeline", "people", "places", "tags", "family"]);
 
 export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, dock }: {
   route: ExploreRoute;
@@ -64,7 +66,9 @@ export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, dock }: {
     family: (slug) => go({ view: "explore", lens: "family", sel: { kind: "topic", id: slug } }),
   };
   const panel = !!sel || !!route.path;
-  const closePanel = () => go(lens === "river" ? { view: "explore", lens, year } : { view: "explore", lens, zoom: route.zoom, at: route.at, filter: route.filter });
+  const closePanel = () => go(lens === "river" ? { view: "explore", lens, year }
+    : lens === "people" ? { ...route, sel: undefined, path: undefined }
+    : { view: "explore", lens, zoom: route.zoom, at: route.at, filter: route.filter });
   const openItem = (i: ExploreItem) => open(i.entry_id ? { kind: "entry", id: i.entry_id } : { kind: "topic", id: i.topic! });
   // A tag with dates opens the timeline zoomed to them; otherwise it fits the tag's entries.
   const pickTag = (t: TagNode) => {
@@ -86,6 +90,12 @@ export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, dock }: {
       onView={(zoom, at) => go({ ...route, lens: "timeline", zoom, at }, { replace: true })}
       onFilter={(filter) => go({ ...route, lens: "timeline", filter })}
       onItem={openItem} onUnlock={onUnlock} />;
+  } else if (lens === "people") {
+    canvas = <People reloadKey={reloadKey} mode={route.mode ?? "drift"} at={route.at} span={route.span} days={route.days}
+      selected={sel?.kind === "topic" ? sel.id : undefined}
+      onView={(v, replace) => go({ ...route, lens: "people", ...v }, { replace })}
+      onSelect={(slug) => open({ kind: "topic", id: slug })}
+      onEntry={(id) => open({ kind: "entry", id })} onUnlock={onUnlock} />;
   } else if (lens === "places") {
     canvas = <Places reloadKey={reloadKey} selected={sel?.kind === "topic" ? sel.id : undefined}
       onSelect={(slug) => open({ kind: "topic", id: slug })}

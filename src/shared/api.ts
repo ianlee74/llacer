@@ -493,6 +493,55 @@ export interface GraphResponse {
   hidden_private: number;
 }
 
+/** Who someone is to the vault owner, roughly: Explore's People lens groups and colors by it. */
+export type PeopleCircle = "family" | "friends" | "work" | "other";
+export const PEOPLE_CIRCLES: PeopleCircle[] = ["family", "friends", "work", "other"];
+
+export interface PeoplePerson {
+  slug: string;
+  title: string;
+  circle: PeopleCircle;
+  /** What they are to the owner, when known ("sister", "friend", "manager", "coworker at Acme"). */
+  relation?: string;
+  /** Entries they're in. */
+  entries: number;
+  /** Their first and last entry (YYYY-MM-DD). */
+  first: string;
+  last: string;
+  vaults?: string[];
+}
+
+export interface PeopleEntry {
+  id: string;
+  title: string;
+  /** When it starts (YYYY-MM-DD). */
+  date: string;
+  /** Dated more loosely than a day: `end` is the last day it could mean. */
+  fuzzy?: true;
+  end?: string;
+  /** The people in it (only those in `people`). */
+  people: string[];
+  /** Where it happened, when the entry says. */
+  place?: string;
+  place_slug?: string;
+  /** Looks like a call, video call or message rather than meeting in person (from its title and tags). */
+  remote?: true;
+  private?: true;
+  vault?: string;
+}
+
+/**
+ * GET /api/explore/people?limit=: the people in the journal and every entry they're in, oldest
+ * first. The vault owner (relationship: self) is left out, since every entry is theirs.
+ */
+export interface PeopleResponse {
+  people: PeoplePerson[];
+  entries: PeopleEntry[];
+  /** People left out by the limit (those in the fewest entries). */
+  omitted: number;
+  hidden_private: number;
+}
+
 export interface PathStep { slug: string; title: string; type?: string; /** How it connects to the previous step. */ kind?: string }
 
 /** GET /api/explore/path?from=&to=: the shortest ways from one topic to another. */

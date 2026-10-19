@@ -1,7 +1,7 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
   CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type VaultsResponse, type LinkCreated, type LinksResponse, type UnlockResponse, type ContextResponse, type ConversationDoc, type ConversationInfo, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent, type JobState,
-  type JobRequest, type PasskeyLink, type PathResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
+  type JobRequest, type PasskeyLink, type PathResponse, type PeopleResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
   type ContactPatch, type ContactUpdate, type PasskeySetupStep, type PasskeyUnlockState,
   type FoodDetailResponse, type FoodListItem, type FoodPatch, type HealthDayResponse, type HealthGoalsResponse, type HealthTrendsResponse,
@@ -12,10 +12,10 @@ import { startAuthentication, startRegistration } from "@simplewebauthn/browser"
 export type { ContactAddress, ContactCard, ContactDate, ContactIdNumber, ContactPatch, ContactRelation, ContactUpdate, ContactValue, Employment } from "../../src/shared/api.ts";
 export type {
   Access, AuthState, VaultStatus, VaultsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
-  Opening, Peek, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
+  Opening, Peek, PeopleCircle, PeopleEntry, PeoplePerson, PeopleResponse, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
   MapTiles, PasskeyUnlockState, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
-export { EXPLORE_STREAMS, PRIORITIES } from "../../src/shared/api.ts";
+export { EXPLORE_STREAMS, PEOPLE_CIRCLES, PRIORITIES } from "../../src/shared/api.ts";
 export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthPhoto, HealthTarget, HealthTrendsResponse, PhotoUploaded } from "../../src/shared/api.ts";
 export type {
   DayMoment, Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
@@ -218,6 +218,7 @@ export const api = {
         v === undefined || (Array.isArray(v) && !v.length) || v === "" ? [] : [[k, Array.isArray(v) ? v.join(",") : String(v)]]))}`),
     places: () => call<PlacesResponse>("/api/explore/places"),
     tags: () => call<TagsResponse>("/api/explore/tags"),
+    people: () => call<PeopleResponse>("/api/explore/people"),
     /** Merges tag `from` into `into`. */
     mergeTags: (from: string, into: string) => post<TagMerge>("/api/explore/tags/merge", { from, into }),
   },
