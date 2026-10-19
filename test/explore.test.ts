@@ -44,7 +44,7 @@ async function everything(get: (p: string) => Promise<{ status: number; data: an
     "/api/explore/path?from=theo&to=aldo-ferretti", "/api/explore/path?from=maya-ortiz&to=aldo-ferretti",
     "/api/explore/topic/maya-ortiz", "/api/explore/topic/aldo-ferretti", "/api/explore/topic/pine-lake-lodge",
     "/api/explore/date?d=2026-04-12", "/api/explore/date?d=2023",
-    "/api/explore/timeline", "/api/explore/timeline?from=2023&to=2026-04", "/api/explore/timeline?people=aldo-ferretti", "/api/explore/places", "/api/explore/tags", `/api/explore/search?q=${SECRET}`, "/api/explore/search?q=surprise",
+    "/api/explore/timeline", "/api/explore/timeline?from=2023&to=2026-04", "/api/explore/timeline?people=aldo-ferretti", "/api/explore/places", "/api/explore/tags", "/api/explore/people", `/api/explore/search?q=${SECRET}`, "/api/explore/search?q=surprise",
     `/api/explore/mentions?q=${SECRET}`, `/api/explore/mentions?q=what about ${SECRET} and maya`,
     ...ids.map((id) => `/api/explore/entry/${id}`),
   ];
@@ -387,6 +387,8 @@ test("Explore: a locked vault leaks nothing private; unlocked shows it", async (
     assert.doesNotMatch(JSON.stringify(locked["/api/explore/tags"]), /zephyrine/i, "a tag only a private entry uses isn't named");
     assert.ok(!locked["/api/explore/topic/aldo-ferretti"].together.some((t: any) => t.with === "maya-ortiz"));
     assert.ok(!locked["/api/explore/topic/maya-ortiz"].timeline.some((i: any) => i.private));
+    assert.ok(!locked["/api/explore/people"].entries.some((e: any) => e.private));
+    assert.equal(locked["/api/explore/people"].hidden_private, 2);
     for (const id of privateIds) assert.deepEqual(locked[`/api/explore/entry/${id}`], { id, title: "Private entry", private: true, locked: true });
 
     await unlock();
@@ -395,6 +397,56 @@ test("Explore: a locked vault leaks nothing private; unlocked shows it", async (
     assert.match(open, /Planning the Zephyrine surprise with Aldo/);
   } finally {
     await close();
+  }
+});
+
+test("Explore: people over time sorts people into circles and marks calls, places and rough dates", async () => {
+  const v = await tempVault();
+  try {
+    const topic = (type: string, slug: string, title: string, fields: Record<string, any> = {}) => v.upsertTopic({ type, slug, title, fields });
+    await topic("people", "me", "Me", { relationship: "self", relations: [{ kind: "works-at", with: "acme" }, { kind: "parent", with: "mom" }] });
+    await topic("people", "mom", "Mom");
+    await topic("people", "kate", "Kate", { relationship: "sister" });
+    await topic("people", "dave", "Dave", { relationship: "college friend" });
+    await topic("people", "tom", "Tom", { relations: [{ kind: "works-at", with: "acme" }] });
+    await topic("people", "zed", "Zed");
+    await topic("orgs", "acme", "Acme");
+    await topic("places", "moms", "Mom's house");
+    const entry = (title: string, occurred: string, fields: Record<string, any> = {}) => v.createEntry({ title, occurred, body: "x", ...fields });
+    await entry("Thanksgiving", "2025-11-27", { people: ["mom", "kate", "me"], written_at: { place: "moms" } });
+    await entry("Call with Dave", "2025-11-29", { people: ["dave"] });
+    await entry("Standup", "2025-12-01", { topics: ["tom", "acme"] });
+    await entry("Met Zed sometime", "2025-11", { occurred_precision: "month", people: ["zed"] });
+    await entry("Walk with Dave", "2024-02-02", { people: ["dave"] });
+    await entry("Just me", "2025-12-02", { people: ["me"] });
+
+    const r = await (await import("../src/server/explore.ts")).people(v);
+    const who = Object.fromEntries(r.people.map((p) => [p.slug, p]));
+    assert.equal(who.me, undefined, "the vault owner isn't one of the people");
+    assert.equal(who.mom.circle, "family");
+    assert.equal(who.kate.circle, "family", "from relationship: sister");
+    assert.equal(who.dave.circle, "friends");
+    assert.equal(who.tom.circle, "work", "works where the owner works");
+    assert.match(who.tom.relation!, /Acme/);
+    assert.equal(who.zed.circle, "other");
+    assert.deepEqual([who.dave.entries, who.dave.first, who.dave.last], [2, "2024-02-02", "2025-11-29"]);
+
+    const e = Object.fromEntries(r.entries.map((x) => [x.title, x]));
+    assert.equal(e["Just me"], undefined, "entries with no one else in them are left out");
+    assert.deepEqual(e.Thanksgiving.people.sort(), ["kate", "mom"]);
+    assert.equal(e.Thanksgiving.place, "Mom's house");
+    assert.equal(e.Thanksgiving.remote, undefined);
+    assert.equal(e["Call with Dave"].remote, true);
+    assert.deepEqual(e.Standup.people, ["tom"], "people named as topics count");
+    assert.deepEqual([e["Met Zed sometime"].fuzzy, e["Met Zed sometime"].date, e["Met Zed sometime"].end], [true, "2025-11-01", "2025-11-30"]);
+    assert.deepEqual(r.entries.map((x) => x.date), [...r.entries.map((x) => x.date)].sort(), "oldest first");
+
+    const top = await (await import("../src/server/explore.ts")).people(v, 1);
+    assert.deepEqual(top.people.map((p) => p.slug), ["dave"]);
+    assert.equal(top.omitted, 4);
+    assert.ok(top.entries.every((x) => x.people.every((s) => s === "dave")));
+  } finally {
+    v.close();
   }
 });
 
@@ -407,7 +459,7 @@ test("Explore: behind sign-in, and its routes reload into the app", async () => 
       assert.equal((await fetch(`${server.origin}${p}`)).status, 401, p);
     }
     // A dot in a slug or id isn't a file extension under /explore/.
-    for (const p of ["/explore", "/explore/st.-louis", "/explore/timeline?z=months&at=2025-09", "/explore/places", "/explore/tags", "/explore/entry/01ABC", "/explore/date/2025-09-19", "/explore/path/theo/june", "/work", "/work/st.-louis", "/work/q4-offsite/p/goals"]) {
+    for (const p of ["/explore", "/explore/st.-louis", "/explore/timeline?z=months&at=2025-09", "/explore/places", "/explore/tags", "/explore/people?mode=trace&at=2025-12-03&days=14", "/explore/entry/01ABC", "/explore/date/2025-09-19", "/explore/path/theo/june", "/work", "/work/st.-louis", "/work/q4-offsite/p/goals"]) {
       assert.match(await (await fetch(`${server.origin}${p}`)).text(), /<title>llacer<\/title>/, p);
     }
     assert.equal((await fetch(`${server.origin}/missing.js`)).status, 404);

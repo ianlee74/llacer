@@ -16,7 +16,7 @@ import { entryInterval, type TimelineItem } from "../core/vault.ts";
 import {
   EXPLORE_STREAMS, type MapTiles, type PlaceInfo, type PlacesResponse, type RoleHistory, type TagNode, type TagsResponse,
   type TimelineFacet, type TimelineLensItem, type TimelineResponse, type DateResponse, type EntryRecord, type ExploreItem, type ExploreStream, type GraphEdge, type GraphResponse,
-  type PathResponse, type RiverResponse, type RiverYearResponse, type SearchHit, type SearchResponse, type StreamCounts, type TopicRecord,
+  type PathResponse, type PeopleCircle, type PeopleEntry, type PeoplePerson, type PeopleResponse, type RiverResponse, type RiverYearResponse, type SearchHit, type SearchResponse, type StreamCounts, type TopicRecord,
 } from "../shared/api.ts";
 
 const NAMED = new Set<string>(EXPLORE_STREAMS.filter((s) => s !== "other"));
@@ -168,6 +168,87 @@ export async function graph(vault: VaultReader, limit = 500, focus: string[] = [
     omitted: candidates.filter((s) => !kept.has(s)).length,
     hidden_private: await hiddenPrivate(vault),
   };
+}
+
+const WORK_KINDS = new Set(["manager", "reports-to", "assistant", "assists", "colleague", "coworker", "co-worker", "mentor", "mentee", "client", "employee", "employer"]);
+const EMPLOYED = new Set(["works-at", "worked-at", "member-of"]);
+const WORK_WORDS = /\b(co-?worker|colleague|boss|manager|employee|client|team|work|mentor|report)\b/i;
+const FRIEND_WORDS = /\bfriend|\bbuddy|\bpal\b|roommate|neighbou?r/i;
+/** A call, video call or message, going by an entry's title or tags. */
+const REMOTE_WORDS = /\b(call(s|ed|ing)?|phoned?|phone call|facetime|zoom|video ?call|teams meeting|google meet|texts?|texted|texting|e-?mail(s|ed)?|messaged|dm'?d?|voicemail|slack(ed)?)\b/i;
+
+/**
+ * Explore's People lens: everyone who appears in entries (in them, as a topic, or in one of
+ * their events), sorted into family, friends, work and others by what they are to the vault
+ * owner, and each entry's date, place and people. The busiest `limit` people are kept.
+ */
+export async function people(vault: VaultReader, limit = 150): Promise<PeopleResponse> {
+  const topics = vault.allTopics();
+  const isPerson = new Set(topics.filter((t) => t.meta.type === "people").map((t) => t.meta.slug));
+  const fam = new FamilyGraph(topics);
+  const self = fam.self;
+  const g = new ConnectionGraph(vault);
+  const tm = vault.topicMap();
+
+  const out: PeopleEntry[] = [];
+  const stats = new Map<string, { n: number; first: string; last: string }>();
+  for (const e of vault.allEntries()) {
+    const m = e.meta as any;
+    if (m.type === "import") continue; // a roster, not a scene (see ConnectionGraph)
+    const who = [...new Set([...(m.people ?? []), ...(m.topics ?? []), ...(m.events ?? []).flatMap((ev: any) => ev.people ?? [])])]
+      .filter((s: string) => isPerson.has(s) && s !== self) as string[];
+    if (!who.length) continue;
+    let iv: { start: string; end: string };
+    try { iv = entryInterval(m); } catch { continue; }
+    const date = day(iv.start), end = day(iv.end);
+    const fuzzy = !DAY_PRECISE.has(m.occurred_precision) || (!!m.end && end !== date);
+    const placeSlug: string | undefined = m.written_at?.place ?? (m.topics ?? []).find((s: string) => tm.get(s)?.meta.type === "places") ?? m.itinerary?.find((s: any) => s?.place)?.place;
+    const remote = REMOTE_WORDS.test(m.title ?? "") || (m.tags ?? []).some((t: string) => REMOTE_WORDS.test(t.replace(/-/g, " ")));
+    out.push({
+      id: m.id, title: m.title, date, fuzzy: fuzzy || undefined, end: fuzzy ? end : undefined, people: who,
+      place: placeSlug ? tm.get(placeSlug)?.meta.title ?? m.written_at?.as : m.written_at?.as ?? m.written_at?.city,
+      place_slug: placeSlug && tm.has(placeSlug) ? placeSlug : undefined,
+      remote: remote || undefined, private: m.private || undefined, vault: entryVault(vault, m.id),
+    });
+    for (const s of who) {
+      const st = stats.get(s);
+      if (!st) stats.set(s, { n: 1, first: date, last: date });
+      else { st.n++; if (date < st.first) st.first = date; if (date > st.last) st.last = date; }
+    }
+  }
+  out.sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+
+  const ranked = [...stats].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]));
+  const kept = new Set(ranked.slice(0, limit).map(([s]) => s));
+
+  // What each person is to the owner: family (kin), a relation recorded with them, their
+  // `relationship`, or an employer they share.
+  const kin = new Map(self ? fam.kin(self, 4).map((k) => [k.slug, k.relation]) : []);
+  const selfEdges = (self && g.edges.get(self)) || [];
+  const employers = (slug: string) => new Set((g.edges.get(slug) ?? []).filter((x) => x.via === "relation" && EMPLOYED.has(x.kind) && tm.get(x.to)?.meta.type === "orgs").map((x) => x.to));
+  const mine = self ? employers(self) : new Set<string>();
+  const circleOf = (slug: string): { circle: PeopleCircle; relation?: string } => {
+    if (kin.has(slug)) return { circle: "family", relation: kin.get(slug) };
+    const rel = tm.get(slug)?.meta as any;
+    const said = typeof rel?.relationship === "string" ? rel.relationship as string : undefined;
+    const kinds = selfEdges.filter((x) => x.to === slug && x.via === "relation").map((x) => x.kind);
+    if (kinds.some(isFamilyKind)) return { circle: "family", relation: said ?? kinds.find(isFamilyKind) };
+    if (kinds.some((k) => WORK_KINDS.has(k)) || (said && WORK_WORDS.test(said))) return { circle: "work", relation: said ?? kinds.find((k) => WORK_KINDS.has(k)) };
+    if (kinds.includes("friend") || (said && FRIEND_WORDS.test(said))) return { circle: "friends", relation: said ?? "friend" };
+    const shared = [...employers(slug)].find((o) => mine.has(o));
+    if (shared) return { circle: "work", relation: `works at ${tm.get(shared)?.meta.title ?? shared}` };
+    return { circle: "other", relation: said };
+  };
+
+  const list: PeoplePerson[] = [...kept].map((slug) => {
+    const st = stats.get(slug)!;
+    return { slug, title: g.name(slug), ...circleOf(slug), entries: st.n, first: st.first, last: st.last, vaults: topicVaults(vault, slug) };
+  });
+  const entries = out.flatMap((e) => {
+    const who = e.people.filter((s) => kept.has(s));
+    return who.length ? [{ ...e, people: who }] : [];
+  });
+  return { people: list, entries, omitted: stats.size - kept.size, hidden_private: await hiddenPrivate(vault) };
 }
 
 /** The shortest ways from one topic to another, through relations and shared entries. */

@@ -10,6 +10,8 @@
 //   /explore/graph             the constellation
 //   /explore/places            places on a map, and role history
 //   /explore/tags              the tag tree
+//   /explore/people            people over time (?mode=threads|drift|trace, &at=<date>: the drift
+//                              window's end or the day to trace back from, &span=<years>, &days=<n>)
 //   /explore/family            the family tree (the vault owner's; ?lens=family on a person's record: theirs)
 //   /explore/<slug>            a topic's record (the constellation, centered on it)
 //   /explore/entry/<id>        an entry (the river, at its year)
@@ -27,8 +29,13 @@
 //   /health/goals              goals and how they're going
 import { useCallback, useEffect, useState } from "react";
 
-export type Lens = "river" | "timeline" | "graph" | "places" | "tags" | "family";
-export const LENSES: Lens[] = ["river", "timeline", "graph", "places", "tags", "family"];
+export type Lens = "river" | "timeline" | "graph" | "people" | "places" | "tags" | "family";
+export const LENSES: Lens[] = ["river", "timeline", "graph", "people", "places", "tags", "family"];
+/** The People lens's three ways of looking: lanes over time, closeness in a window, and who you saw before a day. */
+export type PeopleMode = "threads" | "drift" | "trace";
+export const PEOPLE_MODES: PeopleMode[] = ["threads", "drift", "trace"];
+export const DRIFT_SPANS = [1, 2, 5] as const;
+export const TRACE_DAYS = [2, 5, 10, 14] as const;
 export type Zoom = "decades" | "years" | "months" | "days";
 export const ZOOMS: Zoom[] = ["decades", "years", "months", "days"];
 /** The timeline's filters: AND across kinds, OR within one. */
@@ -45,11 +52,12 @@ export type Route =
   | { view: "today"; date?: string }
   | { view: "projects"; project?: string; tab?: WorkTab }
   | { view: "health"; tab?: HealthTab; date?: string; food?: string; range?: number }
-  | { view: "explore"; lens?: Lens; year?: number; sel?: Selection; path?: [string, string]; zoom?: Zoom; at?: string; filter?: TimelineFilter };
+  | { view: "explore"; lens?: Lens; year?: number; sel?: Selection; path?: [string, string]; zoom?: Zoom; at?: string; filter?: TimelineFilter;
+      mode?: PeopleMode; span?: number; days?: number };
 
 export type ExploreRoute = Extract<Route, { view: "explore" }>;
 
-const RESERVED = new Set(["river", "timeline", "graph", "places", "tags", "family", "entry", "date", "path"]);
+const RESERVED = new Set(["river", "timeline", "graph", "people", "places", "tags", "family", "entry", "date", "path"]);
 const DAY = /^\d{4}(-\d{2}(-\d{2})?)?$/;
 const FILTERS = ["people", "tags", "places"] as const;
 
@@ -80,10 +88,10 @@ export function parseRoute(pathname: string, search = ""): Route {
   const lensQ = q.get("lens") as Lens | null;
   const lens = lensQ && LENSES.includes(lensQ) ? lensQ : undefined;
   const [, a, b, c] = parts;
-  const r: ExploreRoute = { view: "explore", lens, ...timelineQuery(q) };
+  const r: ExploreRoute = { view: "explore", lens, ...timelineQuery(q), ...peopleQuery(q) };
   if (!a) return r;
   if (a === "river") return { ...r, lens: "river", year: /^\d{4}$/.test(b ?? "") ? Number(b) : undefined };
-  if (a === "timeline" || a === "graph" || a === "places" || a === "tags" || a === "family") return { ...r, lens: a };
+  if (a === "timeline" || a === "graph" || a === "people" || a === "places" || a === "tags" || a === "family") return { ...r, lens: a };
   if (a === "entry" && b) return { ...r, sel: { kind: "entry", id: b } };
   if (a === "date" && b) return { ...r, sel: { kind: "date", id: b }, year: Number(b.slice(0, 4)) || undefined };
   if (a === "path" && b && c) return { ...r, sel: { kind: "topic", id: b }, path: [b, c] };
@@ -100,6 +108,16 @@ function timelineQuery(q: URLSearchParams): Pick<ExploreRoute, "zoom" | "at" | "
     if (list.length) filter[k] = [...new Set(list)];
   }
   return { zoom: z && ZOOMS.includes(z) ? z : undefined, at: DAY.test(at) ? at : undefined, filter: Object.keys(filter).length ? filter : undefined };
+}
+
+/** The People lens's mode, window and days, from the query string. */
+function peopleQuery(q: URLSearchParams): Pick<ExploreRoute, "mode" | "span" | "days"> {
+  const mode = q.get("mode") as PeopleMode | null, span = Number(q.get("span")), days = Number(q.get("days"));
+  return {
+    mode: mode && PEOPLE_MODES.includes(mode) ? mode : undefined,
+    span: (DRIFT_SPANS as readonly number[]).includes(span) ? span : undefined,
+    days: (TRACE_DAYS as readonly number[]).includes(days) ? days : undefined,
+  };
 }
 
 /** The lens a route shows: its own, or the one that suits its selection. */
@@ -141,6 +159,12 @@ export function formatRoute(r: Route): string {
     if (r.zoom) q.set("z", r.zoom);
     if (r.at) q.set("at", r.at);
     for (const k of FILTERS) if (r.filter?.[k]?.length) q.set(k, r.filter[k]!.join(","));
+  }
+  if (r.lens === "people") {
+    if (r.mode) q.set("mode", r.mode);
+    if (r.at) q.set("at", r.at);
+    if (r.span && r.mode !== "trace") q.set("span", String(r.span));
+    if (r.days && r.mode === "trace") q.set("days", String(r.days));
   }
   const qs = q.toString().replace(/%2C/g, ",");
   return qs ? `${p}?${qs}` : p;

@@ -729,6 +729,7 @@ export class LlacerServer {
       }
       if (p === "/api/explore/places") return send(res, 200, await explore.places(v, this.opts.mapTiles ?? null));
       if (p === "/api/explore/tags") return send(res, 200, await explore.tags(v));
+      if (p === "/api/explore/people") return send(res, 200, await explore.people(v, Math.min(500, Math.max(1, Number(q("limit")) || 150))));
       throw new HttpError(404, "Not found.");
     }
     // Contacts: the record panel's contact card edits a contact record (see contact.ts). The change
