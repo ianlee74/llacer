@@ -259,6 +259,13 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
 /* the ask box's jump-to list opens over the view, see-through: above the box, or below it at the
    top of a phone, the best match nearest the box either way */
 .omni { position: relative; }
+/* while a conversation on Today waits for an answer, the ask box steps back to a pill (App.tsx) */
+.ask-pill { justify-self: center; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg-2); border-radius: 999px; padding: 6px 14px; font: 500 12.5px var(--f-body); cursor: pointer; }
+.ask-pill:hover { color: var(--fg); border-color: var(--fg-3); }
+/* Enter in the ask box while llacer waits: was that the answer? */
+.ask-catch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px; font-size: 13px; background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface-solid); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.ask-catch > span:first-child { flex: 1 1 220px; }
+.ask-catch .btn-primary .kbd { margin-left: 6px; color: inherit; border-color: currentColor; opacity: .75; }
 .omni-jumps .palette-list { display: flex; flex-direction: column-reverse; }
 .omni.below .omni-jumps .palette-list { flex-direction: column; }
 .omni.below .omni-jumps { bottom: auto; top: calc(100% + 8px); box-shadow: 0 18px 50px rgba(0, 0, 0, .3); }
@@ -1208,7 +1215,15 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .rv-notes > summary { cursor: pointer; font: 500 11px var(--f-mono); color: var(--fg-3); letter-spacing: .06em; text-transform: uppercase; }
 .rv-notes[open] > summary { margin-bottom: 6px; }
 .rv-notes .md { font-size: 13.5px; color: var(--fg-2); }
-.rv-ask { display: flex; gap: 8px; align-items: flex-end; }
+/* the reply box (ReplyBox.tsx): tinted and labeled while llacer waits for an answer, so it doesn't pass for the ask box */
+.rv-ask { display: grid; gap: 6px; margin: 0 -8px; padding: 8px; border-radius: 12px; }
+.rv-row { display: flex; gap: 8px; align-items: flex-end; }
+.rv-ask.waiting { background: linear-gradient(var(--accent-soft), var(--accent-soft)), linear-gradient(var(--surface), var(--surface)), var(--bg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.rv-ask.waiting textarea { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.rv-wait { font: 500 11px var(--f-mono); letter-spacing: .04em; color: var(--accent); }
+/* a review in the journal: the reply box stays at the journal's foot while any of the review is on screen */
+.blk.reviewing:not(.in-panel) .rv-ask { position: sticky; bottom: 0; z-index: 2; }
+.blk.reviewing:not(.in-panel) .rv-ask:not(.waiting) { background: linear-gradient(var(--surface), var(--surface)), var(--bg); }
 .rv-ask textarea { flex: 1; min-width: 0; resize: vertical; min-height: 42px; max-height: 200px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--fg); padding: 9px 12px; font: 400 14px/1.4 var(--f-body); }
 .rv-ask textarea:focus { outline: none; border-color: var(--accent); }
 .rv-ask .btn-primary { flex: none; }

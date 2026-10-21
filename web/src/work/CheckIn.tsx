@@ -2,9 +2,11 @@
 // beside the journal it writes into. The journal nudge, its toast and "Check in with llacer" open
 // it. It's an ordinary conversation, so it's in Converse's history too ("Open in Converse"). A
 // flagged entry's ⚑ opens a talk about it in the same panel.
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useChat, type Reply } from "../chat.ts";
 import { Message } from "../Message.tsx";
+import { ReplyBox } from "./ReplyBox.tsx";
+import { waitsForAnswer } from "./waiting.ts";
 
 /** What starts the check-in. */
 export const CHECK_IN = "Journal today";
@@ -47,7 +49,6 @@ export function CheckIn({ id, seed, title, unlockedNow, onUnlock, onSignedOut, o
   onConverse(): void; onClose(): void;
 }) {
   const chat = useChat({ id, remember: false, onSignedOut, onTurnDone });
-  const [text, setText] = useState("");
   const [placeholder, setPlaceholder] = useState("Answer llacer…");
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -68,11 +69,7 @@ export function CheckIn({ id, seed, title, unlockedNow, onUnlock, onSignedOut, o
     if (el) el.scrollTop = el.scrollHeight;
   }, [items.length, lastReply?.text.length]);
 
-  function submit(e?: FormEvent) {
-    e?.preventDefault();
-    const t = text.trim();
-    if (!t) return;
-    setText("");
+  function send(t: string) {
     setPlaceholder("Answer llacer…");
     void chat.send(t);
   }
@@ -105,12 +102,7 @@ export function CheckIn({ id, seed, title, unlockedNow, onUnlock, onSignedOut, o
               onUnqueue={chat.unqueue} />
           ))}
         </div>
-        <form className="rv-ask" onSubmit={submit}>
-          <textarea ref={input} rows={2} value={text} placeholder={placeholder} aria-label="Reply to llacer"
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e); }} />
-          <button type="submit" className="btn-primary" disabled={!text.trim()}>{busy ? "Add" : "Send"}</button>
-        </form>
+        <ReplyBox title={title ?? "Check-in with llacer"} waiting={waitsForAnswer(busy, current.state, lastReply)} busy={busy} placeholder={placeholder} inputRef={input} onSend={send} />
       </div>
     </div>
   );
