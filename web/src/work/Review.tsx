@@ -4,11 +4,13 @@
 // journal way (dated facts as events on the timeline, people and places linked), and the review
 // leaves Today: the draft is gone, its conversation archived. The draft remembers its conversation,
 // so a reload (or another device) picks the review up where it was.
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
 import { useChat, type Reply } from "../chat.ts";
 import { Markdown } from "../Markdown.tsx";
 import { Message } from "../Message.tsx";
+import { ReplyBox } from "./ReplyBox.tsx";
+import { waitsForAnswer } from "./waiting.ts";
 
 /** Between the user's notes and what Today tells llacer about them, in the first message. */
 const FROM_TODAY = "\n\n[From the Today page's journal editor.";
@@ -62,7 +64,6 @@ export function DraftReview({ draft, seed, unlockedNow, onUnlock, onSaved, onBac
   onSignedOut?: () => void;
 }) {
   const chat = useChat({ id: draft.conversation, remember: false, onSignedOut: () => onSignedOut?.() });
-  const [text, setText] = useState("");
   const [placeholder, setPlaceholder] = useState("Answer llacer…");
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -94,11 +95,7 @@ export function DraftReview({ draft, seed, unlockedNow, onUnlock, onSaved, onBac
     if (el) el.scrollTop = el.scrollHeight;
   }, [items.length, lastReply?.text.length]);
 
-  function submit(e?: FormEvent) {
-    e?.preventDefault();
-    const t = text.trim();
-    if (!t) return;
-    setText("");
+  function send(t: string) {
     setPlaceholder("Answer llacer…");
     void chat.send(t);
   }
@@ -132,12 +129,7 @@ export function DraftReview({ draft, seed, unlockedNow, onUnlock, onSaved, onBac
               onUnqueue={chat.unqueue} />
           ))}
       </div>
-      <form className="rv-ask" onSubmit={submit}>
-        <textarea ref={input} rows={2} value={text} placeholder={placeholder} aria-label="Reply to llacer"
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e); }} />
-        <button type="submit" className="btn-primary" disabled={!text.trim()}>{busy ? "Add" : "Send"}</button>
-      </form>
+      <ReplyBox title={`Review of “${draft.title || "your draft"}”`} waiting={waitsForAnswer(busy, current.state, lastReply)} busy={busy} placeholder={placeholder} inputRef={input} onSend={send} />
     </div>
   );
 }

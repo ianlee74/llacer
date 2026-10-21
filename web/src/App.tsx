@@ -29,6 +29,7 @@ import { Work } from "./work/Work.tsx";
 import { Health } from "./Health.tsx";
 import { SearchPalette } from "./Search.tsx";
 import { Omnibox } from "./Omnibox.tsx";
+import { useWaiting } from "./work/waiting.ts";
 import { imageFiles, MAX_PHOTOS, uploadPhoto, type Attachment } from "./photos.ts";
 import { selectIn, useRoute, type Route, type Selection } from "./router.ts";
 import { ConverseContext, ConverseRail } from "./Context.tsx";
@@ -97,6 +98,12 @@ export function App() {
   const [madePrivate, setMadePrivate] = useState<Set<string>>(() => new Set());
   /** The daily check-in open in Today's side panel. */
   const [checkIn, setCheckIn] = useState<OpenCheckIn | null>(storedCheckIn);
+  /** A conversation on Today waiting for the user's answer: the ask box steps back to a pill. */
+  const waiting = useWaiting();
+  /** The ask box opened out of its pill (Ctrl K, /, a click). */
+  const [askOpen, setAskOpen] = useState(false);
+  /** Enter in the ask box while llacer waits: asking whether that was the answer. */
+  const [catching, setCatching] = useState(false);
   const wide = useMedia(WIDE);
   const phone = useMedia(PHONE);
 
@@ -164,11 +171,13 @@ export function App() {
     if (isLocal) api.auth().then((a) => setRemoteOrigin(a.remote_origin ?? null), () => {});
   }, [isLocal]);
 
-  // Ctrl K (⌘K on a Mac) goes to the ask box, from any view.
+  // Ctrl K (⌘K on a Mac), or / when not typing, goes to the ask box, from any view.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+      const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
+      if (((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") || (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
         e.preventDefault();
+        setAskOpen(true);
         input.current?.focus();
       }
     };
@@ -287,11 +296,37 @@ export function App() {
     journalToday();
   }, [ctx, journalToday]);
 
-  /** Enter in the ask box. Outside Converse a new conversation starts, in Converse. */
-  function submit() {
+  // Out of its pill, the ask box goes back once llacer waits on something else.
+  useEffect(() => {
+    setCatching(false);
+    if (document.activeElement !== input.current) setAskOpen(false);
+  }, [waiting]);
+  useEffect(() => { if (askOpen) input.current?.focus(); }, [askOpen]);
+  const pill = !!waiting && route.view !== "converse" && !askOpen && !draft && !attachments.length && !listening;
+
+  /** The ask box's text, sent as the answer llacer is waiting for. */
+  function replyThere() {
+    if (!waiting) return;
+    const text = draft.trim();
+    setDraft("");
+    setCatching(false);
+    setAskOpen(false);
+    waiting.focus();
+    waiting.send(text);
+  }
+
+  /** Enter in the ask box. Outside Converse a new conversation starts, in Converse. While a
+   *  conversation on Today waits for an answer, it asks first whether this is that answer (`asking`: it isn't). */
+  function submit(asking = false) {
     if (attachments.some((a) => !a.id && !a.error)) return; // a photo is still uploading
     const photos = attachments.flatMap((a) => (a.id ? [a.id] : []));
     if (!draft.trim() && !photos.length) return; // while llacer answers, it waits its turn (a queued bubble)
+    if (waiting && route.view !== "converse" && !photos.length && !asking) {
+      if (catching) replyThere();
+      else setCatching(true);
+      return;
+    }
+    setCatching(false);
     const text = draft;
     setDraft("");
     for (const a of attachments) URL.revokeObjectURL(a.preview);
@@ -407,7 +442,7 @@ export function App() {
    * journal and of Explore's canvas, centered under the other views at the same width, and at the top of every view on a phone.
    */
   const dock = voiceOpen ? null : (
-    <div className="dock">
+    <div className="dock" onBlur={(e) => { if (!draft.trim() && !e.currentTarget.contains(e.relatedTarget as Node | null)) setAskOpen(false); }}>
       {(route.view === "converse" || transcript) && (
         <div className="transcript-row">
           <div className={`transcript${listening ? " live" : ""}`} aria-live="polite">{transcript}</div>
@@ -418,7 +453,19 @@ export function App() {
           )}
         </div>
       )}
-      <Omnibox value={draft} onChange={setDraft} onAsk={submit} onJump={jumped} inputRef={input}
+      {catching && waiting && (
+        <div className="ask-catch" role="alert">
+          <span>llacer is waiting for your answer in <b>{waiting.title}</b>. Is this it?</span>
+          <button type="button" className="btn-primary" onClick={replyThere}>Reply there <span className="kbd">Enter</span></button>
+          <button type="button" className="btn-ghost" onClick={() => submit(true)}>Ask separately</button>
+        </div>
+      )}
+      {pill ? (
+        <button type="button" className="ask-pill" onClick={() => setAskOpen(true)} title="Ask llacer something else, or jump to a person, place, entry or date (Ctrl K)">
+          <span aria-hidden="true">⌕</span> Ask or jump <span className="kbd">/</span>
+        </button>
+      ) : (
+      <Omnibox value={draft} onChange={(v) => { setDraft(v); setCatching(false); }} onAsk={() => submit()} onJump={jumped} inputRef={input}
         below={phone} placeholder={placeholder ?? (route.view === "converse" ? PLACEHOLDER : "Ask, or jump to a person, place, entry or date…")}
         onUnlock={() => setUnlockAsk({})} onFiles={addPhotos}
         attached={attachments.length > 0 && (
@@ -444,6 +491,7 @@ export function App() {
           : <Orb state={orbState} title={canListen ? undefined : listenProblem() ?? undefined}
               onTap={tapOrb} onHoldStart={() => listen(true)} onHoldEnd={() => listener.current.stop()} />}
       </Omnibox>
+      )}
     </div>
   );
 
