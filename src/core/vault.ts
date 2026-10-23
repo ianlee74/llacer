@@ -28,6 +28,7 @@ import { isBlock, parseParts, placeholder, replaceParts, revealed } from "../sha
 import { Foods, parseFoodRef } from "./foods.ts";
 import { Photos, PhotoStage } from "./photos.ts";
 import { Goals } from "./goals.ts";
+import { Plans } from "./plans.ts";
 import { daySoFar, dayOf, healthUnits, normalizeActivity, normalizeIntake, normalizeWeight, type ActivityInput, type IntakeInput, type WeightInput } from "./health.ts";
 import { entryRefs, mergeBodies, type MergeConflict, mergeTopicMeta, redirectEntry, redirectTopic, resolveRedirect } from "./topic-merge.ts";
 
@@ -248,6 +249,8 @@ export class LocalVault {
   readonly foods: Foods = new Foods(this);
   /** Health goals (goals/). */
   readonly goals: Goals = new Goals(this);
+  /** Health plans: meals, supplements, medications and workouts on a schedule, and their check-offs (plans/). */
+  readonly plans: Plans = new Plans(this);
   /** Food photos: the inbox, kept ones in media/, and (shared) the web app's uploads. */
   readonly photos: Photos;
 

@@ -16,15 +16,16 @@ import { interviewAgenda } from "../core/interview.ts";
 import { UnlockPrompt } from "../core/unlock.ts";
 import { currentLocation } from "../core/location.ts";
 import { Geocoder } from "../core/geocode.ts";
-import { localIso } from "../core/time.ts";
+import { localIso, today } from "../core/time.ts";
 import { importContacts, migrateContactCards } from "../core/contacts-import.ts";
 import { connections } from "../core/connections.ts";
 import { PRECISIONS } from "../core/time.ts";
 import { permits, type ToolPolicy } from "./policy.ts";
 import { FoodLookup } from "../core/food-lookup.ts";
 import { FOOD_KINDS, SOURCE_TYPES } from "../core/foods.ts";
-import { healthBackfill, healthSummary, healthUnits } from "../core/health.ts";
+import { daySoFar, healthBackfill, healthSummary, healthUnits } from "../core/health.ts";
 import { EXERCISE_METRICS, GOAL_KINDS, GOAL_STATUSES, fileProposal, goalProgress, settleReached } from "../core/goals.ts";
+import { PLAN_KINDS, PLAN_STATUSES } from "../core/plans.ts";
 import { MEALS } from "../core/types.ts";
 import { NUTRIENT_IDS } from "../shared/nutrients.ts";
 import { PHOTO_ID } from "../core/photos.ts";
@@ -185,6 +186,7 @@ function instructions(root: string, vaults?: { list: string; default: string; re
 - Food, exercise and weight go on the entry that mentions them: \`intake\` (foods from the food library), \`activity\`, \`weight\`. Each food is looked up once and reused: food_find first; if it's new, food_lookup (USDA, Open Food Facts) and save the best match with food_upsert, estimating only what no source has. Results then include \`day_so_far\`: pass that line on.
 - Food photos: a nutrition label is read into the food library (food_upsert, source type label with the photo as ref; % Daily Values go in percent_dv); a plate becomes estimated intake on an entry, with the photo in its \`photos\`. Photos come from the chat (an attachment you can see; one sent from llacer's web app is marked [photo p_…]) or the vault's inbox/ folder (photo_inbox, photo_view). Only photos given as p_… or inbox/… can be kept.
 - Goals (weight, a daily nutrient, weekly exercise) are set by saying them: goal_set, then confirm any suggested calorie/protein goals before saving them. "How am I doing?": goal_progress. Coaching tips only in the evening check-in.
+- Plans: meals, vitamins/supplements, medications and workouts the user means to have on a schedule (plan_set / plan_list), checked off in Today or with plan_check. A plan checked off as done already counts its foods or exercise toward the day, so don't log it again on an entry; when the user says they had a planned meal or did a planned workout, check it off instead. A medication's name and dose are private (sealed in the plan).
 - To Do list (add_todo / list_todos / resolve_todo): questions llacer needs the user to answer, tasks for the user, and gaps in the journal story. When unsure during research, file a question linked to what it's about and keep going instead of waiting or guessing. interview_agenda gathers everything worth asking the user.
 - Current local time: call get_context.`;
 }
@@ -999,6 +1001,53 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     async ({ vault, slug, status, note, on }) => {
       const b = await targetOf({ vault });
       return tagged(b, await b.local.goals.close(slug, status, { note, on }));
+    },
+  );
+
+  tool(
+    "plan_set",
+    "Create or change a health plan: something the user means to eat, take or do at set times, which shows in Today to check off. kind: meal (foods from the library, under a meal slot), supplement (vitamins: optional supplement foods, and a dose), medication (name, dose and notes are sealed: private) or exercise (an activity; a weekly workout plan is one exercise plan per workout, each on its days). times: \"08:00\" for every day, or {at, days} with days mon…sun, \"weekdays\" or \"weekends\". Foods must be in the library first (food_find; food_lookup + food_upsert). Change one with slug and just what changes; status paused stops it showing.",
+    {
+      slug: z.string().optional().describe("An existing plan to change (plan_list)"),
+      kind: z.enum(PLAN_KINDS).optional().describe("Required to create"),
+      name: z.string().optional(),
+      status: z.enum(PLAN_STATUSES).optional(),
+      times: z.array(z.union([z.string(), z.object({ at: z.string().describe("HH:MM, 24-hour"), days: z.union([z.array(z.string()), z.string()]).optional() })])).optional().describe("Replaces the plan's times"),
+      meal: z.enum(MEALS).nullable().optional().describe("A meal's slot (default from its first time)"),
+      intake: z.array(intakeItem.pick({ food: true, qty: true, unit: true })).nullable().optional().describe("A meal's (or supplement's) foods; replaces the list"),
+      dose: z.string().nullable().optional().describe('"1 tablet", "2 capsules", "500 mg"'),
+      activity: activityItem.pick({ name: true, minutes: true, kcal: true, met: true }).nullable().optional().describe("Exercise: what's logged when it's done"),
+      from: z.string().nullable().optional().describe("YYYY-MM-DD: the first day it's due"),
+      until: z.string().nullable().optional().describe("YYYY-MM-DD: the last day it's due (a course of antibiotics)"),
+      notes: z.string().optional().describe("The workout's sets and reps, how to take it…"),
+      ...writeVault,
+    },
+    async ({ vault, ...input }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, await b.local.plans.set(input));
+    },
+  );
+
+  tool(
+    "plan_list",
+    "Health plans (default: active ones), or with `date`, the times plans are due that day and which are checked off.",
+    { kind: z.enum(PLAN_KINDS).optional(), status: z.enum([...PLAN_STATUSES, "all"] as [string, ...string[]]).optional(), date: z.string().optional().describe("YYYY-MM-DD, or \"today\""), ...oneVault },
+    async ({ vault, kind, status, date }) => {
+      const b = await targetOf({ vault });
+      if (date) return { day: date === "today" ? today() : date, due: await b.local.plans.due(date === "today" ? today() : date) };
+      return b.local.plans.list({ kind, status: status as any });
+    },
+  );
+
+  tool(
+    "plan_check",
+    "Check off a plan's time on a day (default: today, its next time not checked off yet) as done or skipped, or undo it (status null). Done logs the plan's foods or exercise for the day (shown in Health and day_so_far).",
+    { plan: z.string().describe("The plan's slug"), date: z.string().optional(), slot: z.string().optional().describe("Which of its times (HH:MM)"), status: z.enum(["done", "skipped"]).nullable().optional(), ...writeVault },
+    async ({ vault, plan, date, slot, status }) => {
+      const b = await targetOf({ vault });
+      const r = await b.local.plans.check({ plan, day: date, slot, status: status === undefined ? "done" : status });
+      const day = date ? date.slice(0, 10) : today();
+      return tagged(b, { ...r, day_so_far: r.check?.intake || r.check?.activity ? (await daySoFar(b.local, day, healthUnits())).line : undefined });
     },
   );
 

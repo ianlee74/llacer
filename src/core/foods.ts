@@ -508,6 +508,7 @@ export class Foods {
       await this.write(r.path, meta, r.body);
     }
     for (const e of entries) await this.vault.repointIntake(e.id, a.meta.slug, b.meta.slug);
+    await this.vault.plans.renameFood(a.meta.slug, b.meta.slug);
     this.redirects = { ...(this.redirects ?? {}), [a.meta.slug]: b.meta.slug };
     await atomicWrite(this.redirectsPath, JSON.stringify(this.redirects, null, 2) + "\n");
     const trashed = await this.vault.trashFile(a.path, "foods");

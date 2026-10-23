@@ -37,7 +37,10 @@ export interface ActivityInput {
 
 export type WeightInput = string | number | { value?: number; unit?: string; kg?: number; at?: string };
 
-/** Units for display: LLACER_HEALTH_UNITS=metric, or US (lb, oz, cups) by default. */
+/** In a day's items, `entry` for something a plan's check-off logged: "plan:<slug>". */
+export const PLAN_REF = "plan:";
+
+/** Units for display:LLACER_HEALTH_UNITS=metric, or US (lb, oz, cups) by default. */
 export function healthUnits(): "us" | "metric" {
   return process.env.LLACER_HEALTH_UNITS?.trim().toLowerCase() === "metric" ? "metric" : "us";
 }
@@ -230,6 +233,12 @@ export async function healthSummary(vault: LocalVault, q: { from: string; to: st
 
   const metas = vault.allEntries().map((e) => e.meta as EntryMeta).filter((m) => m.id !== q.draft?.replaces);
   if (q.draft) metas.push({ id: "draft", title: "This draft", occurred: q.draft.occurred, intake: q.draft.intake, activity: q.draft.activity } as EntryMeta);
+  // A plan checked off as done counts like an entry: what it logged then, at its planned time.
+  for (const { day: d, check } of vault.plans.checksBetween(from, to)) {
+    if (check.status !== "done" || (!check.intake?.length && !check.activity?.length)) continue;
+    const slug = vault.plans.get(check.plan)?.meta.slug ?? check.plan;
+    metas.push({ id: `${PLAN_REF}${slug}`, title: check.name ?? "Plan", occurred: normalizeDate(`${d}T${check.slot}`), intake: check.intake, activity: check.activity } as EntryMeta);
+  }
   for (const m of metas) {
     for (const item of m.intake ?? []) {
       const at = item.at ?? m.occurred;
