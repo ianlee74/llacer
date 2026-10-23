@@ -360,8 +360,10 @@ export class Plans {
   /**
    * Checks a plan's time off for a day (done or skipped), or undoes it (`status: null`). Done copies
    * what the plan logs now: its foods under its meal, or its activity with calories worked out.
+   * `activity`: what was actually done (a workout imported from a tracker), logged in place of the
+   * plan's own.
    */
-  async check(q: { plan: string; day?: string; slot?: string; status?: "done" | "skipped" | null }): Promise<{ check?: PlanCheck; undone?: boolean }> {
+  async check(q: { plan: string; day?: string; slot?: string; status?: "done" | "skipped" | null; activity?: ActivityInput }): Promise<{ check?: PlanCheck; undone?: boolean }> {
     const p = this.require(q.plan);
     const d = isoDay(q.day ?? today());
     const slots = p.meta.times.filter((t) => !t.days?.length || t.days.includes(weekday(d))).map((t) => t.at);
@@ -387,7 +389,8 @@ export class Plans {
     if (status === "done") {
       const occurred = normalizeDate(`${d}T${slot}`);
       if (p.meta.intake?.length) check.intake = p.meta.intake.map((x) => ({ ...x, meal: p.meta.meal }));
-      if (p.meta.activity) check.activity = normalizeActivity(this.vault, [p.meta.activity], occurred);
+      const done = q.activity ?? p.meta.activity;
+      if (done) check.activity = normalizeActivity(this.vault, [done], occurred);
     }
     if (i >= 0) list[i] = check;
     else list.push(check);

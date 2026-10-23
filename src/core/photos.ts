@@ -164,7 +164,7 @@ export class Photos {
       if (!s?.isFile()) continue;
       const ext = path.extname(name).toLowerCase();
       const problem = !TYPE_OF_EXT[ext]
-        ? /^\.(heic|heif)$/.test(ext) ? "HEIC photos can't be read: export it as JPEG." : "Not a JPEG, PNG or WebP photo."
+        ? /^\.(heic|heif)$/.test(ext) ? "HEIC photos can't be read: export it as JPEG." : ext === ".csv" ? "Not a photo: a workout export? Import it with workout_import." : "Not a JPEG, PNG or WebP photo."
         : s.size > MAX_PHOTO_BYTES ? "Over 5 MB: export a smaller copy." : undefined;
       out.push({ path: `${INBOX_DIR}/${name}`, bytes: s.size, modified: new Date(s.mtimeMs).toISOString(), problem });
     }
