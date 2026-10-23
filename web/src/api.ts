@@ -16,8 +16,8 @@ export type {
   MapTiles, PasskeyUnlockState, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
 export { EXPLORE_STREAMS, PEOPLE_CIRCLES, PRIORITIES } from "../../src/shared/api.ts";
-export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthPhoto, HealthPlan, HealthPlansResponse, HealthTarget, HealthTrendsResponse, PhotoUploaded, PlanCheckBody, PlanDueItem, PlanDueResponse, PlanInputBody, PlanKind, PlanWeekday } from "../../src/shared/api.ts";
-import type { HealthPlan, HealthPlansResponse, PlanCheckBody, PlanDueResponse, PlanInputBody } from "../../src/shared/api.ts";
+export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthPhoto, HealthPlan, HealthPlansResponse, HealthTarget, HealthTrendsResponse, HealthWater, PhotoUploaded, PlanCheckBody, PlanDueItem, PlanDueResponse, PlanInputBody, PlanKind, PlanWeekday } from "../../src/shared/api.ts";
+import type { HealthPlan, HealthPlansResponse, HealthWater, PlanCheckBody, PlanDueResponse, PlanInputBody } from "../../src/shared/api.ts";
 export type {
   DayMoment, Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../../src/shared/api.ts";
@@ -165,6 +165,9 @@ export const api = {
     addPlan: (plan: PlanInputBody) => send<{ plan: HealthPlan; created: boolean }>("POST", "/api/health/plans", plan),
     savePlan: (slug: string, plan: PlanInputBody) => send<{ plan: HealthPlan; created: boolean }>("PUT", `/api/health/plans/${enc(slug)}`, plan),
     removePlan: (slug: string) => send<{ removed: string }>("DELETE", `/api/health/plans/${enc(slug)}`),
+    /** Adds a drink of water ("16 oz", "500 ml"; a bare number is in the user's units) to a day (default today). */
+    addWater: (amount: string | number, day?: string) => send<HealthWater>("POST", "/api/health/water", { amount, day }),
+    removeWater: (id: string, day?: string) => send<{ removed: boolean; day?: string }>("DELETE", `/api/health/water/${enc(id)}${day ? `?d=${day}` : ""}`),
     /** Checks a plan's time off (done or skipped), or undoes it (null). */
     checkPlan: (c: PlanCheckBody) => send<{ check?: unknown; undone?: boolean }>("POST", "/api/health/plans/check", c),
   },

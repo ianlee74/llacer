@@ -1178,11 +1178,17 @@ export interface HealthDayResponse {
   weigh_ins: { at: string; kg: number; entry: string }[];
   weight_kg?: number;
   trend_kg?: number;
-  /** Goals' targets that day, by nutrient id. */
+  /** Water drunk that day (the water log), and each drink. */
+  water_ml: number;
+  water: HealthWater[];
+  /** Goals' targets that day, by nutrient id ("water" in ml). */
   targets?: Record<string, HealthTarget>;
   /** Meal photos on the day's entries (shown with GET /api/health/photo?path=). */
   photos?: HealthPhoto[];
 }
+
+/** A drink of water (POST /api/health/water adds one; DELETE /api/health/water/:id takes it off). */
+export interface HealthWater { id: string; at: string; ml: number; entered?: string }
 
 export interface HealthPhoto {
   /** Vault path, under media/. */
@@ -1205,6 +1211,7 @@ export interface HealthTrendDay {
   estimated_share: number;
   items: number;
   nutrients: Record<string, number>;
+  water_ml: number;
   targets?: Record<string, HealthTarget>;
 }
 
@@ -1217,7 +1224,8 @@ export interface HealthTrendsResponse {
   days: HealthTrendDay[];
   /** Every day from the first weigh-in in range (or the trend coming into it) to `to`. */
   weight: { day: string; kg?: number; trend: number }[];
-  averages: { days_logged: number; calories_in: number; exercise_kcal: number; exercise_minutes: number; nutrients: Record<string, number> };
+  /** water_ml: the average over the days_water days with water logged. */
+  averages: { days_logged: number; calories_in: number; exercise_kcal: number; exercise_minutes: number; nutrients: Record<string, number>; water_ml: number; days_water: number };
   weight_change_kg?: number;
   /** The active weight goal, for the target line and the projected path. */
   weight_goal?: { slug: string; name: string; target_kg: number; by?: string; projected?: string; trend_kg?: number; pace_kg_week?: number };

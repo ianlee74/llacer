@@ -1,4 +1,4 @@
-// The browser API behind the Health view (/api/health/*): a day's food, exercise and weight,
+// The browser API behind the Health view (/api/health/*): a day's food, exercise, weight and water,
 // trends over a range, goals and how they're going, the food library (list, read, correct, merge),
 // the draft card's Logged preview, and plans (meals, supplements, medications and workouts on a
 // schedule, checked off in Today). A thin layer over src/core/health.ts and src/core/foods.ts;
@@ -67,6 +67,18 @@ async function route(vault: LocalVault, req: HealthRequest): Promise<unknown> {
     if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > MAX_DAYS) throw new HealthError(400, "That range is too long (at most three years).");
     return trends(vault, from, to);
   }
+  if (a === "water") {
+    if (POST && !b) {
+      const { amount, day: d } = (await req.body()) ?? {};
+      if (typeof amount !== "string" && typeof amount !== "number") throw new HealthError(400, "Say how much (\"16 oz\", \"500 ml\").");
+      return vault.water.add({ amount, day: d ? day(d) : undefined, defaultUnit: healthUnits() === "metric" ? "ml" : "fl oz" });
+    }
+    if (DELETE && b && !c) {
+      const r = await vault.water.remove(b, query.get("d") ? day(query.get("d")) : undefined);
+      if (!r.removed) throw new HealthError(404, "No such drink.");
+      return r;
+    }
+  }
   if (GET && a === "goals" && !b) return goals(vault, day(query.get("d"), localIso().slice(0, 10)));
   if (POST && a === "preview" && !b) {
     const draft = parseLogged(JSON.stringify(await req.body()));
@@ -127,6 +139,8 @@ async function dayView(vault: LocalVault, d: string): Promise<HealthDayResponse>
     activity: byTime(detail?.activity ?? []).map(({ entry, entry_title, name, minutes, kcal, kcal_basis, met, at }) => ({ entry, entry_title, name, minutes, kcal, kcal_basis, met, at })),
     weigh_ins: (detail?.weigh_ins ?? []).map(({ at, kg, entry }) => ({ at, kg, entry })),
     weight_kg: t?.weight_kg,
+    water_ml: t?.water_ml ?? 0,
+    water: (detail?.water ?? []).map(({ id, at, ml, entered }) => ({ id, at, ml, entered })),
     trend_kg: weightTrend(vault, d).find((x) => x.day === d)?.trend,
     targets: t?.targets ?? nonEmpty(vault.goals.targetsOn(d, weightTrend(vault, d).find((x) => x.day === d)?.trend)),
     photos: nonEmpty(dayPhotos(vault, d)) as HealthPhoto[] | undefined,
@@ -200,7 +214,7 @@ async function trends(vault: LocalVault, from: string, to: string): Promise<Heal
   const weight = all.filter((x) => x.day >= from && x.day <= to);
   return {
     from, to, units: healthUnits(),
-    days: s.days.map(({ day, calories_in, exercise_kcal, exercise_minutes, estimated_share, items, nutrients, targets }) => ({ day, calories_in, exercise_kcal, exercise_minutes, estimated_share, items, nutrients, targets })),
+    days: s.days.map(({ day, calories_in, exercise_kcal, exercise_minutes, estimated_share, items, nutrients, water_ml, targets }) => ({ day, calories_in, exercise_kcal, exercise_minutes, estimated_share, items, nutrients, water_ml, targets })),
     weight,
     averages: s.averages,
     weight_change_kg: s.weight.change_kg,

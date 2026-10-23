@@ -185,6 +185,7 @@ function instructions(root: string, vaults?: { list: string; default: string; re
 - Connections: topics carry \`relations\` [{kind, with}] (spouse, parent, member-of, works-at...). \`connections\` answers how people relate and when they were together; \`family\` names a person's relatives a few generations out.
 - Never copy source files into the vault; link them in \`sources\`.
 - Food, exercise and weight go on the entry that mentions them: \`intake\` (foods from the food library), \`activity\`, \`weight\`. Each food is looked up once and reused: food_find first; if it's new, food_lookup (USDA, Open Food Facts) and save the best match with food_upsert, estimating only what no source has. Results then include \`day_so_far\`: pass that line on.
+- Water drunk goes in the water log (water_log), not on an entry: "three glasses of water today" is three drinks (or one of 3 glasses). A daily water goal is a nutrient goal on \`water\`, in ml.
 - Food photos: a nutrition label is read into the food library (food_upsert, source type label with the photo as ref; % Daily Values go in percent_dv); a plate becomes estimated intake on an entry, with the photo in its \`photos\`. Photos come from the chat (an attachment you can see; one sent from llacer's web app is marked [photo p_…]) or the vault's inbox/ folder (photo_inbox, photo_view). Only photos given as p_… or inbox/… can be kept. A workout app's export (a Caliber CSV) in inbox/ is imported with workout_import.
 - Goals (weight, a daily nutrient, weekly exercise) are set by saying them: goal_set, then confirm any suggested calorie/protein goals before saving them. "How am I doing?": goal_progress. Coaching tips only in the evening check-in.
 - Plans: meals, vitamins/supplements, medications and workouts the user means to have on a schedule (plan_set / plan_list), checked off in Today or with plan_check. A plan checked off as done already counts its foods or exercise toward the day, so don't log it again on an entry; when the user says they had a planned meal or did a planned workout, check it off instead. A medication's name and dose are private (sealed in the plan).
@@ -949,6 +950,34 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     "What was eaten, burned and weighed, by day, from entries' intake, activity and weight: every nutrient's total, calories in and out, the share that's estimated, the weight and its smoothed trend, and averages over the range. `items`: also each day's foods and activities.",
     { from: z.string().describe("YYYY-MM-DD"), to: z.string().describe("YYYY-MM-DD"), items: z.boolean().optional(), ...oneVault },
     async ({ from, to, items, vault }) => healthSummary((await targetOf({ vault })).local, { from, to, items }),
+  );
+
+  tool(
+    "water_log",
+    `Water drunk, by day (shown in Health and day_so_far). add: each amount as said ("16 oz", "500 ml", "a glass", "2 cups"; a bare number is in ${healthUnits() === "metric" ? "ml" : "fl oz"}), on \`date\` (default today) or at \`at\`. remove: take drinks off by id. list: the day's drinks.`,
+    {
+      action: z.enum(["add", "remove", "list"]).optional(),
+      amounts: z.array(z.union([z.string(), z.number()])).optional().describe("add: one per drink"),
+      ids: z.array(z.string()).optional().describe("remove: the drinks' ids"),
+      date: z.string().optional().describe("YYYY-MM-DD"),
+      at: z.string().optional().describe("add: when it was drunk, if not now"),
+      ...writeVault,
+    },
+    async ({ action = "add", amounts, ids, date, at, vault }) => {
+      const b = await targetOf({ vault });
+      const day = (at ?? date)?.slice(0, 10) ?? today();
+      const out: { added?: unknown[]; removed?: number } = {};
+      if (action === "add") {
+        if (!amounts?.length) throw new Error("add needs amounts");
+        out.added = [];
+        for (const amount of amounts) out.added.push(await b.local.water.add({ amount, day: date, at, defaultUnit: healthUnits() === "metric" ? "ml" : "fl oz" }));
+      }
+      if (action === "remove") {
+        out.removed = 0;
+        for (const id of ids ?? []) if ((await b.local.water.remove(id)).removed) out.removed++;
+      }
+      return tagged(b, { ...out, day, drinks: b.local.water.on(day), day_so_far: (await daySoFar(b.local, day, healthUnits())).line });
+    },
   );
 
   tool(

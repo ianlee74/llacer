@@ -65,3 +65,26 @@ export function parseWeight(text: string | number, defaultUnit: "lb" | "kg" = "l
   if (u === "st" || u === "stone") return v * 6.35029318;
   return undefined;
 }
+
+/** What people call a drink's size: a glass is a cup, a bottle is 500 ml (16.9 fl oz). */
+const DRINK_SIZES: Record<string, number> = { glass: 236.5882365, glasses: 236.5882365, bottle: 500, bottles: 500 };
+
+/**
+ * An amount drunk as typed ("16 oz", "500 ml", "2 cups", "a glass", "1.5 l", or a bare number in
+ * `defaultUnit`) in ml. Ounces of a drink are fluid ounces.
+ */
+export function parseVolume(text: string | number, defaultUnit: "fl oz" | "ml" = "fl oz"): number | undefined {
+  if (typeof text === "number") return Number.isFinite(text) ? toMl(text, defaultUnit) : undefined;
+  const m = /^\s*(an?|\d+(?:\.\d+)?|\d*\.\d+)?\s*([a-z][a-z. ]*?)?\s*$/i.exec(text);
+  if (!m || !m[2] && (!m[1] || /^an?$/i.test(m[1]))) return undefined;
+  const qty = !m[1] || /^an?$/i.test(m[1]) ? 1 : Number(m[1]);
+  const word = (m[2] ?? "").trim().toLowerCase();
+  if (DRINK_SIZES[word]) return qty * DRINK_SIZES[word];
+  const u = word ? normalizeUnit(word) : defaultUnit;
+  return toMl(qty, u === "oz" ? "fl oz" : u);
+}
+
+/** Millilitres → US fluid ounces. */
+export function mlToFlOz(ml: number): number {
+  return ml / VOLUME["fl oz"];
+}
