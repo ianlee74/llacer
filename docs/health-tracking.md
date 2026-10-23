@@ -251,6 +251,18 @@ New settings go into `docs/configuration.md`, as `CONTRIBUTING.md` requires.
   "hilly" or "easy".
 - **Your number wins.** When you give a calorie number ("watch said 520"), it's used as is
   (`kcal_basis: user`).
+- **Workouts from Caliber.** Caliber has no API, webhooks or Apple Health write-back for lifting
+  sessions. It does email a CSV of all workout and cardio data (Menu > My Account, once a day).
+  Save that file in the vault's `inbox/` and ask for an import (`workout_import`,
+  `src/core/workouts.ts`). Each workout becomes an entry with its exercises and sets in the text
+  and one activity carrying its minutes and Caliber's calories (`kcal_basis: device`), or MET
+  calories when the export has none. The entry's source (`caliber:<day>:<workout>`) marks it as
+  imported, so a newer export only adds the new workouts. On a day an exercise plan is due, the
+  workout checks that plan off with what was actually done, and the entry logs no activity of its
+  own. A plan you already ticked by hand gets the real numbers in place of the plan's own. Caliber
+  doesn't publish the CSV's columns, so the importer finds them by name. It needs a date column
+  and an exercise column, and also uses workout, set, weight, reps, duration, distance, calories
+  and notes when they're there.
 
 ## Weight
 
