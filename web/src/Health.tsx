@@ -1,15 +1,17 @@
 // Health: what was eaten, burned and weighed, from the journal's intake, activity and weight, and
-// the food library they come from. Four tabs: Day (one day's meals, totals and every nutrient
+// the food library they come from. Five tabs: Day (one day's meals, totals and every nutrient
 // against its Daily Value and any goal), Trends (weight and its smoothed trend, calories, any
 // nutrient over a range, with goal lines), Foods (the library: where each value came from,
-// corrections, merges) and Goals (how each goal is going). Nothing is typed in here except
-// corrections to a food: logging and goals happen in the conversation.
+// corrections, merges), Goals (how each goal is going) and Plan (meals, vitamins, medications and
+// workouts on a schedule, checked off in Today; see HealthPlan.tsx). Nothing else is typed in here
+// except corrections to a food: logging and goals happen in the conversation.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type FoodDetailResponse, type FoodListItem, type HealthDayResponse, type HealthGoal, type HealthGoalsResponse, type HealthItem, type HealthPhoto, type HealthTarget, type HealthTrendsResponse } from "./api.ts";
 import { keptPhotoUrl, uploadPhoto } from "./photos.ts";
 import { NUTRIENTS, nutrient, roundNutrient, type NutrientCategory, type NutrientDef } from "../../src/shared/nutrients.ts";
 import { kgToLb } from "../../src/shared/units.ts";
 import { HEALTH_RANGES, type HealthTab, type Route } from "./router.ts";
+import { PlansView } from "./HealthPlan.tsx";
 
 const local = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 const shift = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return local(d); };
@@ -38,7 +40,7 @@ export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }:
 }) {
   const today = local();
   const day = date ?? today;
-  const tabs: { id: HealthTab; label: string }[] = [{ id: "day", label: "Day" }, { id: "trends", label: "Trends" }, { id: "foods", label: "Foods" }, { id: "goals", label: "Goals" }];
+  const tabs: { id: HealthTab; label: string }[] = [{ id: "day", label: "Day" }, { id: "trends", label: "Trends" }, { id: "plan", label: "Plan" }, { id: "foods", label: "Foods" }, { id: "goals", label: "Goals" }];
   return (
     <div className="health-view">
       <div className="whead">
@@ -71,6 +73,7 @@ export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }:
         {tab === "trends" && <TrendsView days={range ?? 30} go={go} reloadKey={reloadKey} />}
         {tab === "foods" && <FoodsView open={food} go={go} reloadKey={reloadKey} onAsk={onAsk} />}
         {tab === "goals" && <GoalsView go={go} reloadKey={reloadKey} onAsk={onAsk} />}
+        {tab === "plan" && <PlansView reloadKey={reloadKey} onAsk={onAsk} />}
       </div>
     </div>
   );
@@ -92,7 +95,8 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
   if (!data) return <p className="fine health-loading">Loading…</p>;
   const n = data.nutrients;
   const empty = !data.items.length && !data.activity.length && !data.weigh_ins.length;
-  const openEntry = (id: string) => go({ view: "explore", sel: { kind: "entry", id } });
+  // A plan's check-off isn't an entry: its chip opens the plans.
+  const openEntry = (id: string) => go(id.startsWith("plan:") ? { view: "health", tab: "plan" } : { view: "explore", sel: { kind: "entry", id } });
   const meals = MEAL_ORDER.map((m) => ({ meal: m, items: data.items.filter((i) => (i.meal ?? "") === m) })).filter((g) => g.items.length);
   // Each photo shows with its meal; one whose meal has nothing logged shows on its own.
   const photos = data.photos ?? [];
@@ -153,7 +157,7 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
               <span className="h-name">{a.name}</span>
               <span className="h-amt">{[a.minutes ? `${a.minutes} min` : "", a.kcal_basis === "met" && a.met ? `MET ${a.met}` : a.kcal_basis === "device" ? "device" : ""].filter(Boolean).join(" · ")}</span>
               <span className="h-kcal">{a.kcal !== undefined ? `${kcal(a.kcal)} kcal` : "—"}</span>
-              <button type="button" className="chip entry" onClick={() => openEntry(a.entry)}>{a.entry_title}</button>
+              <button type="button" className="chip entry" onClick={() => openEntry(a.entry)}>{a.entry.startsWith("plan:") ? `✓ ${a.entry_title}` : a.entry_title}</button>
             </div>
           ))}
           {data.weigh_ins.map((w, k) => (
@@ -201,7 +205,7 @@ function ItemRow({ item, onFood, onEntry }: { item: HealthItem; onFood(): void; 
       </button>
       <span className="h-amt">{item.estimated && !item.unit?.startsWith("~") ? "about " : ""}{amount}</span>
       <span className="h-kcal">{item.problem ? "?" : `${item.estimated ? "~" : ""}${kcal(item.kcal)} kcal`}</span>
-      <button type="button" className="chip entry" onClick={onEntry}>{item.entry_title}</button>
+      <button type="button" className="chip entry" onClick={onEntry}>{item.entry.startsWith("plan:") ? `✓ ${item.entry_title}` : item.entry_title}</button>
     </div>
   );
 }

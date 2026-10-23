@@ -1315,3 +1315,76 @@ export interface FoodPatch {
   /** null: stop waiting for a web lookup. */
   pending?: null;
 }
+
+// --- Health plans (/api/health/plans/*) -----------------------------------------------------
+
+export type PlanKind = "meal" | "supplement" | "medication" | "exercise";
+export type PlanWeekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+
+/** A time a plan is due, on some days (every day without `days`). */
+export interface PlanTimeView { at: string; days?: PlanWeekday[] }
+
+/** A plan: a meal, supplement, medication or workout on a schedule. */
+export interface HealthPlan {
+  id: string;
+  slug: string;
+  kind: PlanKind;
+  /** A medication's is "Private medication" while locked. */
+  name: string;
+  status: "active" | "paused";
+  times: PlanTimeView[];
+  meal?: HealthMeal;
+  intake?: { food: string; qty: number; unit?: string }[];
+  dose?: string;
+  activity?: { name: string; minutes?: number; kcal?: number; met?: number };
+  from?: string;
+  until?: string;
+  notes?: string;
+  /** A medication's name, dose and notes are hidden while locked. */
+  locked?: boolean;
+}
+
+/** GET /api/health/plans */
+export interface HealthPlansResponse {
+  units: HealthUnits;
+  plans: HealthPlan[];
+  /** Food names for the plans' intake, by slug. */
+  foods: Record<string, { name: string; brand?: string; kcal?: number }>;
+  /** This week (Monday to Sunday), each day's times due and how many were done. */
+  week: { day: string; due: number; done: number; skipped: number }[];
+}
+
+/** One time a plan is due on a day, and its check-off. */
+export interface PlanDueItem {
+  plan: string;
+  kind: PlanKind;
+  /** Left out for a medication while locked. */
+  name?: string;
+  detail?: string;
+  meal?: HealthMeal;
+  slot: string;
+  locked?: boolean;
+  status?: "done" | "skipped";
+  checked_at?: string;
+}
+
+/** GET /api/health/plans/due?d=YYYY-MM-DD */
+export interface PlanDueResponse { day: string; items: PlanDueItem[] }
+
+/** POST /api/health/plans (create) or PUT /api/health/plans/<slug> (change). */
+export interface PlanInputBody {
+  kind?: PlanKind;
+  name?: string;
+  status?: "active" | "paused";
+  times?: (string | { at: string; days?: PlanWeekday[] })[];
+  meal?: HealthMeal | null;
+  intake?: { food: string; qty?: number; unit?: string }[] | null;
+  dose?: string | null;
+  activity?: { name: string; minutes?: number; kcal?: number } | null;
+  from?: string | null;
+  until?: string | null;
+  notes?: string;
+}
+
+/** POST /api/health/plans/check: done, skipped, or null to undo. */
+export interface PlanCheckBody { plan: string; day: string; slot: string; status: "done" | "skipped" | null }

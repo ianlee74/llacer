@@ -1,6 +1,7 @@
 // The browser API behind the Health view (/api/health/*): a day's food, exercise and weight,
 // trends over a range, goals and how they're going, the food library (list, read, correct, merge),
-// and the draft card's Logged preview. A thin layer over src/core/health.ts and src/core/foods.ts;
+// the draft card's Logged preview, and plans (meals, supplements, medications and workouts on a
+// schedule, checked off in Today). A thin layer over src/core/health.ts and src/core/foods.ts;
 // nothing here calls the model. All of it is public data (private entries count only while
 // unlocked, like everywhere else).
 import type { LocalVault } from "../core/vault.ts";
@@ -9,7 +10,8 @@ import { dayOf, healthSummary, healthUnits, loggedPreview, weightTrend } from ".
 import { parseLogged } from "../shared/logged.ts";
 import { fileProposal, goalProgress, settleReached } from "../core/goals.ts";
 import { localIso, normalizeDate } from "../core/time.ts";
-import type { FoodDetailResponse, FoodListItem, FoodPatch, HealthDayResponse, HealthPhoto, HealthGoalsResponse, HealthTrendsResponse } from "../shared/api.ts";
+import { PlanError, WEEKDAYS, weekday } from "../core/plans.ts";
+import type { FoodDetailResponse, FoodListItem, FoodPatch, HealthDayResponse, HealthPhoto, HealthGoalsResponse, HealthPlansResponse, HealthTrendsResponse, PlanDueResponse } from "../shared/api.ts";
 
 export interface HealthRequest {
   method: string;
@@ -40,6 +42,7 @@ export async function handleHealth(vault: LocalVault, req: HealthRequest): Promi
     if (err instanceof HealthError) return { status: err.status, data: { error: err.message } };
     const msg = String(err?.message ?? err);
     if (err instanceof FoodError && /^Unknown food/.test(msg)) return { status: 404, data: { error: msg } };
+    if (err instanceof PlanError && /^No plan/.test(msg)) return { status: 404, data: { error: msg } };
     return { status: 400, data: { error: msg } };
   }
 }
@@ -52,7 +55,7 @@ function day(raw: string | null, fallback?: string): string {
 
 async function route(vault: LocalVault, req: HealthRequest): Promise<unknown> {
   const { method, query } = req;
-  const GET = method === "GET", PUT = method === "PUT", POST = method === "POST";
+  const GET = method === "GET", PUT = method === "PUT", POST = method === "POST", DELETE = method === "DELETE";
   const seg = req.path.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
   const [a, b, c] = seg;
 
@@ -69,6 +72,25 @@ async function route(vault: LocalVault, req: HealthRequest): Promise<unknown> {
     const draft = parseLogged(JSON.stringify(await req.body()));
     if (!draft) throw new HealthError(400, "That isn't a Logged block (intake, activity and weight as JSON).");
     return loggedPreview(vault, draft);
+  }
+  if (a === "plans") {
+    if (GET && !b) return plans(vault);
+    if (GET && b === "due" && !c) return { day: day(query.get("d"), localIso().slice(0, 10)), items: await vault.plans.due(day(query.get("d"), localIso().slice(0, 10))) } satisfies PlanDueResponse;
+    if (POST && b === "check" && !c) {
+      const { plan, day: d, slot, status } = await req.body();
+      if (typeof plan !== "string" || ![undefined, null, "done", "skipped"].includes(status)) throw new HealthError(400, "Say which plan, and done, skipped or null.");
+      return vault.plans.check({ plan, day: day(d ?? null, localIso().slice(0, 10)), slot, status });
+    }
+    if (POST && !b) {
+      const input = await req.body();
+      if (!input?.kind) throw new HealthError(400, "A new plan needs its kind.");
+      return vault.plans.set({ ...input, slug: undefined });
+    }
+    if (PUT && b && !c) {
+      vault.plans.require(b);
+      return vault.plans.set({ ...(await req.body()), slug: b });
+    }
+    if (DELETE && b && !c) return vault.plans.remove(b);
   }
   if (a === "foods") {
     if (GET && !b) return { items: await foodList(vault, query.get("q") ?? "", query.get("filter") ?? "") };
@@ -139,6 +161,32 @@ async function goals(vault: LocalVault, d: string): Promise<HealthGoalsResponse>
     proposal: r.proposal && { goal: r.proposal.goal, current: r.proposal.current, proposed: r.proposal.proposed, current_tdee: r.proposal.current_tdee, measured_tdee: r.proposal.measured_tdee, text: r.proposal.text, todo: r.proposal.todo },
     missing: r.profile.missing,
   };
+}
+
+/** Every plan (paused ones too), the foods they name, and how this week is going. */
+async function plans(vault: LocalVault): Promise<HealthPlansResponse> {
+  const list = await vault.plans.list({ status: "all" });
+  const foods: HealthPlansResponse["foods"] = {};
+  for (const p of list) {
+    for (const i of p.intake ?? []) {
+      const slug = parseFoodRef(i.food).slug;
+      if (foods[slug]) continue;
+      const f = (await vault.foods.get(slug))?.meta;
+      let kcal: number | undefined;
+      try {
+        kcal = Math.round((await vault.foods.nutrientsOf(i.food, 1)).nutrients.calories ?? 0);
+      } catch { /* an unknown food: no calories */ }
+      foods[slug] = { name: f?.name ?? slug, brand: f?.brand, kcal };
+    }
+  }
+  const t = localIso().slice(0, 10);
+  const monday = addDays(t, -WEEKDAYS.indexOf(weekday(t)));
+  const week = await Promise.all([0, 1, 2, 3, 4, 5, 6].map(async (i) => {
+    const d = addDays(monday, i);
+    const due = await vault.plans.due(d);
+    return { day: d, due: due.length, done: due.filter((x) => x.status === "done").length, skipped: due.filter((x) => x.status === "skipped").length };
+  }));
+  return { units: healthUnits(), plans: list, foods, week };
 }
 
 function nonEmpty<T extends object>(o: T): T | undefined {

@@ -44,7 +44,11 @@ date throughout.
 4. **To-dos due today**: `list_todos({due_before: <today>})` (it includes that day), which
    also returns anything overdue. Also `list_todos({status: "all", due_before: <today>})` and
    keep those `resolved` today, so a to-do finished this morning counts as answered.
-5. **Pets**: `list_topics({type: "pets"})`. Leave out pets that have died or were rehomed
+5. **The day's plan**: `plan_list({date: <today>})`: the meals, vitamins, medications and
+   workouts planned for today, and which are already checked off (in Today, or by plan_check).
+   A planned meal, vitamin or workout checked off as done answers that question (part of it, for
+   a meal) and is already logged: don't log it again.
+6. **Pets**: `list_topics({type: "pets"})`. Leave out pets that have died or were rehomed
    (a death date or `to` on their `pet-of` relation, see `read_topic`). No pets → skip
    question 3 entirely. More than one → each pet gets its own answer.
 
@@ -54,6 +58,10 @@ snacks; one pet of two) or **open**, from what today's entries actually say. Jud
 not keywords: "walked Biscuit around the lake for an hour" answers exercise *and* part of the
 pet question. A meal counts only when the food is named: "lunch with Sam at Pho 99" says where
 and with whom, but not what they ate. Don't count a plan ("going to the gym later") as an answer.
+A plan item that isn't checked off yet makes a good question: "Did you have your oatmeal for
+breakfast? Take your vitamin D?" When the user says yes, check it off with `plan_check` (done, or
+skipped when they didn't) instead of logging its foods or exercise on the entry; anything they
+had beyond the plan is logged as usual.
 
 ## 3. List what's open
 Never ask the questions one at a time. Reply with **one checklist of every open question**:
@@ -104,7 +112,8 @@ for structure, tags, people and topics, and its sensitivity check (but not its o
 - **Log meals, vitamins, exercise and weight too**, following the journal skill's section 3a:
   each food in `intake` (with its `meal`), each vitamin or supplement as a supplement food, each
   activity in `activity`, a weigh-in in `weight`. When appending to today's check-in, add them
-  with `update_entry_meta` (`add_intake`, `add_activity`, `weight`).
+  with `update_entry_meta` (`add_intake`, `add_activity`, `weight`). Planned items are checked
+  off with `plan_check` instead (Gather, item 5), so they aren't counted twice.
 - **A photo answers a meal** too: a plate photo logs that meal as the journal skill's "Photos"
   section says (estimated amounts, the photo in the check-in's `photos`, or `add_photos` when
   appending). A label photo goes into the food library, and doesn't answer a meal by itself.

@@ -16,7 +16,8 @@ export type {
   MapTiles, PasskeyUnlockState, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
 export { EXPLORE_STREAMS, PEOPLE_CIRCLES, PRIORITIES } from "../../src/shared/api.ts";
-export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthPhoto, HealthTarget, HealthTrendsResponse, PhotoUploaded } from "../../src/shared/api.ts";
+export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthPhoto, HealthPlan, HealthPlansResponse, HealthTarget, HealthTrendsResponse, PhotoUploaded, PlanCheckBody, PlanDueItem, PlanDueResponse, PlanInputBody, PlanKind, PlanWeekday } from "../../src/shared/api.ts";
+import type { HealthPlan, HealthPlansResponse, PlanCheckBody, PlanDueResponse, PlanInputBody } from "../../src/shared/api.ts";
 export type {
   DayMoment, Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../../src/shared/api.ts";
@@ -157,6 +158,15 @@ export const api = {
     preview: (draft: LoggedDraft) => send<LoggedPreview>("POST", "/api/health/preview", draft),
     mergeFoods: (from: string, into: string, dryRun: boolean) =>
       send<{ dry_run: boolean; from: string; into: string; entries: number; recipes: string[]; added_aliases: string[] }>("POST", "/api/health/foods/merge", { from, into, dry_run: dryRun }),
+    /** Plans: meals, supplements, medications and workouts on a schedule. */
+    plans: () => call<HealthPlansResponse>("/api/health/plans"),
+    /** The times plans are due on a day, with their check-offs (Today's list). */
+    planDue: (date: string) => call<PlanDueResponse>(`/api/health/plans/due?d=${date}`),
+    addPlan: (plan: PlanInputBody) => send<{ plan: HealthPlan; created: boolean }>("POST", "/api/health/plans", plan),
+    savePlan: (slug: string, plan: PlanInputBody) => send<{ plan: HealthPlan; created: boolean }>("PUT", `/api/health/plans/${enc(slug)}`, plan),
+    removePlan: (slug: string) => send<{ removed: string }>("DELETE", `/api/health/plans/${enc(slug)}`),
+    /** Checks a plan's time off (done or skipped), or undoes it (null). */
+    checkPlan: (c: PlanCheckBody) => send<{ check?: unknown; undone?: boolean }>("POST", "/api/health/plans/check", c),
   },
   work: {
     /** A day: `scope` "work" (the Projects view) has work to-dos only; "all" (the Today view), every one. */

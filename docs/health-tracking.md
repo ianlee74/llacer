@@ -566,9 +566,43 @@ photo goes on the entry. The draft's Logged list shows every photo amount as `~`
   (`FoodDetailResponse.photos`). Kept photos are served by `GET /api/health/photo?path=media/…`,
   which reads nothing outside `media/`.
 
+## Plans
+
+Built 2026-10-23. Logging stays journal-first, but some of what you eat, take and do is the same
+every week: the weekday breakfast, the morning vitamins, a blood-pressure pill at night, the
+Monday/Thursday upper-body workout. A **plan** says what and when once; then each time it's due
+shows in Today's list, and checking it off logs it.
+
+- **Four kinds:** `meal` (foods from the library, under a meal slot taken from its time unless
+  given), `supplement` (vitamins: a dose, and optionally supplement foods so their nutrients count),
+  `medication` (private, below) and `exercise` (an activity with minutes; calories from METs at
+  check-off time). A weekly workout plan is one exercise plan per workout, each on its days.
+- **Times:** each plan has one or more times, each on some days of the week (every day when none
+  are listed). A new plan starts today (`from`), so earlier days don't count as missed; `until`
+  ends a course of something; `paused` stops it showing.
+- **Storage:** `plans/<slug>.md` (public, like goals; the body holds notes such as sets and reps),
+  check-offs in `plans/log/<YYYY-MM>.json` by day, history in `.llacer/history/plans/`.
+- **Check-offs copy what they log.** Done copies the plan's foods (with its meal) or the activity
+  (with calories worked out then), so changing a plan later doesn't rewrite days already done.
+  Skipped logs nothing. Either can be undone.
+- **Counted like an entry.** `healthSummary` adds each done check-off's foods and activity to its
+  day at the planned time, so Day, Trends, goals and the "day so far" line all include them. On
+  Day they carry a `✓ <plan>` chip (`entry` is `plan:<slug>`) that opens the Plan tab.
+- **Medications are private.** A medication's name, dose and notes are age-encrypted into the
+  file's `sealed` field (the file says only "Private medication" and its times), so the schedule
+  still shows in Today and can be checked off while locked. Changing its name, dose or notes needs
+  the vault unlocked (or all three said again). Check-offs never record a medication's name.
+- **Where you see them:** Today (a Plan section between the next reminder and the to-dos, for the
+  day shown: check, skip, undo); Health › Plan (this week's grid of what's planned and how much was
+  done, and each kind's plans to add, change, pause or delete); the chat (`plan_set`, `plan_list`,
+  `plan_check`). The daily check-in asks about plan items not checked off yet and checks them off
+  instead of logging them again on the entry.
+- **API:** `GET /api/health/plans`, `GET /api/health/plans/due?d=`, `POST /api/health/plans`,
+  `PUT|DELETE /api/health/plans/<slug>`, `POST /api/health/plans/check`.
+
 ## Phases
 
-All eight are built, with tests that use recorded USDA and Open Food Facts responses through a fake
+All nine are built, with tests that use recorded USDA and Open Food Facts responses through a fake
 `fetch` (tests never call Claude or the network); goals, the Logged strip and food photos have
 their own (`test/goals.test.ts`, `test/logged.test.ts` with fixture foods only, and
 `test/photos.test.ts` with recorded 1×1 images).
@@ -591,8 +625,12 @@ their own (`test/goals.test.ts`, `test/logged.test.ts` with fixture foods only, 
    `photo_view` and `photo_inbox`, entries' `photos`, label sources, `percent_dv` and the serving
    rule, the composer's camera button, photos on Day and food pages, Scan label, and the skill
    changes.
+9. **Plans:** `plans/` and their check-offs (`src/core/plans.ts`), plans in the day's totals, the
+   three plan tools, Today's Plan section, Health's Plan tab, and the check-in skill change
+   (`test/plans.test.ts`).
 
 **Later:**
+- Workout import from a training app (Caliber, via Apple Health or an export).
 - Food-delivery receipts from Gmail.
 - Links between food and mood or energy.
 - Smart scale import.

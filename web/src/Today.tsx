@@ -6,7 +6,8 @@
 // timeline; then the review leaves the page. "Append as written" saves it straight away instead,
 // and llacer links the people, places and topics it mentions in the background, flagging (⚑) the
 // entry when it has questions or suggestions; ⚑ talks them through in the side panel. On the
-// right: the next reminder, then every open to-do, personal ones too (llacer's questions only when
+// right: the next reminder, the day's plan (meals, vitamins, medications and workouts from Health ›
+// Plan, checked off as they're had or done), then every open to-do, personal ones too (llacer's questions only when
 // they're pressing): "!!!" (do today) first whatever the date, then by due date (undated last)
 // (under headings for overdue, today, this week, next week and eventually), then priority, and within those in your own order (drag ⋮⋮ or Alt ↑/↓;
 // a to-do only moves among the ones with its due day and priority). Click one to write an entry about it, or ✎ to change it. The list scrolls,
@@ -23,6 +24,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { Markdown } from "./Markdown.tsx";
 import { api, type DayMoment, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo } from "./api.ts";
 import type { Route } from "./router.ts";
+import { PlanToday } from "./PlanToday.tsx";
 import { CheckIn } from "./work/CheckIn.tsx";
 import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager } from "./work/Templates.tsx";
@@ -403,13 +405,14 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
           {focusMode !== "full" && dock}
         </div>
 
-        <aside className="wtoday" aria-label="Reminder and to-dos">
+        <aside className="wtoday" aria-label="Reminder, plan and to-dos">
           {isToday && (
             <section className="tsec rems">
               <div className="tsec-h"><span className="section-label">Reminder</span><span className="fine">next</span></div>
               {day && <NextReminder items={day.reminders} now={now} date={day.date} onJournal={journal} />}
             </section>
           )}
+          <PlanToday date={date} now={now} isToday={isToday} reloadKey={reloadKey} go={go} onUnlock={onUnlock} onError={setNotice} />
           <section className="tsec todos">
             <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{todos?.total ?? ""}</span></div>
             <div className="tlist">

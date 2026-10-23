@@ -1628,3 +1628,58 @@ button.linkish:hover { color: var(--accent); }
 .h-photos img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .h-photos figcaption { margin-top: 3px; }
 .h-photos figcaption > * { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+
+/* Today's plan (PlanToday.tsx): the day's meals, vitamins, medications and workouts to check off */
+.today-view .wtoday > .plans { flex: 0 1 auto; max-height: 45%; min-height: 0; overflow-y: auto; }
+.today-view .wtoday > .plans .tsec-h { position: sticky; top: 0; z-index: 1; background: inherit; }
+.plist { display: grid; }
+.plan-row { border-bottom: 1px solid var(--line); }
+.plan-main { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.plan-row .pglyph { display: inline-block; width: 1.4em; color: var(--fg-3); }
+.plan-row.done .plan-main > span:first-child { text-decoration: line-through; text-decoration-color: var(--fg-3); color: var(--fg-2); }
+.plan-row.skipped { opacity: .55; }
+.plan-row.late .src { color: var(--t-orgs); }
+.plan-row.next { box-shadow: inset 2px 0 0 var(--live); padding-left: 6px; margin-left: -6px; }
+.plan-row .pskip { min-width: 24px; height: 22px; font-size: 13px; opacity: 0; }
+.plan-row:hover .pskip, .plan-row .pskip:focus-visible, .plan-row.skipped .pskip { opacity: 1; }
+
+/* Health › Plan (HealthPlan.tsx) */
+.health-plans { max-width: 960px; margin: 0 auto; display: grid; gap: 12px; }
+.h-plans h3 .h-plan-add { margin-left: auto; }
+.h-plan { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.h-plans h3 + .h-plan { border-top: 0; }
+.h-plan.paused { opacity: .55; }
+.h-plan-main { display: grid; gap: 1px; min-width: 0; border: 0; background: none; padding: 0; text-align: left; font: inherit; font-size: 14px; color: inherit; cursor: pointer; }
+.h-plan-main:hover .h-name { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.h-plan-ed { display: grid; gap: 10px; padding: 10px 12px; margin: 4px -4px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); }
+.h-plan-ed .fl { display: grid; gap: 4px; font: 400 10.5px var(--f-mono); color: var(--fg-3); }
+.h-plan-ed .fl > .linkbtn { justify-self: start; }
+.h-time { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.h-time input[type="time"] { width: 120px; }
+.h-days { display: inline-flex; gap: 3px; }
+.h-days .chip { min-width: 28px; justify-content: center; padding: 1px 7px; font-family: var(--f-mono); }
+.h-days .chip::before { display: none; }
+.h-days .chip[aria-pressed="true"] { --c: var(--live); }
+.h-days .chip[aria-pressed="false"] { opacity: .45; }
+.h-fooditem { display: grid; grid-template-columns: minmax(0, 1fr) 64px 110px auto; gap: 6px; align-items: center; font: 400 13.5px var(--f-body); color: var(--fg); }
+.h-foodhits { list-style: none; margin: 0; padding: 4px 0; display: grid; gap: 2px; border: 1px solid var(--line); border-radius: 8px; }
+.h-foodhits button { width: 100%; text-align: left; padding: 4px 10px; font: 400 13.5px var(--f-body); color: var(--fg); }
+.h-foodhits button:hover { background: var(--bg-2); }
+.h-ex { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; align-items: end; }
+.h-check { display: flex; gap: 6px; align-items: center; font-size: 13px; padding-bottom: 8px; }
+.h-plan-acts { display: flex; gap: 8px; align-items: center; }
+.h-plan-acts .danger { margin-left: auto; }
+.h-plan-ed .err { color: var(--danger); margin: 0; }
+.h-weekgrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.h-wday { display: grid; align-content: start; gap: 4px; padding: 6px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); min-width: 0; }
+.h-wday.today { border-color: var(--live); }
+.h-wday.ahead { opacity: .8; }
+.h-wday-h { display: flex; justify-content: space-between; font: 600 11px var(--f-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--fg-2); }
+.h-wday ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 12px; }
+.h-wday li { overflow-wrap: anywhere; line-height: 1.3; }
+.h-wday li.exercise { color: var(--live); }
+@container (max-width: 640px) {
+  .h-weekgrid { grid-template-columns: 1fr; }
+  .h-wday ul { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .h-fooditem { grid-template-columns: minmax(0, 1fr) 56px 90px auto; }
+}
