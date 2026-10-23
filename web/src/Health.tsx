@@ -157,7 +157,7 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
               <span className="h-name">{a.name}</span>
               <span className="h-amt">{[a.minutes ? `${a.minutes} min` : "", a.kcal_basis === "met" && a.met ? `MET ${a.met}` : a.kcal_basis === "device" ? "device" : ""].filter(Boolean).join(" · ")}</span>
               <span className="h-kcal">{a.kcal !== undefined ? `${kcal(a.kcal)} kcal` : "—"}</span>
-              <button type="button" className="chip entry" onClick={() => openEntry(a.entry)}>{a.entry.startsWith("plan:") ? `✓ ${a.entry_title}` : a.entry_title}</button>
+              <EntryChip entry={a.entry} title={a.entry_title} onClick={() => openEntry(a.entry)} />
             </div>
           ))}
           {data.weigh_ins.map((w, k) => (
@@ -165,7 +165,7 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
               <span className="h-name">Weight</span>
               <span className="h-amt">{clock(w.at)}</span>
               <span className="h-kcal">{weight(w.kg, data.units)}</span>
-              <button type="button" className="chip entry" onClick={() => openEntry(w.entry)}>Weigh-in</button>
+              <EntryChip entry={w.entry} title="Weigh-in" onClick={() => openEntry(w.entry)} />
             </div>
           ))}
         </section>
@@ -205,8 +205,18 @@ function ItemRow({ item, onFood, onEntry }: { item: HealthItem; onFood(): void; 
       </button>
       <span className="h-amt">{item.estimated && !item.unit?.startsWith("~") ? "about " : ""}{amount}</span>
       <span className="h-kcal">{item.problem ? "?" : `${item.estimated ? "~" : ""}${kcal(item.kcal)} kcal`}</span>
-      <button type="button" className="chip entry" onClick={onEntry}>{item.entry.startsWith("plan:") ? `✓ ${item.entry_title}` : item.entry_title}</button>
+      <EntryChip entry={item.entry} title={item.entry_title} onClick={onEntry} />
     </div>
+  );
+}
+
+/** Where a row came from: a plan check-off keeps its name; a journal entry is just an icon, its preview on hover. */
+function EntryChip({ entry, title, onClick }: { entry: string; title: string; onClick(): void }) {
+  if (entry.startsWith("plan:")) return <button type="button" className="chip entry" onClick={onClick}>✓ {title}</button>;
+  return (
+    <button type="button" className="chip entry icon" onClick={onClick} title={title} aria-label={`Journal entry: ${title}`}>
+      <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"><rect x="3" y="1.5" width="10" height="13" rx="1.4" /><path d="M5.5 1.5v13M7.8 5h3M7.8 7.5h3" /></svg>
+    </button>
   );
 }
 
