@@ -1484,6 +1484,8 @@ textarea.fin { height: auto; padding: 8px 10px; }
 .h-meal h3 + .h-row, .h-card h3 + .h-row { border-top: 0; }
 .h-row.problem { opacity: .7; }
 .h-row .chip { justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.h-row .chip.icon { padding: 3px 6px; color: var(--fg-2); }
+.h-row .chip.icon::before { content: none; }
 .h-name { text-align: left; overflow-wrap: anywhere; }
 button.linkish { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; color: inherit; }
 button.linkish:hover { color: var(--accent); }
