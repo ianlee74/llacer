@@ -625,6 +625,8 @@ function nutrientProgress(m: GoalMeta, day: string, byDay: Map<string, HealthSum
   const id = m.nutrient!;
   const value = (d: string) => {
     const t = byDay.get(d);
+    // Water is measured against the water log (ml), and a day with water drunk counts as logged.
+    if (id === "water") return t && (t.items || t.water_ml) ? t.water_ml : undefined;
     if (!t?.items) return undefined;
     return id === "calories" ? t.calories_in : t.nutrients[id] ?? 0;
   };
@@ -655,7 +657,7 @@ function nutrientProgress(m: GoalMeta, day: string, byDay: Map<string, HealthSum
   const v = value(day);
   const done7 = Array.from({ length: 7 }, (_, i) => value(addDays(day, -1 - i))).filter((x): x is number => x !== undefined);
   return prune({
-    nutrient: id, unit: nutrient(id)!.unit, min: t?.min, max: t?.max,
+    nutrient: id, unit: id === "water" ? "ml" : nutrient(id)!.unit, min: t?.min, max: t?.max,
     today: v !== undefined ? { ...prune({ value: roundNutrient(v), left: t?.max !== undefined ? roundNutrient(t.max - v) : t?.min !== undefined ? roundNutrient(Math.max(0, t.min - v)) : undefined }), hit: recent.at(-1)!.hit } : undefined,
     recent, streak,
     hits_7: [p7.filter((x) => x.hit).length, p7.length] as [number, number],
@@ -761,7 +763,7 @@ function autoName(m: GoalMeta): string {
     return m.exercise === "sessions" ? `${n} workouts a week` : m.exercise === "kcal" ? `Burn ${n.toLocaleString("en-US")} kcal a week` : `${n} active minutes a week`;
   }
   const def = nutrient(m.nutrient!)!;
-  const u = def.unit === "kcal" ? "" : ` ${def.unit}`;
+  const u = def.unit === "kcal" ? "" : def.id === "water" ? " ml" : ` ${def.unit}`;
   const amt = (v?: number, perKg?: number) => (v !== undefined ? `${v.toLocaleString("en-US")}${u}` : `${round2(perKg! / kgToLb(1))}${u} per lb`);
   const lo = row.min ?? row.per_kg_min;
   const hi = row.max ?? row.per_kg_max;

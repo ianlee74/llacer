@@ -1,6 +1,7 @@
 // Nutrition, exercise and weight, read from journal entries' `intake`, `activity` and `weight`
-// fields: checking what an entry logs, and adding it up by day for the Health view and the
-// "day so far" line. The files stay the source of truth; nothing here is stored.
+// fields (and water from the water log, src/core/water.ts): checking what an entry logs, and adding
+// it up by day for the Health view and the "day so far" line. The files stay the source of truth;
+// nothing here is stored.
 import { readFile } from "node:fs/promises";
 import { localIso, startKey, normalizeDate } from "./time.ts";
 import { atomicWrite } from "./util.ts";
@@ -11,6 +12,7 @@ import { kgToLb, parseWeight } from "../shared/units.ts";
 import { metFor, metKcal } from "../shared/met.ts";
 import type { AmountUnit, LoggedDraft, LoggedPreview, LoggedPreviewItem } from "../shared/logged.ts";
 import type { LocalVault } from "./vault.ts";
+import { waterLabel, type WaterDrink } from "./water.ts";
 
 /** The weight assumed for exercise calories before the first weigh-in. */
 export const DEFAULT_KG = 70;
@@ -193,7 +195,9 @@ export interface DayTotals {
   items: number;
   weight_kg?: number;
   trend_kg?: number;
-  /** Goals' targets in force that day, by nutrient (see Goals.targetsOn). */
+  /** Water drunk (the water log). */
+  water_ml: number;
+  /** Goals' targets in force that day, by nutrient (see Goals.targetsOn); a "water" target is in ml. */
   targets?: Record<string, { min?: number; max?: number; goal: string }>;
 }
 
@@ -202,11 +206,11 @@ export interface HealthSummary {
   to: string;
   days: DayTotals[];
   /** Averages over the days with anything logged. */
-  averages: { days_logged: number; calories_in: number; exercise_kcal: number; exercise_minutes: number; nutrients: Nutrients };
+  averages: { days_logged: number; calories_in: number; exercise_kcal: number; exercise_minutes: number; nutrients: Nutrients; water_ml: number; days_water: number };
   weight: { start?: number; end?: number; trend_start?: number; trend_end?: number; change_kg?: number };
   problems: { entry: string; food: string; problem: string }[];
   /** Per day (only with `items: true`): what was eaten and the activities. */
-  detail?: Record<string, { items: DayItem[]; activity: (ActivityItem & { entry: string; entry_title: string; at: string })[]; weigh_ins: WeighIn[] }>;
+  detail?: Record<string, { items: DayItem[]; activity: (ActivityItem & { entry: string; entry_title: string; at: string })[]; weigh_ins: WeighIn[]; water: WaterDrink[] }>;
 }
 
 /**
@@ -225,10 +229,10 @@ export async function healthSummary(vault: LocalVault, q: { from: string; to: st
   const problems: HealthSummary["problems"] = [];
   const day = (d: string) => {
     let t = days.get(d);
-    if (!t) days.set(d, (t = { day: d, nutrients: {}, calories_in: 0, exercise_kcal: 0, exercise_minutes: 0, net: 0, estimated_share: 0, pending: 0, items: 0, estKcal: 0 }));
+    if (!t) days.set(d, (t = { day: d, nutrients: {}, calories_in: 0, exercise_kcal: 0, exercise_minutes: 0, net: 0, estimated_share: 0, pending: 0, items: 0, water_ml: 0, estKcal: 0 }));
     return t;
   };
-  const det = (d: string) => (detail[d] ??= { items: [], activity: [], weigh_ins: [] });
+  const det = (d: string) => (detail[d] ??= { items: [], activity: [], weigh_ins: [], water: [] });
   const resolved = new Map<string, Awaited<ReturnType<Foods["nutrientsOf"]>> | Error>();
 
   const metas = vault.allEntries().map((e) => e.meta as EntryMeta).filter((m) => m.id !== q.draft?.replaces);
@@ -298,6 +302,10 @@ export async function healthSummary(vault: LocalVault, q: { from: string; to: st
     t.weight_kg ??= w.kg;
     if (q.items) det(w.day).weigh_ins.push(w);
   }
+  for (const { day: d, drink } of vault.water.between(from, to)) {
+    day(d).water_ml += drink.ml;
+    if (q.items) det(d).water.push(drink);
+  }
   for (const t of days.values()) {
     t.trend_kg = trendOf.get(t.day)?.trend;
     const targets = vault.goals.targetsOn(t.day, t.trend_kg);
@@ -311,6 +319,7 @@ export async function healthSummary(vault: LocalVault, q: { from: string; to: st
   const list = [...days.values()].map(({ estKcal: _e, ...t }) => t).sort((a, b) => a.day.localeCompare(b.day));
   const logged = list.filter((t) => t.items || t.exercise_minutes || t.exercise_kcal);
   const eaten = list.filter((t) => t.items);
+  const watered = list.filter((t) => t.water_ml);
   const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0);
   const nutrientAvg: Nutrients = {};
   for (const t of eaten) addNutrients(nutrientAvg, t.nutrients, 1 / eaten.length);
@@ -324,6 +333,8 @@ export async function healthSummary(vault: LocalVault, q: { from: string; to: st
       exercise_kcal: avg(logged.map((t) => t.exercise_kcal)),
       exercise_minutes: avg(logged.map((t) => t.exercise_minutes)),
       nutrients: roundAll(nutrientAvg),
+      water_ml: avg(watered.map((t) => t.water_ml)),
+      days_water: watered.length,
     },
     weight: {
       start: weighed[0]?.kg, end: weighed[weighed.length - 1]?.kg,
@@ -362,10 +373,12 @@ export async function daySoFar(vault: LocalVault, day: string, units: "us" | "me
     parts.push(f !== undefined ? `${fmt(t.nutrients.dietary_fiber ?? 0)}/${fmt(f)} g fiber` : `${fmt(t.nutrients.dietary_fiber!)} g fiber`);
   }
   for (const [id, g] of Object.entries(t.targets ?? {})) {
-    if (["calories", "protein", "dietary_fiber"].includes(id)) continue;
+    if (["calories", "protein", "dietary_fiber", "water"].includes(id)) continue;
     const def = nutrient(id);
     if (def) parts.push(`${def.name.toLowerCase()} ${fmt(t.nutrients[id] ?? 0)}/${fmt((g.max ?? g.min)!)} ${def.unit}`);
   }
+  const water = goal("water");
+  if (t.water_ml || water !== undefined) parts.push(water !== undefined ? `${waterLabel(t.water_ml, units).replace(/ (ml|fl oz)$/, "")}/${waterLabel(water, units)} water` : `${waterLabel(t.water_ml, units)} water`);
   if (t.exercise_kcal) parts.push(`${fmt(t.exercise_kcal)} kcal exercise`);
   if (t.weight_kg !== undefined) parts.push(units === "metric" ? `${t.weight_kg.toFixed(1)} kg` : `${kgToLb(t.weight_kg).toFixed(1)} lb`);
   if (t.estimated_share >= 0.01) parts.push(`~${Math.round(t.estimated_share * 100)}% estimated`);

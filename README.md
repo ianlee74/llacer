@@ -25,6 +25,7 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   todos/YYYY/MM/<created-stamp>_<slug>.md          To Do items: questions, tasks, journal gaps
   foods/<slug>.md                                  the food library: nutrition per serving, and where each value came from
   goals/<slug>.md                                  health goals: weight, a daily nutrient, weekly exercise
+  water/<YYYY-MM>.json                             water drunk, by day (Health › Day's Water card, water_log)
   media/YYYY/MM/<date>-<name>.jpg                  kept food photos: meal photos and nutrition labels (public)
   inbox/                                           drop food photos here for any chat app to read (photo_inbox)
   .llacer/config.json                              settings + age public key
@@ -85,8 +86,8 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   activity is and your weight. In the web app's chat, the draft's **Logged** list is tappable:
   change a food's amount or swap it for another before saving, with the day's totals updating
   as you go. The web app's **Health** view shows each day's meals and every nutrient against
-  its Daily Value, trends (weight with a smoothed trend line, calories, any nutrient), and the
-  food library. Meals, nutrients and weight are public; medications and
+  its Daily Value, the day's water (a tap per glass or bottle), trends (weight with a smoothed
+  trend line, calories, water, any nutrient), and the food library. Meals, nutrients and weight are public; medications and
   health issues stay private.
 - **Food photos.** Send a photo instead of typing: a Nutrition Facts label goes into the food
   library at label accuracy (the Foods tab's **Scan label** does the same), and a plate of food

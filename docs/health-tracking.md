@@ -205,6 +205,7 @@ to rebuild.
 | `food_merge(from, into, dry_run?)` | Merges duplicate foods: names become aliases, entries and recipes are re-pointed, the old file goes to `.llacer/trash`, and a redirect keeps old references working. |
 | `food_queue(action?, slug?)` | Foods waiting for a web lookup, most used first; `drop` clears the flag. |
 | `health_summary(from, to, items?)` | Totals for each day: nutrients, calories in and out, the share that's estimated, pending items, weight and its trend, plus averages. `items` adds each day's foods and activities. |
+| `water_log(action?, amounts?, ids?, date?, at?)` | Water drunk (*Water*, below): `add` amounts as said, `remove` by id, `list` a day's drinks. Returns the day's line. |
 | `health_backfill(action, …)` | The one-time backfill (*Backfill*, below). |
 | `photo_view(photo)` | Shows Claude a photo: an upload (`p_…`), an `inbox/` photo or a kept `media/` one (*Food photos*). |
 | `photo_inbox()` | Photos dropped in the vault's `inbox/` folder, with why any can't be read. |
@@ -272,6 +273,28 @@ New settings go into `docs/configuration.md`, as `CONTRIBUTING.md` requires.
   (today's weight − yesterday's trend). Days without a weigh-in carry the trend forward.
 - **Two weigh-ins in a day.** Both are kept. The trend uses the earliest, since morning weights are
   the most comparable.
+
+## Water
+
+Built 2026-10-23. Water drunk is tracked by day, a glass or a bottle at a time.
+
+- **Not on entries.** A glass of water isn't worth a journal entry, so drinks go in a log by month,
+  `water/<YYYY-MM>.json`: `{ "2026-10-23": [{ id, at, ml, entered }] }`, like plan check-offs.
+  Stored in ml along with what was typed ("16 oz", "a glass").
+- **Amounts as said:** "16 oz" (ounces of a drink are fluid ounces), "500 ml", "1.5 l", "2 cups",
+  "a glass" (a cup), "a bottle" (500 ml); a bare number is in fl oz (ml with metric units).
+- **Adding it.** Health › Day's **Water** card: a button for a glass and a bottle, or any amount
+  typed, and × on a drink to take it off. A past day's drink is put at noon. In the chat, the agent
+  logs what's said with `water_log` ("three glasses today" is three drinks).
+- **Counted by day.** `healthSummary` gives each day's `water_ml` (and its drinks with `items`),
+  and the average over the days with water logged. The "day so far" line says it ("· 48 fl oz
+  water"). Water in foods (the catalog's `water` nutrient) stays in the nutrient panel and isn't
+  added to it.
+- **A water goal** is a nutrient goal on `water` (`goal_set({kind: "nutrient", nutrient: "water",
+  min: 2000})`), in ml, measured against the log rather than the nutrient; a day with water drunk
+  counts as logged. Day's tile and card show how far along it is, Trends draws it on the water chart.
+- **API:** `POST /api/health/water` `{amount, day?}`, `DELETE /api/health/water/<id>?d=`; Day's
+  response has `water_ml` and `water`, Trends' days have `water_ml`.
 
 ## Skills
 
@@ -354,6 +377,8 @@ it works while the vault is locked.
   - The full nutrient panel, grouped by category, with % Daily Value bars. Nutrients to stay under
     (sodium, saturated fat, added sugars) turn orange when you go over.
   - Exercise and weight for the day.
+  - Water: the day's total (against a water goal), buttons to add a glass or a bottle, and each
+    drink (*Water* above).
   - Meals are grouped by meal (breakfast, lunch, dinner, snack, drink), and each food carries a chip
     for the entry it came from.
 - **Trends:**
@@ -362,6 +387,7 @@ it works while the vault is locked.
     logged.
   - Weight: weigh-ins as dots, the trend as a line.
   - Daily calories with a 7-day average, and exercise calories beside them.
+  - Water a day, when any is logged, with a water goal's line.
   - Any nutrient's daily amount, with its Daily Value as a dashed line.
   - Clicking a day opens it.
 - **Foods:**

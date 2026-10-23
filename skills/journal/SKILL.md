@@ -166,6 +166,9 @@ exercise and weight. Only medications and health issues are private (section 4).
    Give `kcal` only when they or a device said it (`kcal_basis: "device"` or `"user"`); otherwise
    llacer works it out from how hard the activity is and their weight.
 6. **A weigh-in** becomes `weight` ("182.4 lb").
+   **Plain water** isn't intake: log it with `water_log` (`amounts` as they said them, one per
+   drink: "three glasses" is `["a glass", "a glass", "a glass"]`; `date` or `at` when it wasn't
+   today). Other drinks (coffee, juice, a shake) stay foods.
 7. **In the draft**, end with a **Logged** list: one line per meal with each food, its amount and
    its calories (from `food_find` / `food_upsert`), then exercise and weight, so the user can
    catch a wrong match before saving. (The web app's draft card builds this list itself from a

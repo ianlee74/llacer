@@ -1,15 +1,15 @@
 // Health: what was eaten, burned and weighed, from the journal's intake, activity and weight, and
-// the food library they come from. Five tabs: Day (one day's meals, totals and every nutrient
+// the food library they come from. Five tabs: Day (one day's meals, water, totals and every nutrient
 // against its Daily Value and any goal), Trends (weight and its smoothed trend, calories, any
 // nutrient over a range, with goal lines), Foods (the library: where each value came from,
 // corrections, merges), Goals (how each goal is going) and Plan (meals, vitamins, medications and
 // workouts on a schedule, checked off in Today; see HealthPlan.tsx). Nothing else is typed in here
-// except corrections to a food: logging and goals happen in the conversation.
+// except corrections to a food and water (a glass at a time): logging and goals happen in the conversation.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type FoodDetailResponse, type FoodListItem, type HealthDayResponse, type HealthGoal, type HealthGoalsResponse, type HealthItem, type HealthPhoto, type HealthTarget, type HealthTrendsResponse } from "./api.ts";
+import { api, type FoodDetailResponse, type FoodListItem, type HealthDayResponse, type HealthGoal, type HealthGoalsResponse, type HealthItem, type HealthPhoto, type HealthTarget, type HealthTrendsResponse, type HealthWater } from "./api.ts";
 import { keptPhotoUrl, uploadPhoto } from "./photos.ts";
 import { NUTRIENTS, nutrient, roundNutrient, type NutrientCategory, type NutrientDef } from "../../src/shared/nutrients.ts";
-import { kgToLb } from "../../src/shared/units.ts";
+import { kgToLb, mlToFlOz } from "../../src/shared/units.ts";
 import { HEALTH_RANGES, type HealthTab, type Route } from "./router.ts";
 import { PlansView } from "./HealthPlan.tsx";
 
@@ -26,6 +26,17 @@ function weight(kg: number | undefined, units: "us" | "metric", digits = 1): str
   if (kg === undefined) return "—";
   return units === "metric" ? `${kg.toFixed(digits)} kg` : `${kgToLb(kg).toFixed(digits)} lb`;
 }
+
+/** An amount of water in the user's units ("1,500 ml", "51 fl oz"). */
+function water(ml: number, units: "us" | "metric"): string {
+  return units === "metric" ? `${Math.round(ml).toLocaleString()} ml` : `${Math.round(mlToFlOz(ml)).toLocaleString()} fl oz`;
+}
+
+/** The Water card's buttons: a glass and a bottle, in the user's units. */
+const WATER_SIZES: Record<"us" | "metric", { amount: string; label: string }[]> = {
+  us: [{ amount: "8 fl oz", label: "Glass · 8 oz" }, { amount: "16.9 fl oz", label: "Bottle · 16.9 oz" }],
+  metric: [{ amount: "250 ml", label: "Glass · 250 ml" }, { amount: "500 ml", label: "Bottle · 500 ml" }],
+};
 
 const MEAL_ORDER = ["breakfast", "lunch", "dinner", "snack", "drink", ""] as const;
 const MEAL_NAMES: Record<string, string> = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snacks", drink: "Drinks", "": "Other" };
@@ -85,16 +96,17 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
   const [data, setData] = useState<HealthDayResponse | null>(null);
   const [error, setError] = useState("");
   const [allNutrients, setAllNutrients] = useState(false);
+  const [changed, setChanged] = useState(0);
   useEffect(() => {
     let live = true;
     setError("");
     api.health.day(day).then((d) => live && setData(d), (e) => live && setError(e.message));
     return () => { live = false; };
-  }, [day, reloadKey]);
+  }, [day, reloadKey, changed]);
   if (error) return <p className="w-notice fine">{error}</p>;
   if (!data) return <p className="fine health-loading">Loading…</p>;
   const n = data.nutrients;
-  const empty = !data.items.length && !data.activity.length && !data.weigh_ins.length;
+  const empty = !data.items.length && !data.activity.length && !data.weigh_ins.length && !data.water.length;
   // A plan's check-off isn't an entry: its chip opens the plans.
   const openEntry = (id: string) => go(id.startsWith("plan:") ? { view: "health", tab: "plan" } : { view: "explore", sel: { kind: "entry", id } });
   const meals = MEAL_ORDER.map((m) => ({ meal: m, items: data.items.filter((i) => (i.meal ?? "") === m) })).filter((g) => g.items.length);
@@ -103,6 +115,11 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
   const loosePhotos = photos.filter((p) => !meals.some((g) => g.meal === (p.meal ?? "")));
   const cal = data.targets?.calories;
   const calGoal = cal ? cal.max ?? cal.min : undefined;
+  const wt = data.targets?.water;
+  const waterGoal = wt ? wt.min ?? wt.max : undefined;
+  // A water goal is measured against the water card, not the water in foods.
+  const { water: _w, ...rest } = data.targets ?? {};
+  const nutrientTargets = Object.keys(rest).length ? rest : undefined;
 
   return (
     <div className="health-day">
@@ -114,6 +131,8 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
         <Tile label="Net" value={kcal(data.net)} sub="kcal" />
         <Tile label="Protein" value={`${num(n.protein ?? 0)} g`} sub={`C ${num(n.total_carbohydrate ?? 0)} g · F ${num(n.total_fat ?? 0)} g`} tone="accent" />
         <Tile label="Weight" value={weight(data.weight_kg, data.units)} sub={data.trend_kg !== undefined ? `trend ${weight(data.trend_kg, data.units)}` : "no weigh-in"} />
+        <Tile label="Water" value={water(data.water_ml, data.units)} tone="water"
+          sub={waterGoal !== undefined ? `of ${water(waterGoal, data.units)}${data.water_ml < waterGoal ? ` · ${water(waterGoal - data.water_ml, data.units)} to go` : " · met"}` : `${data.water.length} drink${data.water.length === 1 ? "" : "s"}`} />
       </div>
       {!empty && (
         <p className="fine h-basis">
@@ -129,6 +148,8 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
           <p className="fine">Mention what you ate, your exercise or a weigh-in when you journal, and it shows up here.</p>
         </div>
       )}
+
+      <WaterCard day={day} drinks={data.water} total={data.water_ml} goal={waterGoal} units={data.units} onChanged={() => setChanged((n) => n + 1)} />
 
       {(meals.length > 0 || loosePhotos.length > 0) && (
         <section className="h-card" aria-label="Meals">
@@ -173,8 +194,8 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
 
       {data.items.length > 0 && (
         <section className="h-card" aria-label="Nutrients">
-          <h3>Nutrients <span className="fine">% Daily Value{data.targets ? " · tick: your goal" : ""}</span></h3>
-          <NutrientTable values={n} all={allNutrients} targets={data.targets} />
+          <h3>Nutrients <span className="fine">% Daily Value{nutrientTargets ? " · tick: your goal" : ""}</span></h3>
+          <NutrientTable values={n} all={allNutrients} targets={nutrientTargets} />
           <button type="button" className="linkbtn fine" onClick={() => setAllNutrients((x) => !x)}>
             {allNutrients ? "Show the main ones" : `Show all ${Object.keys(n).length}`}
           </button>
@@ -184,7 +205,54 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
   );
 }
 
-function Tile({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: "live" | "accent" }) {
+/** The day's water: a button per glass or bottle (or any amount typed), and each drink, which × takes off. */
+function WaterCard({ day, drinks, total, goal, units, onChanged }: {
+  day: string; drinks: HealthWater[]; total: number; goal?: number; units: "us" | "metric"; onChanged(): void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [other, setOther] = useState("");
+  const [error, setError] = useState("");
+  const run = async (f: () => Promise<unknown>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await f();
+      onChanged();
+    } catch (e: any) {
+      setError(e?.message ?? String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const add = (amount: string) => run(() => api.health.addWater(amount, day === local() ? undefined : day));
+  return (
+    <section className="h-card h-water" aria-label="Water">
+      <h3>Water <span className="fine">{water(total, units)}{goal !== undefined ? ` of ${water(goal, units)}` : ""}</span></h3>
+      {goal !== undefined && <div className="h-gbar water"><i style={{ width: `${Math.round(Math.min(1, total / goal) * 100)}%` }} /></div>}
+      <div className="h-water-add">
+        {WATER_SIZES[units].map((x) => (
+          <button key={x.amount} type="button" className="pill-btn" disabled={busy} onClick={() => add(x.amount)}>+ {x.label}</button>
+        ))}
+        <form onSubmit={(e) => { e.preventDefault(); if (other.trim()) add(other.trim()).then(() => setOther("")); }}>
+          <input className="fin" value={other} onChange={(e) => setOther(e.target.value)} placeholder={units === "metric" ? "330 ml" : "12 oz"} aria-label="Another amount" disabled={busy} />
+          <button type="submit" className="pill-btn" disabled={busy || !other.trim()}>Add</button>
+        </form>
+      </div>
+      {error && <p className="fine w-notice">{error}</p>}
+      {drinks.map((d) => (
+        <div key={d.id} className="h-row h-drink">
+          <span className="h-name">{clock(d.at)}</span>
+          <span className="h-amt">{d.entered && d.entered !== water(d.ml, units) ? d.entered : ""}</span>
+          <span className="h-kcal">{water(d.ml, units)}</span>
+          <button type="button" className="iconbtn h-x" aria-label={`Remove ${water(d.ml, units)} at ${clock(d.at)}`} disabled={busy}
+            onClick={() => run(() => api.health.removeWater(d.id, day))}>×</button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function Tile({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: "live" | "accent" | "water" }) {
   return (
     <div className="h-tile">
       <div className="eyebrow">{label}</div>
@@ -283,6 +351,7 @@ function TrendsView({ days, go, reloadKey }: { days: number; go(r: Route): void;
   const picked = nutrient(pick)!;
   const pickable = NUTRIENTS.filter((d) => d.id !== "calories" && data.days.some((x) => x.nutrients[d.id] !== undefined));
   const toUnits = (kg: number) => (units === "metric" ? kg : kgToLb(kg));
+  const waterIn = (ml: number) => Math.round(units === "metric" ? ml : mlToFlOz(ml));
   const dayList = Array.from({ length: days }, (_, i) => shift(from, i));
   const byDay = new Map(data.days.map((d) => [d.day, d]));
   const openDay = (d: string) => go(d === local() ? { view: "health" } : { view: "health", date: d });
@@ -304,6 +373,7 @@ function TrendsView({ days, go, reloadKey }: { days: number; go(r: Route): void;
         <Tile label="Exercise" value={`${a.exercise_minutes} min`} sub="a day, on average" tone="live" />
         <Tile label="Weight trend" value={data.weight_change_kg !== undefined ? `${data.weight_change_kg > 0 ? "+" : data.weight_change_kg < 0 ? "−" : ""}${Math.abs(toUnits(data.weight_change_kg)).toFixed(1)} ${units === "metric" ? "kg" : "lb"}` : "—"} sub={`over ${days === 365 ? "a year" : `${days} days`}`} />
         <Tile label="Days logged" value={String(a.days_logged)} sub={`of ${days}`} />
+        {a.days_water > 0 && <Tile label="Avg water" value={water(a.water_ml, units)} sub={`a day, on ${a.days_water} day${a.days_water === 1 ? "" : "s"}`} tone="water" />}
       </div>
 
       <section className="h-card">
@@ -318,6 +388,14 @@ function TrendsView({ days, go, reloadKey }: { days: number; go(r: Route): void;
         <h3>Calories <span className="fine">bars: eaten · line: 7-day average · teal: exercise{goalOf("calories").some((v) => v !== undefined) ? " · rose: your budget" : ""}</span></h3>
         <BarChart days={dayList} bars={dayList.map((d) => byDay.get(d)?.calories_in)} second={dayList.map((d) => byDay.get(d)?.exercise_kcal || undefined)} avg onDay={openDay} unit="kcal" goal={goalOf("calories")} />
       </section>
+
+      {a.days_water > 0 && (
+        <section className="h-card">
+          <h3>Water <span className="fine">a day{goalOf("water").some((v) => v !== undefined) ? " · rose: your goal" : ""}</span></h3>
+          <BarChart days={dayList} bars={dayList.map((d) => { const ml = byDay.get(d)?.water_ml; return ml ? waterIn(ml) : undefined; })}
+            onDay={openDay} unit={units === "metric" ? "ml" : "fl oz"} goal={goalOf("water").map((v) => (v === undefined ? undefined : waterIn(v)))} />
+        </section>
+      )}
 
       <section className="h-card">
         <h3>{picked.name} <span className="fine">a day{picked.dv ? ` · dashed: Daily Value (${num(picked.dv)} ${picked.unit})` : ""}{goalOf(pick).some((v) => v !== undefined) ? " · rose: your goal" : ""}</span></h3>
@@ -511,6 +589,7 @@ function GoalsView({ go, reloadKey, onAsk }: { go(r: Route): void; reloadKey: st
 function WeightGoal({ g, units }: { g: HealthGoal; units: "us" | "metric" }) {
   const w = g.weight!;
   const toUnits = (kg: number) => (units === "metric" ? kg : kgToLb(kg));
+  const waterIn = (ml: number) => Math.round(units === "metric" ? ml : mlToFlOz(ml));
   const u = units === "metric" ? "kg" : "lb";
   return (
     <section className="h-card h-goal" aria-label={g.name}>
