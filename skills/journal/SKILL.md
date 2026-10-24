@@ -125,6 +125,11 @@ Build the `create_entry` arguments:
     and topics involved, and let the user drop any.
   - Plans that aren't things to do ("we're going to the lake next month") go in the body,
     or in `events` when dated. They aren't to-dos.
+  - A medication, vitamin, meal or workout on a schedule ("eye drops every 4 hours", "my
+    vitamin D each morning") is a Health plan, not a to-do: Today already lists it under Plan
+    and it's checked off there. Check `plan_list` and offer to `plan_set` one if it's missing;
+    don't add a to-do for the doses. Starting or stopping one on a later date ("start the
+    allergy drops on Nov 1") can still be a to-do.
   - Don't use the `follow_ups` field. It's only a shortcut that creates linked tasks, and
     `add_todo` can also set the type, due date and links.
 
