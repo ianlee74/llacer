@@ -1153,6 +1153,10 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .over > .todo-wrap > .todo { box-shadow: inset 0 2px 0 var(--accent); }
 .todo-h { font: 600 10px var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3); padding: 10px 0 2px; border-bottom: 1px solid var(--line); margin-bottom: 2px; }
 .todo-h:first-child { padding-top: 0; }
+button.todo-h { display: flex; align-items: baseline; gap: 6px; width: 100%; background: none; border-top: 0; border-left: 0; border-right: 0; text-align: left; cursor: pointer; }
+button.todo-h:hover { color: var(--fg-2); }
+.todo-h-caret { width: 10px; }
+.todo-h-n { margin-left: auto; font-weight: 400; letter-spacing: .04em; text-transform: none; }
 .more { font-size: 12.5px; justify-self: start; }
 .quickadd { height: 34px; width: 100%; border-radius: 8px; border: 1px dashed var(--line-strong); background: none; color: var(--fg); padding: 0 10px; font: 400 13px var(--f-body); margin-top: 4px; }
 .quickadd::placeholder { color: var(--fg-3); }

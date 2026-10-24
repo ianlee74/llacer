@@ -416,7 +416,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
           <section className="tsec todos">
             <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{todos?.total ?? ""}</span></div>
             <div className="tlist">
-              {todos && <TodoItems items={todos.items} setItems={setTodoItems} group={sameDayAndPriority} heading={(t) => dueHeading(t, todayDate)} projects={projects} onError={setNotice} onJournal={journal} onReviewed={() => void loadDay()} />}
+              {todos && <TodoItems items={todos.items} setItems={setTodoItems} group={sameDayAndPriority} heading={(t) => dueHeading(t, todayDate)} collapseKey="llacer.today.collapsed" projects={projects} onError={setNotice} onJournal={journal} onReviewed={() => void loadDay()} />}
               {todos && todos.total === 0 && <p className="muted small">Nothing to do.</p>}
               {todos && todos.items.length < todos.total && <div ref={moreRef} className="muted small tmore">Loading more…</div>}
             </div>
