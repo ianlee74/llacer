@@ -21,6 +21,7 @@
   --accent-soft: rgba(232, 84, 122, .16);
   --live: var(--teal);
   --danger: #F08A5D;
+  --flag: #F25C5C;   /* a red flag: llacer has questions about it */
 
   /* topic-type hues */
   --t-people: #D9577C;
@@ -46,7 +47,7 @@
     --bg: #F4F1EC; --bg-2: #ECE8F2; --surface: rgba(255, 255, 255, .7); --surface-solid: #FFFFFF;
     --line: rgba(35, 38, 79, .12); --line-strong: rgba(35, 38, 79, .24);
     --fg: #1C1F44; --fg-2: #4E5179; --fg-3: #85879F;
-    --accent: #C9365F; --accent-soft: rgba(201, 54, 95, .1); --live: #17877A; --danger: #B5501F;
+    --accent: #C9365F; --accent-soft: rgba(201, 54, 95, .1); --live: #17877A; --danger: #B5501F; --flag: #CC2B2B;
     --t-people: #C9365F; --t-places: #008B78; --t-orgs: #9A7712; --t-projects: #5D52C9; --t-pets: #4C8F3B; --t-private: #6B6E92;
     color-scheme: light;
   }
@@ -56,7 +57,7 @@
   --bg: #F4F1EC; --bg-2: #ECE8F2; --surface: rgba(255, 255, 255, .7); --surface-solid: #FFFFFF;
   --line: rgba(35, 38, 79, .12); --line-strong: rgba(35, 38, 79, .24);
   --fg: #1C1F44; --fg-2: #4E5179; --fg-3: #85879F;
-  --accent: #C9365F; --accent-soft: rgba(201, 54, 95, .1); --live: #17877A; --danger: #B5501F;
+  --accent: #C9365F; --accent-soft: rgba(201, 54, 95, .1); --live: #17877A; --danger: #B5501F; --flag: #CC2B2B;
   --t-people: #C9365F; --t-places: #008B78; --t-orgs: #9A7712; --t-projects: #5D52C9; --t-pets: #4C8F3B; --t-private: #6B6E92;
   color-scheme: light;
 }

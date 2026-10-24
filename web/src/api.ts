@@ -210,8 +210,11 @@ export const api = {
     /** Without a project or `tags`, it's tagged work; `tags: []` keeps it personal. */
     addTodo: (t: { title: string; project?: string; priority?: string; due?: string; todo_type?: string; tags?: string[] }) => send<WorkTodo>("POST", "/api/work/todos", t),
     todo: (id: string) => call<WorkTodo>(`/api/work/todos/${enc(id)}`),
-    patchTodo: (id: string, patch: { title?: string; priority?: string; due?: string | null; status?: string; notes?: string; project?: string }) =>
+    /** `flags: []` clears llacer's questions (⚑) once they're dealt with. */
+    patchTodo: (id: string, patch: { title?: string; priority?: string; due?: string | null; status?: string; notes?: string; project?: string; flags?: string[] }) =>
       send<WorkTodo>("PATCH", `/api/work/todos/${enc(id)}`, patch),
+    /** Stops llacer's look over a new to-do (opening it to edit does). */
+    stopReview: (id: string) => send<{ stopped: boolean }>("DELETE", `/api/work/todos/${enc(id)}/review`),
     deleteTodo: (id: string) => send<{ removed: string; trashed: string }>("DELETE", `/api/work/todos/${enc(id)}`),
     /** Puts these first in your order; `inPlace` only swaps them among themselves (everything else keeps its place). */
     orderTodos: (ids: string[], inPlace = false) => send<{ ids: string[] }>("POST", "/api/work/todos/order", { ids, ...(inPlace ? { in_place: true } : {}) }),

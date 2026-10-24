@@ -6,7 +6,10 @@
 // editing the entry stops it (so llacer doesn't write to an entry that's changing under it), and
 // saving the edit starts it over. Its conversation is archived from the start (it's still in
 // Converse's history). Memory only, like the job queue. The same runs pick an older entry apart
-// into its moments (for Today's "By when it happened"), changing nothing else.
+// into its moments (for Today's "By when it happened"), changing nothing else, and look over a
+// to-do just added in the web app, once: its due date, project, priority and title from what it
+// says, with a red ⚑ (and the question in its notes) for whatever llacer would have asked. A change
+// the user makes to the to-do stops that review, and nothing starts it again.
 import { randomUUID } from "node:crypto";
 import type { JobQueue } from "./jobs.ts";
 
@@ -42,6 +45,31 @@ export function momentsMessage(entryId: string): string {
     + "\nThen reply in one short line with how many moments, on which days.]";
 }
 
+/** What a new to-do's one review is told: turn what it says into its fields, tidy the title, flag the rest. */
+export function todoMessage(todoId: string): string {
+  return `Look over to-do ${todoId}: I just added it in the web app, as I typed it. Read it with read_todo.`
+    + "\n\n[In the background, and only this once: nothing reviews it again, so do it all now. Nobody is reading this conversation, so don't ask anything: where you'd ask, flag it instead (step 6)."
+    + " Resolve dates against when I added it (its `created`)."
+    + "\n1. Project: list_topics (type projects). When it's clearly part of one (it names it, or it's plainly that project's work: read_topic when unsure), link it in about_topics."
+    + " A project it already has is the one I added it to: it stays, unless its words clearly name another. Two could fit, or one only might: flag it (which project?)."
+    + "\n2. Due: a date or time it gives or clearly implies (\"Friday\", \"by the 15th\", \"tomorrow 3pm\", \"before Mom's birthday\" when the vault has the date) is its due (YYYY-MM-DD, or YYYY-MM-DDTHH:MM with a time); a deadline is the due date."
+    + " No date in it: no due date. A due date it already has stays. Unclear (\"next week sometime\", a Friday that could be this one or next): flag it."
+    + " A repeat (\"every 6 months\", \"monthly\") is its repeat, with due the first time."
+    + "\n3. Priority, only when it signals one: \"!!!\" or \"today\" → P0, \"urgent\" or \"asap\" → P1, \"someday\" or \"eventually\" → P3. One it already has stays."
+    + "\n4. People, places and orgs it names: find_topic; a clear match goes in about_topics too. Not in the vault, or not sure who: flag it, and don't add anyone."
+    + " \"Write about…\" or \"fill in what happened in…\" is a gap (todo_type gap, with gap_from/gap_to when it gives a period); anything else stays a task."
+    + "\n5. Title: one that stands on its own months from now, in my words where they already do (\"call dentist re referral\" → \"Call the dentist about the referral\"; a clear title stays as it is)."
+    + " Take out what became a field (the date, \"!!!\", \"every month\", a project named only to say which). Fix obvious typos."
+    + "\n6. Save it with one update_todo, giving only what changes (about_topics is the whole list: keep what's there), and `flags`: one short question for each thing you'd have asked me (\"Which Sam?\", \"This Friday (the 30th) or next?\")."
+    + " They're added to its notes, where I'll fix them. Nothing to ask: no flags."
+    + " Keep sensitive details (health, money, other people's private matters) out of the title and flags. Don't resolve, delete or duplicate it, and add no other to-dos."
+    + "\nThen reply in one short line with what you changed and flagged.]";
+}
+
+const MESSAGES = { tag: tagMessage, moments: momentsMessage, todo: todoMessage };
+const TITLES = { tag: "Tagging entry", moments: "Picking apart entry", todo: "Looking over to-do" };
+export type TaggingKind = keyof typeof MESSAGES;
+
 export interface TaggingHooks {
   /** A new conversation: listed, and archived. */
   opened(conversation: string, title: string): Promise<void>;
@@ -63,17 +91,20 @@ export class BackgroundTagging {
     this.hooks = hooks;
   }
 
-  /** Starts (or starts over) the entry's review, or its breakdown into moments, reading `vaults` (the entry's vault). */
-  async start(entryId: string, vaults?: string[], what: "tag" | "moments" = "tag"): Promise<{ job: string; conversation: string }> {
-    this.stop(entryId);
+  /**
+   * Starts (or starts over) the entry's review, or its breakdown into moments, reading `vaults`
+   * (the entry's vault); `what: "todo"` looks over a new to-do (`id` is the to-do's).
+   */
+  async start(id: string, vaults?: string[], what: TaggingKind = "tag"): Promise<{ job: string; conversation: string }> {
+    this.stop(id);
     const conversation = randomUUID();
-    const job = this.jobs.add({ conversation, text: what === "moments" ? momentsMessage(entryId) : tagMessage(entryId), vaults });
-    this.runs.set(entryId, { job: job.id, conversation });
-    await this.hooks.opened(conversation, what === "moments" ? `Picking apart entry ${entryId}` : `Tagging entry ${entryId}`);
+    const job = this.jobs.add({ conversation, text: MESSAGES[what](id), vaults });
+    this.runs.set(id, { job: job.id, conversation });
+    await this.hooks.opened(conversation, `${TITLES[what]} ${id}`);
     return { job: job.id, conversation };
   }
 
-  /** Stops the entry's review, if one is going. */
+  /** Stops the entry's (or to-do's) review, if one is going. */
   stop(entryId: string): boolean {
     const run = this.runs.get(entryId);
     if (!run) return false;

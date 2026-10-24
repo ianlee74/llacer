@@ -50,6 +50,17 @@ no known relationship, use **interview-me**.
 - Group the list by type: **Questions for you**, **Tasks**, **Gaps to fill**.
 - Show each item's due date, and say what each question is about (entry title and date).
 
+## Flagged items
+A to-do added in the web app is looked over once, in the background, as soon as it's added:
+llacer fills in the due date, project, priority, repeat and linked people its words give, and
+tidies the title. What it would have asked goes in `flags` (a red ⚑ in the web app) and in the
+item's notes, under "⚑ Questions from llacer:". Saving the to-do in the web app's editor clears them.
+- When you list items, mention an item's flags.
+- If the user answers one in chat, apply it with `update_todo` and pass the remaining `flags`
+  (`[]` once they're all dealt with).
+- To raise a question about a to-do yourself, pass it in `flags` too. Each new flag is added to
+  the notes for you, so don't also put it in `append_details`.
+
 ## Review questions (answering what llacer asked)
 Go through open questions (`list_todos({todo_type: "question"})`) **one at a time**.
 1. `read_todo` for the context, then `read_entry` / `read_topic` for whatever it links to.

@@ -571,3 +571,56 @@ test("Today's background review of an entry: shows on the entry, stops, starts o
     await close();
   }
 });
+
+test("a to-do added in the web app is looked over once, in the background; opening or changing it stops that", async () => {
+  const { server, api, close } = await setup({ worker: false });
+  try {
+    server.jobs.workerSeen = Date.now(); // a worker is about
+    const jobs = () => [...(server.jobs as any).jobs.values()];
+    const add = (body: object) => api("/api/work/todos", { method: "POST", body: JSON.stringify(body) });
+    const t = (await add({ title: "call sam friday !!!", tags: [] })).data;
+    assert.equal(t.added, true);
+    assert.deepEqual(t.review, { going: true });
+    assert.equal(jobs().length, 1);
+    const text: string = jobs()[0].text;
+    assert.match(text, new RegExp(`Look over to-do ${t.id}`));
+    for (const tool of ["read_todo", "list_topics", "find_topic", "update_todo", "flags"]) assert.match(text, new RegExp(tool), `the review uses ${tool}`);
+    assert.ok((await api("/api/conversations")).data.items.some((c: any) => c.archived && c.running), "its conversation is archived from the start");
+
+    // It shows on the to-do wherever it's listed.
+    assert.deepEqual((await api(`/api/work/todos/${t.id}`)).data.review, { going: true });
+    assert.deepEqual((await api("/api/work/todos?scope=today")).data.items.find((x: any) => x.id === t.id).review, { going: true });
+    assert.deepEqual((await api("/api/work/today?scope=all")).data.todos.find((x: any) => x.id === t.id).review, { going: true });
+
+    // Only when it's new: adding the same one again doesn't look it over again.
+    const again = (await add({ title: "call sam friday !!!", tags: [] })).data;
+    assert.equal(again.id, t.id);
+    assert.equal(again.added, undefined);
+    assert.equal(jobs().length, 1);
+
+    // Changing it stops the review, and nothing starts it again.
+    await api(`/api/work/todos/${t.id}`, { method: "PATCH", body: JSON.stringify({ priority: "P1" }) });
+    assert.equal(jobs()[0].status, "error");
+    assert.equal((await api(`/api/work/todos/${t.id}`)).data.review, undefined);
+    assert.equal(jobs().length, 1);
+
+    // Opening one to edit it stops its review too.
+    const u = (await add({ title: "Book the bus", tags: [] })).data;
+    assert.deepEqual((await api(`/api/work/todos/${u.id}/review`, { method: "DELETE" })).data, { stopped: true });
+    assert.equal((await api(`/api/work/todos/${u.id}`)).data.review, undefined);
+    assert.deepEqual((await api(`/api/work/todos/${u.id}/review`, { method: "DELETE" })).data, { stopped: false });
+
+    // Its questions: a red flag, and in its notes; saving it in the editor clears the flag.
+    await server.vault.todos.update(u.id, { flags: ["Which bus company?"] });
+    let shown = (await api(`/api/work/todos/${u.id}`)).data;
+    assert.deepEqual(shown.flags, ["Which bus company?"]);
+    assert.match(shown.notes, /⚑ Questions from llacer:\n- Which bus company\?/);
+    assert.deepEqual((await api("/api/work/todos?scope=today")).data.items.find((x: any) => x.id === u.id).flags, ["Which bus company?"]);
+    shown = (await api(`/api/work/todos/${u.id}`, { method: "PATCH", body: JSON.stringify({ notes: "Northwind Coaches.", flags: [] }) })).data;
+    assert.equal(shown.flags, undefined);
+    assert.equal(shown.notes, "Northwind Coaches.");
+    assert.equal((await api(`/api/work/todos/${u.id}`, { method: "PATCH", body: JSON.stringify({ flags: "no" }) })).status, 400);
+  } finally {
+    await close();
+  }
+});

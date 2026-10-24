@@ -63,6 +63,12 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
     journal entry).
   - **gaps**: parts of the journal story to fill in later.
 
+  A to-do you add in the web app is looked over by llacer once, in the background, as soon as
+  it's added. It sets the due date, project, priority and repeat that your words give ("call the
+  dentist Friday !!!") and tidies the title. A red ⚑ means it had questions ("Which Sam?"). The
+  questions are in the to-do's notes: open it, fix what you can and Save, and the ⚑ goes.
+  Nothing reviews it again after that.
+
   Items are plain markdown, so you can also tick them off in Obsidian (`status: done`).
   Older `follow_ups` fields and research question lists are imported automatically.
 - **Interviews.** Say "interview me" (`interview-me`) and llacer works through its

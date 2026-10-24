@@ -72,6 +72,31 @@ test("todos: tasks and gaps sort by due date and priority; edits in Obsidian are
   await assert.rejects(todos.add({ todo_type: "chore" as any, title: "x" }), /todo_type/);
 });
 
+test("todos: flags are llacer's questions, added to the notes once each; [] clears them and keeps the notes", async () => {
+  const v = await tempVault();
+  const todos = new Todos(v);
+  const t = await todos.add({ todo_type: "task", title: "Call Sam Friday", details: "About the gym." });
+  await todos.update(t.id, { flags: [" Which Sam? ", "", "Which Sam?", "This Friday (the 30th) or next?"] });
+  let got = await todos.get(t.id);
+  assert.deepEqual(got.meta.flags, ["Which Sam?", "This Friday (the 30th) or next?"]);
+  assert.equal(got.body, "About the gym.\n\n⚑ Questions from llacer:\n- Which Sam?\n- This Friday (the 30th) or next?");
+  assert.deepEqual((await todos.list()).items[0].flags, got.meta.flags, "listed with its flags");
+
+  // Only a new flag is added to the notes.
+  await todos.update(t.id, { flags: ["Which Sam?", "Call or text?"] });
+  got = await todos.get(t.id);
+  assert.deepEqual(got.meta.flags, ["Which Sam?", "Call or text?"]);
+  assert.equal(got.body.match(/Which Sam\?/g)?.length, 1);
+  assert.match(got.body, /This Friday \(the 30th\) or next\?\n\n⚑ Questions from llacer:\n- Call or text\?$/);
+
+  // Dealt with: the flags go, the notes stay for the user to edit.
+  await todos.update(t.id, { flags: [] });
+  got = await todos.get(t.id);
+  assert.equal(got.meta.flags, undefined);
+  assert.match(got.body, /- Call or text\?$/);
+  assert.equal(parseDoc<any>(await readFile(v.p(t.path), "utf8")).meta.flags, undefined, "no empty field in the file");
+});
+
 test("todos: repeating reminders open their next occurrence when resolved", async () => {
   const v = await tempVault();
   const todos = new Todos(v);
