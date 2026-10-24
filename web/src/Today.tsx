@@ -22,10 +22,10 @@
 // stands in whole (and with its events dated that day) until llacer picks it apart, on request.
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Markdown } from "./Markdown.tsx";
-import { api, type DayMoment, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo } from "./api.ts";
+import { api, type DayMoment, type Opening, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo } from "./api.ts";
 import type { Route } from "./router.ts";
 import { PlanToday } from "./PlanToday.tsx";
-import { CheckIn } from "./work/CheckIn.tsx";
+import { CheckIn, type OpenCheckIn } from "./work/CheckIn.tsx";
 import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager } from "./work/Templates.tsx";
 import { NextReminder, PRIORITY_RANK, sameDayAndPriority, TodoItems } from "./work/Todos.tsx";
@@ -43,7 +43,7 @@ function dueHeading(t: WorkTodo, today: string): string {
   if (d < shift(nextMonday, 7)) return "Next week";
   return "Eventually";
 }
-import { discussMessage } from "./work/Review.tsx";
+import { discussOpening } from "./work/Review.tsx";
 
 /** A moment's sort key: its wall-clock time, or for a day alone, its part of the day. */
 const PART: Record<string, string> = { morning: "08:00", midday: "12:00", noon: "12:00", afternoon: "15:00", evening: "19:00", night: "22:00" };
@@ -90,9 +90,9 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   /** Starts the daily check-in (journal-today), here in the side panel. */
   onCheckIn(): void;
   /** Starts a talk about a flagged entry (its ⚑), in the side panel: the first message, and the panel's heading. */
-  onDiscuss(seed: string, title: string): void;
+  onDiscuss(opening: Opening, title: string): void;
   /** The check-in (or a talk about a flagged entry, with its heading) showing in the side panel: its conversation, and its first message when it starts now. */
-  checkIn?: { id: string; seed?: string; title?: string } | null;
+  checkIn?: OpenCheckIn | null;
   /** Carries the check-in on in Converse. */
   onConverse(id: string): void;
   onCloseCheckIn(): void;
@@ -271,7 +271,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
       items.push({
         at: e.occurred.slice(11, 16), node: (
           <EntryCard key={e.id} entry={e} projects={projects} onChanged={setEntry} onDeleted={() => dropEntry(e.id)}
-            onDiscuss={() => onDiscuss(discussMessage(e), `About “${e.title}”`)} tagging={tagging(e)} focused={panelEntry?.id === e.id} onFocus={(mode) => setFocusEntry({ id: e.id, mode })} onUnlock={onUnlock} />
+            onDiscuss={() => onDiscuss(discussOpening(e), `About “${e.title}”`)} tagging={tagging(e)} focused={panelEntry?.id === e.id} onFocus={(mode) => setFocusEntry({ id: e.id, mode })} onUnlock={onUnlock} />
         ),
       });
     }
@@ -432,7 +432,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
               <div className="fnext">Next: {nextReminder ? <b>{nextReminder.time} {nextReminder.title}</b> : "no more reminders today"}</div>
             )}
             {showCheckIn && (
-              <CheckIn key={checkIn!.id} id={checkIn!.id} seed={checkIn!.seed} title={checkIn!.title} unlockedNow={unlocked} onUnlock={onUnlock} onSignedOut={onSignedOut}
+              <CheckIn key={checkIn!.id} id={checkIn!.id} seed={checkIn!.seed} title={checkIn!.title} opening={checkIn!.opening} fresh={checkIn!.fresh} unlockedNow={unlocked} onUnlock={onUnlock} onSignedOut={onSignedOut}
                 onTurnDone={() => { onTurnDone(); void loadDay(); }} onConverse={() => onConverse(checkIn!.id)} onClose={onCloseCheckIn} />
             )}
             {panelDraft && (

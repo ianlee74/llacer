@@ -3,6 +3,7 @@
 // it. It's an ordinary conversation, so it's in Converse's history too ("Open in Converse"). A
 // flagged entry's ⚑ opens a talk about it in the same panel.
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { Opening } from "../api.ts";
 import { useChat, type Reply } from "../chat.ts";
 import { Message } from "../Message.tsx";
 import { ReplyBox } from "./ReplyBox.tsx";
@@ -16,39 +17,47 @@ export interface OpenCheckIn {
   id: string; date: string; seed?: string;
   /** A talk about a flagged entry instead of the check-in: the panel's heading. */
   title?: string;
+  /** A talk about a flagged entry: its flags, shown as llacer's questions until the user answers. */
+  opening?: Opening;
+  /** Just opened: there's nothing on the server to read back yet. */
+  fresh?: boolean;
 }
 const KEY = "llacer.checkin";
 const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10); };
 export function storedCheckIn(): OpenCheckIn | null {
   try {
     const c = JSON.parse(localStorage.getItem(KEY) ?? "null") as OpenCheckIn | null;
-    return c?.id && c.date === today() ? { id: c.id, date: c.date, title: c.title } : null;
+    return c?.id && c.date === today() ? { id: c.id, date: c.date, title: c.title, opening: c.opening } : null;
   } catch { return null; }
 }
 export function storeCheckIn(c: OpenCheckIn | null) {
   try {
-    if (c) localStorage.setItem(KEY, JSON.stringify({ id: c.id, date: c.date, title: c.title }));
+    if (c) localStorage.setItem(KEY, JSON.stringify({ id: c.id, date: c.date, title: c.title, opening: c.opening }));
     else localStorage.removeItem(KEY);
   } catch { /* private window: it lasts until the page reloads */ }
 }
 /** A new check-in, starting now. */
 export const newCheckIn = (id: string): OpenCheckIn => ({ id, date: today(), seed: CHECK_IN });
-/** A talk about a flagged entry, in the same panel, starting with `seed`. */
-export const newDiscussion = (id: string, seed: string, title: string): OpenCheckIn => ({ id, date: today(), seed, title });
+/** A talk about a flagged entry, in the same panel, opening with its flags (nothing is sent until the user answers). */
+export const newDiscussion = (id: string, opening: Opening, title: string): OpenCheckIn => ({ id, date: today(), title, opening, fresh: true });
 
-export function CheckIn({ id, seed, title, unlockedNow, onUnlock, onSignedOut, onTurnDone, onConverse, onClose }: {
+export function CheckIn({ id, seed, title, opening, fresh, unlockedNow, onUnlock, onSignedOut, onTurnDone, onConverse, onClose }: {
   /** The check-in's conversation. */
   id: string;
   /** The heading, for a talk about a flagged entry (default: the check-in's). */
   title?: string;
   /** The first message, when the check-in starts now (otherwise it's read back from the server). */
   seed?: string;
+  /** llacer asks first (a flagged entry's flags): shown until the user answers. */
+  opening?: Opening;
+  /** Just opened with `opening`: nothing to read back from the server. */
+  fresh?: boolean;
   unlockedNow: boolean; onUnlock(): void; onSignedOut(): void;
   /** A reply finished: the journal may have changed. */
   onTurnDone(): void;
   onConverse(): void; onClose(): void;
 }) {
-  const chat = useChat({ id, remember: false, onSignedOut, onTurnDone });
+  const chat = useChat({ id, remember: false, onSignedOut, onTurnDone, opening });
   const [placeholder, setPlaceholder] = useState("Answer llacer…");
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -57,7 +66,7 @@ export function CheckIn({ id, seed, title, unlockedNow, onUnlock, onSignedOut, o
     if (started.current) return;
     started.current = true;
     if (seed) void chat.send(seed);
-    else void chat.reload();
+    else if (!fresh) void chat.reload();
   }, []);
 
   const { items, busy, current } = chat;

@@ -137,11 +137,13 @@ export function itemsFromTurns(turns: ConversationTurn[]): Item[] {
 /**
  * `id`: the conversation to start with (a draft reviewed on Today has its own). `remember`: keep
  * the conversation showing across a reload (Converse does; a review is found from its draft).
+ * `opening`: llacer asks first in it (a ⚑ talk's questions); shown until the server has the
+ * conversation, so nothing is asked of Claude until the user answers.
  */
-export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversation: string) => void; id?: string; remember?: boolean }) {
+export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversation: string) => void; id?: string; remember?: boolean; opening?: Opening }) {
   const [threads, setThreads] = useState<Record<string, Thread>>(() => {
     const id = opts.id ?? newId();
-    return { [id]: blank(id) };
+    return { [id]: opts.opening ? { ...blank(id), items: [openingItem(opts.opening)], opening: opts.opening } : blank(id) };
   });
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
@@ -407,6 +409,8 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
       }
     } catch (err) {
       if (err instanceof NotSignedIn) callbacks.current.onSignedOut();
+      // llacer's opening isn't answered yet, so the server hasn't the conversation: it stays as it is.
+      if (err instanceof NotFound && threadsRef.current[id]?.opening) return patch(id, (t) => ({ ...t, state: "new", error: undefined }));
       patch(id, (t) => ({ ...t, state: err instanceof Locked ? "locked" : "error", error: (err as Error).message }));
     }
   }, [followTurn]);

@@ -11,7 +11,7 @@
 // the foot of Converse's column, or the top on a phone): Enter asks, and its jump-to list opens
 // things in Explore. Ctrl K focuses it.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api, noteActivity, NotSignedIn, type ContextResponse, type ConversationInfo, type SearchHit, type Suggestion } from "./api.ts";
+import { api, noteActivity, NotSignedIn, type ContextResponse, type ConversationInfo, type Opening, type SearchHit, type Suggestion } from "./api.ts";
 import { newId, useChat, type Reply } from "./chat.ts";
 import { Message, when } from "./Message.tsx";
 import { AddDeviceDialog, ManageVaultsDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
@@ -277,14 +277,15 @@ export function App() {
     });
   }, [go]);
   /** A talk about a flagged entry (its ⚑ on Today), in the check-in's panel. */
-  const discuss = useCallback((seed: string, title: string) => {
-    const next = newDiscussion(newId(), seed, title);
+  const discuss = useCallback((opening: Opening, title: string) => {
+    const next = newDiscussion(newId(), opening, title);
     storeCheckIn(next);
     setCheckIn(next);
   }, []);
-  // Once the check-in has sent its first message, it mustn't send it again (Today remounting).
+  // Once the check-in has sent its first message, it mustn't send it again (Today remounting),
+  // and once it's shown, a remount reads it back from the server.
   useEffect(() => {
-    if (checkIn?.seed && route.view === "today") setCheckIn({ id: checkIn.id, date: checkIn.date, title: checkIn.title });
+    if ((checkIn?.seed || checkIn?.fresh) && route.view === "today") setCheckIn({ id: checkIn.id, date: checkIn.date, title: checkIn.title, opening: checkIn.opening });
   }, [checkIn, route.view]);
   const closeCheckIn = () => { setCheckIn(null); storeCheckIn(null); };
   // The toast's "Journal now" opens /?journal: start the check-in once, then tidy the address.
