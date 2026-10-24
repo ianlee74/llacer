@@ -36,6 +36,6 @@ export function useWaitingFor(waiting: boolean, w: Waiting) {
   }, [waiting, title]);
 }
 
-/** llacer finished its turn cleanly and the conversation is the user's to carry on. */
+/** llacer finished its turn cleanly (or asked first) and the conversation is the user's to carry on. */
 export const waitsForAnswer = (busy: boolean, state: string, last: Reply | undefined) =>
-  !busy && state === "ready" && !!last?.done && !last.error && !last.approval && !last.waiting;
+  !busy && (state === "ready" || (state === "new" && !!last?.opening)) && !!last?.done && !last.error && !last.approval && !last.waiting;

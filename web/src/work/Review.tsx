@@ -5,7 +5,7 @@
 // leaves Today: the draft is gone, its conversation archived. The draft remembers its conversation,
 // so a reload (or another device) picks the review up where it was.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
+import { api, type Opening, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
 import { useChat, type Reply } from "../chat.ts";
 import { Markdown } from "../Markdown.tsx";
 import { Message } from "../Message.tsx";
@@ -32,13 +32,23 @@ export function reviewMessage(d: WorkDraft, projects: WorkProject[]): string {
     + " each unchecked \"- [ ]\" item also becomes a to-do linked to the entry.]";
 }
 
-/** The first message of a talk about a flagged entry (⚑): llacer goes through its flags with the user. */
-export function discussMessage(e: WorkEntry): string {
+/** The most an opening's question or context may be (the server's limit). */
+const OPENING_MAX = 2000;
+
+/**
+ * How a talk about a flagged entry (⚑) opens: its flags, as llacer's own questions, straight from
+ * the background review that raised them. Nothing goes to Claude until the user answers.
+ */
+export function discussOpening(e: WorkEntry): Opening {
   const flags = (e.flags ?? []).map((f) => `- ${f}`).join("\n");
-  return `Let's talk about my journal entry “${e.title}” (id ${e.id}, occurred ${e.occurred}). You flagged it:\n${flags}`
-    + "\n\n[From the ⚑ on the Today page. Read the entry, then list your concerns and suggestions and go through them with me, a few at a time."
-    + " Apply what I agree to: add new people and places as topics and link them, fix the metadata, or edit the text if I ask."
-    + " Once we've covered them all (or I say to drop the rest), clear the flags with update_entry_meta flags: [].]";
+  const ask = `I flagged “${e.title}”:\n${flags}`;
+  return {
+    ask: ask.length > OPENING_MAX ? `${ask.slice(0, OPENING_MAX - 1)}…` : ask,
+    context: `your flags on journal entry “${e.title}”, id ${e.id}, occurred ${e.occurred}, from its ⚑ on the Today page.`
+      + " Read the entry and apply what the user answers or agrees to: add new people and places as topics and link them, fix the metadata, or edit the text if they ask."
+      + " Then go on with any flags they didn't answer, a few at a time."
+      + " Once they're all covered (or the user says to drop the rest), clear the flags with update_entry_meta flags: []",
+  };
 }
 
 /** The notes in a review's first message (without what Today told llacer). */
