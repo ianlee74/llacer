@@ -19,6 +19,8 @@ Start with `get_context`. Its `todos` field shows open counts and how many are d
 ## Add an item
 1. Work out the type from what they said:
    - "remind me to…" or "I need to…" → `task`
+   - "remind me to take my meds/vitamins every…", or a meal or workout on a schedule → not a
+     to-do: it's a Health plan (`plan_list`, then `plan_set`), which Today lists under Plan.
    - "I should write about…" or "fill in what happened in…" → `gap`
 2. Write a `title` that stands on its own months from now: "Call the dentist's office
    about the referral", not "call them".
