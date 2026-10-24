@@ -29,7 +29,7 @@ import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
 import { appDataDir } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { CSRF_HEADER, type AuthState, type VaultStatus, type VaultsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse } from "../shared/api.ts";
+import { CSRF_HEADER, type AuthState, type VaultStatus, type VaultsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse, type WorkTodo } from "../shared/api.ts";
 import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from "./links.ts";
 import { JobQueue, type Job } from "./jobs.ts";
 import { ConversationLocked, ConversationStore, compactEvents } from "./conversations.ts";
@@ -278,17 +278,17 @@ export class LlacerServer {
     return this.vaults.unlockTargets();
   }
 
-  /** Work answers' entries say whether llacer is reviewing them in the background (or couldn't). */
+  /** Work answers' entries and to-dos say whether llacer is reviewing them in the background (or couldn't). */
   private withTagging(data: any): any {
-    const mark = (e: any) => {
-      const s = e && typeof e.id === "string" ? this.tagging.status(e.id) : undefined;
-      return s ? { ...e, tagging: s } : e;
+    const mark = (x: any) => {
+      const s = x && typeof x.id === "string" ? this.tagging.status(x.id) : undefined;
+      return !s ? x : typeof x.todo_type === "string" ? { ...x, review: s } : { ...x, tagging: s };
     };
     if (!data || typeof data !== "object") return data;
-    if (Array.isArray(data.entries)) return { ...data, entries: data.entries.map(mark), ...(Array.isArray(data.unsplit) ? { unsplit: data.unsplit.map(mark) } : {}) };
     if (data.entry && typeof data.entry === "object") return { ...data, entry: mark(data.entry) };
-    if (typeof data.id === "string" && typeof data.occurred === "string" && typeof data.rev === "string") return mark(data);
-    return data;
+    if (typeof data.id === "string" && (typeof data.todo_type === "string" || (typeof data.occurred === "string" && typeof data.rev === "string"))) return mark(data);
+    const lists = ["entries", "unsplit", "todos", "later", "items"].filter((k) => Array.isArray(data[k]));
+    return lists.length ? { ...data, ...Object.fromEntries(lists.map((k) => [k, data[k].map(mark)])) } : data;
   }
 
   /** A finished turn goes into its conversation's history (unless it didn't run: waiting for the OK to use API credits). */
@@ -806,7 +806,18 @@ export class LlacerServer {
         await this.tagging.start(id, vault ? [vault] : selection, what);
         return send(res, 200, { tagging: this.tagging.status(id) ?? null });
       }
+      // The user opening a to-do to edit it, or changing it (saving it, ticking it off, a new
+      // priority, deleting it), stops llacer's look over it, so that never writes over theirs;
+      // nothing starts it again.
+      if ((m = /^\/api\/work\/todos\/([0-9A-Z]{26})\/review$/.exec(p)) && req.method === "DELETE") return send(res, 200, { stopped: this.tagging.stop(m[1]) });
+      if ((m = /^\/api\/work\/todos\/([0-9A-Z]{26})$/.exec(p)) && (req.method === "PATCH" || req.method === "DELETE")) this.tagging.stop(m[1]);
       const r = await handleWorkAcross(this.vaults, selection, { method: req.method ?? "GET", path: p.slice("/api/work".length), query: url.searchParams, body: () => body(req) });
+      // A to-do just added: llacer looks it over, once, in the background (todoMessage, tagging.ts).
+      const added = POST && p === "/api/work/todos" && r.status === 200 ? (r.data as WorkTodo) : undefined;
+      if (added?.added) {
+        await this.tagging.start(added.id, added.vault ? [added.vault] : selection, "todo")
+          .catch((err) => this.log(`llacer: couldn't start looking over to-do ${added.id}: ${err.message}`, { level: "warn" }));
+      }
       return send(res, r.status, r.status === 200 ? this.withTagging(r.data) : r.data);
     }
     // Health: food, exercise and weight, and the food library (see health.ts). It reads one vault on

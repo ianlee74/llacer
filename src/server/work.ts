@@ -68,6 +68,7 @@ function workTodo(vault: LocalVault, m: Partial<TodoMeta> & { id: string }): Wor
   return {
     id: m.id, todo_type: m.todo_type!, status: m.status!, title: m.title!, created: m.created!, due: m.due, priority: m.priority,
     order: m.order, project: projectOf(vault, m), about_entries: m.about_entries, tags: m.tags?.length ? m.tags : undefined,
+    flags: m.flags?.length ? m.flags : undefined,
   };
 }
 
@@ -302,7 +303,8 @@ async function addTodo(vault: LocalVault, b: any): Promise<WorkTodo> {
     // Added on the Projects view without a project: still a work to-do.
     tags: Array.isArray(b.tags) ? b.tags.map(String) : b.project ? undefined : ["work"], details: str(b.notes),
   });
-  return todoView(vault, r.todo);
+  // `added`: it's new, not an identical open one already there (the server has llacer look it over).
+  return { ...todoView(vault, r.todo), ...(r.created ? { added: true as const } : {}) };
 }
 
 async function getTodo(vault: LocalVault, id: string): Promise<WorkTodo> {
@@ -318,6 +320,11 @@ async function patchTodo(vault: LocalVault, id: string, b: any): Promise<WorkTod
   if (b.status === "open") patch.status = "open";
   if (b.due !== undefined) patch.due = b.due ?? "";
   if (b.notes !== undefined) patch.details = String(b.notes ?? "");
+  // Saved in the editor: llacer's questions (⚑) are dealt with ([]).
+  if (b.flags !== undefined) {
+    if (!Array.isArray(b.flags)) throw new WorkError(400, "flags must be a list.");
+    patch.flags = b.flags.map(String);
+  }
   if (b.project !== undefined) {
     // Swap the project it's about, keeping any other topics it links.
     if (b.project) project(vault, String(b.project));

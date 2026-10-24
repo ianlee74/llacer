@@ -191,7 +191,7 @@ export function Work({ project, tab, go, reloadKey }: {
           </section>
           <section className="tsec">
             <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{day?.todos.length ?? ""}</span></div>
-            {day && <TodoItems items={day.todos} setItems={(f) => setDay((cur) => cur && { ...cur, todos: f(cur.todos) })} projects={projects} onError={setNotice} />}
+            {day && <TodoItems items={day.todos} setItems={(f) => setDay((cur) => cur && { ...cur, todos: f(cur.todos) })} projects={projects} onError={setNotice} onReviewed={() => void loadDay()} />}
             {day && day.todos.length === 0 && <p className="muted small">Nothing urgent today.</p>}
             {day?.more.map((m) => (
               <button key={`${m.vault ?? ""}:${m.project ?? "none"}`} type="button" className="linkbtn more" disabled={!m.project}

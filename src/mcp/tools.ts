@@ -756,7 +756,10 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
   tool(
     "update_todo",
     "Edit a To Do item: retitle, re-prioritize, snooze (due), relink, reopen (status: open), replace `details` or add to them with `append_details`.",
-    { id: z.string(), todo_type: todoType.optional(), ...Object.fromEntries(Object.entries(todoFields).map(([k, s]) => [k, (s as any).optional()])), status: z.enum(TODO_STATUSES).optional(), append_details: z.string().optional() },
+    {
+      id: z.string(), todo_type: todoType.optional(), ...Object.fromEntries(Object.entries(todoFields).map(([k, s]) => [k, (s as any).optional()])), status: z.enum(TODO_STATUSES).optional(), append_details: z.string().optional(),
+      flags: z.array(z.string()).optional().describe("Questions for the user to fix by editing it: one short line each. Shown as a red ⚑ on the to-do, and each new one is added to its notes; replaces the list, [] clears it once they're dealt with."),
+    },
     async ({ id, ...patch }: any) => (await ctx.vaultOfTodo(id)).local.todos.update(id, patch),
   );
 

@@ -3,6 +3,10 @@
 // date and time, priority or project, mark it done, delete it, or move it. Click a priority to
 // pick another from its menu; drag ⋮⋮ or press Alt ↑/↓ to set your own order. Where the view
 // offers it (Today), clicking a to-do starts a journal entry about it and ✎ opens it instead.
+// A new to-do is looked over by llacer once, in the background: it fills in the due date, project
+// and priority its words give and tidies the title, and a red ⚑ says it has questions, which are
+// in the to-do's notes. Open it, fix what you can and Save, and the ⚑ goes. Opening it while
+// llacer is still looking stops that.
 import { Fragment, useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api, PRIORITIES, type Priority, type Reminder, type WorkProject, type WorkTodo } from "../api.ts";
 import { VaultDot } from "../Vaults.tsx";
@@ -23,7 +27,7 @@ const dueLabel = (due?: string) => {
 type Drag = { onDragStart(e: DragEvent): void; onDragOver(e: DragEvent): void; onDrop(e: DragEvent): void; onDragEnd(): void; onKey(e: KeyboardEvent): void };
 type Patch = Parameters<typeof api.work.patchTodo>[1];
 
-export function TodoRow({ t, projects, onChange, drag, gutter, onMove, onJournal, showProject = true }: {
+export function TodoRow({ t, projects, onChange, drag, gutter, onMove, onJournal, onReviewed, showProject = true }: {
   t: WorkTodo; projects: WorkProject[]; onChange(next: WorkTodo | null): void; showProject?: boolean;
   drag?: Drag;
   /** Without `drag`, keeps the grip's space (so it lines up with rows that have one). */
@@ -32,9 +36,25 @@ export function TodoRow({ t, projects, onChange, drag, gutter, onMove, onJournal
   onJournal?(t: WorkTodo): void;
   /** Moves it up (-1) or down (1) in the list; absent when the list can't be reordered. */
   onMove?(dir: -1 | 1): void;
+  /** llacer finished looking it over (its due date or project may have changed, so the list may want reloading). */
+  onReviewed?(): void;
 }) {
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
+  // While llacer looks a new to-do over, check back now and then, and show what it changed once it's done.
+  const reviewing = !!t.review?.going;
+  useEffect(() => {
+    if (!reviewing) return;
+    const timer = setInterval(() => {
+      api.work.todo(t.id).then((next) => {
+        if (next.review?.going) return;
+        clearInterval(timer);
+        onChange(next.status === "open" ? next : null);
+        onReviewed?.();
+      }, () => {});
+    }, 3_000);
+    return () => clearInterval(timer);
+  }, [reviewing, t.id]);
   async function patch(p: Patch) {
     setBusy(true);
     try {
@@ -49,7 +69,10 @@ export function TodoRow({ t, projects, onChange, drag, gutter, onMove, onJournal
   const label = <>
     <span><VaultDot id={t.vault} />{t.title}</span>
     {(project || t.due) && <span className="src">{[project, dueLabel(t.due)].filter(Boolean).join(" · ")}</span>}
+    {reviewing && <span className="src reviewing" role="status" title="llacer is filling in its due date, project and priority from what it says, and tidying the title. Opening it stops that.">llacer is looking it over…</span>}
+    {t.review?.error && <span className="src warn" title={t.review.error}>llacer couldn't look it over</span>}
   </>;
+  const flags = t.flags ?? [];
   return (
     <div className={`todo-wrap${open ? " open" : ""}`}>
       <div className={`todo${t.todo_type === "question" ? " q" : ""}${drag || gutter ? " has-grip" : ""}`} draggable={!!drag && !open} onDragStart={drag?.onDragStart} onDragOver={drag?.onDragOver} onDrop={drag?.onDrop} onDragEnd={drag?.onDragEnd}>
@@ -62,6 +85,11 @@ export function TodoRow({ t, projects, onChange, drag, gutter, onMove, onJournal
           ? <button type="button" className="todo-main" title="Write a journal entry about this" onClick={() => onJournal(t)}>{label}</button>
           : <button type="button" className="todo-main" aria-expanded={open} title={open ? "Close" : "Open this to-do"} onClick={toggle}>{label}</button>}
         <span className="todo-acts">
+          {flags.length > 0 && (
+            <button type="button" className="bicon tflag" aria-expanded={open} aria-label={`llacer has ${flags.length === 1 ? "a question" : `${flags.length} questions`} about "${t.title}"; open it to fix`}
+              title={`llacer has ${flags.length === 1 ? "a question" : `${flags.length} questions`} (they're in its notes). Open it, fix what you can and Save:\n${flags.map((f) => `• ${f}`).join("\n")}`}
+              onClick={() => setOpen(true)}>⚑</button>
+          )}
           {onJournal && <button type="button" className="bicon jot" aria-expanded={open} title={open ? "Close" : "Edit this to-do"} aria-label={`Edit "${t.title}"`} onClick={toggle}>✎</button>}
           <PrioMenu value={t.priority} disabled={busy} onPick={(priority) => void patch({ priority })} />
         </span>
@@ -113,35 +141,56 @@ function PrioMenu({ value, disabled, onPick }: { value?: Priority; disabled: boo
   );
 }
 
+/** A to-do's fields as the editor shows them. */
+function fields(t: WorkTodo) {
+  const date = /^\d{4}-\d{2}-\d{2}/.test(t.due ?? "") ? t.due!.slice(0, 10) : "";
+  return { title: t.title, notes: t.notes ?? "", date, time: date && (t.due?.length ?? 0) > 10 ? t.due!.slice(11, 16) : "", priority: (t.priority ?? "") as Priority | "", project: t.project ?? "" };
+}
+
 /** One to-do, opened: everything about it you can change. */
 function TodoEditor({ t, projects, onChange, onClose, onMove }: {
   t: WorkTodo; projects: WorkProject[]; onChange(next: WorkTodo | null): void; onClose(): void; onMove?(dir: -1 | 1): void;
 }) {
-  const dueDate = /^\d{4}-\d{2}-\d{2}/.test(t.due ?? "") ? t.due!.slice(0, 10) : "";
-  const dueTime = dueDate && (t.due?.length ?? 0) > 10 ? t.due!.slice(11, 16) : "";
-  const [form, setForm] = useState({ title: t.title, notes: "", date: dueDate, time: dueTime, priority: (t.priority ?? "") as Priority | "", project: t.project ?? "" });
+  // The to-do as saved, fetched when it opens: Save sends only what you changed from it.
+  const [base, setBase] = useState(t);
+  const { date: dueDate, time: dueTime } = fields(base);
+  const [form, setForm] = useState(() => fields(t));
   const [notes, setNotes] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState("");
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    api.work.todo(t.id).then((full) => { setNotes(full.notes ?? ""); setForm((f) => ({ ...f, notes: full.notes ?? "" })); }, (e) => setError(e.message));
+    // Opening it stops llacer's look over a new one (so that won't write over your changes); what it changed already shows here.
+    const stopped = t.review?.going ? api.work.stopReview(t.id).catch(() => undefined) : Promise.resolve();
+    void stopped.then(() => api.work.todo(t.id)).then((full) => {
+      const was = fields(t), now = fields(full);
+      setBase(full);
+      setNotes(full.notes ?? "");
+      // What you haven't changed yet shows as it's saved now.
+      setForm((f) => {
+        const keep = <K extends keyof typeof f>(k: K) => (f[k] === was[k] ? now[k] : f[k]);
+        return { title: keep("title"), notes: keep("notes"), date: keep("date"), time: keep("time"), priority: keep("priority"), project: keep("project") };
+      });
+    }, (e) => setError(e.message));
     first.current?.focus();
   }, [t.id]);
 
   const due = form.date ? `${form.date}${form.time ? `T${form.time}` : ""}` : "";
   const changes = (): Patch => {
     const p: Patch = {};
-    if (form.title.trim() && form.title.trim() !== t.title) p.title = form.title.trim();
+    if (form.title.trim() && form.title.trim() !== base.title) p.title = form.title.trim();
     if (notes !== null && form.notes !== notes) p.notes = form.notes;
     // A due date the date picker can't show (just a month, say) stays as it is unless you set one.
-    if ((dueDate || !t.due) && due !== (dueDate ? `${dueDate}${dueTime ? `T${dueTime}` : ""}` : "")) p.due = due || null;
-    if (!dueDate && t.due && due) p.due = due;
-    if (form.priority !== (t.priority ?? "")) p.priority = form.priority || "none";
-    if (form.project !== (t.project ?? "")) p.project = form.project;
+    if ((dueDate || !base.due) && due !== (dueDate ? `${dueDate}${dueTime ? `T${dueTime}` : ""}` : "")) p.due = due || null;
+    if (!dueDate && base.due && due) p.due = due;
+    if (form.priority !== (base.priority ?? "")) p.priority = form.priority || "none";
+    if (form.project !== (base.project ?? "")) p.project = form.project;
+    // Saving it is dealing with llacer's questions: the ⚑ goes.
+    if (base.flags?.length) p.flags = [];
     return p;
   };
+  const flags = base.flags ?? [];
   async function run(p: Patch) {
     setBusy(true);
     setError("");
@@ -179,13 +228,17 @@ function TodoEditor({ t, projects, onChange, onClose, onMove }: {
   return (
     <form className="todo-ed" onSubmit={save} onKeyDown={key} aria-label={`Edit "${t.title}"`}>
       <input ref={first} className="fin" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} aria-label="Title" required />
-      <textarea className="fin" rows={3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })}
+      {flags.length > 0 && (
+        <p className="te-flags" role="note"><span aria-hidden="true">⚑</span> llacer has {flags.length === 1 ? "a question" : `${flags.length} questions`} about this, in the notes.
+          Fix what you can and Save; that clears the flag.</p>
+      )}
+      <textarea className="fin" rows={flags.length ? 6 : 3} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })}
         placeholder={notes === null ? "Loading notes…" : "Notes (Markdown)"} aria-label="Notes" disabled={notes === null} />
       <div className="te-row">
         <label className="fl">Due<input className="fin" type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value, time: e.target.value ? form.time : "" })} /></label>
         <label className="fl">Time<input className="fin" type="time" value={form.time} disabled={!form.date} onChange={(e) => setForm({ ...form, time: e.target.value })} /></label>
       </div>
-      {!dueDate && t.due && !form.date && <p className="fine">Due {t.due}. Pick a date to change it.</p>}
+      {!dueDate && base.due && !form.date && <p className="fine">Due {base.due}. Pick a date to change it.</p>}
       {form.date && <button type="button" className="linkbtn te-clear" onClick={() => setForm({ ...form, date: "", time: "" })}>No due date</button>}
       <div className="te-row">
         <label className="fl">Priority
@@ -232,10 +285,12 @@ export const sameDayAndPriority = (t: WorkTodo) => t.priority === "P0" ? `${t.va
  * while one is dragged, the rest of the list dims and only its group takes it. `heading` puts a
  * heading above a to-do whose heading differs from the one before it.
  */
-export function TodoItems({ items, setItems, projects, showProject = true, reorder = true, group, heading, keep, onError, onJournal }: {
+export function TodoItems({ items, setItems, projects, showProject = true, reorder = true, group, heading, keep, onError, onJournal, onReviewed }: {
   items: WorkTodo[]; setItems(next: (cur: WorkTodo[]) => WorkTodo[]): void; projects: WorkProject[];
   showProject?: boolean; reorder?: boolean; group?(t: WorkTodo): string; heading?(t: WorkTodo): string; keep?(t: WorkTodo): boolean; onError(message: string): void;
   onJournal?(t: WorkTodo): void;
+  /** llacer finished looking a new one over: reload, to put it where its due date or project now says. */
+  onReviewed?(): void;
 }) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
@@ -283,7 +338,7 @@ export function TodoItems({ items, setItems, projects, showProject = true, reord
           <Fragment key={t.id}>
           {h && (i === 0 || h !== heading!(items[i - 1])) && <div className="todo-h">{h}</div>}
           <div data-todo={t.id} className={cls}>
-            <TodoRow t={t} projects={projects} showProject={showProject} onJournal={onJournal} gutter={reorder}
+            <TodoRow t={t} projects={projects} showProject={showProject} onJournal={onJournal} onReviewed={onReviewed} gutter={reorder}
               onChange={(next) => setItems((cur) => (next && (!keep || keep(next)) ? cur.map((x) => (x.id === t.id ? next : x)) : cur.filter((x) => x.id !== t.id)))}
               onMove={can ? (dir) => void move(t.id, dir) : undefined}
               drag={can ? {
@@ -338,7 +393,7 @@ export function TodoList({ project, projects, reloadKey }: { project: string; pr
       {error && <p className="error">{error}</p>}
       {items?.length === 0 && <p className="muted">Nothing open for this project.</p>}
       {items && <TodoItems items={items} setItems={(f) => setItems((cur) => cur && f(cur))} projects={projects} showProject={false}
-        reorder={sort === "order"} keep={(t) => t.project === project} onError={setError} />}
+        reorder={sort === "order"} keep={(t) => t.project === project} onError={setError} onReviewed={() => void load()} />}
       <form onSubmit={add}><input className="quickadd" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add a to-do to this project" aria-label="New to-do" /></form>
     </div>
   );

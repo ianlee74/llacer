@@ -56,6 +56,8 @@ export interface TodoMeta {
   gap_to?: string;
   options?: string[];
   tags?: string[];
+  /** llacer's questions about it, for the user to fix by editing it (a red ⚑); each is in its notes too. */
+  flags?: string[];
   answer?: string;
   resolution?: string;
   changed?: string[];
@@ -280,7 +282,11 @@ export class Todos {
     return countTodos(await this.all());
   }
 
-  async update(id: string, patch: Partial<TodoInput> & { status?: TodoStatus; append_details?: string }) {
+  /**
+   * Changes an item. `flags` replaces its flags ([] clears them); each new one is also added to
+   * its notes, under "⚑ Questions from llacer", so the user sees it where they'd fix it.
+   */
+  async update(id: string, patch: Partial<TodoInput> & { status?: TodoStatus; append_details?: string; flags?: string[] }) {
     const t = await this.get(id);
     const m = t.meta;
     for (const k of ["title", "options", "tags", "about_entries", "about_events", "about_topics"] as const) {
@@ -303,6 +309,12 @@ export class Todos {
     if (m.repeat && !m.due) throw new Error("A repeating to-do needs a `due` date to repeat from.");
     if (patch.details !== undefined) t.body = patch.details.trim();
     if (patch.append_details) t.body = `${t.body.trim()}\n\n${patch.append_details.trim()}`.trim();
+    if (patch.flags !== undefined) {
+      const flags = uniq(patch.flags.map((f) => String(f).trim()).filter(Boolean));
+      const added = flags.filter((f) => !(m.flags ?? []).includes(f));
+      m.flags = flags.length ? flags : undefined;
+      if (added.length) t.body = `${t.body.trim()}\n\n${FLAGS_HEADING}\n${added.map((f) => `- ${f}`).join("\n")}`.trim();
+    }
     await this.write(t);
     return { id, path: t.path, todo: m };
   }
@@ -423,6 +435,9 @@ function parseTodo(rel: string, text: string): Todo {
   return { meta, body: body.trim(), path: rel };
 }
 
+/** Where an item's flags go in its notes. */
+export const FLAGS_HEADING = "⚑ Questions from llacer:";
+
 const REPEAT_RE = /^(?:every\s+)?(\d+)?\s*(day|week|month|year)s?$/i;
 const REPEAT_WORDS: Record<string, string> = { daily: "1 day", weekly: "1 week", monthly: "1 month", yearly: "1 year", annually: "1 year" };
 
@@ -521,7 +536,7 @@ function brief(m: TodoMeta) {
     id: m.id, todo_type: m.todo_type, status: m.status, title: m.title, created: m.created, due: m.due,
     priority: m.priority, order: m.order, author: m.author, origin: m.origin, about_entries: m.about_entries,
     about_events: m.about_events, about_topics: m.about_topics, gap_from: m.gap_from, gap_to: m.gap_to,
-    options: m.options, answer: m.answer, resolved: m.resolved, repeat: m.repeat,
+    options: m.options, flags: m.flags, answer: m.answer, resolved: m.resolved, repeat: m.repeat,
   };
 }
 

@@ -961,6 +961,12 @@ export interface WorkTodo {
   tags?: string[];
   /** Its details (Markdown): only when one to-do is fetched (GET /api/work/todos/<id>). */
   notes?: string;
+  /** llacer's questions about it (a red ⚑), from its look over the new to-do; they're in its notes too. Saving it in the editor clears them. */
+  flags?: string[];
+  /** llacer is looking it over in the background, just after it was added (or couldn't). */
+  review?: { going?: true; error?: string };
+  /** Only in the answer to adding it: it's new (not an identical open one already there). */
+  added?: true;
   vault?: string;
 }
 

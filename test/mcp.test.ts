@@ -37,6 +37,11 @@ test("MCP server: tools round-trip over stdio", async () => {
     const ctx = await call("get_context");
     assert.equal(ctx.counts.entries, 1);
     assert.equal(ctx.todos.questions, 1);
+    await call("update_todo", { id: q.id, flags: ["Maiden name or married name?"] });
+    const flagged = await call("read_todo", { id: q.id });
+    assert.deepEqual(flagged.meta.flags, ["Maiden name or married name?"]);
+    assert.match(flagged.body, /⚑ Questions from llacer:\n- Maiden name or married name\?/);
+    assert.deepEqual((await call("list_todos", {})).items[0].flags, ["Maiden name or married name?"]);
     await call("resolve_todo", { id: q.id, answer: "Mary Doe", changed: ["grandma-doe"] });
     assert.equal((await call("list_todos", {})).total, 0);
     assert.equal((await call("read_todo", { id: q.id })).meta.answer, "Mary Doe");
