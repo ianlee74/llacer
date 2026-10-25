@@ -283,17 +283,35 @@ export const sameDayAndPriority = (t: WorkTodo) => t.priority === "P0" ? `${t.va
  * `keep` says whether a changed item still belongs here (not if it moved to another project).
  * With `group`, a to-do only trades places with others in its group (the rest of your order stays put):
  * while one is dragged, the rest of the list dims and only its group takes it. `heading` puts a
- * heading above a to-do whose heading differs from the one before it.
+ * heading above a to-do whose heading differs from the one before it; click a heading to collapse
+ * its to-dos (it then says how many it hides), and again to show them. With `collapseKey`, which
+ * headings are collapsed is remembered in this browser.
  */
-export function TodoItems({ items, setItems, projects, showProject = true, reorder = true, group, heading, keep, onError, onJournal, onReviewed }: {
+export function TodoItems({ items, setItems, projects, showProject = true, reorder = true, group, heading, collapseKey, keep, onError, onJournal, onReviewed }: {
   items: WorkTodo[]; setItems(next: (cur: WorkTodo[]) => WorkTodo[]): void; projects: WorkProject[];
   showProject?: boolean; reorder?: boolean; group?(t: WorkTodo): string; heading?(t: WorkTodo): string; keep?(t: WorkTodo): boolean; onError(message: string): void;
+  /** Where (in localStorage) to remember the collapsed headings. */
+  collapseKey?: string;
   onJournal?(t: WorkTodo): void;
   /** llacer finished looking a new one over: reload, to put it where its due date or project now says. */
   onReviewed?(): void;
 }) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+    if (!collapseKey) return new Set();
+    try { return new Set(JSON.parse(localStorage.getItem(collapseKey) ?? "[]") as string[]); } catch { return new Set(); }
+  });
+  function fold(h: string) {
+    setCollapsed((cur) => {
+      const next = new Set(cur);
+      if (!next.delete(h)) next.add(h);
+      if (collapseKey) try { localStorage.setItem(collapseKey, JSON.stringify([...next])); } catch { /* not remembered */ }
+      return next;
+    });
+  }
+  const counts = new Map<string, number>();
+  if (heading) for (const t of items) counts.set(heading(t), (counts.get(heading(t)) ?? 0) + 1);
   const groupOf = (id: string) => { const t = items.find((x) => x.id === id); return t && group ? group(t) : ""; };
   const sizes = new Map<string, number>();
   if (group) for (const t of items) sizes.set(group(t), (sizes.get(group(t)) ?? 0) + 1);
@@ -332,12 +350,18 @@ export function TodoItems({ items, setItems, projects, showProject = true, reord
       {items.map((t, i) => {
         const can = reorder && (!group || (sizes.get(group(t)) ?? 0) > 1);
         const h = heading?.(t);
+        const shut = !!h && collapsed.has(h);
         const off = !!dragging && !!group && groupOf(dragging) !== groupOf(t.id);
         const cls = [dragging === t.id && "dragging", off && "off", over === t.id && dragging !== t.id && "over"].filter(Boolean).join(" ");
         return (
           <Fragment key={t.id}>
-          {h && (i === 0 || h !== heading!(items[i - 1])) && <div className="todo-h">{h}</div>}
-          <div data-todo={t.id} className={cls}>
+          {h && (i === 0 || h !== heading!(items[i - 1])) && (
+            <button type="button" className={`todo-h${shut ? " shut" : ""}`} aria-expanded={!shut} title={shut ? "Show these" : "Collapse these"} onClick={() => fold(h)}>
+              <span className="todo-h-caret" aria-hidden="true">{shut ? "▸" : "▾"}</span>{h}
+              {shut && <span className="todo-h-n">{counts.get(h)} hidden</span>}
+            </button>
+          )}
+          {!shut && <div data-todo={t.id} className={cls}>
             <TodoRow t={t} projects={projects} showProject={showProject} onJournal={onJournal} onReviewed={onReviewed} gutter={reorder}
               onChange={(next) => setItems((cur) => (next && (!keep || keep(next)) ? cur.map((x) => (x.id === t.id ? next : x)) : cur.filter((x) => x.id !== t.id)))}
               onMove={can ? (dir) => void move(t.id, dir) : undefined}
@@ -353,7 +377,7 @@ export function TodoItems({ items, setItems, projects, showProject = true, reord
                 onDragEnd: () => { setDragging(null); setOver(null); },
                 onKey: (e) => key(t.id, e),
               } : undefined} />
-          </div>
+          </div>}
           </Fragment>
         );
       })}
