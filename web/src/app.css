@@ -1208,7 +1208,7 @@ button.todo-h:hover { color: var(--fg-2); }
 /* today's panel fits the page: reminders take what they need (up to about a third), the to-do list
    scrolls in the rest, and "Add a to-do" stays at the foot */
 .today-view .wtoday { display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
-.today-view .wtoday > .rems { flex: 0 1 auto; max-height: 36%; min-height: 0; overflow-y: auto; }
+.today-view .wtoday > .rems { flex: 0 1 auto; max-height: 36%; min-height: 0; overflow-y: auto; background: inherit; }
 .today-view .wtoday > .rems .tsec-h { position: sticky; top: 0; z-index: 1; background: inherit; }
 .today-view .wtoday > .todos { flex: 1 1 0; min-height: 120px; display: flex; flex-direction: column; gap: 6px; }
 .today-view .tlist { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 0; margin-right: -6px; padding-right: 6px; }
@@ -1651,7 +1651,7 @@ button.linkish:hover { color: var(--accent); }
 .h-photos figcaption > * { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 
 /* Today's plan (PlanToday.tsx): the day's meals, vitamins, medications and workouts to check off */
-.today-view .wtoday > .plans { flex: 0 1 auto; max-height: 45%; min-height: 0; overflow-y: auto; }
+.today-view .wtoday > .plans { flex: 0 1 auto; max-height: 45%; min-height: 0; overflow-y: auto; background: inherit; }
 .today-view .wtoday > .plans .tsec-h { position: sticky; top: 0; z-index: 1; background: inherit; }
 .plist { display: grid; }
 .plan-row { border-bottom: 1px solid var(--line); }
