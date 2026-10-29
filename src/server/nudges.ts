@@ -2,14 +2,15 @@
 // no journal entry for a while (4 hours by default). It shows as an indicator in the web app
 // (GET /api/context) and, on Windows, as a toast. Nudges of one kind never stack: there's at
 // most one active, the latest, and its toast replaces the one before it (same tag). Writing an
-// entry, or adding to one, clears it, toast included. Still nothing hours later, it's raised again (replacing it).
-import { stat } from "node:fs/promises";
+// entry, or adding to one, clears it, toast included. Still nothing hours later, it's raised
+// again, but a toast comes at most once every `hours` (default 4), across restarts and servers.
+import { mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import path from "node:path";
 import type { LocalVault } from "../core/vault.ts";
-import { readAppConfig, type AppConfig } from "../core/app-config.ts";
+import { appDataDir, readAppConfig, type AppConfig } from "../core/app-config.ts";
 import { localIso } from "../core/time.ts";
 import type { Nudge } from "../shared/api.ts";
 import { logger, type Log } from "./log.ts";
@@ -96,6 +97,8 @@ export interface JournalNudgeOptions {
   /** How often to look (default a minute). */
   intervalMs?: number;
   notifier?: Notifier | null;
+  /** Where the toast's state is kept (default the app folder's nudges.json). */
+  statePath?: string;
   now?: () => number;
   log?: Log;
 }
@@ -148,26 +151,77 @@ export class JournalNudge {
     const gap = last === null ? Infinity : now - last;
     const every = this.hours * 3_600_000;
     if (gap < every) {
-      if (this.current) {
-        this.current = null;
-        await this.opts.notifier?.clear("journal");
-      }
+      this.current = null;
+      if (this.opts.notifier) await this.toastState(async (s) => {
+        if (!s.up) return false;
+        await this.opts.notifier!.clear("journal");
+        s.up = false;
+        return true;
+      });
       return;
     }
-    // One nudge per stretch of `hours` without an entry: 4 h, 8 h, 12 h… each replacing the last.
+    // The app's indicator follows each stretch of `hours` without an entry: 4 h, 8 h, 12 h…
     const step = last === null ? 1 : Math.floor(gap / every);
     const since = last === null ? null : localIso(new Date(last));
-    if (this.current?.step === step && this.current.since === since) return;
-    this.current = {
-      kind: "journal",
-      step,
-      title: "Time to journal",
-      message: last === null
-        ? "You haven't written a journal entry yet. What's been happening?"
-        : `No journal entry for ${sinceWords(gap)}. What's happened since?`,
-      since,
-      raised_at: localIso(new Date(now)),
-    };
-    await this.opts.notifier?.show(this.active!);
+    if (this.current?.step !== step || this.current.since !== since) {
+      this.current = {
+        kind: "journal",
+        step,
+        title: "Time to journal",
+        message: last === null
+          ? "You haven't written a journal entry yet. What's been happening?"
+          : `No journal entry for ${sinceWords(gap)}. What's happened since?`,
+        since,
+        raised_at: localIso(new Date(now)),
+      };
+    }
+    // The toast, at most once every `hours`, however many times the server restarts or how many
+    // run. That spacing also covers the toast's "Later" (a plain dismiss): hours, not minutes.
+    if (this.opts.notifier) await this.toastState(async (s) => {
+      if (s.shown_at !== undefined && now - s.shown_at < every && now >= s.shown_at) return false;
+      await this.opts.notifier!.show(this.active!);
+      s.shown_at = now;
+      s.up = true;
+      return true;
+    });
   }
+
+  /**
+   * The toast's state, kept on disk (the app folder's nudges.json) and shared by every `llacer
+   * serve`: the dev runner restarts the server on each change and pull, and a memory of the last
+   * toast that died with the process let each restart show another. A lock file keeps two
+   * servers from deciding at once; one that finds it held skips this look (it's back in a minute).
+   */
+  private async toastState(change: (s: ToastState) => Promise<boolean>): Promise<void> {
+    const file = this.opts.statePath ?? path.join(appDataDir(), "nudges.json");
+    const lock = `${file}.lock`;
+    await mkdir(path.dirname(file), { recursive: true });
+    let held;
+    try {
+      held = await open(lock, "wx");
+    } catch (err: any) {
+      if (err.code !== "EEXIST") throw err;
+      const age = await stat(lock).then((s) => Date.now() - s.mtimeMs, () => 0);
+      if (age < 60_000) return;
+      await rm(lock, { force: true }); // left by a server that died mid-look
+      return this.toastState(change);
+    }
+    try {
+      const all: Record<string, ToastState> = await readFile(file, "utf8").then(JSON.parse, () => ({}));
+      const s = all.journal ?? {};
+      if (await change(s)) {
+        all.journal = s;
+        await writeFile(file, JSON.stringify(all, null, 2) + "\n");
+      }
+    } finally {
+      await held.close();
+      await rm(lock, { force: true });
+    }
+  }
+}
+
+/** One kind's toast: when it was last shown (ms), and whether it may still be up. */
+interface ToastState {
+  shown_at?: number;
+  up?: boolean;
 }

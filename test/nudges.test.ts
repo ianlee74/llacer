@@ -10,6 +10,9 @@ import type { Nudge } from "../src/shared/api.ts";
 
 const HOUR = 3_600_000;
 
+/** A fresh place for the toast's state (never the real app folder). */
+const statePath = async () => path.join(await mkdtemp(path.join(os.tmpdir(), "llacer-nudges-")), "nudges.json");
+
 /** Records what would have been shown as toasts. */
 function fakeToasts() {
   const calls: string[] = [];
@@ -81,7 +84,7 @@ test("the journal nudge: raised after the gap, never stacked, cleared by an entr
   const v = await tempVault();
   let now = Date.now();
   const toasts = fakeToasts();
-  const nudge = new JournalNudge(v, { hours: 4, notifier: toasts.notifier, now: () => now });
+  const nudge = new JournalNudge(v, { hours: 4, notifier: toasts.notifier, statePath: await statePath(), now: () => now });
   const active = () => nudge.active; // read fresh each time (assert narrows a property)
 
   await nudge.check();
@@ -111,6 +114,56 @@ test("the journal nudge: raised after the gap, never stacked, cleared by an entr
   assert.equal(toasts.calls.length, 4);
   assert.match(active()!.message, /8 hours/);
   assert.equal(toasts.shown.at(-1)!.message, active()!.message, "the toast shows the latest");
+  v.close();
+});
+
+test("a restarted server doesn't toast again within the hours", async () => {
+  const v = await tempVault();
+  let now = Date.now();
+  const toasts = fakeToasts();
+  const state = await statePath();
+  const server = () => new JournalNudge(v, { hours: 4, notifier: toasts.notifier, statePath: state, now: () => now });
+  await v.createEntry({ title: "Breakfast" });
+  now += 5 * HOUR;
+  await server().check();
+  assert.deepEqual(toasts.calls, ["show journal"]);
+
+  // Restarts every few minutes (the dev runner on each change, each pull): no new toasts...
+  for (let i = 0; i < 10; i++) {
+    now += 5 * 60_000;
+    const again = server();
+    await again.check();
+    assert.equal(again.active?.kind, "journal", "the app still shows the nudge");
+  }
+  assert.deepEqual(toasts.calls, ["show journal"], "Later lasts hours, not until the next restart");
+
+  // ...until 4 hours after the last toast.
+  now += 3 * HOUR + 10 * 60_000;
+  await server().check();
+  assert.deepEqual(toasts.calls, ["show journal", "show journal"]);
+
+  // Journaling clears it, even from a server that didn't show it, and holds off the next one.
+  await v.createEntry({ title: "Back" });
+  now = Date.now(); // entries are stamped with the real clock
+  await server().check();
+  assert.deepEqual(toasts.calls.at(-1), "clear journal");
+  now += 3 * HOUR;
+  await server().check();
+  assert.equal(toasts.calls.length, 3, "nothing within 4 hours of an entry");
+  v.close();
+});
+
+test("two servers at once show one toast", async () => {
+  const v = await tempVault();
+  const now = Date.now() + 5 * HOUR;
+  const toasts = fakeToasts();
+  const state = await statePath();
+  await v.createEntry({ title: "Breakfast" });
+  const a = new JournalNudge(v, { notifier: toasts.notifier, statePath: state, now: () => now });
+  const b = new JournalNudge(v, { notifier: toasts.notifier, statePath: state, now: () => now });
+  await Promise.all([a.check(), b.check()]);
+  await Promise.all([a.check(), b.check()]);
+  assert.deepEqual(toasts.calls, ["show journal"]);
   v.close();
 });
 
