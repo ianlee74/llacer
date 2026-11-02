@@ -70,7 +70,8 @@ reads them at start and reloads them within a few seconds whenever the client re
 renewals need no restart.
 
 **Windows: win-acme.** Download [win-acme](https://www.win-acme.com/) and the DNS plugin for your
-provider (for example the Cloudflare one), then run as administrator:
+provider (for example the Cloudflare one), then run as administrator. (win-acme has no plugin for
+every provider, name.com for one; use lego below instead.)
 
 ```powershell
 wacs.exe --source manual --host llacer.example.com `
@@ -83,17 +84,58 @@ It writes PEM files into `C:\ProgramData\llacer-tls` (the `…-chain.pem` certif
 `…-key.pem` key; check the folder for the exact names) and installs its own scheduled task that
 renews them. Make sure your Windows user can read the folder.
 
-**Any platform: lego.**
+**Any platform: lego** (v5). Download it from the
+[lego releases](https://github.com/go-acme/lego/releases); the page lists only some files until
+you click **Show all N assets**, and the Windows zips are among the hidden ones. `lego run` both
+gets the certificate and renews it: run it daily and it only renews when renewal is due
+(`--renew-days 30` to pick the threshold yourself). There is no `renew` command in v5.
 
 ```bash
-CF_DNS_API_TOKEN=<token> lego --email maya@example.com --dns cloudflare \
-  --domains llacer.example.com --accept-tos run
-# renew from a daily scheduled task or cron job:
-CF_DNS_API_TOKEN=<token> lego --email maya@example.com --dns cloudflare \
-  --domains llacer.example.com renew --days 30
+CF_DNS_API_TOKEN=<token> lego run --email maya@example.com --dns cloudflare \
+  --domains llacer.example.com --accept-tos --path ~/.lego
+# run the same command from a daily cron job to renew
 ```
 
-Files: `.lego/certificates/llacer.example.com.crt` and `.key`.
+Each DNS provider has its own name and settings (`lego dnshelp -c <name>`). On Windows, put the
+settings in a file only your user can read, say `C:\ProgramData\llacer-tls\lego.env`:
+
+```
+CF_DNS_API_TOKEN=<token>
+```
+
+then get the certificate once and schedule the same command daily (PowerShell, as your user):
+
+```powershell
+$lego = "C:\Tools\lego\lego.exe"
+$legoArgs = "run --email maya@example.com --dns cloudflare --domains llacer.example.com --accept-tos " +
+            "--dns.resolvers 1.1.1.1:53,8.8.8.8:53 " +
+            "--env-file C:\ProgramData\llacer-tls\lego.env --path C:\ProgramData\llacer-tls"
+Start-Process $lego $legoArgs -NoNewWindow -Wait    # first certificate
+
+Register-ScheduledTask -TaskName "llacer cert renew" `
+  -Action (New-ScheduledTaskAction -Execute $lego -Argument $legoArgs) `
+  -Trigger (New-ScheduledTaskTrigger -Daily -At 3am) `
+  -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
+```
+
+`--dns.resolvers` matters on Windows: lego can't read the system's DNS servers there and falls
+back to Cloudflare's, IPv6 addresses included, so on a PC without IPv6 the propagation check
+times out (see Troubleshooting). The task only runs while you're signed in; that's fine, since
+llacer itself starts at sign-in (step 5).
+
+Files: `<path>/certificates/llacer.example.com.crt` (the certificate with its chain) and
+`llacer.example.com.key`. With the Windows example, step 4's settings become:
+
+```json
+  "tls_cert": "C:\\ProgramData\\llacer-tls\\certificates\\llacer.example.com.crt",
+  "tls_key": "C:\\ProgramData\\llacer-tls\\certificates\\llacer.example.com.key"
+```
+
+**name.com** (lego provider `namedotcom`): create a token under Account Settings → API, and set
+`NAMECOM_USERNAME` and `NAMECOM_API_TOKEN`. The username is the account username shown next to
+the token, not your email address. If two-step verification is on for the account, also turn on
+**Name.com API Access** under Account Settings → Security; until you do, every call fails with
+403 "Account Has Two Step Verification Enabled".
 
 **macOS or Linux: certbot** with the DNS plugin for your provider:
 
@@ -283,6 +325,12 @@ Know what you give up:
   not the IP address.
 - **The certificate warning at start** ("isn't for llacer.example.com", "expired"): the files in
   `LLACER_TLS_CERT`/`LLACER_TLS_KEY` aren't the ones the ACME client renews, or the renewal failed.
+- **lego times out waiting for the TXT record** with `dial udp [2606:4700:4700::1111]:53: ...
+  unreachable network`: it's using Cloudflare's IPv6 resolvers on a PC without IPv6. Add
+  `--dns.resolvers 1.1.1.1:53,8.8.8.8:53`.
+- **lego gets 403 from name.com:** "Account Has Two Step Verification Enabled" means Name.com API
+  Access is off (Account Settings → Security). Otherwise check `NAMECOM_USERNAME` is the account
+  username, not the email address.
 - **The passkey sheet doesn't appear** or says the operation isn't allowed: the page isn't the
   HTTPS name, or the enrollment link expired (run `llacer passkey add` again).
 - **Works at home, not over the VPN:** check `AllowedIPs` covers the PC's subnet, the router lets
