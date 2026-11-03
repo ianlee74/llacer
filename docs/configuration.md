@@ -261,7 +261,8 @@ Chat turns run in one of two engines:
    It signs in with the CLI's own claude.ai login, or with `CLAUDE_CODE_OAUTH_TOKEN` where
    there's no one to run /login (a container). It's unavailable when the `claude` command isn't
    found, when it isn't signed in (`claude auth status`), or after a run failed to authenticate
-   (with a token, usually because it expired). Those checks never make a model call.
+   (with a token, because it was revoked or expired; `claude auth status` can't tell, since it
+   doesn't check the token). Those checks never make a model call.
 2. **The Claude API**, with `ANTHROPIC_API_KEY`. This spends API credits, so it's only a
    fallback:
    - It's used only while Claude Code is unavailable.

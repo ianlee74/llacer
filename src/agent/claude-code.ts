@@ -39,8 +39,13 @@ interface Conversation {
 
 const VERSION_TTL_MS = 60_000;
 const SIGNED_OUT = "Claude Code isn't signed in. Run `claude` in a terminal and /login, then try again.";
-const TOKEN_REJECTED = "Claude Code rejected CLAUDE_CODE_OAUTH_TOKEN. A token from `claude setup-token` lasts a year: "
-  + "make a new one, update the secret, then restart `llacer serve`.";
+// `claude auth status` reports a token as signed in without checking it, so a revoked one
+// (a newer setup-token, a sign-out, revoked sessions on claude.ai) only shows up here.
+const TOKEN_REJECTED = "Claude Code rejected CLAUDE_CODE_OAUTH_TOKEN: it was revoked or has expired. Running "
+  + "`claude setup-token` again, signing out of Claude, or revoking sessions on claude.ai revokes it before its year is up. "
+  + "Make a new one with `claude setup-token`, update the secret, then restart llacer "
+  + "(`llacer serve`, or `schtasks /End /TN llacer` then `schtasks /Run /TN llacer` for `llacer service`). "
+  + "Where you can run /login, you can unset the variable instead.";
 const AUTH_ERROR = /Failed to authenticate|OAuth|\/login|\b401\b/i;
 
 export class ClaudeCodeEngine implements Engine {
