@@ -124,6 +124,8 @@ export class Listener {
 export class Speaker {
   private queue: string[] = [];
   private current: SpeechSynthesisUtterance | null = null;
+  private currentText = "";
+  private held = false;
   /** Speech started (from silence). */
   onStart?: () => void;
   /** Everything queued has been spoken. */
@@ -139,11 +141,10 @@ export class Speaker {
 
   say(text: string): void {
     if (!canSpeak || !text.trim()) return;
+    const idle = !this.busy;
     this.queue.push(text.trim());
-    if (!this.current) {
-      this.onStart?.();
-      this.next();
-    }
+    if (idle) this.onStart?.();
+    if (!this.current && !this.held) this.next();
   }
 
   private next(): void {
@@ -160,8 +161,29 @@ export class Speaker {
       if (this.current === u) this.next();
     };
     this.current = u;
+    this.currentText = text;
     this.onSay?.(text);
     speechSynthesis.speak(u);
+  }
+
+  /**
+   * Goes quiet but keeps what's left, the sentence it was in the middle of included, until
+   * resume() (or cancel()). What's said meanwhile queues up behind it.
+   */
+  hold(): void {
+    if (this.held) return;
+    this.held = true;
+    if (!this.current) return;
+    this.queue.unshift(this.currentText);
+    this.current = null;
+    if (canSpeak) speechSynthesis.cancel();
+  }
+
+  /** Carries on after hold(), from the start of the sentence it was cut off in. */
+  resume(): void {
+    if (!this.held) return;
+    this.held = false;
+    if (!this.current && this.queue.length) this.next();
   }
 
   /** Stops talking and drops what's queued. */
@@ -169,6 +191,7 @@ export class Speaker {
     const was = this.busy;
     this.queue = [];
     this.current = null;
+    this.held = false;
     if (canSpeak) speechSynthesis.cancel();
     if (was) this.onIdle?.();
   }
@@ -258,6 +281,9 @@ export function useReadAloud(key: string | null, text: string, done: boolean, op
       feed.current = { ...feed.current, stopped: true }; // the rest of this reply stays unspoken
       speaker.current!.cancel();
     },
+    /** Goes quiet without losing its place (see Speaker.hold). */
+    hold: () => speaker.current!.hold(),
+    resume: () => speaker.current!.resume(),
   };
 }
 
