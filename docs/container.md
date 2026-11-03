@@ -181,7 +181,9 @@ keeps the audit events too.
   from your shell; on Azure, a secret reference). Chat, including from your phone, then runs on
   your subscription with no API credits and no "Use API credits?" question. llacer passes the
   token to Claude Code and nothing else. When it expires or is revoked, chat turns say so: make a
-  new one, update the secret and restart the container.
+  new one, update the secret and restart the container. It can be revoked well before the year
+  is up: running `claude setup-token` again, signing out of Claude, or revoking sessions on
+  claude.ai all do it.
 - **The token is yours alone.** It signs in to your Claude account, so use it only for your own
   llacer. Never put it in an image, a repository or a shared config, and don't hand it to anyone
   else. Anthropic doesn't allow routing other people's requests through a Claude subscription,
