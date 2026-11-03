@@ -1,7 +1,7 @@
 // Voice mode: a full-screen, eyes-free conversation. Turns pass back and forth on their own:
 // llacer listens until you pause, thinks, answers aloud, then listens again. The microphone
-// stays open throughout: start talking and llacer stops talking and listens (barge-in); talk
-// while it's thinking and what you say goes next. Tapping anywhere interrupts it too. The screen stays on (wake lock) and goes to pocket mode (black, a dim ring)
+// stays open throughout: start talking and llacer goes quiet and listens (barge-in), carrying
+// on if what it heard was only noise; talk while it's thinking and what you say goes next. Tapping anywhere interrupts it too. The screen stays on (wake lock) and goes to pocket mode (black, a dim ring)
 // after 20 seconds without a touch. Everything said lands in the Converse thread, and ending
 // shows what llacer did, from the job's tool results.
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
@@ -77,17 +77,26 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
     setEnded(Date.now());
   }, [aloud]);
 
-  /** The user started talking over llacer: it stops and listens. */
-  const bargeIn = () => {
+  /**
+   * Something that may be the user started over llacer: it goes quiet, keeping its place, and
+   * listens. Only words in the end make it a real cut-in; noise (wind, traffic, a door) that
+   * comes to nothing lets it carry on.
+   */
+  const mayBarge = () => {
     barged.current = true;
     lastTouch.current = Date.now();
     if (turnRef.current === "user" && !aloud.busy()) return;
-    aloud.stop();
+    aloud.hold();
     nudge.current?.cancel();
     setCut(true);
-    turnRef.current = "user";
-    setTurn("user");
     setListening(true);
+  };
+  /** It wasn't the user after all: llacer picks up from the sentence it was cut off in. */
+  const falseAlarm = () => {
+    barged.current = false;
+    aloud.resume();
+    setCut(false);
+    if (turnRef.current === "llacer") setListening(false);
   };
 
   /**
@@ -101,11 +110,18 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
     setHeard("");
     barged.current = false;
     const again = () => setTimeout(() => listenRef.current(), 150);
+    /** The turn ended without words. */
+    const nothing = () => {
+      if (barged.current) falseAlarm();
+      if (turnRef.current === "llacer") { again(); return; }
+      setListening(false);
+      silence();
+    };
     listener.current.start({
       onInterim: (t) => {
         if (!barged.current) {
           if (audible() && !fromUser(t, saidText())) return; // llacer hearing itself
-          if (turnRef.current === "llacer" || audible()) bargeIn();
+          if (turnRef.current === "llacer" || audible()) mayBarge();
         }
         setHeard(barged.current ? dropEcho(t, saidText()) : t);
         energy.current = 1;
@@ -114,7 +130,6 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
       onFinal: (heardText) => {
         let t = heardText;
         const cutIn = barged.current;
-        barged.current = false;
         if (cutIn || audible()) {
           const own = dropEcho(t, saidText());
           if (!cutIn && !fromUser(own, saidText())) { again(); return; } // only llacer's echo
@@ -123,6 +138,9 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
           again(); // nothing that counts (the turn ended on llacer's side)
           return;
         }
+        if (!/[\p{L}\p{N}]/u.test(t)) return nothing(); // noise, not words
+        barged.current = false;
+        if (cutIn) aloud.stop(); // a real cut-in: the rest of that reply stays unspoken
         setListening(false);
         lastSpeech.current = Date.now();
         askedStillThere.current = false;
@@ -141,13 +159,9 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
         });
         again(); // keep listening, so the user can add to it or cut in
       },
-      onEmpty: () => {
-        barged.current = false;
-        if (turnRef.current === "llacer") { again(); return; }
-        setListening(false);
-        silence();
-      },
+      onEmpty: () => nothing(),
       onError: (message) => {
+        if (barged.current) falseAlarm();
         setListening(false);
         setError(message);
         setMuted(true);
@@ -228,6 +242,7 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
     } else {
       setMuted(true);
       listener.current.abort();
+      if (barged.current) falseAlarm(); // nothing more will be heard, so llacer carries on
       setListening(false);
       setHeard("");
     }
