@@ -18,6 +18,7 @@ import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defaultVaultPath, isVault } from "../src/core/vault.ts";
+import { readRegistry, samePath } from "../src/core/app-config.ts";
 import { STOP_MESSAGE } from "../src/core/shutdown.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -128,7 +129,7 @@ function kill(child: Child): Promise<void> {
   });
 }
 
-const env = { ...process.env, FORCE_COLOR: process.stdout.isTTY ? "1" : "0" };
+const env: NodeJS.ProcessEnv = { ...process.env, FORCE_COLOR: process.stdout.isTTY ? "1" : "0" };
 
 const server: Child = {
   name: "server",
@@ -243,6 +244,19 @@ const vault = vaultAt >= 0 ? serveArgs[vaultAt + 1] : defaultVaultPath();
 if (!isVault(vault)) {
   say(`No llacer vault at ${vault}. Pass --vault <path>, set LLACER_VAULT, or run \`node src/cli/llacer.ts setup\`.`);
   process.exit(1);
+}
+
+// $LLACER_VAULT pins the server to one folder, the same as --vault, which turns off managing vaults.
+// Started without --vault, serve the registered vaults instead, as long as that folder is one of
+// them (it is when setup saved it); a folder outside the registry stays pinned rather than vanish.
+if (vaultAt < 0 && process.env.LLACER_VAULT) {
+  const pinned = process.env.LLACER_VAULT;
+  if (readRegistry().vaults.some((v) => v.path && samePath(v.path, pinned))) {
+    delete env.LLACER_VAULT;
+  } else {
+    say(`LLACER_VAULT points at ${pinned}, which isn't a registered vault, so llacer uses only that folder`);
+    say("and can't manage vaults. Register it (`node src/cli/llacer.ts setup`) or unset LLACER_VAULT for full use.");
+  }
 }
 
 ensureDeps(REPO);
