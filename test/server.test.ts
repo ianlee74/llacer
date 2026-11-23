@@ -422,7 +422,8 @@ test("tool results: what was written, for the chat and the voice summary", async
     const searched = await chat(`call search {"query":"Priya"}`, entry.job.conversation);
     assert.ok(!searched.events.some((e) => e.t === "unlock_needed"), "nothing private to leave out yet");
     const created = entry.events.find((e) => e.t === "tool_result");
-    assert.deepEqual(created, { t: "tool_result", name: "create_entry", ok: true, change: "created", ref: { kind: "entry", id, title: "Coffee with Priya Raman" } });
+    assert.equal(typeof (created as any).ms, "number");
+    assert.deepEqual({ ...created, ms: undefined }, { ms: undefined, t: "tool_result", name: "create_entry", ok: true, change: "created", ref: { kind: "entry", id, title: "Coffee with Priya Raman" } });
 
     const todo = await chat(`call add_todo {"todo_type":"task","title":"Call Theo about Pine Lake"}`, entry.job.conversation);
     const added = todo.events.find((e) => e.t === "tool_result");
@@ -432,8 +433,12 @@ test("tool results: what was written, for the chat and the voice summary", async
     const priv = await chat(`call create_entry {"title":"Just for me","body":"…","private":true}`);
     assert.equal(priv.events.find((e) => e.t === "tool_result").ref.private, true);
 
+    const argv: string[] = JSON.parse((await chat("argv")).text);
+    const after = (f: string) => argv[argv.indexOf(f) + 1];
+    assert.deepEqual([after("--setting-sources"), after("--model"), after("--effort")], ["", "claude-sonnet-5-5", "medium"], "the user's own Claude Code settings do not apply");
+
     const failed = await chat(`call read_topic {"slug":"nobody"}`);
-    assert.deepEqual(failed.events.find((e) => e.t === "tool_result"), { t: "tool_result", name: "read_topic", ok: false });
+    assert.deepEqual({ ...failed.events.find((e) => e.t === "tool_result"), ms: undefined }, { ms: undefined, t: "tool_result", name: "read_topic", ok: false });
   } finally {
     await close();
   }

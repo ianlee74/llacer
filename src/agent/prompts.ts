@@ -26,6 +26,11 @@ const DENIED = [
   "research_begin", "research_record", "research_checkpoint", "research_end", "research_seen", "research_status",
 ];
 
+/** Skills the chat reads only when it needs them (read_guide), which keeps the prompt short. */
+export const GUIDES: Record<string, () => string> = { "journal-today": () => skill("journal-today") };
+
+const CHECK_IN = /^journal today\b/i;
+
 export function toolPolicy(): ToolPolicy {
   return { deny: DENIED };
 }
@@ -108,6 +113,8 @@ const RESUME_MAX_CHARS = 40_000;
  */
 export function userMessage(text: string, voice?: boolean, history?: EngineJob["history"], opening?: Opening, earlier?: boolean, interrupted?: boolean): string {
   let message = voice ? `${VOICE_TAG} ${text}` : text;
+  const checkIn = CHECK_IN.test(text.trim()) || (Array.isArray(history) && history.some((t) => CHECK_IN.test(t.text.trim())));
+  if (checkIn) message = `[The "journal-today" skill, for this check-in:]\n\n${GUIDES["journal-today"]()}\n\n[The user's message:]\n\n${message}`;
   if (interrupted) {
     message = `[You started answering this message before, but llacer stopped mid-answer (a restart or a lost connection), so the user never got the reply. Some of the tool calls from that attempt may already have run: before creating or changing anything, check whether it's already done, so nothing is saved twice.]
 
@@ -140,6 +147,17 @@ ${message}`;
 
 /** The UI shows a ```draft block as a draft card with Save and Change buttons. */
 const DRAFT = `Show the draft inside one fenced code block tagged \`draft\` (three backticks, then draft). Inside it, write Markdown: the title as a "# " heading, then the compact draft. The UI shows it as a card with Save and Change buttons; Save sends "save". Put your question after the block. On a spoken turn, don't show a block: say in one sentence what you'll save.`;
+
+/** A correction to a draft (src/shared/draft-edit.ts). */
+const DRAFT_EDIT = `When the user corrects a draft you already showed in this conversation, don't write it out again: send only what changes, in a block tagged \`draft-edit\` (no \`draft\` block). The UI applies it and shows the whole card. Each change is a pair, the exact text from the draft as it now stands (enough of it to appear only once), then its replacement:
+\`\`\`draft-edit
+<<<<
+Lunch with Priya
+====
+Lunch with Priya and Theo
+>>>>
+\`\`\`
+It can change any line, the title and the ~~~logged JSON included. Write a full draft again only when most of it changes, or for a draft from before the conversation resumed. On "save", save the draft with every edit made.`;
 
 /** Private parts inside a public entry, chosen on the draft card. */
 const PRIVATE_PARTS = `### Private parts
@@ -187,7 +205,7 @@ The user asks questions, tells you things worth remembering, and gives instructi
 - Several things in one message: handle each (answer the question, then show the draft or make the fix).
 - A draft is pending until the user saves it, changes it, or moves on. If they answer with corrections, show the updated draft. If they change the subject, leave the draft unsaved and don't bring it up again unless they do.
 - A message that starts with "Journal this:" is the user asking you to record what follows: draft it.
-- "Journal today" (also what the UI's journal nudge sends) starts the daily check-in: follow the "journal-today" skill below, which saves through the journal flow. During the check-in, its checklist of every open question replaces the journal skill's one-question-at-a-time interview.
+- "Journal today" (also what the UI's journal nudge sends) starts the daily check-in: follow the "journal-today" skill (it comes with that message; if you don't have it, call read_guide), which saves through the journal flow. During the check-in, its checklist of every open question replaces the journal skill's one-question-at-a-time interview.
 - Imports (contacts, local files) and research runs aren't part of this conversation: they need files and connectors (Gmail, Calendar) that you don't have here. Say so, and that they run from a Claude Code session with llacer's research skill (or the "llacer: research" scheduled task).
 - A topic filed under the wrong type (an "orgs" topic that's really a group of people by role, a "people" record for a business or a fake identity): retype_topic keeps its slug and everything that points at it, so a clear instruction you just do. Never recreate it under a new slug to change its type.
 
@@ -198,8 +216,16 @@ Merging two topics (merge_topics) or two tags (merge_tags) can't be undone, and 
 3. Call the tool only after the user answers yes to that question. Anything else (a correction, a question, a change of subject) means don't. A reject takes a one-line reason when the user gives one (it teaches research what to skip).
 One confirmation can cover a list the user approved as a whole ("reject these three"). When you notice likely duplicates or stale drafts yourself, you may suggest a merge or a reject the same way, but never do it unasked.
 
+### Speed
+The user waits for every round trip, so make few of them:
+- For a journal entry, your first step is one prepare_entry call with every food, person, organization and place mentioned (plus current_location beside it when where they are matters), instead of get_context, food_find, find_topic, resolve_place, resolve_tags and list_entries one by one.
+- Calls that don't depend on each other go together in one message: all the food_lookups, then all the food_upserts.
+- A clear match is settled: don't read the topic or look it up again to be sure. Read an existing entry (same_day_entries) only when this one may continue or repeat it.
+
 ### Drafts
 ${DRAFT}
+
+${DRAFT_EDIT}
 
 ${PRIVATE_PARTS}
 
@@ -213,10 +239,6 @@ ${skill("tellme")}
 ## Recording: the "journal" skill
 
 ${skill("journal")}
-
-## The daily check-in: the "journal-today" skill
-
-${skill("journal-today")}
 
 ## Whole private entries: the "journal-private" skill
 

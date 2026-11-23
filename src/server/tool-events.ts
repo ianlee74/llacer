@@ -10,8 +10,8 @@ export type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: st
 type Result = Extract<JobEvent, { t: "tool_result" }>;
 
 /** The tool_result event for a finished call: the item it wrote, if it's a write. */
-export function toolResultEvent(vault: LocalVault, tool: string, args: any, outcome: ToolOutcome): Result {
-  const event: Result = { t: "tool_result", name: tool, ok: outcome.ok };
+export function toolResultEvent(vault: LocalVault, tool: string, args: any, outcome: ToolOutcome, ms?: number): Result {
+  const event: Result = { t: "tool_result", name: tool, ok: outcome.ok, ...(ms === undefined ? {} : { ms }) };
   if (!outcome.ok) return event;
   const r = (outcome.result ?? {}) as any;
   const entry = (id: string | undefined, extra: Partial<VaultRef> = {}): VaultRef | undefined => {

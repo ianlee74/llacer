@@ -7,7 +7,8 @@
 // llacer's question shows first, and nothing is sent until the user answers it.
 // The user can talk while llacer is still answering: what they add waits (as a queued bubble)
 // and goes as the next turn once the answer is done, several additions together as one.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { expandReplies } from "../../src/shared/draft-edit.ts";
 import { api, follow, Locked, NotFound, NotSignedIn, Unreachable, type ConversationTurn, type JobEvent, type Opening, type TurnUsage, type VaultRef } from "./api.ts";
 
 export interface ToolLine {
@@ -475,7 +476,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
   const current = threads[currentId] ?? blank(currentId);
   const all = Object.values(threads);
   return {
-    current, currentId, items: current.sealed ? current.items.slice(current.sealed) : current.items, busy: current.busy,
+    current, currentId, items: useMemo(() => expandReplies(current.sealed ? current.items.slice(current.sealed) : current.items), [current.items, current.sealed]), busy: current.busy,
     /** Conversations with a turn in flight, and ones with a reply not yet seen. */
     busyIds: all.filter((t) => t.busy).map((t) => t.id),
     unseenIds: all.filter((t) => t.unseen).map((t) => t.id),
@@ -517,7 +518,7 @@ function apply(r: Reply, e: JobEvent): Reply {
 
 /** Plain words for the tool-activity lines. */
 const TOOL_WORDS: Record<string, string> = {
-  get_context: "Checking the vault", search: "Searching", read_entry: "Reading an entry", list_entries: "Listing entries",
+  get_context: "Checking the vault", prepare_entry: "Looking everything up", search: "Searching", read_entry: "Reading an entry", list_entries: "Listing entries",
   timeline: "Reading the timeline", read_topic: "Reading a record", find_topic: "Looking up a name", list_topics: "Listing topics",
   connections: "Tracing connections", list_todos: "Checking the to-do list", read_todo: "Reading a to-do",
   interview_agenda: "Gathering open questions", create_entry: "Saving an entry", append_to_entry: "Adding to an entry",

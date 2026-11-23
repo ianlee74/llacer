@@ -16,7 +16,7 @@ import { interviewAgenda } from "../core/interview.ts";
 import { UnlockPrompt } from "../core/unlock.ts";
 import { currentLocation } from "../core/location.ts";
 import { Geocoder } from "../core/geocode.ts";
-import { localIso, today } from "../core/time.ts";
+import { localIso, normalizeDate, today } from "../core/time.ts";
 import { importContacts, migrateContactCards } from "../core/contacts-import.ts";
 import { connections } from "../core/connections.ts";
 import { PRECISIONS } from "../core/time.ts";
@@ -193,6 +193,14 @@ function instructions(root: string, vaults?: { list: string; default: string; re
 - Current local time: call get_context.`;
 }
 
+/** Tools that change nothing, so several can run at once. Geocoding isn't here: OpenStreetMap allows one request a second. */
+const READ_ONLY = new Set([
+  "get_context", "prepare_entry", "read_guide", "read_entry", "entry_history", "list_entries", "timeline", "search", "find_by_source",
+  "list_topics", "read_topic", "find_topic", "resolve_place", "list_places", "list_tags", "resolve_tags", "current_location",
+  "unlock_status", "list_todos", "read_todo", "list_project_pages", "read_project_page", "list_templates", "food_find", "food_lookup",
+  "food_read", "food_queue", "health_summary", "goal_list", "goal_progress", "plan_list", "connections", "family", "photo_view",
+]);
+
 export interface McpServerOptions {
   /** Which tools exist on this server. Tools outside it aren't registered, so they can't be listed or called. */
   policy?: ToolPolicy;
@@ -206,7 +214,9 @@ export interface McpServerOptions {
    */
   unlock?: UnlockRequester;
   /** Told about every tool call once it has finished (the web app reports what tools did). */
-  onResult?: (tool: string, args: any, outcome: { ok: true; result: unknown } | { ok: false; error: string }) => void;
+  onResult?: (tool: string, args: any, outcome: { ok: true; result: unknown } | { ok: false; error: string }, ms: number) => void;
+  /** Longer instructions the chat reads only when it needs them (read_guide), by name. */
+  guides?: Record<string, () => string>;
   /** The vaults reads span when a tool call doesn't name any (the web app's selection); default: the enabled ones. */
   selection?: string[];
   /** Also collects each tool's handler here, by name, with its input checked (a link's tool calls: src/server/links.ts). */
@@ -274,15 +284,19 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
       const input = z.object(shape);
       opts.collect.set(name, async (args) => run(input.parse(args ?? {})));
     }
-    server.registerTool(name, { description, inputSchema: shape } as any, (async (args: any) => {
+    // Read-only tools say so: Claude Code runs only those side by side.
+    const annotations = READ_ONLY.has(name) ? { annotations: { readOnlyHint: true } } : {};
+    server.registerTool(name, { description, inputSchema: shape, ...annotations } as any, (async (args: any) => {
       let result: unknown;
+      const started = performance.now();
+      const ms = () => Math.round(performance.now() - started);
       try {
         result = await run(args);
       } catch (err: any) {
-        opts.onResult?.(name, args, { ok: false, error: err.message });
+        opts.onResult?.(name, args, { ok: false, error: err.message }, ms());
         return { isError: true, content: [{ type: "text" as const, text: `Error: ${err.message}` }] };
       }
-      opts.onResult?.(name, args, { ok: true, result });
+      opts.onResult?.(name, args, { ok: true, result }, ms());
       return result instanceof ToolContent ? { content: result.content } : json(result);
     }) as any);
   }
@@ -390,6 +404,11 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
   };
 
   // --- Context ------------------------------------------------------------------
+  if (opts.guides) {
+    const names = Object.keys(opts.guides) as [string, ...string[]];
+    tool("read_guide", "The full instructions for a part of the job that aren't in your prompt.", { name: z.enum(names) }, async ({ name }) => ({ guide: opts.guides![name]() }));
+  }
+
   tool("get_context", "Current local time, vault status, lock state and research summary. Call first in a session.", { ...readVaults }, async ({ vaults: sel }) => {
     const v = await ready();
     const r = await view(sel);
@@ -813,19 +832,53 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     version: f.kind === "composite" ? f.version ?? 1 : undefined, pending: f.pending, ...extra,
   });
 
+  /** Foods in the library matching a query, with what a pick needs. */
+  const findFoods = async (v: LocalVault, query: string, limit: number) =>
+    Promise.all((await v.foods.find(query, limit)).map(async ({ food, score }) => {
+      const n = await v.foods.nutrientsOf(food.meta.slug).catch(() => undefined);
+      return brief(food.meta, { score, basis: await v.foods.basis(food.meta), per_serving: n ? { calories: Math.round(n.nutrients.calories ?? 0), protein: n.nutrients.protein } : undefined });
+    }));
+
+  tool(
+    "prepare_entry",
+    "Everything a journal draft needs looked up, in one call: the current time, each food in the library (food_find), each person/org/other name (find_topic), each place (resolve_place), the tags (resolve_tags), the entries already on that day, and the plans active then. Names go in as the user said them. Use it first, instead of those tools one by one.",
+    {
+      occurred: z.string().optional().describe("When it happened (default: now). Dates resolve relative to it."),
+      foods: z.array(z.string()).max(40).optional().describe("Each food or drink, separately"),
+      names: z.array(z.object({ name: z.string(), type: z.string().optional().describe("people, orgs, pets, media, projects…") })).max(40).optional(),
+      places: z.array(z.string()).max(20).optional(),
+      tags: z.array(z.string()).optional(), text: z.string().optional().describe("The entry's text, to spot known tags"),
+      plans: z.boolean().optional().describe("Also list the plans (meals, medications, vitamins, workouts): when the entry mentions one"),
+      ...readVaults, ...oneVault,
+    },
+    async ({ occurred, foods, names, places, tags, text, plans, vaults: sel, vault }) => {
+      const reader = await view(sel);
+      const v = (await targetOf({ vault })).local;
+      const now = localIso();
+      const at = occurred ? normalizeDate(occurred) : now;
+      const day = at.slice(0, 10);
+      const entries = reader.listEntries({ from: day, to: day, limit: 20 }).map((m) => ({ id: m.id, occurred: m.occurred, title: m.title, type: m.type, author: m.author, private: m.private, vault: m.vault }));
+      const hidden = reader.session.unlocked || !reader.config.recipient ? 0 : (await reader.listPrivateStubs(day, day)).length;
+      return {
+        now, occurred: at,
+        foods: await Promise.all((foods ?? []).map(async (query) => ({ query, matches: await findFoods(v, query, 4) }))),
+        names: (names ?? []).map(({ name, type }) => ({ name, matches: reader.findTopic(name, type, at).matches.slice(0, 4) })),
+        places: (places ?? []).map((p) => ({ text: p, ...v.resolvePlace(p, at) })),
+        ...(tags?.length || text ? { tags: v.resolveTags(tags ?? [], at, text) } : {}),
+        same_day_entries: entries,
+        ...(plans ? { plans: await v.plans.list({}) } : {}),
+        ...(hidden ? { private_hidden: hidden } : {}),
+      };
+    },
+  );
+
   tool(
     "food_find",
     "Search the food library (foods already looked up) by name, brand or alias. Use it before food_lookup: a food found here needs no lookup.",
     { query: z.string(), limit: z.number().int().optional(), ...oneVault },
     async ({ query, limit, vault }) => {
       const v = (await targetOf({ vault })).local;
-      const found = await v.foods.find(query, limit ?? 8);
-      return {
-        matches: await Promise.all(found.map(async ({ food, score }) => {
-          const n = await v.foods.nutrientsOf(food.meta.slug).catch(() => undefined);
-          return brief(food.meta, { score, basis: await v.foods.basis(food.meta), per_serving: n ? { calories: Math.round(n.nutrients.calories ?? 0), protein: n.nutrients.protein } : undefined });
-        })),
-      };
+      return { matches: await findFoods(v, query, limit ?? 8) };
     },
   );
 
