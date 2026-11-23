@@ -1232,14 +1232,45 @@ export class LocalVault {
   private async collectReferences(slug: string) {
     const link = new RegExp(`\\[\\[\\s*${slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*(\\]\\]|\\||#)`, "i");
     const entries: Entry[] = [];
-    for (const e of this.allEntries()) {
-      if (entryRefs(e.meta, e.body ?? "").includes(slug)) entries.push(await this.loadEntry(e.meta.id));
-      else if (e.body === undefined && link.test(await readFile(this.p(e.path), "utf8").catch(() => ""))) entries.push(await this.loadEntry(e.meta.id));
-      else if (e.meta.private_parts && this.session.unlocked) {
-        // [[links]] inside a public entry's private parts.
-        const full = await this.loadEntry(e.meta.id);
-        if (link.test((await this.revealBody(full)).body)) entries.push(full);
+    const unreadable: string[] = [];
+    /** A file's text; undefined when it's gone, or can't be read (noted in `unreadable`). */
+    const read = async (rel: string) => {
+      try {
+        return await readFile(this.p(rel), "utf8");
+      } catch (err: any) {
+        if (err.code !== "ENOENT") unreadable.push(rel);
+        return undefined;
       }
+    };
+    for (const e of this.allEntries()) {
+      const text = e.body ?? await read(e.path);
+      if (text === undefined) continue;
+      const linked = entryRefs(e.meta, e.body ?? "").includes(slug) || link.test(text);
+      const sealed = !!e.meta.private_parts && this.session.unlocked;
+      if (!linked && !sealed) continue;
+      let full: Entry;
+      try {
+        full = e.body !== undefined ? (e as Entry) : { meta: e.meta, body: this.parseEntry(e.path, text).body, path: e.path };
+      } catch {
+        unreadable.push(e.path); // no longer valid since it was indexed
+        continue;
+      }
+      // Unlocked: [[links]] inside a public entry's private parts count too.
+      if (linked || link.test((await this.revealBody(full)).body)) entries.push(full);
+    }
+    // Entry files the index skipped because they couldn't be read when it looked.
+    for (const file of await walk(this.p("journal"), (n) => n.endsWith(".md"))) {
+      const rel = toPosix(path.relative(this.root, file));
+      if (this.store.entries.has(rel)) continue;
+      const text = await read(rel);
+      if (text === undefined) continue;
+      let full: Entry;
+      try {
+        full = this.parseEntry(rel, text);
+      } catch {
+        continue; // not an entry
+      }
+      if (entryRefs(full.meta, full.body).includes(slug) || link.test(text) || link.test((await this.revealBody(full)).body)) entries.push(full);
     }
     const points = (s: string) => (s === slug ? "\0" : s);
     const topics = this.allTopics().filter((t) => t.meta.slug !== slug && redirectTopic(structuredClone(t.meta), points));
@@ -1248,7 +1279,7 @@ export class LocalVault {
     // Locked: private entries and private parts can't be read. Merges re-point them at the next unlock.
     const privateUnchecked = !this.session.unlocked && !!this.config.recipient
       && ((await this.listPrivateStubs()).length > 0 || this.allEntries(false).some((e) => e.meta.private_parts));
-    return { entries, topics, todos, tags, privateUnchecked };
+    return { entries, topics, todos, tags, privateUnchecked, unreadable };
   }
 
   /** What points at a topic, briefly. */
@@ -1287,6 +1318,7 @@ export class LocalVault {
       ...briefReferences({ ...refs, topics }),
     };
     if (opts.dry_run) return { dry_run: true, ...result };
+    requireReadable(`Can't merge "${from}" into "${into}"`, refs.unreadable);
 
     meta.updated = localIso();
     await this.writeTopic({ meta, body, path: dst.path });
@@ -1335,6 +1367,7 @@ export class LocalVault {
         advice: referenced && !opts.dry_run ? `"${slug}" is still referenced. If it is another name for an existing topic, use merge_topics instead; to delete it anyway (leaving those references pointing at nothing), pass force.` : undefined,
       };
     }
+    requireReadable(`Can't delete "${slug}"`, refs.unreadable);
     const trashed = await this.trashFile(t.path, "topics");
     if (existsSync(this.p(sidecarPath(t.path)))) await this.trashFile(sidecarPath(t.path), "topics");
     for (const name of this.pendingPrivateFiles(slug)) await this.trashFile(`${PENDING_PRIVATE_DIR}/${name}`, "pending-private");
@@ -1919,14 +1952,24 @@ function tagTopicIs(topic: string | undefined, slug: string): boolean {
   return !!topic && (topic === slug || topic.endsWith(`/${slug}`));
 }
 
-function briefReferences(refs: { entries: Entry[]; topics: Topic[]; todos: { meta: { id: string; title: string; status: string } }[]; tags: string[]; privateUnchecked: boolean }) {
+function briefReferences(refs: { entries: Entry[]; topics: Topic[]; todos: { meta: { id: string; title: string; status: string } }[]; tags: string[]; privateUnchecked: boolean; unreadable: string[] }) {
   return {
     entries: refs.entries.map((e) => ({ id: e.meta.id, title: e.meta.title, occurred: e.meta.occurred, private: e.meta.private })),
     topics: refs.topics.map((t) => t.meta.slug),
     todos: refs.todos.map((t) => ({ id: t.meta.id, title: t.meta.title, status: t.meta.status })),
     tags: refs.tags,
     private_unchecked: refs.privateUnchecked ? "Locked: private entries and private parts of entries were not checked. Merges re-point them at the next unlock." : undefined,
+    /** Entry files that couldn't be read, so may refer to it too: a merge or delete won't run until they can be. */
+    unreadable: refs.unreadable.length ? refs.unreadable : undefined,
   };
+}
+
+/** Stops a topic merge or delete that would miss references in entry files it can't read. */
+function requireReadable(action: string, unreadable: string[] = []): void {
+  if (!unreadable.length) return;
+  const n = unreadable.length;
+  const more = n > 20 ? `\n…and ${n - 20} more` : "";
+  throw new Error(`${action}: ${n} entry file${n === 1 ? "" : "s"} couldn't be read and may refer to it, so nothing was changed. If the vault is in a synced folder (OneDrive), make sure the sync app is running and the files are on this PC, then try again:\n${unreadable.slice(0, 20).join("\n")}${more}`);
 }
 
 /** One contact's sidecar folded into another's: ID numbers added, notes appended. */
