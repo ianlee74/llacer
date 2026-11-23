@@ -433,6 +433,8 @@ const components: Components = {
     const code: any = node?.children?.[0];
     const cls: string[] = code?.properties?.className ?? [];
     if (code?.tagName === "code" && cls.includes("language-draft")) return <DraftCard text={textOf(code)} />;
+    // Still streaming, or it didn't fit the draft (src/shared/draft-edit.ts writes the others out as the whole draft).
+    if (code?.tagName === "code" && cls.includes("language-draft-edit")) return <details className="logged-raw" open><summary>Change to the draft</summary><pre>{textOf(code)}</pre></details>;
     if (code?.tagName === "code" && cls.includes("language-mermaid")) return <Mermaid code={textOf(code)} />;
     if (code?.tagName === "code" && cls.includes("language-logged")) return <LoggedBlock text={textOf(code)} />;
     return <pre>{children}</pre>;

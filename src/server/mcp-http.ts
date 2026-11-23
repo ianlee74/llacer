@@ -8,7 +8,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpServer, type McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { toolPolicy } from "../agent/prompts.ts";
+import { GUIDES, toolPolicy } from "../agent/prompts.ts";
 
 export interface Grant {
   token: string;
@@ -76,7 +76,7 @@ export async function handleMcp(
       .end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: "Missing or expired llacer MCP token." }, id: null }));
     return;
   }
-  const server = createMcpServer(context.vaults, { policy: toolPolicy(), context, selection: grant.vaults, ...options?.(grant) });
+  const server = createMcpServer(context.vaults, { policy: toolPolicy(), guides: GUIDES, context, selection: grant.vaults, ...options?.(grant) });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on("close", () => {
     void transport.close();

@@ -10,12 +10,16 @@ import { createInterface } from "node:readline";
 import { appDataDir } from "../core/app-config.ts";
 import type { Availability, JobEvent } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
+import { TurnTimer } from "./timing.ts";
 import { foodWebFor, systemPrompt, toolPolicy, userContent } from "./prompts.ts";
 
 export interface ClaudeCodeOptions {
   /** The Claude Code command; a list adds leading arguments (tests use a fake). */
   claude?: string | string[];
+  /** Default: $LLACER_CLAUDE_MODEL, else claude-sonnet-5-5. "default": Claude Code's own default model. */
   model?: string;
+  /** Default: $LLACER_CLAUDE_EFFORT, else medium. "default": Claude Code's own. */
+  effort?: string;
   /** Close a conversation's Claude process after this long without a message. */
   idleMs?: number;
   /** Where Claude runs: an empty folder, so no project CLAUDE.md or settings leak in. */
@@ -35,6 +39,18 @@ interface Conversation {
   onLine?: (msg: any) => void;
   onExit?: (why: string) => void;
   stderr: string;
+}
+
+export const DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5";
+export const DEFAULT_CLAUDE_EFFORT = "medium";
+const CLAUDE_EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"];
+
+/** The chat's model and effort, checked. They don't follow the user's own Claude Code settings. */
+export function claudeSettings(opts: { model?: string; effort?: string } = {}, env: NodeJS.ProcessEnv = process.env): { model: string; effort: string } {
+  const model = (opts.model ?? env.LLACER_CLAUDE_MODEL ?? "").trim() || DEFAULT_CLAUDE_MODEL;
+  const effort = (opts.effort ?? env.LLACER_CLAUDE_EFFORT ?? "").trim().toLowerCase() || DEFAULT_CLAUDE_EFFORT;
+  if (!CLAUDE_EFFORTS.includes(effort)) throw new Error(`LLACER_CLAUDE_EFFORT must be one of ${CLAUDE_EFFORTS.join(", ")} (got "${effort}").`);
+  return { model, effort };
 }
 
 const VERSION_TTL_MS = 60_000;
@@ -122,12 +138,14 @@ export class ClaudeCodeEngine implements Engine {
         signal.addEventListener("abort", abort, { once: true });
         conv.onExit = (why) => { signal.removeEventListener("abort", abort); reject(new Error(why)); };
         const turn: TurnState = {};
+        const timer = new TurnTimer();
         conv.onLine = (msg) => {
           if ((msg.type === "system" && msg.subtype === "api_retry" && msg.error_status === 401)
             || (msg.type === "result" && msg.is_error && AUTH_ERROR.test(String(msg.result)))) {
             this.authFailure = signInHelp();
           }
-          for (const e of translate(msg, turn)) emit(e);
+          timer.line(msg);
+          for (const e of translate(msg, turn)) emit(e.t === "result" ? { ...e, timing: timer.result() } : e);
           if (msg.type === "result") {
             if (!msg.is_error) this.authFailure = null;
             signal.removeEventListener("abort", abort);
@@ -163,6 +181,7 @@ export class ClaudeCodeEngine implements Engine {
     writeFileSync(promptFile, systemPrompt({ web }), { mode: 0o600 });
 
     const flags = cliToolFlags({ web });
+    const { model, effort } = claudeSettings(this.opts);
     const args = [
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
       "--no-session-persistence", "--permission-mode", "dontAsk",
@@ -170,7 +189,10 @@ export class ClaudeCodeEngine implements Engine {
       "--tools", web ? WEB_TOOLS.join(",") : "", // no built-in tools (files, shell), and web search only for food lookups
       "--allowedTools", flags.allowed.join(","),
       ...(flags.denied.length ? ["--disallowedTools", flags.denied.join(",")] : []),
-      ...(this.opts.model ? ["--model", this.opts.model] : []),
+      // The user's own Claude Code settings (model, effort, plugins, skills, output style) don't apply here.
+      "--setting-sources", "", "--disable-slash-commands",
+      ...(model !== "default" ? ["--model", model] : []),
+      ...(effort !== "default" ? ["--effort", effort] : []),
       "--append-system-prompt-file", promptFile,
     ];
     const [cmd, pre] = this.command;

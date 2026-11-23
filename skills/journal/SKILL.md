@@ -12,7 +12,11 @@ Turn what the user says into a well-structured llacer journal entry. Uses the `l
 and drop that leading word from the content.
 
 ## 1. Establish when and where
-1. Call `get_context` for the current local time.
+When the text is already there, look everything up in one go: `prepare_entry` takes every food,
+person, organization, place and candidate tag it mentions and returns what `get_context`,
+`food_find`, `find_topic`, `resolve_place`, `resolve_tags` and `list_entries` would. Use those
+only for what's left. Make calls that don't depend on each other in one message.
+1. Call `get_context` (or `prepare_entry`) for the current local time.
 2. **occurred** = now, unless the user names a time ("yesterday evening", "Saturday", "last spring").
    Resolve relative phrases against *now* and pass an explicit ISO timestamp or date, plus
    `occurred_precision` when vague (day / week / month / year / approx).

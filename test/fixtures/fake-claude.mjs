@@ -8,6 +8,8 @@
 //   "demo"               a Markdown reply with llacer: links to the vault's topics and entries,
 //                        unsafe HTML and links that must not render, and a journal draft block
 //                        (for trying the web app without spending model calls)
+//   "edit demo"          a correction to the "demo" draft, as a draft-edit block
+//   "argv"               the flags it was started with
 //   "crash"              exits with code 3
 //   "hang"               says it's working, then never finishes (until it's stopped)
 //   "authfail"           fails the way an expired claude.ai login does
@@ -110,6 +112,10 @@ async function turn(message) {
         "Walked home the long way <private suggested=\"money\">after moving the bonus into savings</private>.\n```\n\n",
         "One part is private as you asked, and I suggest two more. Toggle any of them, then save.",
       ].join(""));
+    } else if (text === "edit demo") {
+      say("```draft-edit\n<<<<\n# Coffee with Priya Raman\n====\n# Coffee with Priya Raman and Theo\n>>>>\n```\n\nSave it?");
+    } else if (text === "argv") {
+      say(JSON.stringify(args));
     } else if (text.startsWith("call ")) {
       const [, name, json] = /^call (\S+)\s*(.*)$/s.exec(text);
       say(await call(name, json ? JSON.parse(json) : {}));

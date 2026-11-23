@@ -19,7 +19,7 @@ export interface VaultRef {
 export type JobEvent =
   | { t: "text"; text: string }
   | { t: "tool"; name: string; summary?: string }
-  | { t: "tool_result"; name: string; ok: boolean; ref?: VaultRef; change?: "created" | "updated" | "resolved" }
+  | { t: "tool_result"; name: string; ok: boolean; ref?: VaultRef; change?: "created" | "updated" | "resolved"; ms?: number }
   /** `waiting`: a tool is waiting for the unlock right now (request_unlock). Otherwise a result left private data out. */
   | { t: "unlock_needed"; tool: string; waiting?: boolean }
   | { t: "status"; text: string }
@@ -30,7 +30,31 @@ export type JobEvent =
   | { t: "approval_needed"; engine: "api"; reason: string; model: string }
   /** From the API engine, once per turn: what the turn used and roughly what it cost. */
   | { t: "usage"; usage: TurnUsage }
-  | { t: "result"; ok: boolean; turns?: number; duration_ms?: number; error?: string };
+  | { t: "result"; ok: boolean; turns?: number; duration_ms?: number; error?: string; timing?: TurnTiming };
+
+/** One model request of a Claude Code turn, and the tool calls that followed it. */
+export interface TurnRound {
+  model_ms: number;
+  /** From the end of the request to the start of the next (absent on the last): its tool calls. */
+  tools_ms?: number;
+  tools: string[];
+  input: number;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+}
+
+/** Where a Claude Code turn's time went (src/agent/timing.ts). */
+export interface TurnTiming {
+  model?: string;
+  total_ms: number;
+  /** Until the first model request (starting Claude Code, for a conversation's first message). */
+  start_ms: number;
+  first_text_ms?: number;
+  model_ms: number;
+  tools_ms: number;
+  rounds: TurnRound[];
+}
 
 /** Tokens one turn used through the API key, and an estimate of their price. */
 export interface TurnUsage {

@@ -3,6 +3,7 @@
 // One turn at a time, so a burst of messages can't flood the user's usage limits. Idle, it
 // costs nothing: polling is plain HTTP, no model calls.
 import type { JobEvent } from "../shared/api.ts";
+import { timingLine } from "./timing.ts";
 import type { Engine, EngineJob } from "./engine.ts";
 
 export interface WorkerOptions {
@@ -121,7 +122,10 @@ export class Worker {
     const timer = setInterval(() => void flush(true), 200);
     let result: Extract<JobEvent, { t: "result" }> | undefined;
     const emit = (e: JobEvent) => {
-      if (e.t === "result") result = e;
+      if (e.t === "result") {
+        result = e;
+        if (e.timing) this.opts.log(`Job ${job.id.slice(0, 8)} took ${timingLine(e.timing)}`);
+      }
       buffer.push(e);
     };
 

@@ -21,7 +21,7 @@ import { atomicWrite } from "../core/util.ts";
 import { stopRequested } from "../core/shutdown.ts";
 import { appConfigPath, readAppConfig, readRegistry, remoteIndexPath, samePath } from "../core/app-config.ts";
 import { LlacerServer, browserToken, serverInfoPath, type ServerInfo } from "../server/server.ts";
-import { ClaudeCodeEngine } from "../agent/claude-code.ts";
+import { ClaudeCodeEngine, claudeSettings } from "../agent/claude-code.ts";
 import { ApiEngine, apiSettings } from "../agent/api.ts";
 import { foodWebSetting } from "../agent/prompts.ts";
 import { EngineRouter } from "../agent/router.ts";
@@ -86,7 +86,8 @@ Vault: --vault <id> picks a registered vault for doctor, tag, index-photos, pass
 (now: ${describeVaults()})
 
 API fallback: set ANTHROPIC_API_KEY to let chat use API credits when Claude Code isn't available
-(it asks first, once per conversation). Model and effort: LLACER_API_MODEL (claude-sonnet-5-5),
+(it asks first, once per conversation). Claude Code turns: LLACER_CLAUDE_MODEL
+(claude-sonnet-5-5), LLACER_CLAUDE_EFFORT (medium). API model and effort: LLACER_API_MODEL (claude-sonnet-5-5),
 LLACER_API_EFFORT (medium).
 
 Remote access (HTTPS + passkeys): LLACER_PUBLIC_ORIGIN, LLACER_TLS_CERT, LLACER_TLS_KEY; see
@@ -544,7 +545,7 @@ function startWorker(info: ServerInfo, format: LogFormat, locate?: WorkerOptions
 
 async function serve() {
   const format = logFormat(); // a bad LLACER_LOG_FORMAT stops here, before anything starts
-  if (!values["no-worker"]) { apiSettings(); foodWebSetting(); } // and so does a bad LLACER_API_EFFORT or LLACER_FOOD_WEB
+  if (!values["no-worker"]) { apiSettings(); claudeSettings({ model: values.model }); foodWebSetting(); } // and so does a bad LLACER_API_EFFORT or LLACER_FOOD_WEB
   const remote = remoteSettings(); // and a half-done remote access setup
   const tiles = mapTiles(); // and a bad LLACER_MAP_TILES
   const nudgeHours = journalNudgeHours(); // and a bad LLACER_JOURNAL_NUDGE_HOURS

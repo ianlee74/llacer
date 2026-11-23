@@ -496,12 +496,12 @@ export class LlacerServer {
           return res.status === "unlocked" ? res : { ...res, advice: "llacer's web app is showing the user an Unlock dialog. Ask them to unlock there, then try again." };
         },
       },
-      onResult: (tool, args, outcome) => {
+      onResult: (tool, args, outcome, ms) => {
         // Private data may now be in the conversation: from here on its history is encrypted.
         if (this.vault.session.unlocked || args?.private === true || JSON.stringify(args ?? {}).includes("<private>")) {
           void this.conversations.markPrivate(conversation).catch(() => {});
         }
-        this.jobs.note(conversation, toolResultEvent(this.vault, tool, args, outcome));
+        this.jobs.note(conversation, toolResultEvent(this.vault, tool, args, outcome, ms));
         void hidesPrivate(this.vault, tool, args, outcome).then((hidden) => {
           if (hidden) this.jobs.note(conversation, { t: "unlock_needed", tool });
         }, () => {});
