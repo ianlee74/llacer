@@ -569,7 +569,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
 
   tool(
     "merge_topics",
-    "Merge topic `from` into `into` when they are the same thing under different names (e.g. \"acme-corp\" and \"acme\", or a nickname topic for a person). `from`'s fields, notes and names (as aliases) fold into `into`; where both have a different value `into`'s is kept and reported in `conflicts`. Every entry (metadata and [[wikilinks]] in the body), topic relation, to-do and tag that pointed at `from` is re-pointed to `into`, their private notes and ID numbers are combined, and `from` moves to .llacer/trash. While locked, private entries and private data are re-pointed at the next unlock. Run with dry_run first to see what would change.",
+    "Merge topic `from` into `into` when they are the same thing under different names (e.g. \"acme-corp\" and \"acme\", or a nickname topic for a person). `from`'s fields, notes and names (as aliases) fold into `into`; where both have a different value `into`'s is kept and reported in `conflicts`. Every entry (metadata and [[wikilinks]] in the body), topic relation, to-do and tag that pointed at `from` is re-pointed to `into`, their private notes and ID numbers are combined, and `from` moves to .llacer/trash. While locked, private entries and private data are re-pointed at the next unlock. If an entry file can't be read, nothing is merged and the error names it (dry_run lists them in `unreadable`). Run with dry_run first to see what would change.",
     { from: z.string().describe("Slug of the duplicate topic, removed after the merge"), into: z.string().describe("Slug of the topic to keep"), dry_run: z.boolean().optional(), ...writeVault },
     async ({ from, into, dry_run, vault }) => {
       const b = await targetOf({ vault, slug: into }); // both topics must be in this vault
@@ -589,7 +589,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
 
   tool(
     "delete_topic",
-    "Delete a topic that should not exist (a mistake, or not worth tracking), moving it and any private sidecar to .llacer/trash. If anything still refers to it, nothing is deleted and the references are returned: use merge_topics when it is another name for an existing topic, or pass force to delete it anyway (leaving those references pointing at nothing). dry_run lists the references.",
+    "Delete a topic that should not exist (a mistake, or not worth tracking), moving it and any private sidecar to .llacer/trash. If anything still refers to it, nothing is deleted and the references are returned: use merge_topics when it is another name for an existing topic, or pass force to delete it anyway (leaving those references pointing at nothing). If an entry file can't be read, nothing is deleted, even with force, and the error names it. dry_run lists the references, and unreadable entry files in `unreadable`.",
     { slug: z.string(), force: z.boolean().optional(), dry_run: z.boolean().optional(), ...writeVault },
     async ({ slug, vault, ...o }) => {
       const b = await targetOf({ vault, slug });

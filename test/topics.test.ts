@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { readdir } from "node:fs/promises";
+import fsPromises, { readdir, readFile, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import path from "node:path";
 import { generateKeypair } from "../src/core/crypto.ts";
-import { sidecarPath } from "../src/core/vault.ts";
+import { LocalVault, sidecarPath } from "../src/core/vault.ts";
 import { tempVault } from "./helpers.ts";
 
 test("merge_topics folds a duplicate into the topic to keep and re-points everything", async () => {
@@ -132,4 +134,81 @@ test("merging while locked re-points private entries and combines private data a
   await v.upsertTopic({ type: "ideas", slug: "carol-idea", title: "Carol idea" });
   assert.equal((await v.mergeTopics("carol", "carol-idea")).private, "merged");
   assert.match((v.readTopic("carol-idea") as any).private.notes, /secret/);
+});
+
+/** Runs `fn` while reading `files` fails, as for a cloud-only file while its sync app is down. */
+async function whileUnreadable(files: string[], fn: () => Promise<void>, code = "UNKNOWN") {
+  const real = fsPromises.readFile;
+  const blocked = new Set(files.map((f) => path.resolve(f)));
+  (fsPromises as any).readFile = async (file: any, ...rest: any[]) => {
+    if (typeof file === "string" && blocked.has(path.resolve(file))) throw Object.assign(new Error(`${code}: read`), { code });
+    return (real as any)(file, ...rest);
+  };
+  syncBuiltinESMExports();
+  try {
+    await fn();
+  } finally {
+    fsPromises.readFile = real;
+    syncBuiltinESMExports();
+  }
+}
+
+test("an unreadable entry file stops merge_topics and delete_topic before anything is written", async () => {
+  const v = await tempVault();
+  await v.upsertTopic({ type: "ideas", slug: "dup", title: "Dup" });
+  await v.upsertTopic({ type: "ideas", slug: "kept", title: "Kept" });
+  const linked = await v.createEntry({ title: "Linked", occurred: "2026-01-01", body: "About [[dup]]." }); // also in its metadata
+  const plain = await v.createEntry({ title: "Plain", occurred: "2026-01-02", body: "Nothing." });
+  const fine = await v.createEntry({ title: "Fine", occurred: "2026-01-03", body: "Also [[dup]]." });
+  const before = async () => Promise.all([linked.path, plain.path, fine.path, "topics/ideas/dup.md", "topics/ideas/kept.md"].map((p) => readFile(v.p(p), "utf8")));
+  const was = await before();
+
+  await whileUnreadable([v.p(linked.path), v.p(plain.path)], async () => {
+    const both = [linked.path, plain.path].sort();
+    const dry = await v.mergeTopics("dup", "kept", { dry_run: true });
+    assert.deepEqual([...dry.unreadable!].sort(), both);
+    assert.deepEqual(dry.entries.map((e) => e.id), [fine.id]);
+    assert.deepEqual([...(await v.deleteTopic("dup", { dry_run: true })).unreadable!].sort(), both);
+    assert.deepEqual([...(await v.topicReferences("dup")).unreadable!].sort(), both);
+    const names = (err: Error) => both.every((p) => err.message.includes(p));
+    await assert.rejects(v.mergeTopics("dup", "kept"), names);
+    await assert.rejects(v.deleteTopic("dup", { force: true }), names);
+    await assert.rejects(v.deleteTopic("kept"), names, "unreferenced as far as it can tell");
+  });
+  assert.deepEqual(await before(), was, "nothing changed");
+  assert.deepEqual(await v.topicRedirects(), {});
+  assert.ok(v.getTopic("dup") && v.getTopic("kept"));
+
+  const res = await v.mergeTopics("dup", "kept");
+  assert.equal(res.unreadable, undefined);
+  assert.equal((await v.loadEntry(linked.id)).body, "About [[kept]].");
+});
+
+test("an entry file that is gone doesn't stop a merge", async () => {
+  const v = await tempVault();
+  await v.upsertTopic({ type: "ideas", slug: "dup", title: "Dup" });
+  await v.upsertTopic({ type: "ideas", slug: "kept", title: "Kept" });
+  const e = await v.createEntry({ title: "Linked", occurred: "2026-01-01", body: "About [[dup]]." });
+  await whileUnreadable([v.p(e.path)], async () => {
+    const res = await v.mergeTopics("dup", "kept");
+    assert.equal(res.unreadable, undefined);
+    assert.equal(v.getTopic("dup"), undefined);
+  }, "ENOENT");
+});
+
+test("merges also check entry files the index had to skip", async () => {
+  const v = await tempVault();
+  await v.upsertTopic({ type: "ideas", slug: "dup", title: "Dup" });
+  await v.upsertTopic({ type: "ideas", slug: "kept", title: "Kept" });
+  const e = await v.createEntry({ title: "Linked", occurred: "2026-01-01", body: "About [[dup]]." });
+  const reopened = new LocalVault(v.root, { indexPath: path.join(path.dirname(v.root), "fresh.sqlite") });
+  await whileUnreadable([v.p(e.path)], async () => {
+    await reopened.open();
+    assert.equal(reopened.getEntry(e.id), undefined);
+    await assert.rejects(reopened.mergeTopics("dup", "kept"), (err: Error) => err.message.includes(e.path));
+  });
+  await writeFile(v.p("journal", "note.md"), "Not an entry.\n");
+  const res = await reopened.mergeTopics("dup", "kept");
+  assert.deepEqual(res.entries.map((x) => x.id), [e.id], "readable again, though not indexed yet");
+  assert.match(await readFile(v.p(e.path), "utf8"), /About \[\[kept\]\]\./);
 });
