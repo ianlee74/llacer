@@ -131,7 +131,7 @@ export function DraftReview({ draft, seed, unlockedNow, onUnlock, onSaved, onBac
           )
           : (
             <Message key={m.key} item={m} last={m === lastReply} busy={busy} unlockedNow={unlockedNow}
-              onSave={(_r, message) => void chat.send(message ?? "save")}
+              onSave={(_r, message) => void chat.send(message ?? "save")} onCardChanges={chat.noteCard} wasPublic={chat.cardPublic}
               onChange={() => { setPlaceholder("What should change?"); input.current?.focus(); }}
               onUnlock={onUnlock}
               onRecheck={() => void chat.send("I've unlocked. Please check again.")}

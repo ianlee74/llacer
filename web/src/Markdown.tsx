@@ -10,7 +10,8 @@ import remarkGfm from "remark-gfm";
 import { api } from "./api.ts";
 import { LoggedBlock, LoggedContext, type LoggedHost } from "./Logged.tsx";
 import { Mermaid } from "./Mermaid.tsx";
-import { normalizeParts, parseParts, type PrivatePart } from "../../src/shared/private-parts.ts";
+import { normalizeParts, parseParts } from "../../src/shared/private-parts.ts";
+import { cardChanges, MARK_WORDS, quote, saveMessage, type Mark, type MarkKind } from "../../src/shared/card-changes.ts";
 
 // --- llacer: links -----------------------------------------------------------------------
 
@@ -208,51 +209,26 @@ export interface DraftActions {
   /** Sends "save", followed by any privacy changes and marked words made on the card. */
   save(message?: string): void;
   change(): void;
+  /**
+   * The active card's unsaved changes (cardChanges text, "" for none), whenever they change, so a
+   * reply typed instead of Save carries them and the next draft keeps them.
+   */
+  report?(changes: string, parts: { text: string; isPrivate: boolean }[]): void;
+  /** Parts' text the user made public on an earlier card in this conversation: they start public here too. */
+  wasPublic?: readonly string[];
 }
 
 const DraftContext = createContext<DraftActions | null>(null);
 
-const quote = (text: string, max: number) => {
-  const t = text.replace(/\s+/g, " ").trim();
-  return `“${t.length > max ? `${t.slice(0, max)}…` : t}”`;
-};
-
-/**
- * What a selection in the draft can be marked as: kept private, or a person, organization,
- * place or tag that llacer didn't pick up (it links or creates them when saving).
- */
-export type MarkKind = "private" | "people" | "orgs" | "places" | "tag";
-export interface Mark { kind: MarkKind; text: string }
-
 export const MARK_KINDS: { kind: MarkKind; label: string; word: string; title: string }[] = [
-  { kind: "private", label: "◌ private", word: "Keep private", title: "Keep the selected words private (encrypted)" },
-  { kind: "people", label: "person", word: "Person", title: "The selected words name a person (a contact)" },
-  { kind: "orgs", label: "org", word: "Organization", title: "The selected words name an organization" },
-  { kind: "places", label: "place", word: "Place", title: "The selected words name a place" },
-  { kind: "tag", label: "tag", word: "Tag", title: "Tag the entry with the selected words" },
+  { kind: "private", label: "◌ private", word: MARK_WORDS.private, title: "Keep the selected words private (encrypted)" },
+  { kind: "people", label: "person", word: MARK_WORDS.people, title: "The selected words name a person (a contact)" },
+  { kind: "orgs", label: "org", word: MARK_WORDS.orgs, title: "The selected words name an organization" },
+  { kind: "places", label: "place", word: MARK_WORDS.places, title: "The selected words name a place" },
+  { kind: "tag", label: "tag", word: MARK_WORDS.tag, title: "Tag the entry with the selected words" },
 ];
 
-const markWord = (kind: MarkKind) => MARK_KINDS.find((k) => k.kind === kind)!.word;
-
-/**
- * "save", plus what the user changed on the card: parts made public and text marked private
- * (under "Privacy changes:"), and words marked as a person, org, place or tag (under
- * "Link these:"), and changes made on the Logged strip ("Logged changes:", Logged.tsx). The
- * agent's prompt (src/agent/prompts.ts) reads all three.
- */
-export function saveMessage(parts: PrivatePart[], made: Set<number>, marks: Mark[], logged = ""): string {
-  const privacy = [
-    ...[...made].sort((a, b) => a - b).map((i) => `- Make part ${i + 1} public: ${quote(parts[i]?.text ?? "", 80)}`),
-    ...marks.filter((m) => m.kind === "private").map((m) => `- Keep private: ${quote(m.text, 400)}`),
-  ];
-  const links = marks.filter((m) => m.kind !== "private").map((m) => `- ${markWord(m.kind)}: ${quote(m.text, 120)}`);
-  const sections = [
-    ...(privacy.length ? [`Privacy changes:\n${privacy.join("\n")}`] : []),
-    ...(links.length ? [`Link these:\n${links.join("\n")}`] : []),
-    ...(logged ? [logged] : []),
-  ];
-  return sections.length ? `save\n\n${sections.join("\n\n")}` : "save";
-}
+const markWord = (kind: MarkKind) => MARK_WORDS[kind];
 
 /** The marks a draft card shows inline: `matched` collects the ones the text contained as the tree was built. */
 interface MarksInText { list: Mark[]; matched: Set<number> }
@@ -322,8 +298,21 @@ function DraftCard({ text }: { text: string }) {
   const [marks, setMarks] = useState<Mark[]>([]);
   const [hint, setHint] = useState("");
   const active = !!actions?.active;
-  const logged = useRef("");
-  const loggedHost: LoggedHost = { active, report: (changes) => { logged.current = changes; } };
+  const [logged, setLogged] = useState("");
+  const loggedHost: LoggedHost = { active, report: setLogged };
+  // A part the user made public on an earlier card stays public if llacer drafts it again. The
+  // card streams in before it's active, so this happens once it is.
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (!active || seeded.current) return;
+    seeded.current = true;
+    const again = parts.flatMap((p, i) => (actions?.wasPublic?.includes(p.text!.trim()) ? [i] : []));
+    if (again.length) setMadePublic((s) => new Set([...s, ...again]));
+  }, [active]);
+  const changes = cardChanges(parts, madePublic, marks, logged);
+  useEffect(() => {
+    if (active) actions?.report?.(changes, parts.map((p, i) => ({ text: p.text!.trim(), isPrivate: !madePublic.has(i) })));
+  }, [active, changes]);
   // Marks show inline where the text contains their words; the rest are listed under the text.
   // The plugin fills `matched` while the Markdown below renders, so the list catches up after.
   const inText = useRef<MarksInText>({ list: marks, matched: new Set() });
@@ -388,7 +377,7 @@ function DraftCard({ text }: { text: string }) {
       {active && (
         <>
           <div className="draft-actions">
-            <button type="button" className="btn-primary" onClick={() => actions!.save(saveMessage(parts, madePublic, marks, logged.current))}>Save</button>
+            <button type="button" className="btn-primary" onClick={() => { actions!.report?.("", []); actions!.save(saveMessage(parts, madePublic, marks, logged)); }}>Save</button>
             <button type="button" className="btn-ghost" onClick={actions!.change}>Change…</button>
           </div>
           <div className="draft-mark" role="group" aria-label="Mark the selected words as">
