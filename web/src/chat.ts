@@ -8,6 +8,7 @@
 // The user can talk while llacer is still answering: what they add waits (as a queued bubble)
 // and goes as the next turn once the answer is done, several additions together as one.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { withCardChanges } from "../../src/shared/card-changes.ts";
 import { expandReplies } from "../../src/shared/draft-edit.ts";
 import { api, follow, Locked, NotFound, NotSignedIn, Unreachable, type ConversationTurn, type JobEvent, type Opening, type TurnUsage, type VaultRef } from "./api.ts";
 
@@ -156,6 +157,22 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
   const queuedRef = useRef(new Map<string, { key: string; text: string; voice?: boolean; photos?: string[]; sent(reply: string | null): void }[]>());
   const callbacks = useRef(opts);
   callbacks.current = opts;
+  /**
+   * The showing draft card's unsaved changes (toggled parts, marks, Logged edits). The next
+   * message typed carries them, so llacer's next draft keeps them instead of starting over.
+   */
+  const cardRef = useRef("");
+  /** Parts (their text) the user made public on a card in this conversation, kept public on later cards. */
+  const publicRef = useRef<string[]>([]);
+  const noteCard = useCallback((changes: string, parts: { text: string; isPrivate: boolean }[]) => {
+    cardRef.current = changes;
+    const now = new Set(publicRef.current);
+    for (const p of parts) {
+      if (p.isPrivate) now.delete(p.text);
+      else now.add(p.text);
+    }
+    publicRef.current = [...now];
+  }, []);
 
   const patch = (id: string, fn: (t: Thread) => Thread) =>
     setThreads((all) => ({ ...all, [id]: fn(all[id] ?? blank(id)) }));
@@ -168,6 +185,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
   };
   const remember = opts.remember ?? true;
   const show = (id: string) => {
+    if (id !== currentRef.current) { cardRef.current = ""; publicRef.current = []; } // that card is gone
     currentRef.current = id;
     setCurrentId(id);
     if (remember) storeCurrent(id);
@@ -315,7 +333,10 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     if (how.fresh && threadsRef.current[id]?.items.length) {
       id = newId();
       show(id);
+    } else if (cardRef.current) {
+      text = withCardChanges(text, cardRef.current);
     }
+    cardRef.current = "";
     if (busyRef.current.has(id)) {
       const mine = nextKey();
       patch(id, (t) => ({ ...t, items: [...t.items, { role: "me", key: mine, text, voice: how.voice, photos, queued: true }] }));
@@ -480,7 +501,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     /** Conversations with a turn in flight, and ones with a reply not yet seen. */
     busyIds: all.filter((t) => t.busy).map((t) => t.id),
     unseenIds: all.filter((t) => t.unseen).map((t) => t.id),
-    send, unqueue, answerApproval, open, seal, unseal, openWith, newConversation, forget,
+    send, noteCard, cardPublic: publicRef.current, unqueue, answerApproval, open, seal, unseal, openWith, newConversation, forget,
     reload,
   };
 }

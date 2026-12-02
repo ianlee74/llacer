@@ -617,7 +617,7 @@ export function App() {
           {items.map((m) => (
             <Message key={m.key} item={m} last={m === lastReply} busy={busy} unlockedNow={isUnlocked}
               onJournal={(text) => void sendText(`Journal this: ${text}`, { fresh: true })}
-              onSave={(_r, message) => void sendText(message ?? "save")}
+              onSave={(_r, message) => void sendText(message ?? "save")} onCardChanges={chat.noteCard} wasPublic={chat.cardPublic}
               onChange={() => { setPlaceholder("What should change?"); input.current?.focus(); }}
               onUnlock={(r) => setUnlockAsk(r.waiting
                 ? { reason: "llacer asked to read your private data to answer this." } // the waiting tool carries on by itself

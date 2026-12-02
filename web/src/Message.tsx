@@ -12,10 +12,14 @@ const CHANGE_WORDS: Record<string, Record<Change["change"], string>> = {
   todo: { created: "Added to-do", updated: "Updated to-do", resolved: "Closed to-do" },
 };
 
-export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, onUnlock, onRecheck, onApproval, onUnqueue, onReadAloud }: {
+export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, onCardChanges, wasPublic, onUnlock, onRecheck, onApproval, onUnqueue, onReadAloud }: {
   item: Item; last: boolean; busy: boolean; unlockedNow: boolean;
   /** "Journal this" under the user's message (left out where it wouldn't make sense). */
   onJournal?: (text: string) => void; onSave(r: Reply, message?: string): void; onChange(): void;
+  /** The latest draft card's unsaved changes (Markdown.tsx DraftActions.report). */
+  onCardChanges?: (changes: string, parts: { text: string; isPrivate: boolean }[]) => void;
+  /** Parts the user made public on earlier cards (useChat's cardPublic). */
+  wasPublic?: readonly string[];
   onUnlock(r: Reply): void; onRecheck(r: Reply): void; onApproval(r: Reply, yes: boolean): void; onUnqueue(key: string): void; onReadAloud?: (r: Reply) => void;
 }) {
   if (item.role === "me") {
@@ -56,7 +60,7 @@ export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onCh
       )}
       {(r.text || !r.done) && (
         <div className={r.done ? "" : "streaming"}>
-          <Markdown text={r.text} draft={{ active: draftActive, save: (message) => onSave(r, message), change: onChange }} />
+          <Markdown text={r.text} draft={{ active: draftActive, save: (message) => onSave(r, message), change: onChange, report: onCardChanges, wasPublic }} />
           {!r.done && !r.text && <span className="cursor" aria-hidden="true" />}
         </div>
       )}
