@@ -87,6 +87,87 @@ test("Explore: the river counts entries and events by year, month and topic type
   }
 });
 
+test("Explore: the river's milestones, rough-date spans and gap to-dos", async () => {
+  const { v, get, close } = await setup();
+  try {
+    // Before anyone is the owner: only unnamed entry events and role starts are pins.
+    let r = (await get("/api/explore/river")).data;
+    const lodge = r.milestones.filter((m: any) => m.what === "move" && m.start.startsWith("2024-03"));
+    assert.equal(lodge.length, 1);
+    assert.equal(lodge[0].title, "Moved to Pine Lake lodge", "a home role's start is a move");
+    assert.equal(lodge[0].id, "role:pine-lake-lodge:2024-03");
+    assert.equal(lodge[0].topic, "pine-lake-lodge");
+    assert.equal(lodge[0].fuzzy, true, "a month-precision start is rough");
+    assert.deepEqual(lodge[0].streams, ["places"]);
+    assert.equal(lodge[0].who, undefined, "roles are the owner's");
+    const cedar = r.milestones.find((m: any) => m.topic === "cedar-street");
+    assert.equal(cedar?.title, "Moved to 12 Cedar St");
+    assert.deepEqual([cedar.start, cedar.end], ["2019-01-01", "2019-12-31"]);
+    assert.equal(r.years[0].year, 2024, "pins never stretch the river");
+    assert.ok(!r.milestones.some((m: any) => m.title === "Last coat of varnish"), "a generic milestone event isn't a pin");
+
+    // The owner, their child, and someone unrelated.
+    await v.upsertTopic({ type: "people", slug: "lena-ortiz", title: "Lena Ortiz", summary: "Maya's daughter.", fields: { birthday: "2021-04-02" } });
+    await v.upsertTopic({ type: "people", slug: "sam-okafor", title: "Sam Okafor", summary: "An old classmate.", fields: { birthday: "2025-06-15" } });
+    await v.upsertTopic({ type: "people", slug: "maya-ortiz", title: "Maya Ortiz", summary: "Lives by Pine Lake.", fields: { relationship: "self", relations: [{ kind: "spouse", with: "theo" }, { kind: "child", with: "lena-ortiz" }] } });
+    await v.createEntry({ title: "Settling in", occurred: "2024-03-09", body: "Boxes everywhere.", events: [{ date: "2024-03-08", summary: "Moved into the lodge", kind: "move" }] });
+    await v.createEntry({ title: "First week", occurred: "2024-09-06", body: "New desk.", events: [{ date: "2024-09-02", summary: "First day at Northwind", kind: "new-job" }] });
+    await v.createEntry({ title: "Growing up by the river", occurred: "2020", occurred_precision: "decade", body: "Those years." });
+    // Entry events naming someone: family counts, others don't.
+    await v.createEntry({ title: "Lena's first birthday", occurred: "2025-04-02", body: "Cake.", people: ["lena-ortiz"],
+      events: [{ date: "2021-04-02", summary: "Lena arrived", kind: "birth", people: ["lena-ortiz", "maya-ortiz"] }] });
+    await v.createEntry({ title: "Theo's news", occurred: "2025-05-10", body: "Good news.",
+      events: [{ date: "2025-05-09", summary: "Theo started a new job", kind: "job", people: ["theo"] }] });
+    await v.createEntry({ title: "Priya's news", occurred: "2025-05-12", body: "Congrats.",
+      events: [{ date: "2025-05-11", summary: "Priya got married", kind: "marriage", people: ["priya-raman"] }] });
+    await v.todos.add({ todo_type: "gap", title: "Write about 2021–2022", gap_from: "2021", gap_to: "2022", author: "me", origin: "manual" });
+    const done = await v.todos.add({ todo_type: "gap", title: "Write about 2016", gap_from: "2016", author: "me", origin: "manual" });
+    await v.todos.resolve(done.todo.id, { status: "done" });
+
+    r = (await get("/api/explore/river")).data;
+    const lena = r.milestones.find((m: any) => m.topic === "lena-ortiz");
+    assert.equal(lena?.what, "birth", "the owner's child's birth is a pin");
+    assert.equal(lena.who, "Lena Ortiz");
+    assert.equal(lena.start, "2021-04-02");
+    assert.ok(!r.milestones.some((m: any) => m.topic === "sam-okafor"), "an unrelated contact's birthday isn't a pin");
+    const arrived = r.milestones.find((m: any) => m.title === "Lena arrived");
+    assert.equal(arrived?.what, "birth", "an entry event naming the owner's child is a pin");
+    assert.equal(arrived.who, undefined, "it names the owner too, so it's theirs");
+    assert.equal(r.milestones.find((m: any) => m.title === "Theo started a new job")?.who, "Theo", "the spouse's");
+    assert.ok(!r.milestones.some((m: any) => m.title === "Priya got married"), "a friend's event isn't a pin");
+    const moves = r.milestones.filter((m: any) => m.what === "move" && m.start.startsWith("2024-03"));
+    assert.equal(moves.length, 1, "a move event and a home role start in the same month are one pin");
+    assert.equal(moves[0].title, "Moved into the lodge", "the event wins");
+    assert.equal(moves[0].who, undefined, "an entry event naming nobody is the owner's");
+    assert.equal(moves[0].kind, "event");
+    assert.ok(moves[0].entry_id);
+    assert.equal(r.milestones.find((m: any) => m.title === "First day at Northwind")?.what, "job", "new-job is a job");
+    assert.ok(r.milestones.some((m: any) => m.topic === "cedar-street"));
+    assert.ok(!r.milestones.some((m: any) => m.title === "Last coat of varnish"));
+    assert.deepEqual(r.milestones.map((m: any) => m.start), [...r.milestones.map((m: any) => m.start)].sort(), "sorted by start");
+    for (const m of r.milestones) assert.equal(m.people, undefined, "the internal people list doesn't leak");
+
+    // Rough dates: spans over their whole interval.
+    const quiet = r.spans.find((s: any) => s.title === "Quiet year notes");
+    assert.deepEqual([quiet?.start, quiet?.end, quiet?.precision], ["2025-01-01", "2025-12-31", "year"]);
+    const decade = r.spans.find((s: any) => s.title === "Growing up by the river");
+    assert.deepEqual([decade?.start, decade?.end, decade?.precision], ["2020-01-01", "2029-12-31", "decade"]);
+    assert.ok(!r.spans.some((s: any) => s.title === "June comes home"), "a day-precise date isn't a span");
+    assert.ok(!r.spans.some((s: any) => s.title === "Moved to Pine Lake"), "nor is a month");
+
+    // Counts are unchanged: the decade entry counts once, in its start year.
+    assert.equal(r.years[0].year, 2020);
+    assert.equal(r.years[0].items, 1);
+    assert.equal(r.years.find((y: any) => y.year === 2022).items, 0, "the decade entry fills no other year");
+    assert.equal(r.years.find((y: any) => y.year === 2024).items, 8, "the seed's four, the move and job entries and their events");
+
+    // Open gap to-dos, by year; a resolved one is gone.
+    assert.deepEqual(r.gap_todos.map((t: any) => [t.from, t.to, t.title]), [[2021, 2022, "Write about 2021–2022"]]);
+  } finally {
+    await close();
+  }
+});
+
 test("Explore: the graph has relation and together edges, and paths between topics", async () => {
   const { get, unlock, close } = await setup();
   try {
@@ -369,6 +450,10 @@ test("Explore: a locked vault leaks nothing private; unlocked shows it", async (
     await unlock();
     const privateIds = v.allEntries().filter((e) => e.meta.private).map((e) => e.meta.id);
     assert.equal(privateIds.length, 2);
+    // A private birth (a milestone) and a private rough date (a span).
+    const born = await v.createEntry({ title: `${SECRET} arrives`, occurred: "2026-05-01", body: "Born.", events: [{ date: "2026-04-30", summary: `${SECRET} was born`, kind: "birth" }] }, { private: true });
+    const rough = await v.createEntry({ title: `${SECRET} years`, occurred: "2010", occurred_precision: "decade", body: "Back then." }, { private: true });
+    privateIds.push(born.id, rough.id);
     v.session.lock();
 
     const locked = await everything(get, privateIds);
@@ -388,13 +473,21 @@ test("Explore: a locked vault leaks nothing private; unlocked shows it", async (
     assert.ok(!locked["/api/explore/topic/aldo-ferretti"].together.some((t: any) => t.with === "maya-ortiz"));
     assert.ok(!locked["/api/explore/topic/maya-ortiz"].timeline.some((i: any) => i.private));
     assert.ok(!locked["/api/explore/people"].entries.some((e: any) => e.private));
-    assert.equal(locked["/api/explore/people"].hidden_private, 2);
+    assert.equal(locked["/api/explore/people"].hidden_private, privateIds.length);
     for (const id of privateIds) assert.deepEqual(locked[`/api/explore/entry/${id}`], { id, title: "Private entry", private: true, locked: true });
+    const lockedRiver = locked["/api/explore/river"];
+    assert.ok(!lockedRiver.milestones.some((m: any) => m.private || m.what === "birth"), "no private milestones while locked");
+    assert.ok(!lockedRiver.spans.some((s: any) => s.private || s.precision === "decade"), "no private spans while locked");
+    assert.equal(lockedRiver.years[0].year, 2024);
 
     await unlock();
-    const open = JSON.stringify(await everything(get, privateIds));
+    const opened = await everything(get, privateIds);
+    const open = JSON.stringify(opened);
     assert.match(open, new RegExp(`${SECRET} surprise for Theo`));
     assert.match(open, /Planning the Zephyrine surprise with Aldo/);
+    const openRiver = opened["/api/explore/river"];
+    assert.equal(openRiver.milestones.find((m: any) => m.title === `${SECRET} was born`)?.private, true);
+    assert.equal(openRiver.spans.find((s: any) => s.title === `${SECRET} years`)?.private, true);
   } finally {
     await close();
   }
