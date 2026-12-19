@@ -306,6 +306,18 @@ export function App() {
     history.replaceState(history.state, "", location.pathname);
     if (ctx.private_tier !== "unlocked") setUnlockAsk({});
   }, [ctx]);
+  // Its "Add a phone…" opens /?adddevice: the passkey QR code, or why there isn't one yet.
+  const addFromTray = useRef(new URLSearchParams(location.search).has("adddevice"));
+  useEffect(() => {
+    if (!addFromTray.current || !ctx || !isLocal) return;
+    addFromTray.current = false;
+    history.replaceState(history.state, "", location.pathname);
+    api.auth().then((a) => {
+      setRemoteOrigin(a.remote_origin ?? null);
+      if (a.remote_origin) setAddDevice(true);
+      else setNotice("A phone reaches llacer through remote access (HTTPS on your own host name, over your VPN), which isn't set up on this PC yet. See docs/remote-access.md, then add the phone from here.");
+    }, (err) => setNotice((err as Error).message));
+  }, [ctx, isLocal]);
 
   // Out of its pill, the ask box goes back once llacer waits on something else.
   useEffect(() => {

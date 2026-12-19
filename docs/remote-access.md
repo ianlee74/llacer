@@ -213,7 +213,8 @@ or screen lock) and is signed in. Passkeys only work on the name they were made 
 use `https://llacer.example.com`, never the IP address.
 
 - The PC's web app does the same: the phone button at the top right (on `127.0.0.1`, once remote
-  access is set up) asks for an optional name and shows the code. It isn't offered from afar: a
+  access is set up) asks for an optional name and shows the code, and so does the desktop app's
+  tray menu, *Add a phone…*. It isn't offered from afar: a
   new passkey is always added from the PC. `llacer passkey add --no-qr` prints only the link.
   Treat the link like a password until it's used or expires.
 - `llacer passkey list` shows the passkeys; `llacer passkey remove "Maya's phone"` removes one and
@@ -223,6 +224,14 @@ use `https://llacer.example.com`, never the IP address.
 - Install the app: Safari's Share → *Add to Home Screen*, or Chrome's *Install app*. It opens
   full screen. Without a connection it opens anyway and says it can't reach llacer; nothing from
   your vault is stored on the phone.
+- On Android there's also [an app](../android/README.md) (Chrome, full screen, in the share
+  sheet), built by GitHub for your host name.
+- **Journal reminders on the phone:** the bell at the top right turns them on for that device.
+  They come by Web Push through the browser's push service (Google's for Chrome), encrypted for
+  the phone and signed with your llacer's own key, so no account is involved, and they say only
+  how long it's been since you journaled. Your llacer sends them, so the PC has to be on.
+- **Share to llacer:** with the app installed on Android, *Share* from another app (photos, a
+  link, text) opens llacer with it in the ask box. The camera button there takes a photo.
 
 ## 7. The VPN: WireGuard on the router
 

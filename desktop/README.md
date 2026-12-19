@@ -5,7 +5,7 @@
 server, console window or scheduled task.
 
 - **Tray.** Closing the window hides it: the server keeps running, so your phone and other
-  devices keep reaching llacer. The tray menu has Open llacer, Journal now, Unlock…, Lock, Start
+  devices keep reaching llacer. The tray menu has Open llacer, Journal now, Add a phone…, Unlock…, Lock, Start
   at sign-in, Open in browser, Show log and Quit llacer.
 - **Quit stops the server cleanly**: the vaults and their indexes are closed before the app
   exits. So do Windows signing out or shutting down, and `llacer.exe --quit`.
