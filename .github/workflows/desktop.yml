@@ -58,6 +58,9 @@ jobs:
         with:
           name: llacer-${{ matrix.os }}-${{ inputs.version || github.sha }}
           if-no-files-found: error
+          # Pull requests' installers are only for trying out; a release's are published within
+          # the hour. Short retention keeps the private repository's artifact storage free.
+          retention-days: ${{ inputs.version != '' && 7 || 1 }}
           path: |
             desktop/dist/*.exe
             desktop/dist/*.blockmap

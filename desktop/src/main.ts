@@ -36,6 +36,8 @@ app.setPath("userData", path.join(desktopDir, "profile"));
 app.setPath("sessionData", path.join(desktopDir, "profile"));
 // One instance: a second launch hands its arguments to the first (below) and exits.
 if (!app.requestSingleInstanceLock()) process.exit(0);
+// Nothing running to stop or lock: don't start llacer just to do that.
+if (process.argv.includes("--quit") || process.argv.includes("--lock")) process.exit(0);
 if (WIN) app.setAppUserModelId(APP_ID);
 
 // ── log ─────────────────────────────────────────────────────────────────────

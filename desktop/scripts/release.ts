@@ -104,7 +104,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     let tag: string;
     try {
       tag = api("releases/latest").tag_name;
-    } catch {
+    } catch (err: any) {
+      if (!/HTTP 404/.test(String(err?.stderr ?? err?.message))) throw err; // auth, rate limit, network: fail the run
       // No published release to count from. The first one is made by hand: push a v0.1.0 tag
       // (the "Draft tagged release" workflow builds it), then publish that draft.
       console.log("No published release yet: push a vX.Y.Z tag and publish its draft to start releasing.");
