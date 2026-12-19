@@ -14,7 +14,8 @@ export interface VaultRef {
 /**
  * What happens while Claude works; the browser renders these. The engine reports text, tool
  * calls, status and the result. The server's /mcp endpoint adds what the tools did
- * (`tool_result`) and when private data was left out or an unlock was asked for (`unlock_needed`).
+ * (`tool_result`), when private data was left out or an unlock was asked for (`unlock_needed`), and
+ * when a result held private data (`private_read`).
  */
 export type JobEvent =
   | { t: "text"; text: string }
@@ -22,6 +23,12 @@ export type JobEvent =
   | { t: "tool_result"; name: string; ok: boolean; ref?: VaultRef; change?: "created" | "updated" | "resolved"; ms?: number }
   /** `waiting`: a tool is waiting for the unlock right now (request_unlock). Otherwise a result left private data out. */
   | { t: "unlock_needed"; tool: string; waiting?: boolean }
+  /**
+   * A tool result in this turn held decrypted private data (or the turn went out with a private
+   * conversation's earlier turns, `tool: "history"`). The web app doesn't read anything after it
+   * aloud unless the user allowed it.
+   */
+  | { t: "private_read"; tool: string }
   | { t: "status"; text: string }
   /**
    * From the router: Claude Code isn't available, and the API key may only be used once the user
