@@ -48,6 +48,7 @@ import { certProblems, readTls, watchTls } from "./tls.ts";
 import { logger, type Log } from "./log.ts";
 import type { JournalNudge } from "./nudges.ts";
 import type { PushService } from "./push.ts";
+import { assetLinks } from "./android.ts";
 import type { EngineJob } from "../agent/engine.ts";
 import { withPhotos } from "../agent/prompts.ts";
 import { MAX_PHOTO_BYTES, MEDIA_DIR, PhotoError, photoTypeOf, vaultPhotoPath } from "../core/photos.ts";
@@ -187,6 +188,8 @@ export interface LlacerServerOptions {
   linkListen?: { host: string; port: number } | null;
   /** Web Push for the journal nudge on phones (src/server/push.ts; default: none). */
   push?: PushService | null;
+  /** The Android app's certificate fingerprints, for /.well-known/assetlinks.json (src/server/android.ts). */
+  androidFingerprints?: string[];
 }
 
 export class LlacerServer {
@@ -459,6 +462,11 @@ export class LlacerServer {
     // The engines, the worker, the launch link and new enrollment links are for this PC only.
     const localOnly = p === "/mcp" || p.startsWith("/worker/") || p === "/signin" || p === "/api/passkeys/link";
     if (localOnly && who.where !== "local") throw new HttpError(404, "Not found.");
+    // The Android app's proof that this site is its own (src/server/android.ts): public, like any site's.
+    if (p === "/.well-known/assetlinks.json" && (req.method === "GET" || req.method === "HEAD")) {
+      if (!this.opts.androidFingerprints?.length) throw new HttpError(404, "Not found.");
+      return send(res, 200, assetLinks(this.opts.androidFingerprints));
+    }
     if (p === "/mcp") return handleMcp(req, res, this.mcpTokens, this.context, (grant) => this.mcpHooks(grant));
     if (p.startsWith("/worker/")) return this.handleWorker(req, res, p);
     if (p === "/signin" && req.method === "GET") {

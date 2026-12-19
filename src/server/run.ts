@@ -12,6 +12,7 @@ import { linkListen, mapTiles, remoteSettings } from "./settings.ts";
 import { JournalNudge, journalNudgeHours, windowsToasts, type Notifier } from "./nudges.ts";
 import { PushService, allNotifiers } from "./push.ts";
 import { listPasskeys } from "./auth.ts";
+import { androidFingerprints } from "./android.ts";
 import { logFormat, logger, type LogFormat } from "./log.ts";
 
 export interface ServeOptions {
@@ -65,7 +66,7 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
   const push = new PushService({ subject: remote?.origin, livePasskeys: () => new Set(listPasskeys().map((p) => p.id)), log });
   const notifier = allNotifiers(local, push.notifier(() => "/?journal"));
   const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier, log }) : null;
-  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push });
+  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push, androidFingerprints: androidFingerprints() });
   try {
     await server.start(opts.port ?? (Number(process.env.PORT) || 4823));
   } catch (err) {
