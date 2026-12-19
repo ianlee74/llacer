@@ -12,7 +12,7 @@ import { startAuthentication, startRegistration } from "@simplewebauthn/browser"
 export type { ContactAddress, ContactCard, ContactDate, ContactIdNumber, ContactPatch, ContactRelation, ContactUpdate, ContactValue, Employment } from "../../src/shared/api.ts";
 export type {
   Access, AuthState, VaultStatus, VaultsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
-  Opening, Peek, PeopleCircle, PeopleEntry, PeoplePerson, PeopleResponse, RiverResponse, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
+  Opening, Peek, PeopleCircle, PeopleEntry, PeoplePerson, PeopleResponse, RiverGapTodo, RiverMilestone, RiverResponse, RiverSpan, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
   MapTiles, PasskeyUnlockState, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
 export { EXPLORE_STREAMS, PEOPLE_CIRCLES, PRIORITIES } from "../../src/shared/api.ts";
@@ -213,7 +213,7 @@ export const api = {
     todos: (q: { project?: string; sort?: string; status?: string; scope?: "today"; offset?: number; limit?: number } = {}) =>
       call<{ items: WorkTodo[]; total: number }>(`/api/work/todos?${new URLSearchParams(Object.entries(q).filter(([, v]) => v).map(([k, v]) => [k, String(v)]))}`),
     /** Without a project or `tags`, it's tagged work; `tags: []` keeps it personal. */
-    addTodo: (t: { title: string; project?: string; priority?: string; due?: string; todo_type?: string; tags?: string[] }) => send<WorkTodo>("POST", "/api/work/todos", t),
+    addTodo: (t: { title: string; project?: string; priority?: string; due?: string; todo_type?: string; tags?: string[]; gap_from?: string; gap_to?: string }) => send<WorkTodo>("POST", "/api/work/todos", t),
     todo: (id: string) => call<WorkTodo>(`/api/work/todos/${enc(id)}`),
     /** `flags: []` clears llacer's questions (⚑) once they're dealt with. */
     patchTodo: (id: string, patch: { title?: string; priority?: string; due?: string | null; status?: string; notes?: string; project?: string; flags?: string[] }) =>

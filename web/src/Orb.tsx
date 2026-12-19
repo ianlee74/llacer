@@ -1,7 +1,7 @@
 // The orb: the logo's stitched loop and clock hands, brought to life. Each state looks
 // different (listening breathes, thinking spins teal, speaking pulses), so you can tell what's
 // happening without reading. With reduced motion, states change color and dashes only.
-import { useEffect, useRef, type PointerEvent } from "react";
+import { useEffect, useRef, type CSSProperties, type PointerEvent } from "react";
 
 export type OrbState = "idle" | "listening" | "thinking" | "speaking" | "muted";
 
@@ -60,7 +60,11 @@ const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").match
  * Voice mode's big orb: 40 stitches running counter-clockwise, like the logo, whose radius
  * follows the voice. `energy` is bumped (to 1) on each word heard or spoken and decays.
  */
-export function LoopOrb({ state, energy }: { state: OrbState; energy: { current: number } }) {
+export function LoopOrb({ state, energy, ring }: {
+  state: OrbState; energy: { current: number };
+  /** A thin ring that drains (silence confirms a save): `--from` (0–100 drained) and `--left` (its duration); a new `key` restarts it. */
+  ring?: { style: CSSProperties; key: number };
+}) {
   const loop = useRef<SVGPathElement>(null);
   const hands = useRef<SVGPathElement>(null);
   const stateRef = useRef(state);
@@ -106,6 +110,7 @@ export function LoopOrb({ state, energy }: { state: OrbState; energy: { current:
         <circle className="face" cx="120" cy="120" r="54" />
         <path className="hands" ref={hands} d="M120 120 V88 M120 120 L98 134" />
         <circle className="nowdot" cx="120" cy="120" r="6" />
+        {ring && <circle key={ring.key} className="confirm" cx="120" cy="120" r="116" pathLength={100} style={ring.style} />}
       </svg>
     </div>
   );
