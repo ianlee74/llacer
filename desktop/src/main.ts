@@ -135,6 +135,14 @@ function show(url?: string): void {
       e.preventDefault(); // to the tray: the server keeps running for other devices
       win?.hide();
     });
+    // The page's theme-color follows the theme it shows (system, or the device's choice; see
+    // web/src/theme.ts), so the window's buttons follow the page, not only the system.
+    win.webContents.on("did-change-theme-color", (_e, color) => {
+      pageBg = color;
+      if (!win || win.isDestroyed()) return;
+      if (process.platform !== "darwin") win.setTitleBarOverlay(overlay());
+      win.setBackgroundColor(theme().bg);
+    });
     win.webContents.on("did-finish-load", () => say(`Loaded ${new URL(win!.webContents.getURL()).pathname}`));
     win.webContents.on("did-fail-load", (_e, code, why, failed) => say(`Couldn't load ${failed}: ${why} (${code})`));
     win.webContents.setWindowOpenHandler(({ url: target }) => {
@@ -156,9 +164,12 @@ function show(url?: string): void {
   win.focus();
 }
 
-/** The web app's colors (web/src/theme.css), which follow the system's light or dark setting. */
+/** The page's theme-color (null until it says, or when it has none). */
+let pageBg: string | null = null;
+/** The web app's colors (web/src/theme.css): the page's theme when it has said, else the system's. */
 function theme(): { bg: string; fg: string } {
-  return nativeTheme.shouldUseDarkColors ? { bg: "#0D0F22", fg: "#ECEAF4" } : { bg: "#F4F1EC", fg: "#1C1F44" };
+  const dark = pageBg ? pageBg.toUpperCase() !== "#F4F1EC" : nativeTheme.shouldUseDarkColors;
+  return dark ? { bg: "#0D0F22", fg: "#ECEAF4" } : { bg: "#F4F1EC", fg: "#1C1F44" };
 }
 /** The window's buttons: on the masthead's own background, as tall as the masthead. */
 function overlay(): Electron.TitleBarOverlay {
