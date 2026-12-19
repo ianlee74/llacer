@@ -6,7 +6,7 @@ server, console window or scheduled task.
 
 - **Tray.** Closing the window hides it: the server keeps running, so your phone and other
   devices keep reaching llacer. The tray menu has Open llacer, Journal now, Unlock…, Lock, Start
-  at sign-in, Show log and Quit llacer.
+  at sign-in, Open in browser, Show log and Quit llacer.
 - **Quit stops the server cleanly**: the vaults and their indexes are closed before the app
   exits. So do Windows signing out or shutting down, and `llacer.exe --quit`.
 - **Start at sign-in** (installed app only) starts it in the tray. Turning it on offers to remove
@@ -49,6 +49,10 @@ path still holds), and packages it with electron-builder. It installs per user (
 administrator), unsigned for now, so Windows SmartScreen asks before the first run.
 
 ## What the installed app doesn't do
+
+**Voice input** uses the browser's speech recognition, which Electron doesn't include: the
+microphone button reports that it can't reach the speech service. Use the tray's *Open in
+browser* (Chrome or Edge) to talk to llacer; replies are still read aloud in the app.
 
 `Start llacer.cmd` follows `origin/main`: it pulls merged pull requests every minute and
 restarts. The installed app runs the code it was built from, so a merged change reaches it only

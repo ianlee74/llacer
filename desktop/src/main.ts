@@ -27,14 +27,15 @@ const WIN = process.platform === "win32";
 const STOP_GRACE_MS = 15_000;
 
 const hidden = process.argv.includes("--hidden"); // started at sign-in: tray only
-// One instance: a second launch hands its arguments to the first (below) and exits before touching anything.
-if (!app.requestSingleInstanceLock()) process.exit(0);
 const desktopDir = path.join(appDataDir(), "desktop");
 mkdirSync(desktopDir, { recursive: true });
 // Chromium's profile (cookies, cache) under llacer's own app folder, not AppData: see
-// appDataDir() for why llacer keeps out of AppData on Windows.
+// appDataDir() for why llacer keeps out of AppData on Windows. Set before the single-instance
+// lock, which belongs to this folder: so one app per app folder ($LLACER_DATA), not per computer.
 app.setPath("userData", path.join(desktopDir, "profile"));
 app.setPath("sessionData", path.join(desktopDir, "profile"));
+// One instance: a second launch hands its arguments to the first (below) and exits.
+if (!app.requestSingleInstanceLock()) process.exit(0);
 if (WIN) app.setAppUserModelId(APP_ID);
 
 // ── log ─────────────────────────────────────────────────────────────────────
@@ -55,8 +56,7 @@ const say = (msg: string) => write(`[desktop] ${msg}`);
 
 // ── one instance ────────────────────────────────────────────────────────────
 
-// Opening the app again shows its window; `--quit` (scripts, an installer updating the app) stops
-// it cleanly and `--lock` locks private data.
+// Opening the app again shows its window; `--quit` stops it cleanly and `--lock` locks private data.
 app.on("second-instance", (_e, argv) => {
   if (argv.includes("--quit")) void quit();
   else if (argv.includes("--lock")) void lock();
@@ -86,8 +86,24 @@ async function main(): Promise<void> {
     return;
   }
   guardSession();
+  watchSessionEnd();
   tray = makeTray();
   if (!hidden) show();
+}
+
+/**
+ * Windows signing out or shutting down: stop cleanly first. Windows tells only top-level windows,
+ * so a small invisible one listens, also when the app started in the tray with no window open.
+ * Holding the query back keeps Windows waiting ("llacer is stopping") until the vaults are closed.
+ */
+function watchSessionEnd(): void {
+  if (!WIN) return;
+  const watcher = new BrowserWindow({ show: false, width: 1, height: 1, skipTaskbar: true, focusable: false, webPreferences: { sandbox: true } });
+  watcher.on("query-session-end", (e) => {
+    e.preventDefault();
+    void quit();
+  });
+  watcher.on("session-end", () => void quit());
 }
 
 // ── window ──────────────────────────────────────────────────────────────────
@@ -107,8 +123,8 @@ function show(url?: string): void {
       e.preventDefault(); // to the tray: the server keeps running for other devices
       win?.hide();
     });
-    // Windows is signing out or shutting down: stop cleanly while it waits.
-    win.on("session-end", () => void quit());
+    win.webContents.on("did-finish-load", () => say(`Loaded ${new URL(win!.webContents.getURL()).pathname}`));
+    win.webContents.on("did-fail-load", (_e, code, why, failed) => say(`Couldn't load ${failed}: ${why} (${code})`));
     win.webContents.setWindowOpenHandler(({ url: target }) => {
       if (!ours(target)) void shell.openExternal(target); // Google Photos, maps, websites
       return { action: "deny" };
@@ -161,6 +177,8 @@ function menu(): Menu {
       type: "checkbox", checked: app.isPackaged && login.openAtLogin, enabled: app.isPackaged,
       click: (item) => void startAtSignIn(item.checked),
     },
+    // Voice input uses the browser's speech service, which Electron hasn't got: speak in the browser.
+    { label: "Open in browser", click: () => void shell.openExternal(serving!.server.launchUrl) },
     { label: "Show log", click: () => shell.showItemInFolder(LOG) },
     { type: "separator" },
     { label: "Quit llacer", click: () => void quit() },
