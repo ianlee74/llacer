@@ -9,7 +9,7 @@ import {
   PRECISIONS, interval, localIso, normalizeDate, overlaps, pathStamp, startKey, type Precision,
 } from "./time.ts";
 import {
-  atomicWrite, distanceKm, normName, page, similarity, slugify, toPosix, ulid, uniq, walk, type Coords, type Page,
+  atomicWrite, distanceKm, normName, oneLine, page, safeSlug, similarity, slugify, toPosix, ulid, uniq, walk, type Coords, type Page,
 } from "./util.ts";
 
 export { page, type Page } from "./util.ts";
@@ -1131,7 +1131,7 @@ export class LocalVault {
   }): Promise<{ slug: string; path: string; created: boolean; private?: "sidecar" | "pending"; warnings: string[] }> {
     await this.refresh();
     const type = slugify(input.type);
-    const slug = input.slug ? slugify(input.slug, 80) : slugify(input.title, 80);
+    const slug = safeSlug(input.slug ? slugify(input.slug, 80) : slugify(input.title, 80));
     const existing = this.getTopic(slug);
     const warnings: string[] = [];
     if (existing && existing.meta.type !== type) {
@@ -1149,6 +1149,8 @@ export class LocalVault {
       if (input.fields?.[k] !== undefined) throw new Error(`"${k}" would be public. Put ID numbers and private notes in \`private\` (encrypted).`);
     }
     const fields = Object.fromEntries(Object.entries(input.fields ?? {}).filter(([k]) => !reserved.has(k)));
+    // `summary` is the one line the folder's _index.md shows (docs/brain-vault-spec.md §4.2).
+    if (typeof fields.summary === "string") fields.summary = oneLine(fields.summary) || undefined;
     const meta: TopicMeta = {
       ...(existing?.meta ?? {}),
       ...fields,
@@ -1614,10 +1616,10 @@ export class LocalVault {
     slug?: string; title: string; address?: TopicMeta["address"]; coords?: Coords; aliases?: string[];
     place_kind?: string; people?: string[]; precision?: string; summary?: string; tags?: string[];
   }) {
-    const slug = input.slug ?? slugify(
+    const slug = safeSlug(input.slug ?? slugify(
       input.address?.street ? [input.address.street, input.address.city, input.address.state].filter(Boolean).join(" ") : input.title,
       80,
-    );
+    ));
     const existing = this.getTopic(slug)?.meta;
     const fields: Record<string, any> = {
       place_kind: input.place_kind ?? existing?.place_kind,

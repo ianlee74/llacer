@@ -15,6 +15,7 @@ import * as keyring from "../core/keyring.ts";
 import type { MemberVault } from "../core/union.ts";
 import { LinkClient, formatCode, helloVault, type HelloAnswer } from "../core/link.ts";
 import { Research, indexPhotos } from "../core/research.ts";
+import { removeGuides, writeGuides } from "../core/guides.ts";
 import { generateKeypair, openIdentity, protectIdentity, recoveryPhrase } from "../core/crypto.ts";
 import { PasskeyUnlock } from "../core/passkey-unlock.ts";
 import { atomicWrite } from "../core/util.ts";
@@ -63,6 +64,9 @@ Usage:
   llacer tag add <slug> [--name N] [--parent P]... [--alias A]...
   llacer tag list
   llacer index-photos                   Build the photo metadata index (EXIF / Takeout)
+  llacer guides [--refresh]             Write the vault's AGENTS.md guides and _index.md files once (for AI tools reading the folder)
+  llacer guides on|off                  Keep them current while the app runs (a setting in the vault), or stop
+  llacer guides remove                  Delete the indexes and the guides llacer wrote (edited guides are kept)
   llacer passphrase                     Change the private-tier passphrase
   llacer mcp-config [--vault <path>]    Print the MCP server config for Claude (every vault, or
                                         only the --vault folder)
@@ -78,7 +82,7 @@ Usage:
                                         unlock private data (set up in the web app's Unlock dialog)
   llacer service install|remove|status  Run "llacer serve" at Windows sign-in (a scheduled task, as you)
 
-Vault: --vault <id> picks a registered vault for doctor, tag, index-photos, passphrase and link add
+Vault: --vault <id> picks a registered vault for doctor, tag, index-photos, guides, passphrase and link add
 (default: the default vault); serve reads every enabled vault. --vault <path>, else $LLACER_VAULT, uses that one folder instead.
 (now: ${describeVaults()})
 
@@ -107,6 +111,7 @@ const { values, positionals } = parseArgs({
     "new-token": { type: "boolean" },
     forget: { type: "boolean" },
     "no-qr": { type: "boolean" },
+    refresh: { type: "boolean" },
     claude: { type: "string" },
     model: { type: "string" },
   },
@@ -500,6 +505,27 @@ async function tag() {
   for (const w of res.warnings) console.log(`Note: ${w.message}`);
 }
 
+async function guides() {
+  const v = await new LocalVault(vaultRoot()).open();
+  const refresh = values.refresh === true;
+  if (sub === "on" || sub === "off") {
+    v.config.agent_guides = sub === "on";
+    await v.saveConfig();
+    if (sub === "off") return console.log("Off: llacer stops updating this vault's indexes. Existing files stay; `llacer guides remove` deletes them.");
+    console.log("On: while the llacer app runs, it keeps this vault's _index.md files current. Turn this on only once every computer using this vault runs a llacer that knows these files (older versions read them as records).");
+  } else if (sub === "remove") {
+    const removed = await removeGuides(v);
+    console.log(removed.length ? `Removed ${removed.length} file(s):\n${removed.map((r) => `  ${r}`).join("\n")}` : "Nothing to remove.");
+    return;
+  } else if (sub) {
+    throw new Error("Usage: llacer guides [--refresh] | llacer guides on|off|remove");
+  }
+  const r = await writeGuides(v, { refresh });
+  console.log(`Wrote ${r.written.length} file(s), removed ${r.removed.length} stale index(es).`);
+  if (r.written.length) console.log("Note: versions of llacer from before these files existed read some of them as records. Update llacer on every computer that uses this vault (or run `llacer guides remove`).");
+  for (const k of r.kept) console.log(`  kept ${k} (edited by someone: no llacer marker)`);
+}
+
 async function photos() {
   const v = await new LocalVault(vaultRoot()).open();
   const cfg = (await new Research(v).sources()).photos;
@@ -619,6 +645,7 @@ try {
   else if (cmd === "doctor") await doctor();
   else if (cmd === "tag") await tag();
   else if (cmd === "index-photos") await photos();
+  else if (cmd === "guides") await guides();
   else if (cmd === "passphrase") await passphrase();
   else if (cmd === "mcp-config") mcpConfig();
   else if (cmd === "serve") await serve();

@@ -10,7 +10,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { parseDoc, stringifyDoc } from "./frontmatter.ts";
 import { addDays, localIso, today } from "./time.ts";
-import { atomicWrite, slugify, ulid } from "./util.ts";
+import { atomicWrite, isGuideFile, safeSlug, slugify, ulid } from "./util.ts";
 import { FoodError } from "./foods.ts";
 import { healthSummary, weighIns, weightTrend, type HealthSummary } from "./health.ts";
 import { History } from "./work.ts";
@@ -243,7 +243,7 @@ export class Goals {
     const live = new Set<string>();
     let names: string[] = [];
     try {
-      names = readdirSync(this.dir).filter((n) => n.endsWith(".md"));
+      names = readdirSync(this.dir).filter((n) => n.endsWith(".md") && !isGuideFile(n));
     } catch {
       names = [];
     }
@@ -377,7 +377,7 @@ export class Goals {
       meta.basis.declined = Math.round(input.declined_tdee);
     }
 
-    if (!existing) meta.slug = this.freshSlug(slugify(input.slug || meta.name));
+    if (!existing) meta.slug = this.freshSlug(safeSlug(slugify(input.slug || meta.name)));
     let suggestions: GoalSuggestion[] | undefined;
     let needs: string[] | undefined;
     let tdee: { formula?: number; measured?: number } | undefined;

@@ -102,7 +102,8 @@ TypeScript directly (Node 24, no build) as it does today.
 interface Engine {
   readonly id: "claude-code" | "api";
   availability(): Promise<{ ok: boolean; reason?: string }>;
-  // One conversation turn. Emits JobEvents: text, tool, status, unlock_needed, usage, result.
+  // One conversation turn. Emits JobEvents: text, tool, status, usage, result (the server adds
+  // tool_result, unlock_needed and private_read from /mcp).
   run(job: Job, emit: (e: JobEvent) => void, signal: AbortSignal): Promise<void>;
   close(conversation: string): void;
 }
@@ -258,7 +259,7 @@ Built. Notes from building it:
 Built. Notes from building it:
 - **What tools did comes from the server, not the engine.** `/mcp` reports each finished call
   (`createMcpServer`'s `onResult` hook), and the server adds `tool_result` (with the entry, topic
-  or to-do written) and `unlock_needed` events to the conversation's running job. Both engines
+  or to-do written), `unlock_needed` and `private_read` events to the conversation's running job. Both engines
   get them for free. The chat's "Saved entry" cards and voice mode's end-of-call summary use them.
 - **`unlock_needed`** fires when a result says private data was hidden (`private_hidden`,
   `locked: true`, advice naming request_unlock, "unlock first"), and, while locked with private
@@ -269,7 +270,8 @@ Built. Notes from building it:
 - **Unlock dialog:** `POST /api/unlock {passphrase}` unlocks in process (`UnlockPrompt.submit`);
   five wrong tries lock it out for a minute. Local only until passkeys (Phase 3).
 - **Spoken turns** reach Claude prefixed `[voice]`; the system prompt's "Spoken turns" section
-  asks for short, ear-friendly answers and never reading private content aloud.
+  asks for short, ear-friendly answers (what's private isn't read aloud: see the `private_read`
+  guard below).
 - **Drafts:** Journal and Private show the draft in a ```` ```draft ```` block, which the app turns
   into a card with Save (sends "save") and Change.
 - **Chips:** `llacer:topic/<slug>`, `llacer:entry/<id>`, `llacer:date/<date>` and `[[wikilinks]]`.
@@ -282,9 +284,37 @@ Built. Notes from building it:
 - **Markdown:** react-markdown + remark-gfm, raw HTML skipped, images shown as their alt text,
   only `llacer:` and http(s) links.
 - `translate()` puts a paragraph break between text blocks of a turn.
-- Not done here: confirming a save by 3 s of silence (say "yes"), and the orb's long-press into
-  voice mode (a Voice mode button instead; the orb's hold is push-to-talk). Voice on a phone
-  needs Phase 3's HTTPS.
+- Not done here: the orb's long-press into voice mode (a Voice mode button instead; the orb's
+  hold is push-to-talk). Voice on a phone needs Phase 3's HTTPS.
+- **Hands-free voice mode** (issue #25):
+  - **Silence confirms a save.** On a spoken turn Claude reads back in one sentence what it will
+    save, adds "Saving it in a few seconds." and ends the reply with `<!-- llacer:confirm-save -->`
+    on its own line (never shown or spoken; only for the journal read-back, never for merges,
+    deletes or other questions). If that read-back was spoken to the end (not cut, not stopped,
+    nothing withheld as private), voice mode counts down 3 s ("Saving in 3 s · say no to change",
+    and a ring drains around the orb). Silence sends "save" as a spoken turn. Words from the user,
+    or an answer word (no, yes, wait, change…, even in llacer's echo tail), cancel it and go to
+    Claude as an ordinary turn: "yes" saves, "no" or a correction changes the draft. Sound that may
+    be speech pauses the countdown (it resumes with at least 1 s); a tap, mute or ending cancels it.
+    Without the marker nothing auto-saves, and "yes" saves as before.
+  - **A 1.2 s pause ends the user's turn,** not the browser recognizer's own end of speech: on the
+    user's turn recognition runs continuously and `Listener`'s `endAfterMs` timer ends it 1.2 s
+    after the last result. On llacer's turn the barge-in watch stays non-continuous (its echo would
+    pile up); a cut-in it catches is held (`EndOfTurn`) while a timed listener hears whether the
+    user carries on, and goes after 1.2 s without words.
+  - **Private read-aloud guard.** The server adds `private_read` to a turn when a tool result held
+    decrypted private data (`readsPrivate` in tool-events.ts: an item marked `private: true`, an
+    in-place private part with its text, a topic's private notes or ID numbers, a search hit of
+    kind private or contact, a journal hit on an entry with private parts, or any item whose id is
+    a private entry, as in connections; `prepare_entry` and writes don't count), and when a private conversation's earlier turns go to Claude decrypted
+    (`tool: "history"`). Nothing after it is read aloud, and once a conversation has had one, every
+    later reply in it is guarded from the start. llacer says "Part of this is private, so it's on
+    screen." instead, and voice mode turns captions on with a hint. Allowing it: the voice-mode
+    pill "Private: on screen" / "Private: read aloud" (kept in `localStorage`
+    `llacer.voice.readPrivate`, and obeyed by Converse's read-aloud too), or saying "read it aloud"
+    during a call, which reads what was withheld and allows it for the rest of that call. The
+    prompt no longer holds private details back from spoken replies; it only puts a public answer
+    first, and the app decides what's read aloud.
 - **Talking over llacer:** a message typed or spoken while a turn is in flight shows as a queued
   bubble (dashed; "Take back" removes it) and goes as the next turn when the answer is done,
   several together as one message (`useChat`'s queue, client side only: a reload drops it).
@@ -402,7 +432,7 @@ Built. Notes from building it:
 ### Phase 4: Explore
 Built. Notes from building it:
 - **Endpoints** (`src/server/explore.ts`, types in `src/shared/api.ts`), all `GET`, behind the
-  same sign-in as the rest of `/api`: `/api/explore/river` (per-year counts by stream),
+  same sign-in as the rest of `/api`: `/api/explore/river` (per-year counts by stream, with milestones, rough-date spans and open gap to-dos since #27),
   `/api/explore/river/<year>` (per-month counts, items dated only to the year as "undated", and the
   year's items), `/api/explore/date?d=`, `/api/explore/graph` (nodes and edges, the 500
   best-connected topics by default, `?limit=` up to 1000), `/api/explore/path?from=&to=`
@@ -433,8 +463,30 @@ Built. Notes from building it:
 - **Libraries:** `d3-shape` 3.2.0 (stack, silhouette offset, monotone areas) and `d3-force` 3.0.0.
   Scales and zoom are a few lines each, so `d3-scale`/`d3-zoom` (and their transitive modules)
   aren't needed.
-- Not done here: gap to-dos from the hatched gaps, and Converse's orb floating over Explore in
-  voice mode. (The fuzzy bars and the day-level zoom came later, in the zoomable timeline below.)
+- **The river's pins, rough dates and gaps** (issue #27). `GET /api/explore/river` also returns
+  `milestones`, `spans` and `gap_todos`; the year counts don't change (an item still counts once,
+  in its start year).
+  - **Milestone pins** under the axis: dated births, deaths, marriages, divorces, adoptions,
+    graduations, moves and new jobs (`new-job` is a job) of the owner (the `relationship: self`
+    record) and immediate family (parents, children, spouse or partner, siblings), from entry
+    events and contact records' dates. An entry event naming nobody is the owner's. Each span of
+    the owner's `home` role starts a move ("Moved to …") and each `work` role a new job ("Started
+    at …"); an event of the same kind in the same month wins over the role start. At most 200, by
+    rank (life events, then moves and jobs). Labels go in lanes (2 wide, 1 narrow); the rest are
+    dots, and a rough date's pin is hollow, at the middle of its range.
+  - **Rough-date bars:** items dated to a year, a decade or "about", or across years, are blurred
+    bars over their whole interval (3 lanes wide, 2 narrow; at most 500, the narrowest first),
+    with `‹ ›` where the zoom cuts them off and "+N more rough dates in the table".
+  - **Gaps:** empty years under a decade or "about" bar are *rough gaps* (`ROUGH · a–b`, lighter
+    hatching). Tapping a gap (or Enter on the chart with the year in one) opens a menu: "Add a gap
+    to-do" (`POST /api/work/todos` with `todo_type: "gap"`, `gap_from` and `gap_to`, titled
+    "Write about a–b", with no `work` tag) and "Interview me about these years", which opens
+    Converse, as an idea does, with an outline-first question (home, work, who was around) and
+    context pointing llacer at the interview-me skill for that period. A gap with an open gap
+    to-do says `· TO-DO`.
+  - The table view adds Milestones, Gaps (with both actions) and Rough dates.
+- Not done here: Converse's orb floating over Explore in voice mode. (The fuzzy bars and the
+  day-level zoom came later, in the zoomable timeline below.)
 - **More lenses** (issue #26): River, Timeline, Constellation, Places and Tags.
   - **Timeline** (`Timeline.tsx`, `GET /api/explore/timeline?from=&to=&people=&tags=&places=&limit=`):
     one axis that zooms continuously from decades to days (buttons, keys 1–4, `+`/`-`, the scroll wheel,
@@ -519,7 +571,9 @@ Built. Notes from building it:
   copies one in, after anything already written, filling {{date}}, {{time}} and {{project}} and
   setting the draft's type and project when it has none (Projects' side-panel drafts too).
   An entry can be deleted there (🗑, then "Delete it?"): `DELETE /api/work/entries/<id>` moves it to
-  `.llacer/trash` (`trashEntry`), so it can be recovered. Work, since renamed Projects (`/projects` opens the last project), keeps
+  `.llacer/trash` (`trashEntry`), so it can be recovered. A logged entry's project reads as a
+  label; it's picked while the entry is edited (not in View), and typing `[[Project]]` or
+  `#project` there sets it. Work, since renamed Projects (`/projects` opens the last project), keeps
   projects, hubs and work to-dos; an entry started there is written in the side panel.
 - **API:** `/api/work/*` (`src/server/work.ts`): `today`, `projects[/<slug>[/entries|/pages…]]`,
   `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423
