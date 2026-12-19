@@ -170,6 +170,7 @@ function menu(): Menu {
   return Menu.buildFromTemplate([
     { label: "Open llacer", click: () => show() },
     { label: "Journal now", click: () => show(`${origin()}/?journal`) },
+    { label: "Add a phone…", click: () => show(`${origin()}/?adddevice`) },
     { type: "separator" },
     { label: "Unlock…", click: () => show(`${origin()}/?unlock`) },
     { label: "Lock", click: () => void lock() },

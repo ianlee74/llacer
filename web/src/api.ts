@@ -106,6 +106,10 @@ export const api = {
   unlock: (passphrase: string, vault?: string, remember?: boolean) =>
     call<UnlockResponse>("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase, vault, remember }) }),
   lock: (vault?: string) => call<{ unlocked: false }>("/api/lock", { method: "POST", body: JSON.stringify({ vault }) }),
+  pushKey: () => call<{ public_key: string }>("/api/push"),
+  pushSubscribe: (subscription: PushSubscriptionJSON) => call<{ subscribed: true }>("/api/push/subscribe", { method: "POST", body: JSON.stringify({ subscription }) }),
+  pushUnsubscribe: (endpoint: string) => call<{ subscribed: false }>("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint }) }),
+  pushTest: (endpoint: string) => call<{ sent: number }>("/api/push/test", { method: "POST", body: JSON.stringify({ endpoint }) }),
   /** The user is doing something: an unlock about to run out stays open. Use noteActivity(). */
   activity: () => call<{ ok: true }>("/api/activity", { method: "POST", body: "{}" }),
   vaults: {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { X509Certificate } from "node:crypto";
+import { X509Certificate, createECDH } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import http from "node:http";
@@ -19,6 +19,7 @@ import { remoteSettings } from "../src/server/settings.ts";
 import { AuditLog } from "../src/server/audit.ts";
 import { RemoteAuth, createEnrollment, listPasskeys, removePasskeys } from "../src/server/auth.ts";
 import { runnerScript, taskXml } from "../src/cli/service.ts";
+import { PushService } from "../src/server/push.ts";
 
 const HOST = "llacer.example.com";
 const ORIGIN = `https://${HOST}`;
@@ -56,7 +57,7 @@ function remoteRequest(port: number, ca: string[], p: string, opts: { method?: s
 }
 
 /** A vault with a private tier, served on 127.0.0.1 over HTTP and for llacer.example.com over HTTPS. */
-async function setup(env: Record<string, string> = {}) {
+async function setup(env: Record<string, string> = {}, extra: { push?: (data: string) => PushService } = {}) {
   const data = await mkdtemp(path.join(os.tmpdir(), "llacer-data-"));
   process.env.LLACER_DATA = data;
   const tls = path.join(data, "tls");
@@ -79,6 +80,7 @@ async function setup(env: Record<string, string> = {}) {
   const server = new LlacerServer(v, {
     context, remote: settings, httpsPort: 0, httpsHost: "127.0.0.1", tlsPollMs: 50, audit,
     clock: () => Date.now() + clock.offset, log: (l) => lines.push(l), webRoot: path.join(data, "no-web"),
+    push: extra.push?.(data),
   });
   await server.start(0);
   /** The certificates the "phone" trusts (a renewal adds one). */
@@ -479,6 +481,34 @@ test("Explore over HTTPS: behind the passkey session, and nothing private while 
   }
 });
 
+test("push over HTTPS: a phone's subscription is its passkey's, and goes when the passkey does", async () => {
+  const sent: string[] = [];
+  let push!: PushService;
+  const { remote, enroll, data, close } = await setup({}, {
+    push: (dir) => (push = new PushService({ dir, livePasskeys: () => new Set(listPasskeys().map((p) => p.id)),
+      fetch: (async (url: string) => { sent.push(url); return new Response("", { status: 201 }); }) as unknown as typeof fetch })),
+  });
+  try {
+    const ecdh = createECDH("prime256v1"); ecdh.generateKeys();
+    const subscription = { endpoint: "https://push.example/phone", keys: { p256dh: ecdh.getPublicKey().toString("base64url"), auth: Buffer.alloc(16, 1).toString("base64url") } };
+    assert.equal((await remote("/api/push/subscribe", { body: { subscription } })).status, 401, "signed in only");
+    const { cookie } = await enroll();
+    assert.equal((await remote("/api/push", { cookie })).data.public_key, push.publicKey);
+    assert.equal((await remote("/api/push/subscribe", { cookie, body: { subscription } })).status, 200);
+    const [pk] = listPasskeys();
+    assert.ok(push.has(pk.id, subscription.endpoint));
+    const saved = JSON.parse(readFileSync(path.join(data, "push.json"), "utf8"));
+    assert.equal(saved.subscriptions[0].device, "Maya's phone");
+    assert.deepEqual((await remote("/api/push/test", { cookie, body: { endpoint: subscription.endpoint } })).data, { sent: 1 });
+
+    await removePasskeys("Maya's phone");
+    assert.deepEqual(await push.send({ title: "x" }), { sent: 0, dropped: 1, failed: 0 });
+    assert.deepEqual(sent, ["https://push.example/phone"], "nothing goes to a removed passkey's phone");
+  } finally {
+    await close();
+  }
+});
+
 test("Work over HTTPS: reads and edits need the passkey session, and edits the CSRF header", async () => {
   const { v, remote, enroll, close } = await setup();
   try {
@@ -563,4 +593,26 @@ test("PWA service worker: caches the shell, never the API; offline navigation ge
   assert.equal(await get("/", "navigate"), "cached /", "offline: the cached shell");
   assert.equal(await get("/assets/font-1.woff2").catch(() => "failed"), "failed");
   assert.ok(![...stored.keys()].some((k) => k.startsWith("/api")), "nothing from the API is stored");
+
+  // A push shows the notification it carries; tapping it opens its page in llacer's window.
+  const shown: any[] = [];
+  scope.registration = { showNotification: async (title: string, o: any) => { shown.push({ title, ...o }); } };
+  await run("push", { data: { json: () => ({ tag: "journal", title: "Time to journal", body: "No entry for 5 hours.", url: "/?journal" }) } });
+  assert.deepEqual([shown[0].title, shown[0].body, shown[0].tag, shown[0].data.url], ["Time to journal", "No entry for 5 hours.", "journal", "/?journal"]);
+  const navigated: string[] = [];
+  const opened: string[] = [];
+  let controlled = true;
+  scope.clients.openWindow = async (u: string) => { opened.push(u); };
+  scope.clients.matchAll = async () => [{ url: "https://llacer.example.com/", focus: async () => {},
+    navigate: async (u: string) => { if (!controlled) throw new TypeError("not controlled"); navigated.push(u); return {}; } }];
+  let closed = false;
+  await run("notificationclick", { notification: { data: { url: "/?journal" }, close: () => { closed = true; } } });
+  assert.ok(closed);
+  assert.deepEqual(navigated, ["https://llacer.example.com/?journal"]);
+  await run("notificationclick", { notification: { data: { url: "https://evil.example/" }, close: () => {} } });
+  assert.equal(navigated.length, 1, "a notification never opens another site");
+  assert.deepEqual(opened, []);
+  controlled = false;
+  await run("notificationclick", { notification: { data: { url: "/" }, close: () => {} } });
+  assert.deepEqual(opened, ["https://llacer.example.com/"], "a window the worker doesn't control: a new one");
 });

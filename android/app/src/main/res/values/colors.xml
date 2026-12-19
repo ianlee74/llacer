@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The web manifest's theme and background (web/public/manifest.webmanifest). -->
+    <color name="colorPrimary">#0D0F22</color>
+    <color name="backgroundColor">#0D0F22</color>
+</resources>

@@ -1,0 +1,78 @@
+// llacer for Android: a Trusted Web Activity (Chrome showing your llacer full screen), modeled on
+// Bubblewrap's generated project. Build properties (-P on the command line):
+//   llacerHost     your llacer's host name, as phones reach it (default: a placeholder, for CI checks)
+//   llacerVersion  X.Y.Z (default 0.0.1)
+// A release build is signed with the key in $LLACER_KEYSTORE ($LLACER_KEYSTORE_PASSWORD,
+// $LLACER_KEY_ALIAS); see android/README.md.
+plugins {
+    id 'com.android.application'
+}
+
+def host = (project.findProperty('llacerHost') ?: 'llacer.example.com').toString().replaceFirst('^https?://', '').replaceFirst('/.*$', '')
+def appVersion = (project.findProperty('llacerVersion') ?: '0.0.1').toString().replaceFirst('^v', '')
+def parts = appVersion.tokenize('.').collect { it.replaceAll('[^0-9].*$', '') as int }
+def keystore = System.getenv('LLACER_KEYSTORE')
+
+android {
+    namespace 'net.llacer.app'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'net.llacer.app'
+        minSdk 24
+        targetSdk 36
+        versionCode parts[0] * 10000 + parts[1] * 100 + parts[2]
+        versionName appVersion
+
+        resValue 'string', 'appName', 'llacer'
+        resValue 'string', 'launcherName', 'llacer'
+        resValue 'string', 'hostName', host
+        resValue 'string', 'launchUrl', "https://${host}/"
+        resValue 'string', 'providerAuthority', 'net.llacer.app.fileprovider'
+        // The site this app is (its assetlinks.json must name the app back: src/server/android.ts).
+        resValue 'string', 'assetStatements', """[{ \\"relation\\": [\\"delegate_permission/common.handle_all_urls\\"], \\"target\\": { \\"namespace\\": \\"web\\", \\"site\\": \\"https://${host}\\" } }]"""
+        // The web manifest's share_target (web/public/manifest.webmanifest), with its action made absolute.
+        resValue 'string', 'shareTarget', """{\\"action\\":\\"https://${host}/share\\",\\"method\\":\\"POST\\",\\"enctype\\":\\"multipart/form-data\\",\\"params\\":{\\"title\\":\\"title\\",\\"text\\":\\"text\\",\\"url\\":\\"url\\",\\"files\\":[{\\"name\\":\\"photos\\",\\"accept\\":[\\"image/*\\"]}]}}"""
+    }
+
+    signingConfigs {
+        if (keystore) {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv('LLACER_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('LLACER_KEY_ALIAS') ?: 'llacer'
+                keyPassword System.getenv('LLACER_KEY_PASSWORD') ?: System.getenv('LLACER_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keystore) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+    lint {
+        checkReleaseBuilds false
+    }
+    sourceSets {
+        main.res.srcDirs += "$buildDir/generated/llacer-icons"
+    }
+}
+
+// The launcher icon is the web app's (web/public), so the two never drift apart.
+def copyIcons = tasks.register('copyLlacerIcons', Copy) {
+    from("$rootDir/../web/public") {
+        include 'icon-512.png'
+        rename { 'ic_launcher.png' }
+    }
+    into "$buildDir/generated/llacer-icons/mipmap-xxxhdpi"
+}
+tasks.named('preBuild') { dependsOn copyIcons }
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}

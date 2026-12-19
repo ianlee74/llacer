@@ -51,6 +51,8 @@ export interface AppConfig {
    * origin: "4824" or "0.0.0.0:4824" (plain HTTP; the links are encrypted end to end).
    */
   link_listen?: string;
+  /** The Android app's signing certificates' SHA-256 fingerprints (src/server/android.ts). */
+  android_app_fingerprints?: string | string[];
 }
 
 /**
