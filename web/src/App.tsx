@@ -266,6 +266,23 @@ export function App() {
   }, [chat.openWith, sendText]);
 
   /**
+   * "Interview me about these years", from an empty stretch of the Explore river: like an idea, a
+   * new conversation opens with llacer's question, and nothing is sent until the user answers.
+   */
+  const interviewAbout = useCallback((from: number, to: number) => {
+    const span = from === to ? `in ${from}` : `from ${from} to ${to}`;
+    const range = from === to ? String(from) : `${from}–${to}`;
+    setAside(null);
+    chat.openWith({
+      ask: `Nothing's recorded ${span}. What was going on for you ${from === to ? "that year" : "then"}? Where were you living, and what filled your days?`,
+      context: `The user tapped the empty stretch ${range} on the Explore river and asked to be interviewed about it. Follow the interview-me skill for this period only: ask for the outline first (home, work, who was around), then the big moments. Journal each answer with an honest occurred_precision. If they only fill part of it, add a gap to-do for the rest.`,
+    });
+    setPlaceholder("Your answer…");
+    go({ view: "converse" });
+    input.current?.focus();
+  }, [chat.openWith, go]);
+
+  /**
    * The daily check-in (journal-today), from the journal nudge's indicator, its toast or Today's
    * "Check in": in Today's side panel, beside the journal. One already open today just shows.
    */
@@ -725,6 +742,7 @@ export function App() {
       {route.view === "explore" && (
         <Explore route={route} go={go} reloadKey={reloadKey} dock={phone ? undefined : dock}
           onPathFrom={(slug) => setSearch({ pathFrom: slug })}
+          onInterview={interviewAbout}
           onUnlock={() => setUnlockAsk({ reason: "Explore leaves private entries out while they're locked." })} />
       )}
       </div>

@@ -431,8 +431,30 @@ Built. Notes from building it:
 - **Libraries:** `d3-shape` 3.2.0 (stack, silhouette offset, monotone areas) and `d3-force` 3.0.0.
   Scales and zoom are a few lines each, so `d3-scale`/`d3-zoom` (and their transitive modules)
   aren't needed.
-- Not done here: gap to-dos from the hatched gaps, and Converse's orb floating over Explore in
-  voice mode. (The fuzzy bars and the day-level zoom came later, in the zoomable timeline below.)
+- **The river's pins, rough dates and gaps** (issue #27). `GET /api/explore/river` also returns
+  `milestones`, `spans` and `gap_todos`; the year counts don't change (an item still counts once,
+  in its start year).
+  - **Milestone pins** under the axis: dated births, deaths, marriages, divorces, adoptions,
+    graduations, moves and new jobs (`new-job` is a job) of the owner (the `relationship: self`
+    record) and immediate family (parents, children, spouse or partner, siblings), from entry
+    events and contact records' dates. An entry event naming nobody is the owner's. Each span of
+    the owner's `home` role starts a move ("Moved to …") and each `work` role a new job ("Started
+    at …"); an event of the same kind in the same month wins over the role start. At most 200, by
+    rank (life events, then moves and jobs). Labels go in lanes (2 wide, 1 narrow); the rest are
+    dots, and a rough date's pin is hollow, at the middle of its range.
+  - **Rough-date bars:** items dated to a year, a decade or "about", or across years, are blurred
+    bars over their whole interval (3 lanes wide, 2 narrow; at most 500, the narrowest first),
+    with `‹ ›` where the zoom cuts them off and "+N more rough dates in the table".
+  - **Gaps:** empty years under a decade or "about" bar are *rough gaps* (`ROUGH · a–b`, lighter
+    hatching). Tapping a gap (or Enter on the chart with the year in one) opens a menu: "Add a gap
+    to-do" (`POST /api/work/todos` with `todo_type: "gap"`, `gap_from` and `gap_to`, titled
+    "Write about a–b", with no `work` tag) and "Interview me about these years", which opens
+    Converse, as an idea does, with an outline-first question (home, work, who was around) and
+    context pointing llacer at the interview-me skill for that period. A gap with an open gap
+    to-do says `· TO-DO`.
+  - The table view adds Milestones, Gaps (with both actions) and Rough dates.
+- Not done here: Converse's orb floating over Explore in voice mode. (The fuzzy bars and the
+  day-level zoom came later, in the zoomable timeline below.)
 - **More lenses** (issue #26): River, Timeline, Constellation, Places and Tags.
   - **Timeline** (`Timeline.tsx`, `GET /api/explore/timeline?from=&to=&people=&tags=&places=&limit=`):
     one axis that zooms continuously from decades to days (buttons, keys 1–4, `+`/`-`, the scroll wheel,

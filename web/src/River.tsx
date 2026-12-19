@@ -2,9 +2,14 @@
 // events), split into streams by the kind of topic involved. Empty years pinch it shut, so
 // gaps show. Clicking a year opens its months; clicking a month lists what happened then. The
 // scroll wheel zooms into a stretch of years where it points; a sideways or Shift + scroll pans.
+// Under the axis: blurred bars for rough dates (a year, a decade, "about"), then pins for the
+// big moments (births, moves, marriages, new jobs). Tapping a hatched gap offers a gap to-do or
+// an interview about those years.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { area, curveMonotoneX, stack, stackOffsetSilhouette, stackOrderNone } from "d3-shape";
-import { api, EXPLORE_STREAMS, type ExploreItem, type ExploreStream, type RiverResponse, type RiverYearResponse, type StreamCounts } from "./api.ts";
+import {
+  api, EXPLORE_STREAMS, type ExploreItem, type ExploreStream, type RiverMilestone, type RiverResponse, type RiverSpan, type RiverYearResponse, type StreamCounts,
+} from "./api.ts";
 import { VaultDot } from "./Vaults.tsx";
 
 export const STREAM_LABELS: Record<ExploreStream, string> = { people: "People", orgs: "Orgs", places: "Places", projects: "Projects", pets: "Pets", other: "Other" };
@@ -28,18 +33,82 @@ export function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number]
 
 const sum = (c: StreamCounts, hidden: Set<ExploreStream>) => EXPLORE_STREAMS.reduce((n, s) => n + (hidden.has(s) ? 0 : c[s] ?? 0), 0);
 
-export function River({ reloadKey, year, onYear, onDate, onItem, onUnlock }: {
+/** A run of empty years: plain, or rough (a decade or approximate date may fall in it). */
+interface Gap { a: number; b: number; rough: boolean; todo: boolean }
+/** Where "Add a gap to-do" got to, per gap (`a-b`). */
+type GapStatus = { s: "sending" } | { s: "added" | "dup"; title: string } | { s: "error"; msg: string };
+
+const gapKey = (g: { a: number; b: number }) => `${g.a}-${g.b}`;
+const range = (a: number, b: number) => (a === b ? String(a) : `${a}–${b}`);
+const LIFE = new Set(["birth", "death", "marriage", "divorce", "adoption"]);
+const MILESTONE_WORDS: Record<string, string> = { birth: "Birth", death: "Death", marriage: "Marriage", divorce: "Divorce", adoption: "Adoption", graduation: "Graduation", move: "Move", job: "New job" };
+const shown = (i: ExploreItem, hidden: Set<ExploreStream>) => i.streams.some((s) => !hidden.has(s));
+const trim = (s: string, n = 24) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+
+/** A day key (YYYY-MM-DD) as a fractional year; `after`: the end of that day. */
+function tOf(d: string, after = false): number {
+  const [y, m = 1, dd = 1] = d.slice(0, 10).split("-").map(Number);
+  const start = Date.UTC(y, 0, 1), next = Date.UTC(y + 1, 0, 1);
+  return y + (Date.UTC(y, m - 1, dd + (after ? 1 : 0)) - start) / (next - start);
+}
+
+/** How a rough interval reads: "2024-03", "2025", "the 1990s", "c. 1994", "2019–2021". */
+export function whenText(i: { start: string; end: string; date?: string; precision?: string }): string {
+  const { start, end } = i;
+  if (i.precision === "approx") return `c. ${(i.date ?? start).slice(0, 4)}`;
+  if (start === end) return start;
+  const y0 = Number(start.slice(0, 4)), y1 = Number(end.slice(0, 4));
+  if (start.endsWith("-01-01") && end.endsWith("-12-31")) {
+    if (i.precision === "decade" || (y0 % 10 === 0 && y1 === y0 + 9)) return `the ${y0}s`;
+    return range(y0, y1);
+  }
+  if (start.slice(0, 7) === end.slice(0, 7) && start.endsWith("-01")) return start.slice(0, 7);
+  return `${start}–${end}`;
+}
+
+/** Runs of empty years, split where a decade or approximate date covers some of them (rough gaps). */
+function gapsOf(data: RiverResponse): Gap[] {
+  const covers = (data.spans ?? []).filter((s) => s.precision === "decade" || s.precision === "approx")
+    .map((s) => [Number(s.start.slice(0, 4)), Number(s.end.slice(0, 4))] as const);
+  const rough = (y: number) => covers.some(([a, b]) => a <= y && y <= b);
+  const gaps: Gap[] = [];
+  for (const y of data.years) {
+    if (y.items) continue;
+    const r = rough(y.year), last = gaps.at(-1);
+    if (last && last.b === y.year - 1 && last.rough === r) last.b = y.year;
+    else gaps.push({ a: y.year, b: y.year, rough: r, todo: false });
+  }
+  for (const g of gaps) g.todo = (data.gap_todos ?? []).some((t) => t.from <= g.b && g.a <= t.to);
+  return gaps;
+}
+
+export function River({ reloadKey, year, onYear, onDate, onItem, onUnlock, onInterview }: {
   reloadKey: string; year?: number;
   onYear(y: number): void; onDate(d: string): void; onItem(i: ExploreItem): void; onUnlock(): void;
+  onInterview(from: number, to: number): void;
 }) {
   const [data, setData] = useState<RiverResponse | null>(null);
   const [error, setError] = useState("");
   const [hidden, setHidden] = useState(() => new Set<ExploreStream>());
+  /** Bumped after a gap to-do is added, so its gap shows it. */
+  const [bump, setBump] = useState(0);
+  const [status, setStatus] = useState<Record<string, GapStatus>>({});
   useEffect(() => {
     let live = true;
     api.explore.river().then((d) => live && (setData(d), setError("")), (e) => live && setError(e.message));
     return () => { live = false; };
-  }, [reloadKey]);
+  }, [reloadKey, bump]);
+
+  const gaps = useMemo(() => (data ? gapsOf(data) : []), [data]);
+  const addGap = (g: Gap) => {
+    const k = gapKey(g);
+    setStatus((s) => ({ ...s, [k]: { s: "sending" } }));
+    api.work.addTodo({ title: `Write about ${range(g.a, g.b)}`, todo_type: "gap", gap_from: String(g.a), gap_to: String(g.b), tags: [] }).then(
+      (t) => { setStatus((s) => ({ ...s, [k]: { s: t.added ? "added" : "dup", title: t.title } })); setBump((n) => n + 1); },
+      (e) => setStatus((s) => ({ ...s, [k]: { s: "error", msg: e.message } })),
+    );
+  };
+  const gapActions = { status, addGap, onInterview };
 
   const present = useMemo(() => EXPLORE_STREAMS.filter((s) => data?.years.some((y) => y.counts[s])), [data]);
   const toggle = (s: ExploreStream) => setHidden((h) => {
@@ -70,7 +139,7 @@ export function River({ reloadKey, year, onYear, onDate, onItem, onUnlock }: {
       {data.years.length === 0
         ? <p className="muted ex-pad">Nothing dated yet. Entries show up here as you journal.</p>
         : <>
-            <Stream data={data} hidden={hidden} year={shownYear} onYear={onYear} />
+            <Stream data={data} hidden={hidden} year={shownYear} onYear={onYear} onItem={onItem} gaps={gaps} reloadKey={reloadKey} actions={gapActions} />
             {shownYear !== undefined && <YearDetail key={shownYear} year={shownYear} first={data.years[0].year} last={data.years.at(-1)!.year}
               hidden={hidden} reloadKey={reloadKey} onYear={onYear} onDate={onDate} onItem={onItem} />}
             <details className="rv-data">
@@ -87,26 +156,158 @@ export function River({ reloadKey, year, onYear, onDate, onItem, onUnlock }: {
                 </table>
               </div>
               <p className="fine">Each item counts once for every kind of topic it involves, so a family trip to the lodge adds to both people and places.</p>
+              {(data.milestones ?? []).length > 0 && <>
+                <h4 className="rv-data-h">Milestones</h4>
+                <div className="scroll-x">
+                  <table className="rv-table left">
+                    <thead><tr><th>Date</th><th>What</th><th>Who</th><th>Title</th></tr></thead>
+                    <tbody>
+                      {[...data.milestones].reverse().map((m) => (
+                        <tr key={m.id}>
+                          <td className="mono">{whenText(m)}</td><td>{MILESTONE_WORDS[m.what] ?? m.what}</td><td>{m.who ?? ""}</td>
+                          <td><button type="button" className={`linkbtn${m.private ? " priv" : ""}`} onClick={() => onItem(m)}><VaultDot id={m.vault} />{m.title}</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>}
+              {gaps.length > 0 && <>
+                <h4 className="rv-data-h">Gaps</h4>
+                <ul className="rv-gaplist">
+                  {[...gaps].reverse().map((g) => (
+                    <li key={gapKey(g)}>
+                      <span><span className="mono">{range(g.a, g.b)}</span> · {g.rough ? "Rough" : "Gap"}{g.todo ? " · to-do open" : ""}</span>
+                      <GapAdd g={g} status={status[gapKey(g)]} onAdd={() => addGap(g)} />
+                      <button type="button" className="btn-ghost" onClick={() => onInterview(g.a, g.b)}>Interview me</button>
+                    </li>
+                  ))}
+                </ul>
+              </>}
+              {(data.spans ?? []).length > 0 && <>
+                <h4 className="rv-data-h">Rough dates</h4>
+                <div className="scroll-x">
+                  <table className="rv-table left">
+                    <thead><tr><th>Title</th><th>Range</th><th>Stream</th></tr></thead>
+                    <tbody>
+                      {data.spans.map((s) => (
+                        <tr key={s.id}>
+                          <td><button type="button" className={`linkbtn${s.private ? " priv" : ""}`} onClick={() => onItem(s)}><VaultDot id={s.vault} />{s.title}</button></td>
+                          <td className="mono">{whenText(s)}</td><td>{s.streams.map((x) => STREAM_LABELS[x]).join(", ")}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>}
             </details>
           </>}
     </div>
   );
 }
 
-/** The streamgraph itself, sized to its container. */
-function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: Set<ExploreStream>; year?: number; onYear(y: number): void }) {
+/** "Add a gap to-do", and where it got to (in the gap menu and the table). */
+function GapAdd({ g, status, onAdd, menu }: { g: Gap; status?: GapStatus; onAdd(): void; menu?: boolean }) {
+  if (status?.s === "sending") return <button type="button" className="btn-ghost" disabled>Adding…</button>;
+  if (status?.s === "added") return <span className="rv-gapdone" role="status">✓ Added to your to-dos: {status.title}</span>;
+  if (status?.s === "dup") return <span className="rv-gapdone" role="status">✓ Already on your to-do list</span>;
+  if (status?.s === "error") return <span className="rv-gaperr"><span className="error" role="alert">Couldn't add it: {status.msg}</span> <button type="button" className="btn-ghost" onClick={onAdd}>Try again</button></span>;
+  if (g.todo) return <>
+    <button type="button" className="btn-ghost" disabled>On your to-do list</button>
+    {menu && <p className="fine">A gap to-do is open for these years.</p>}
+  </>;
+  return <button type="button" className="btn-ghost" onClick={onAdd}>Add a gap to-do</button>;
+}
+
+const BAR_LANE = 7, BAR_GAP = 3, PIN_STEM = 6, PIN_LANE = 15;
+
+/** The streamgraph itself, sized to its container, with rough-date bars and milestone pins under it. */
+function Stream({ data, hidden, year, onYear, onItem, gaps, reloadKey, actions }: {
+  data: RiverResponse; hidden: Set<ExploreStream>; year?: number; onYear(y: number): void; onItem(i: ExploreItem): void;
+  gaps: Gap[]; reloadKey: string;
+  actions: { status: Record<string, GapStatus>; addGap(g: Gap): void; onInterview(from: number, to: number): void };
+}) {
   const [box, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   /** The stretch of years in view, when zoomed in; null shows them all. */
   const [win, setWin] = useState<[number, number] | null>(null);
+  /** The gap whose menu is open (`a-b`). */
+  const [menuKey, setMenuKey] = useState<string | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const W = Math.max(280, width), narrow = W < 560;
-  const H = narrow ? 210 : 270, M = { l: 12, r: 12, t: 26, b: 28 };
-  const axisY = H - M.b, CY = (M.t + axisY) / 2, HALF = (axisY - M.t) / 2 - 4;
+  const BASE = narrow ? 210 : 270, M = { l: 12, r: 12, t: 26, b: 28 };
+  const axisY = BASE - M.b, CY = (M.t + axisY) / 2, HALF = (axisY - M.t) / 2 - 4;
   const Y0 = data.years[0].year, Y1 = data.years.at(-1)!.year;
   const [lo, hi] = win ?? [Y0, Y1 + 1];
   const PW = W - M.l - M.r;
   const x = (t: number) => M.l + ((t - lo) / (hi - lo)) * PW;
   const yearAt = (px: number) => Math.max(Y0, Math.min(Y1, Math.floor(lo + ((px - M.l) / PW) * (hi - lo))));
+
+  // The bands under the axis: rough-date bars, then milestone pins (each only when it has something).
+  const barLanes = narrow ? 2 : 3, pinLanes = narrow ? 1 : 2;
+  const spans = (data.spans ?? []).filter((s) => shown(s, hidden));
+  const pins = (data.milestones ?? []).filter((m) => shown(m, hidden) && tOf(m.end, true) > Y0 && tOf(m.start) < Y1 + 1);
+  const barTop = axisY + 26;
+  const barH = spans.length ? barLanes * BAR_LANE + (barLanes - 1) * BAR_GAP + 8 : 0;
+  const pinTop = barTop + barH;
+  const pinH = pins.length ? PIN_STEM + 4 + pinLanes * PIN_LANE + 4 : 0;
+  const H = Math.max(BASE, pinTop + pinH);
+
+  /** Bars in view, narrowest first, each in the first lane with room; the rest are counted. */
+  const bars = (() => {
+    const taken: [number, number][][] = [];
+    const out: { s: RiverSpan; x0: number; x1: number; lane: number }[] = [];
+    let more = 0;
+    const inView = spans.filter((s) => tOf(s.end, true) > lo && tOf(s.start) < hi)
+      .sort((a, b) => (tOf(a.end, true) - tOf(a.start)) - (tOf(b.end, true) - tOf(b.start)) || a.start.localeCompare(b.start));
+    for (const s of inView) {
+      const x0 = x(tOf(s.start)), x1 = Math.max(x0 + 3, x(tOf(s.end, true)));
+      const a = Math.max(x0, M.l) - 2, b = Math.min(x1, W - M.r) + 2;
+      let lane = -1;
+      for (let l = 0; l < barLanes; l++) if (!(taken[l] ?? []).some(([p, q]) => p < b && a < q)) { lane = l; break; }
+      if (lane < 0) { more++; continue; }
+      (taken[lane] ??= []).push([a, b]);
+      out.push({ s, x0, x1, lane });
+    }
+    return { out, more };
+  })();
+
+  /** Pins in view; labels by rank, then date, each in the first lane where it fits. */
+  const placedPins = (() => {
+    const rank = (m: RiverMilestone) => (["birth", "death", "marriage"].includes(m.what) ? 0 : ["move", "job"].includes(m.what) ? 1 : 2);
+    const taken: [number, number][][] = [];
+    const out: { m: RiverMilestone; px: number; lane: number; label: string; lx: number }[] = [];
+    const inView = pins.map((m) => ({ m, t: m.fuzzy ? (tOf(m.start) + tOf(m.end, true)) / 2 : tOf(m.start) }))
+      .filter(({ t }) => t >= lo && t <= hi)
+      .sort((a, b) => rank(a.m) - rank(b.m) || a.m.start.localeCompare(b.m.start));
+    for (const { m, t } of inView) {
+      const px = x(t);
+      const label = trim(m.title);
+      const tw = label.length * 6;
+      const lx = Math.max(M.l, Math.min(W - M.r - tw, px - tw / 2));
+      const a = Math.min(lx, px) - 4, b = Math.max(lx + tw, px) + 4;
+      let lane = -1;
+      for (let l = 0; l < pinLanes; l++) if (!(taken[l] ?? []).some(([p, q]) => p < b && a < q)) { lane = l; break; }
+      if (lane >= 0) (taken[lane] ??= []).push([a, b]);
+      out.push({ m, px, lane, label: lane >= 0 ? label : "", lx });
+    }
+    // Unlabeled ones first, so labels draw on top.
+    return out.sort((p, q) => Number(!!p.label) - Number(!!q.label) || p.px - q.px);
+  })();
+
+  const menuGap = menuKey ? gaps.find((g) => gapKey(g) === menuKey) : undefined;
+  const closeMenu = (refocus = true) => { setMenuKey(null); if (refocus) svgRef.current?.focus(); };
+  // The data reloads on lock or unlock: the menu closes.
+  useEffect(() => { setMenuKey(null); }, [reloadKey]);
+  // Open: focus its first button; a click outside closes it.
+  useEffect(() => {
+    if (!menuKey) return;
+    menuRef.current?.querySelector<HTMLButtonElement>("button:not(.rv-gapx):not(:disabled)")?.focus();
+    const away = (e: PointerEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuKey(null); };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [menuKey]);
 
   /** Show the stretch `to` picks from the one in view, kept within the river and at least a few
    *  years wide; all of it is null. (A function, so a burst of wheel events in one frame adds up.) */
@@ -156,14 +357,6 @@ function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: S
   const path = area<any>().x((d) => x(d.data.t)).y0((d) => yOf(d[0])).y1((d) => yOf(d[1])).curve(curveMonotoneX);
   const step = Math.max(1, Math.ceil((hi - lo) / Math.floor((W - 24) / 48)));
   const ticks = data.years.filter((y) => (y.year - Y0) % step === 0 && y.year + 0.5 >= lo && y.year + 0.5 <= hi).map((y) => y.year);
-  // Runs of empty years: gaps worth a look.
-  const gaps: [number, number][] = [];
-  for (const y of data.years) {
-    if (y.items) continue;
-    const last = gaps.at(-1);
-    if (last && last[1] === y.year - 1) last[1] = y.year;
-    else gaps.push([y.year, y.year]);
-  }
   // Direct labels where a stream is widest (when there's room).
   const labels = layers.flatMap((l) => {
     if (hidden.has(l.key)) return [];
@@ -182,6 +375,12 @@ function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: S
 
   function key(e: ReactKeyboardEvent) {
     if (e.key === "Home") { e.preventDefault(); setWin(null); return; }
+    if (e.key === "Escape" && menuKey) { e.preventDefault(); closeMenu(); return; }
+    if (e.key === "Enter") {
+      const g = year !== undefined ? gaps.find((g) => g.a <= year && year <= g.b) : undefined;
+      if (g) { e.preventDefault(); setMenuKey(gapKey(g)); }
+      return;
+    }
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const base = year ?? Y1;
@@ -192,8 +391,8 @@ function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: S
 
   return (
     <div className="rv-plot" ref={box}>
-      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" tabIndex={0} onKeyDown={key}
-        aria-label={`The river, ${Y0} to ${Y1}${win ? `, zoomed to ${Math.ceil(lo)}–${Math.floor(hi) - 1}` : ""}. Scroll to zoom, Home shows every year, arrow keys move between years; the table below has the same numbers.`}
+      <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" tabIndex={0} onKeyDown={key}
+        aria-label={`The river, ${Y0} to ${Y1}${win ? `, zoomed to ${Math.ceil(lo)}–${Math.floor(hi) - 1}` : ""}. Scroll to zoom, Home shows every year, arrow keys move between years, Enter on an empty year offers a gap to-do or an interview; the table below has the same numbers, milestones, gaps and rough dates.`}
         onPointerMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); setHover(yearAt(((e.clientX - r.left) / r.width) * W)); }}
         onPointerLeave={() => setHover(null)}
         onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onYear(yearAt(((e.clientX - r.left) / r.width) * W)); }}>
@@ -202,19 +401,64 @@ function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: S
             <line x1="0" y1="0" x2="0" y2="7" className="rv-hatch-line" />
           </pattern>
           <clipPath id="rv-clip"><rect x={M.l} y={0} width={PW} height={H} /></clipPath>
+          <filter id="rv-blur" x="-20%" y="-200%" width="140%" height="500%"><feGaussianBlur stdDeviation="2" /></filter>
         </defs>
         <g clipPath="url(#rv-clip)">
         {year !== undefined && year >= Y0 && year <= Y1 && <rect className="rv-sel" x={x(year)} width={x(year + 1) - x(year)} y={M.t - 8} height={axisY - M.t + 8} rx={4} />}
-        <g className="rv-gap">
-          {gaps.map(([a, b]) => (
-            <g key={a}>
-              <rect x={x(a) + 2} width={x(b + 1) - x(a) - 4} y={CY - HALF * 0.6} height={HALF * 1.2} rx={8} />
-              {x(b + 1) - x(a) > 54 && <text x={(x(a) + x(b + 1)) / 2} y={CY - HALF * 0.6 - 6} textAnchor="middle">{a === b ? `GAP · ${a}` : `GAP · ${a}–${b}`}</text>}
-            </g>
-          ))}
+        <g className="rv-gaps">
+          {gaps.map((g) => {
+            const w = x(g.b + 1) - x(g.a);
+            const text = `${g.rough ? "ROUGH" : "GAP"} · ${range(g.a, g.b)}${g.todo && w > 90 ? " · TO-DO" : ""}`;
+            return (
+              <g key={gapKey(g)} className={`rv-gap${g.rough ? " rough" : ""}${g.todo ? " todo" : ""}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const r = svgRef.current!.getBoundingClientRect();
+                  onYear(yearAt(((e.clientX - r.left) / r.width) * W));
+                  setMenuKey(gapKey(g));
+                }}>
+                <rect x={x(g.a) + 2} width={Math.max(0, w - 4)} y={CY - HALF * 0.6} height={HALF * 1.2} rx={8} />
+                {w > 54 && <text x={(x(g.a) + x(g.b + 1)) / 2} y={CY - HALF * 0.6 - 6} textAnchor="middle">{text}</text>}
+              </g>
+            );
+          })}
         </g>
         <g>{layers.map((l) => <path key={l.key} className="rv-layer" d={path(l) ?? ""} style={{ fill: color(l.key) }} />)}</g>
         <g className="rv-labels">{labels.map((l) => <text key={l.key} x={x(l.t)} y={l.mid + 4} textAnchor="middle">{STREAM_LABELS[l.key].toUpperCase()}</text>)}</g>
+        {barH > 0 && (
+          <g className="rv-bars">
+            {bars.out.map(({ s, x0, x1, lane }) => {
+              const y = barTop + lane * (BAR_LANE + BAR_GAP);
+              return (
+                <g key={s.id} className={`rv-bar${s.private ? " priv" : ""}`} onClick={(e) => { e.stopPropagation(); onItem(s); }}>
+                  <title>{`${s.title} · ${whenText(s)}`}</title>
+                  <rect x={x0} width={x1 - x0} y={y} height={BAR_LANE} rx={3} filter="url(#rv-blur)" style={{ fill: s.private ? undefined : color(s.streams[0]) }} />
+                  <rect className="hit" x={x0} width={x1 - x0} y={y - 1} height={BAR_LANE + 2} />
+                  {x0 < M.l && <text className="rv-clipped" x={M.l + 1} y={y + BAR_LANE - 0.5}>‹</text>}
+                  {x1 > W - M.r && <text className="rv-clipped" x={W - M.r - 1} y={y + BAR_LANE - 0.5} textAnchor="end">›</text>}
+                </g>
+              );
+            })}
+          </g>
+        )}
+        {pinH > 0 && (
+          <g className="rv-pins">
+            {placedPins.map(({ m, px, lane, label, lx }) => {
+              const dot = pinTop + PIN_STEM;
+              const who = m.who ? ` · ${m.who}` : "";
+              return (
+                <g key={m.id} className={`rv-pin ${LIFE.has(m.what) ? "life" : "move"}${m.fuzzy ? " hollow" : ""}${m.private ? " priv" : ""}`}
+                  onClick={(e) => { e.stopPropagation(); onItem(m); }}>
+                  <title>{`${m.title}${who} · ${whenText(m)}`}</title>
+                  <line x1={px} x2={px} y1={pinTop} y2={dot} />
+                  <circle cx={px} cy={dot} r={3.5} />
+                  <circle className="hit" cx={px} cy={dot} r={8} />
+                  {label && <text x={lx} y={dot + 4 + (lane + 1) * PIN_LANE - 3}>{label}</text>}
+                </g>
+              );
+            })}
+          </g>
+        )}
         </g>
         <g className="rv-axis">
           <line x1={M.l} x2={W - M.r} y1={axisY} y2={axisY} />
@@ -244,6 +488,25 @@ function Stream({ data, hidden, year, onYear }: { data: RiverResponse; hidden: S
         </div>
       )}
       {win && <button type="button" className="linkbtn fine rv-all" onClick={() => setWin(null)} title="Show every year (Home)">Show all years</button>}
+      {menuGap && (() => {
+        const g = menuGap;
+        const heading = `${g.rough ? "Only rough dates" : "Nothing recorded"} · ${range(g.a, g.b)}`;
+        const MW = Math.min(280, W);
+        const left = Math.max(0, Math.min(W - MW, (x(g.a) + x(g.b + 1)) / 2 - MW / 2));
+        return (
+          <div ref={menuRef} className="rv-gapmenu" role="dialog" aria-label={heading} style={{ left, width: MW }}
+            onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); closeMenu(); } }}>
+            <div className="rv-gapmenu-head"><b>{heading}</b><button type="button" className="iconbtn rv-gapx" aria-label="Close" onClick={() => closeMenu()}>✕</button></div>
+            {g.rough && <p className="fine">Something dated "the {String(g.a).slice(0, 3)}0s" or "about …" may fall here.</p>}
+            <GapAdd g={g} status={actions.status[gapKey(g)]} onAdd={() => actions.addGap(g)} menu />
+            <button type="button" className="btn-ghost" onClick={() => { closeMenu(false); actions.onInterview(g.a, g.b); }}>
+              {g.a === g.b ? "Interview me about this year" : "Interview me about these years"}
+            </button>
+            {data.hidden_private > 0 && <p className="fine">Private entries are hidden while locked; they may fill some of these years.</p>}
+          </div>
+        );
+      })()}
+      {bars.more > 0 && <p className="fine rv-more">+{bars.more} more rough date{bars.more === 1 ? "" : "s"} in the table</p>}
       <span className="sr-only">Largest year: {max} topic mentions.</span>
     </div>
   );

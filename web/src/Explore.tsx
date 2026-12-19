@@ -27,13 +27,15 @@ const LENS_TABS: { lens: Lens; label: string; short?: string }[] = [
 /** Lenses that stay put when something is selected (the river and graph pick their own). */
 const KEEPS = new Set<Lens>(["timeline", "people", "places", "tags", "family"]);
 
-export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, dock }: {
+export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, onInterview, dock }: {
   route: ExploreRoute;
   go(r: Route, opts?: { replace?: boolean }): void;
   /** Changes when the private tier locks or unlocks, so everything reloads. */
   reloadKey: string;
   onPathFrom(slug: string): void;
   onUnlock(): void;
+  /** "Interview me about these years", from a gap on the river: opens Converse. */
+  onInterview(from: number, to: number): void;
   /** The ask box, at the foot of the canvas (on a phone it's at the top of the page instead). */
   dock?: ReactNode;
 }) {
@@ -84,7 +86,7 @@ export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, dock }: {
     canvas = <River reloadKey={reloadKey} year={year}
       onYear={(y) => go({ view: "explore", lens: "river", year: y })}
       onDate={(d) => open({ kind: "date", id: d })}
-      onItem={openItem} onUnlock={onUnlock} />;
+      onItem={openItem} onUnlock={onUnlock} onInterview={onInterview} />;
   } else if (lens === "timeline") {
     canvas = <Timeline reloadKey={reloadKey} zoom={route.zoom} at={route.at} filter={route.filter} sel={sel}
       onView={(zoom, at) => go({ ...route, lens: "timeline", zoom, at }, { replace: true })}
