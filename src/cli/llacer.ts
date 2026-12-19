@@ -20,16 +20,13 @@ import { PasskeyUnlock } from "../core/passkey-unlock.ts";
 import { atomicWrite } from "../core/util.ts";
 import { stopRequested } from "../core/shutdown.ts";
 import { appConfigPath, readAppConfig, readRegistry, remoteIndexPath, samePath } from "../core/app-config.ts";
-import { LlacerServer, browserToken, serverInfoPath, type ServerInfo } from "../server/server.ts";
-import { ClaudeCodeEngine, claudeSettings } from "../agent/claude-code.ts";
-import { ApiEngine, apiSettings } from "../agent/api.ts";
+import { serverInfoPath, type ServerInfo } from "../server/server.ts";
+import { apiSettings } from "../agent/api.ts";
 import { foodWebSetting } from "../agent/prompts.ts";
-import { EngineRouter } from "../agent/router.ts";
-import { Worker, type WorkerOptions } from "../agent/worker.ts";
-import { linkListen, mapTiles, remoteSettings } from "../server/settings.ts";
+import { linkListen, remoteSettings } from "../server/settings.ts";
+import { startServing, startWorker } from "../server/run.ts";
 import { createLink, linkAddresses, listLinks, removeLinks } from "../server/links.ts";
-import { JournalNudge, journalNudgeHours, windowsToasts } from "../server/nudges.ts";
-import { logFormat, logger, type LogFormat } from "../server/log.ts";
+import { logFormat, logger } from "../server/log.ts";
 import { ENROLL_MINUTES, createEnrollment, listPasskeys, removePasskeys } from "../server/auth.ts";
 import { installService, removeService, serviceStatus } from "./service.ts";
 import { encodeQr, qrToTerminal } from "../shared/qr.ts";
@@ -525,58 +522,13 @@ function mcpConfig() {
   console.log(JSON.stringify({ mcpServers: { llacer: { command: "node", args: [SERVER, ...pin] } } }, null, 2));
 }
 
-/**
- * A worker running chat turns with Claude Code (the user's subscription), falling back to the
- * Claude API when ANTHROPIC_API_KEY is set, Claude Code isn't available and the user says yes.
- */
-function startWorker(info: ServerInfo, format: LogFormat, locate?: WorkerOptions["locate"]): Worker {
-  let worker: Worker | undefined = undefined;
-  const out = logger("worker", format);
-  const log = (msg: string) => out(format === "json" ? msg : `[worker] ${msg}`);
-  const onClose = (conversation: string) => worker?.conversationClosed(conversation);
-  const claudeCode = new ClaudeCodeEngine({ claude: values.claude, model: values.model, onClose, log });
-  const api = process.env.ANTHROPIC_API_KEY?.trim() ? new ApiEngine({ onClose, log }) : undefined;
-  if (api) log(`API fallback ready (${api.model}, effort ${api.effort}); used only after you approve it in a conversation.`);
-  const engine = new EngineRouter({ claudeCode, api });
-  worker = new Worker({ url: info.url, token: info.worker_token, engine, log, locate });
-  void worker.run();
-  return worker;
-}
-
 async function serve() {
-  const format = logFormat(); // a bad LLACER_LOG_FORMAT stops here, before anything starts
-  if (!values["no-worker"]) { apiSettings(); claudeSettings({ model: values.model }); foodWebSetting(); } // and so does a bad LLACER_API_EFFORT or LLACER_FOOD_WEB
-  const remote = remoteSettings(); // and a half-done remote access setup
-  const tiles = mapTiles(); // and a bad LLACER_MAP_TILES
-  const nudgeHours = journalNudgeHours(); // and a bad LLACER_JOURNAL_NUDGE_HOURS
-  const lan = linkListen(); // and a bad LLACER_LINK_LISTEN
-  const log = logger("server", format);
-  // Every enabled vault (and the default one) opens now; others open when a browser selects them.
-  const vaults = VaultSet.resolve({ vaultArg: vaultPath });
-  await vaults.open();
-  const v = vaults.default().local; // the journal nudge watches the default vault
-  // Toasts on the PC itself (Windows); a container has no desktop to show them on.
-  const toasts = process.platform === "win32" && !remote?.proxy ? windowsToasts(() => `${server.browserOrigin}/?journal`, log) : null;
-  const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier: toasts, log }) : null;
-  const server = new LlacerServer(vaults, { browserToken: await browserToken(values["new-token"]), remote, log, mapTiles: tiles, nudge, linkListen: lan });
-  await server.start(values.port ? Number(values.port) : Number(process.env.PORT) || 4823);
-  nudge?.start();
-  if (remote?.proxy) {
-    // No browser on this machine (a container): the launch link only works from inside it.
-    log(`llacer: ${remote.origin} through a TLS-ending proxy, which reaches llacer over HTTP on ${remote.proxy.host}:${server.proxyPort}. Signing in with a passkey. Remote unlocks last ${remote.unlockMinutes} minute${remote.unlockMinutes === 1 ? "" : "s"}.`,
-      { origin: remote.origin, listen: `${remote.proxy.host}:${server.proxyPort}` });
-  } else {
-    log(`llacer: ${server.launchUrl}`);
-    log("This browser link signs you in and stays signed in across restarts. Ctrl+C to stop.");
-    if (remote) {
-      log(`Remote: ${remote.origin} (HTTPS on port ${server.httpsPort}), signing in with a passkey. Remote unlocks last ${remote.unlockMinutes} minute${remote.unlockMinutes === 1 ? "" : "s"}.`,
-        { origin: remote.origin, https_port: server.httpsPort });
-    }
-  }
-  if (remote && !server.auth!.passkeyCount) log("No passkeys yet: run `llacer passkey add` to add one.");
-  if (lan) log(`Links: other computers' llacer can reach this one's vaults on ${lan.host}:${server.linkPort} (codes from \`llacer link add\`).`, { link_listen: `${lan.host}:${server.linkPort}` });
-  for (const [id, why] of vaults.problems) log(`llacer: vault "${id}" isn't available: ${why}`, { level: "warn" });
-  const worker = values["no-worker"] ? null : startWorker({ url: server.origin, worker_token: server.workerToken, pid: process.pid }, format);
+  const { server, remote, stop } = await startServing({
+    vaultPath, port: values.port ? Number(values.port) : undefined, noWorker: values["no-worker"],
+    newToken: values["new-token"], claude: values.claude, model: values.model,
+  });
+  const log = logger("server", logFormat());
+  if (!remote?.proxy) log("This browser link signs you in and stays signed in across restarts. Ctrl+C to stop.");
   if (!values["no-open"] && !remote?.proxy) {
     const [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", '""', server.launchUrl]] : [process.platform === "darwin" ? "open" : "xdg-open", [server.launchUrl]];
     spawn(cmd as string, args as string[], { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true })
@@ -584,10 +536,7 @@ async function serve() {
       .unref();
   }
   await stopRequested(); // Ctrl+C, the window closing, a service stop, or scripts/start.ts asking
-  worker?.stop();
-  await nudge?.stop();
-  await server.stop();
-  vaults.close();
+  await stop();
 }
 
 async function worker() {
@@ -605,7 +554,7 @@ async function worker() {
     const next = await read().catch(() => null);
     return next ? { url: next.url, token: next.worker_token } : null;
   };
-  const w = startWorker(info, logFormat(), locate);
+  const w = startWorker(info, logFormat(), { claude: values.claude, model: values.model }, locate);
   await stopRequested();
   w.stop();
 }
