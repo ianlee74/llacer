@@ -10,13 +10,13 @@ import { FamilyGraph, isFamilyKind } from "../core/family.ts";
 import type { VaultReader } from "../core/union.ts";
 import { contactCard } from "./contact.ts";
 import { ConnectionGraph, connections } from "../core/connections.ts";
-import { endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
-import { resolveRole, roleSpan } from "../core/roles.ts";
+import { endKey, interval, localIso, normalizeDate, startKey } from "../core/time.ts";
+import { resolveRole, roleNames, roleSpan } from "../core/roles.ts";
 import { entryInterval, type TimelineItem } from "../core/vault.ts";
 import {
   EXPLORE_STREAMS, type MapTiles, type PlaceInfo, type PlacesResponse, type RoleHistory, type TagNode, type TagsResponse,
   type TimelineFacet, type TimelineLensItem, type TimelineResponse, type DateResponse, type EntryRecord, type ExploreItem, type ExploreStream, type GraphEdge, type GraphResponse,
-  type PathResponse, type PeopleCircle, type PeopleEntry, type PeoplePerson, type PeopleResponse, type RiverResponse, type RiverYearResponse, type SearchHit, type SearchResponse, type StreamCounts, type TopicRecord,
+  type PathResponse, type PeopleCircle, type PeopleEntry, type PeoplePerson, type PeopleResponse, type RiverGapTodo, type RiverMilestone, type RiverResponse, type RiverSpan, type RiverYearResponse, type SearchHit, type SearchResponse, type StreamCounts, type TopicRecord,
 } from "../shared/api.ts";
 
 const NAMED = new Set<string>(EXPLORE_STREAMS.filter((s) => s !== "other"));
@@ -40,7 +40,8 @@ function entrySlugs(meta: any): string[] {
   return [...(meta.topics ?? []), ...(meta.people ?? []), meta.written_at?.place, ...(meta.itinerary ?? []).map((s: any) => s?.place)].filter(Boolean);
 }
 
-type Item = ExploreItem & { start: string; end: string; precision?: string; about: string[]; tags: string[] };
+/** `people`: an event's own people (or a contact record's topic), unlike `about`, which adds its place and entry's topics. */
+type Item = ExploreItem & { start: string; end: string; precision?: string; about: string[]; tags: string[]; people?: string[] };
 
 /**
  * Timeline items (entries, their events, contact records' dates) with the streams each involves,
@@ -76,20 +77,26 @@ function items(vault: VaultReader, q: { from?: string; to?: string; topic?: stri
       // An event belongs where its entry was too (a place filter finds both).
       about: i.item === "event" ? [...new Set([...about, ...entryTopics])] : about,
       tags: i.tags ?? [],
+      people: i.people,
     };
   });
 }
 
-const strip = ({ start, end, precision, about, tags, ...item }: Item): ExploreItem => item;
+const strip = ({ start, end, precision, about, tags, people, ...item }: Item): ExploreItem => item;
 
 function add(counts: StreamCounts, streams: ExploreStream[]) {
   for (const s of streams) counts[s] = (counts[s] ?? 0) + 1;
 }
 
-/** Counts per year, from the first item's year to the last (empty years too, so gaps show). */
+/**
+ * Counts per year, from the first item's year to the last (empty years too, so gaps show), with
+ * the milestones to pin, the rough dates to draw as bars, and the open gap to-dos. An item counts
+ * once, in its start year.
+ */
 export async function river(vault: VaultReader): Promise<RiverResponse> {
+  const all = items(vault);
   const byYear = new Map<number, { counts: StreamCounts; items: number }>();
-  for (const i of items(vault)) {
+  for (const i of all) {
     const y = Number(i.start.slice(0, 4));
     if (!byYear.has(y)) byYear.set(y, { counts: {}, items: 0 });
     const row = byYear.get(y)!;
@@ -97,10 +104,118 @@ export async function river(vault: VaultReader): Promise<RiverResponse> {
     row.items++;
   }
   const years = [...byYear.keys()];
-  const out: RiverResponse = { years: [], hidden_private: await hiddenPrivate(vault) };
+  const out: RiverResponse = {
+    years: [], milestones: riverMilestones(vault, all), spans: riverSpans(all), gap_todos: await riverGapTodos(vault),
+    hidden_private: await hiddenPrivate(vault),
+  };
   if (!years.length) return out;
   for (let y = Math.min(...years); y <= Math.max(...years); y++) out.years.push({ year: y, ...(byYear.get(y) ?? { counts: {}, items: 0 }) });
   return out;
+}
+
+/** Event kinds pinned on the river: the facts `derivedFacts` reads, and new jobs. */
+export const MILESTONE_KINDS = ["birth", "death", "marriage", "divorce", "adoption", "graduation", "move", "job"] as const;
+const MILESTONE_SET = new Set<string>(MILESTONE_KINDS);
+/** Which pins win when there are too many: life events, then moves and jobs, then the rest. */
+const MILESTONE_RANK: Record<string, number> = { birth: 0, death: 0, marriage: 0, move: 1, job: 1, adoption: 2, divorce: 2, graduation: 2 };
+const MAX_MILESTONES = 200;
+const MAX_SPANS = 500;
+/** Immediate family, as kinship walks from the owner: parent, child, spouse or partner, sibling. */
+const IMMEDIATE = new Set(["P", "C", "S", "PC"]);
+
+const milestoneKind = (kind?: string): string | undefined => {
+  const k = (kind ?? "").trim().toLowerCase().replace(/[\s_]+/g, "-");
+  const n = k === "new-job" ? "job" : k;
+  return MILESTONE_SET.has(n) ? n : undefined;
+};
+
+/**
+ * The river's pins: dated births, deaths, marriages, moves, new jobs… of the vault owner and
+ * their immediate family (entry events and contact records' dates), and the start of each span of
+ * the owner's home role (a move) and work role (a new job). An entry event that names nobody is the
+ * owner's (the journal is first person). Private entries are already left out of `all` while locked.
+ */
+export function riverMilestones(vault: VaultReader, all: Item[] = items(vault)): RiverMilestone[] {
+  const topics = vault.allTopics();
+  const fam = new FamilyGraph(topics);
+  const self = fam.self;
+  const family = new Map<string, string>(self ? fam.kin(self, 1).filter((k) => IMMEDIATE.has(k.steps)).map((k) => [k.slug, k.title]) : []);
+
+  const events: RiverMilestone[] = [];
+  for (const i of all) {
+    if (i.kind !== "event") continue;
+    const what = milestoneKind(i.what);
+    if (!what) continue;
+    const named = i.people ?? [];
+    let who: string | undefined;
+    if (!named.length) {
+      if (!i.entry_id) continue; // a contact record's date always names its record
+    } else if (self && named.includes(self)) {
+      who = undefined;
+    } else {
+      const kin = named.find((s) => family.has(s));
+      if (!kin) continue;
+      who = family.get(kin);
+    }
+    const { about, tags, people, precision, start, end, ...item } = i;
+    events.push({ ...item, what, start: day(start), end: day(end), who });
+  }
+
+  // Role starts: the owner's homes and workplaces.
+  const roleKinds: Record<string, { what: string; title: (t: string) => string }> = {
+    home: { what: "move", title: (t) => `Moved to ${t}` },
+    work: { what: "job", title: (t) => `Started at ${t}` },
+  };
+  const roles: RiverMilestone[] = [];
+  for (const t of topics) {
+    for (const r of t.meta.roles ?? []) {
+      if (!r.from) continue;
+      const name = roleNames(r).find((n) => n in roleKinds);
+      if (!name) continue;
+      let iv: { start: string; end: string };
+      try { iv = interval(String(r.from), r.from_precision); } catch { continue; }
+      const start = day(iv.start), end = day(iv.end);
+      roles.push({
+        kind: "event", id: `role:${t.meta.slug}:${r.from}`, topic: t.meta.slug, title: roleKinds[name].title(t.meta.title),
+        date: String(r.from), fuzzy: !DAY_PRECISE.has(r.from_precision) || start !== end ? true : undefined,
+        what: roleKinds[name].what, streams: [streamOf(t.meta.type)], vault: multi(vault) ? topicVaults(vault, t.meta.slug)?.[0] : undefined,
+        start, end,
+      });
+    }
+  }
+
+  // An event and a role start of the same kind in the same month are one pin: the event.
+  const month = (m: RiverMilestone) => `${m.what}|${m.start.slice(0, 7)}`;
+  const covered = new Set(events.map(month));
+  const byId = new Map<string, RiverMilestone>();
+  for (const m of [...events, ...roles.filter((r) => !covered.has(month(r)))]) if (!byId.has(m.id)) byId.set(m.id, m);
+
+  return [...byId.values()]
+    .sort((a, b) => (MILESTONE_RANK[a.what] ?? 9) - (MILESTONE_RANK[b.what] ?? 9) || a.start.localeCompare(b.start))
+    .slice(0, MAX_MILESTONES)
+    .sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
+}
+
+const ROUGH = new Set(["year", "decade", "approx"]);
+const daysOf = (s: { start: string; end: string }) => (Date.parse(day(s.end)) - Date.parse(day(s.start))) / 86_400_000;
+
+/** Items with a rough date (year, decade or approx, or running across years): the river's blurred bars. */
+function riverSpans(all: Item[]): RiverSpan[] {
+  return all
+    .filter((i) => (i.precision && ROUGH.has(i.precision)) || i.start.slice(0, 4) !== i.end.slice(0, 4))
+    .map(({ about, tags, people, precision, start, end, ...item }): RiverSpan => ({ ...item, start: day(start), end: day(end), precision: precision ?? "range" }))
+    .sort((a, b) => daysOf(a) - daysOf(b) || a.start.localeCompare(b.start))
+    .slice(0, MAX_SPANS)
+    .sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
+}
+
+/** Open gap to-dos with a period, as year ranges (to-dos aren't private, so locked or not). */
+async function riverGapTodos(vault: VaultReader): Promise<RiverGapTodo[]> {
+  return (await vault.todos.all())
+    .map((t) => t.meta)
+    .filter((m) => m.status === "open" && m.todo_type === "gap" && m.gap_from)
+    .map((m) => ({ id: m.id, title: m.title, from: Number(m.gap_from!.slice(0, 4)), to: Number((m.gap_to ?? m.gap_from!).slice(0, 4)) }))
+    .sort((a, b) => a.from - b.from || a.to - b.to);
 }
 
 /** One year by month. Items whose date spans more than one month count as "undated" in it. */
@@ -386,7 +501,7 @@ export async function timelineLens(vault: VaultReader, q: TimelineLensQuery): Pr
   }
   const topicTitle = (s: string) => topics.get(s)?.meta.title;
   return {
-    items: shown.map(({ about, tags, ...i }): TimelineLensItem => i),
+    items: shown.map(({ about, tags, people, ...i }): TimelineLensItem => i),
     total: inWindow.length,
     sampled: shown.length < inWindow.length || undefined,
     first: filtered.length ? day(filtered.reduce((m, i) => (i.start < m ? i.start : m), filtered[0].start)) : undefined,
