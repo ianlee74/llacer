@@ -10,6 +10,27 @@ const LABELS: Record<OrbState, string> = {
   idle: "Talk to llacer", listening: "Listening. Tap to send", thinking: "llacer is thinking", speaking: "Speaking. Tap to stop", muted: "Voice unavailable",
 };
 
+/**
+ * The orb is gone once voice mode opens, so the long-press's release lands on whatever is under
+ * the pointer (Explore's canvas, the voice card). That release, and the click after it, are
+ * stopped before anything sees them: they mustn't select, pan or interrupt.
+ */
+function swallowRelease() {
+  const stop = (e: Event) => { e.stopPropagation(); e.preventDefault(); };
+  const done = () => {
+    clearTimeout(safety);
+    window.removeEventListener("pointerup", released, true);
+    window.removeEventListener("pointercancel", released, true);
+    window.removeEventListener("click", stop, true);
+  };
+  // The click (if any) follows the pointerup in the same task: stop listening just after it.
+  const released = (e: Event) => { stop(e); setTimeout(done, 0); };
+  window.addEventListener("pointerup", released, true);
+  window.addEventListener("pointercancel", released, true);
+  window.addEventListener("click", stop, true);
+  const safety = window.setTimeout(done, 30_000);
+}
+
 /** The idle orb's tooltip mentions the hold, which has no keyboard equivalent on the orb itself. */
 const IDLE_TIP = "Tap to talk · hold for voice mode";
 
@@ -29,6 +50,7 @@ export function Orb(props: {
     clearTimeout(hold.current.timer);
     hold.current.timer = window.setTimeout(() => {
       hold.current.held = true;
+      swallowRelease();
       props.onLongPress();
     }, LONG_PRESS_MS);
   };
