@@ -13,7 +13,7 @@
 2. **Configure Vitest.** Create `web/vitest.config.ts` (React plugin, jsdom, include
    `test/**/*.test.{ts,tsx}`, setup file, `restoreMocks`). Create `web/test/setup.ts` with the
    `cleanup()` afterEach, the stubs for `scrollIntoView` and `matchMedia`, the `fetch` that
-   throws, and the storage clearing. Add `"test"` and `"vitest.config.ts"` to `include` in
+   throws, and the storage clearing. Use `clearMocks: true`, not `restoreMocks`. Add `"test"` and `"vitest.config.ts"` to `include` in
    `web/tsconfig.json`. Add a throwaway `web/test/smoke.test.tsx` that renders `<p>hi</p>`.
    - Files: `web/vitest.config.ts`, `web/test/setup.ts`, `web/tsconfig.json`.
    - Check: `npm --prefix web test` passes, and `npm --prefix web run typecheck` passes. If either

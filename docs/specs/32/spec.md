@@ -1,7 +1,7 @@
 ---
 issue: 32
 type: Feature
-risk: low
+risk: medium
 files_touched:
   - package.json
   - web/package.json
@@ -26,8 +26,9 @@ runs every check: the server tests, the root typecheck, the web typecheck and th
 stops at the first failure. Document it in `CONTRIBUTING.md`.
 
 ## Scope
-- A test runner in `web/`: Vitest, `@testing-library/react` and `jsdom` as exact-pinned
-  devDependencies, with a `test` script (`vitest run`).
+- A test runner in `web/`, added as exact-pinned devDependencies: `vitest`,
+  `@testing-library/react`, `@testing-library/dom` (a peer dependency of Testing Library for
+  React 16) and `jsdom`. That's four packages, plus a `test` script (`vitest run`).
 - `web/vitest.config.ts`, kept apart from `web/vite.config.ts` so the build config and its
   service-worker plugin stay as they are.
 - Tests under `web/test/` for five flows: chat streaming and chips, the unlock dialog, editing
@@ -71,7 +72,10 @@ fail with npm's or tsc's own "not found" error. `CONTRIBUTING.md` says to run
 - `test.environment: "jsdom"`.
 - `test.include: ["test/**/*.test.{ts,tsx}"]`.
 - `test.setupFiles: ["test/setup.ts"]`.
-- `test.restoreMocks: true`.
+- `test.clearMocks: true`. This clears every `vi.fn()`'s call history between tests, so
+  assertions like "called once" don't leak from one test into the next. Each file sets its stubs'
+  return values in a `beforeEach`. Don't rely on `restoreMocks`: in Vitest 3 and later it only
+  restores `vi.spyOn` originals.
 - Cleanup after each test: call `cleanup()` from Testing Library in an `afterEach` in
   `setup.ts`, because Vitest's globals are off.
 
@@ -92,10 +96,19 @@ breaking the tests. Data is invented only: projects like "Northwind Labs" and "G
 people like Maya Ortiz and Priya Raman, and `example.com` addresses.
 
 ### Mocking
-Each test file calls `vi.mock("../src/api.ts", …)`. It keeps the real error classes
-(`Locked`, `NotFound`, `NotSignedIn`, `Unreachable`, `PasskeyNeeded`, `Conflict`) via
-`vi.importActual`, and replaces `api`, `follow`, `passkeys` and `passkeyUnlock` with `vi.fn()`
-stubs. Claude, the server and the network are never involved.
+Each test file calls `vi.mock("../src/api.ts", async () => ({ ...actual, api, follow,
+passkeys, passkeyUnlock }))`, where `actual` comes from `vi.importActual`.
+- Everything else stays real: the error classes (`Locked`, `NotFound`, `NotSignedIn`,
+  `Unreachable`, `PasskeyNeeded`, `Conflict`), `PRIORITIES` (which `Todos.tsx` imports from
+  `api.ts`), `EXPLORE_STREAMS`, `FIX_CLAUDE_CODE`, `noteActivity` and the vault-selection
+  functions.
+- `api` is a nested object of `vi.fn()` stubs, covering only what each file needs: for example
+  `api.unlock`, `api.send`, `api.job`, `api.conversation`, `api.refs`, and `api.work.hub`,
+  `editEntry`, `entry`, `saveDraft`, `appendDraft`, `orderTodos`, `todos` and `patchTodo`.
+- `api.refs` resolves to `{ topics: {}, entries: {} }` in every file that renders a `Chip`.
+  `RefsProvider` calls it 60 ms after a chip mounts.
+
+Claude, the server and the network are never involved.
 
 ### The tests
 
@@ -117,39 +130,46 @@ stubs. Claude, the server and the network are never involved.
 - A message sent while a turn is still going shows as a queued bubble. `api.send` isn't called
   again until `end`, and then it's called once with the queued text.
 - A `result` event with `ok: false` and `error: "Something broke"` shows that error on the reply.
-- A reply whose Markdown has a `llacer:` link (for example
-  `[Maya Ortiz](llacer:topic/people/maya-ortiz)`) renders a chip button labelled "Maya Ortiz".
-  Use the same link form `parseLlacerLink` accepts, wrapped in `RefsProvider` so the chip can be
-  clicked; clicking it calls `onOpen` with that target.
+- A reply whose text has a `llacer:` link, `[Maya Ortiz](llacer:topic/maya-ortiz)`, renders a
+  chip button labelled "Maya Ortiz". The slug has no `/`, because `parseLlacerLink` doesn't
+  accept one. The harness wraps everything in `RefsProvider`, and clicking the chip calls
+  `onOpen` with `{ kind: "topic", id: "maya-ortiz" }`.
+- The tool list is `aria-label="What llacer did"`. Query it by that role and name.
 
 **2. Unlock dialog** (`unlock.test.tsx`: `UnlockDialog` in `Dialogs.tsx`)
-- `passkeyUnlock.state` rejects, so the dialog falls back to asking for the passphrase.
-- Typing a passphrase and submitting calls `api.unlock("correct horse", undefined, undefined)`,
-  then `onUnlocked`.
-- Submitting with an empty passphrase calls nothing.
+- `passkeyUnlock.state` rejects, so the dialog falls back to asking for the passphrase (the field
+  labelled "Vault passphrase").
+- Typing "correct horse" and clicking "Unlock" calls
+  `api.unlock("correct horse", undefined, undefined)`, then `onUnlocked`.
+- With the field empty, "Unlock" is disabled and nothing is called.
 - `api.unlock` rejecting with `Error("Wrong passphrase.")` shows "Wrong passphrase.", keeps the
   dialog open and doesn't call `onUnlocked`.
 - A response with `unlocked: ["home"]` and `still_locked: ["work"]` (vaults named "Home" and
-  "Work") calls `onProgress`, not `onUnlocked`. The dialog shows "Home unlocked." and asks for
-  Work's passphrase. Submitting again calls `api.unlock(…, "work", true)`, and then
-  `onUnlocked`.
+  "Work") calls `onProgress`, not `onUnlocked`. The dialog then shows "✓ Home unlocked. Work uses
+  a different passphrase…", the field "Passphrase for Work" and the button "Unlock Work".
+  Submitting again calls `api.unlock(…, "work", true)` ("Remember" is ticked by default), and
+  then `onUnlocked`.
 
 **3. Work entry edit and append** (`entries.test.tsx`: `EntryCard` and `DraftCard` in
 `Entries.tsx`)
 - `EntryCard` in view mode shows the body as Markdown, and the project selector is read-only.
   This also guards the #23 behaviour.
-- Clicking "Edit <title>" opens the editor with the body. Typing, then waiting past the autosave
-  delay (fake timers, or `waitFor`), calls `api.work.editEntry(id, { body, expected_rev })`, and
-  `onChanged` gets the result.
+- Clicking "Edit <title>" opens the editor: a textarea labelled "Text of <title>", holding the
+  body. After typing, once the 900 ms autosave delay has passed (`useAutosave`, using fake timers
+  or `waitFor`), it calls `api.work.editEntry(id, { body, expected_rev })`. `onChanged` gets the
+  result, and the save badge reads "Saved …".
 - "Done" saves anything still unsaved and closes the editor.
 - `editEntry` rejecting with a real `Conflict` shows "This entry changed somewhere else." with
-  "Load theirs" and "keep mine".
-- `DraftCard`: clicking append (use the button's label as `Entries.tsx` renders it) saves the
-  draft first, then calls `api.work.appendDraft(id)`. `onAppended` gets the entry and the count
-  of to-dos created.
-- `appendDraft` rejecting shows the error, and the append button works again.
+  "Load theirs" and "keep mine", and the badge reads "Changed elsewhere".
+- `DraftCard` without `review`: clicking "Append to log" saves the draft first (`saveDraft`, only
+  if something changed), then calls `api.work.appendDraft(id)`. `onAppended` gets the entry and
+  `todos_created.length`.
+- `appendDraft` rejecting shows the error, and "Append to log" works again.
 
 **4. To-do ordering** (`todos.test.tsx`: `TodoItems` in `Todos.tsx`)
+- Each to-do's grip is a button labelled `Move "<title>" (Alt ↑ / ↓)`. The keyboard handler is
+  on the grip, and the drag handlers are on the row around it. The to-dos have no
+  `review.going`, so no polling timer starts.
 - Three to-dos A, B, C. Alt+ArrowDown on A's grip reorders the list on screen to B, A, C, and
   calls `api.work.orderTodos(["B","A","C"], false)`.
 - Alt+ArrowUp on the first to-do, or Alt+ArrowDown on the last, does nothing and doesn't call
@@ -158,7 +178,7 @@ stubs. Claude, the server and the network are never involved.
   nothing. Moving A down saves only that group's order: `orderTodos(["B","A"], true)`.
 - Dragging and dropping (`fireEvent.dragStart` on A, `dragOver`, then `drop` on C, with a stub
   `dataTransfer`) gives the order B, C, A.
-- With `reorder={false}`, no grip is offered.
+- With `reorder={false}`, no grip button is rendered.
 - `orderTodos` rejecting calls `onError` with its message.
 - `sameDayAndPriority` and `PRIORITY_RANK`: a P0 to-do groups with every other P0 in its vault,
   whatever the date, and P0 ranks before P1, which ranks before none.
@@ -171,6 +191,9 @@ stubs. Claude, the server and the network are never involved.
   `tab="history"`, History is selected and the sparkline isn't shown.
 - Clicking a tab calls `go` with `"overview"`, `"history"`, `"todos"` or `{ page: "goals" }`.
 - `api.work.hub` rejecting shows its error message.
+- The Overview tab fetches nothing beyond the hub, but its chips call `api.refs`, which is
+  stubbed. Tests don't open History, To-dos or page tabs, because those fetch more (History, the
+  entries; To-dos, `api.work.todos`). They only check that `go` gets the right value.
 
 ## Edge cases
 - **TypeScript 7 typechecking the tests.** `web/tsconfig.json` has `types: ["vite/client",
@@ -187,8 +210,11 @@ stubs. Claude, the server and the network are never involved.
 - **`npm run web:build`.** It runs `tsc -p .`, which now also typechecks `web/test`. That needs
   the devDependencies, which a build installs anyway (Vite is a devDependency). The bundle is
   unchanged, because nothing under `web/src` imports the tests.
-- **The Dockerfile.** If it copies `web/` and builds, it now also typechecks `web/test`. Check
-  that `docker build` still works, or that the Dockerfile builds after a full `npm ci` in `web/`.
+- **The Dockerfile.** The `web` stage runs a full `npm ci` (devDependencies included), copies
+  all of `web/` and runs `npm run build`. So the image build now also typechecks `web/test`, and
+  the test packages are installed in that stage. That works, but it adds install time. The final
+  image copies only `web/dist`, so its size doesn't change. Neither file needs editing, and a
+  test type error now also fails `docker build`. That's intended.
 - **Module state.** `chat.ts` keeps a module-level key counter. Tests assert on text and roles,
   never on keys.
 - **Private-terms guard.** Test data must pass `npm run check:private`.
@@ -203,8 +229,11 @@ stubs. Claude, the server and the network are never involved.
 - `npm --prefix web ls vite` shows a single Vite.
 
 ## Risks
-- **Dependency weight and supply chain (medium).** Vitest, Testing Library and jsdom add many
-  transitive packages to `web/`, though only as devDependencies. Mitigations: exact pins
+The overall risk is medium. No app code changes, but four new dev dependencies on very new majors
+are what could go wrong.
+
+- **Dependency weight and supply chain (medium).** Vitest, the two Testing Library packages and
+  jsdom add many transitive packages to `web/`, though only as devDependencies. Mitigations: exact pins
   published at least two weeks earlier, and no jest-dom or user-event. The PR says why each one
   is needed.
 - **Vitest/Vite 8/TS 7 compatibility (medium).** These are very new majors. Mitigation: the
