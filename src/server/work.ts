@@ -5,7 +5,7 @@ import { momentKey, type LocalVault } from "../core/vault.ts";
 import type { EntryRef } from "../core/store.ts";
 import type { Entry, EntryMeta } from "../core/types.ts";
 import { ConflictError } from "../core/work.ts";
-import { addDays, localIso, normalizeDate } from "../core/time.ts";
+import { addDays, endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
 import { TODO_SORTS, TODO_STATUSES, type TodoMeta } from "../core/todos.ts";
 import { slugify } from "../core/util.ts";
 import { plainParts } from "../shared/private-parts.ts";
@@ -68,7 +68,7 @@ function workTodo(vault: LocalVault, m: Partial<TodoMeta> & { id: string }): Wor
   return {
     id: m.id, todo_type: m.todo_type!, status: m.status!, title: m.title!, created: m.created!, due: m.due, priority: m.priority,
     order: m.order, project: projectOf(vault, m), about_entries: m.about_entries, tags: m.tags?.length ? m.tags : undefined,
-    flags: m.flags?.length ? m.flags : undefined,
+    flags: m.flags?.length ? m.flags : undefined, gap_from: m.gap_from, gap_to: m.gap_to,
   };
 }
 
@@ -297,11 +297,20 @@ function todoView(vault: LocalVault, r: { todo: TodoMeta } | TodoMeta): WorkTodo
 
 async function addTodo(vault: LocalVault, b: any): Promise<WorkTodo> {
   if (b.project) project(vault, String(b.project));
+  const gap = b.todo_type === "gap";
+  // A gap to-do's missing period (the Explore river's "Add a gap to-do"); other kinds ignore it.
+  const gapDate = (v: unknown) => {
+    if (!gap || v === undefined || v === null || v === "") return undefined;
+    try { return normalizeDate(String(v)); } catch { throw new WorkError(400, "Bad gap date."); }
+  };
+  const gap_from = gapDate(b.gap_from), gap_to = gapDate(b.gap_to);
+  if (gap_from && gap_to && endKey(gap_to) < startKey(gap_from)) throw new WorkError(400, "The gap ends before it starts.");
   const r = await vault.todos.add({
     todo_type: b.todo_type ?? "task", title: String(b.title ?? ""), due: str(b.due), priority: b.priority, origin: "manual", author: "me",
     about_topics: b.project ? [String(b.project)] : undefined, about_entries: Array.isArray(b.about_entries) ? b.about_entries.map(String) : undefined,
-    // Added on the Projects view without a project: still a work to-do.
-    tags: Array.isArray(b.tags) ? b.tags.map(String) : b.project ? undefined : ["work"], details: str(b.notes),
+    // Added on the Projects view without a project: still a work to-do (a gap to-do isn't work).
+    tags: Array.isArray(b.tags) ? b.tags.map(String) : b.project || gap ? undefined : ["work"], details: str(b.notes),
+    gap_from, gap_to,
   });
   // `added`: it's new, not an identical open one already there (the server has llacer look it over).
   return { ...todoView(vault, r.todo), ...(r.created ? { added: true as const } : {}) };

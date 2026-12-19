@@ -595,6 +595,45 @@ button.kbd { cursor: pointer; }
 .rv-hatch-line { stroke: var(--fg-3); stroke-width: 1; opacity: .45; }
 .rv-gap rect { fill: url(#rv-hatch); stroke: var(--line-strong); stroke-dasharray: 3 4; }
 .rv-gap text { font: 500 10.5px var(--f-mono); fill: var(--fg-2); }
+.rv-gap:hover rect { stroke: var(--accent); }
+.rv-gap.rough rect { stroke: none; opacity: .5; }
+.rv-gap.rough text { fill: var(--fg-3); }
+.rv-gap.todo text { fill: var(--accent); }
+/* rough-date bars and milestone pins, under the axis */
+.rv-bar { cursor: pointer; }
+.rv-bar rect:not(.hit) { opacity: .55; }
+.rv-bar.priv rect:not(.hit) { fill: var(--t-private); }
+.rv-bar:hover rect:not(.hit) { opacity: .9; }
+.rv-bar .hit, .rv-pin .hit { fill: transparent; stroke: none; }
+.rv-clipped { font: 600 9px var(--f-mono); fill: var(--fg-2); pointer-events: none; }
+.rv-pin { cursor: pointer; --pin: var(--accent); }
+.rv-pin.move { --pin: var(--t-places); }
+.rv-pin.priv { --pin: var(--t-private); }
+.rv-pin line { stroke: var(--pin); stroke-width: 1.2; }
+.rv-pin circle:not(.hit) { fill: var(--pin); stroke: var(--pin); stroke-width: 1.5; }
+.rv-pin.hollow circle:not(.hit) { fill: var(--bg); }
+.rv-pin text { font: 400 10.5px var(--f-body); fill: var(--fg-2); }
+.rv-pin:hover text { fill: var(--accent); }
+.rv-more { margin: 2px 12px 0; }
+/* the gap menu */
+.rv-gapmenu {
+  position: absolute; top: 30px; z-index: 4; display: grid; gap: 8px; padding: 10px 12px; background: var(--surface-solid);
+  border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 12px 30px rgba(0, 0, 0, .3); font-size: 13px; box-sizing: border-box;
+}
+.rv-gapmenu-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.rv-gapmenu-head b { font: 600 12.5px var(--f-mono); }
+.rv-gapmenu p { margin: 0; }
+.rv-gapmenu .btn-ghost { width: 100%; text-align: left; }
+.rv-gapdone { color: var(--fg-2); }
+.rv-gaperr { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rv-data-h { font: 500 11px var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3); margin: 18px 0 4px; }
+.rv-table.left th, .rv-table.left td { text-align: left; }
+.rv-table .linkbtn.priv { color: var(--t-private); }
+.rv-gaplist { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.rv-gaplist li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.rv-gaplist li > span:first-child { margin-right: auto; }
+.rv-gaplist .btn-ghost, .rv-gapmenu .btn-ghost { padding: 6px 12px; font-size: 13px; }
+.rv-gaplist .btn-ghost:disabled, .rv-gapmenu .btn-ghost:disabled { opacity: .6; cursor: default; }
 .rv-sel { fill: var(--accent-soft); stroke: var(--accent); stroke-dasharray: 2 3; }
 .rv-now line { stroke: var(--live); stroke-width: 1.5; }
 .rv-now text { font: 600 10px var(--f-mono); fill: var(--live); letter-spacing: .1em; }

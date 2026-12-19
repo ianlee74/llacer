@@ -41,6 +41,8 @@ export interface VaultReader {
   allTopics(): Topic[];
   topicMap(): Map<string, Topic>;
   getTopic(slug: string): Topic | undefined;
+  /** To-dos, read only (a union: every vault's). */
+  readonly todos: { all(): Promise<Todo[]> };
   getEntry: LocalVault["getEntry"];
   loadEntry: LocalVault["loadEntry"];
   revealBody: LocalVault["revealBody"];
@@ -333,6 +335,11 @@ export class UnionView implements VaultReader {
   /** Every vault's goals, for the timeline (goals are set and scored per vault, through its own vault). */
   get goals(): Pick<LocalVault["goals"], "dates"> {
     return { dates: () => this.members.flatMap((m) => m.vault.goals?.dates() ?? []) };
+  }
+
+  /** Every vault's to-dos, read only (one vault's trouble doesn't hide the rest). */
+  get todos(): { all(): Promise<Todo[]> } {
+    return { all: async () => (await Promise.all(this.members.map((m) => m.vault.todos.all().catch(() => [] as Todo[])))).flat() };
   }
 
   // Borrowed from LocalVault (below).

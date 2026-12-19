@@ -629,3 +629,41 @@ test("a to-do added in the web app is looked over once, in the background; openi
     await close();
   }
 });
+
+test("a gap to-do from the river keeps its period and isn't a work to-do", async () => {
+  const { api, close } = await setup({ worker: false });
+  try {
+    const add = (body: object) => api("/api/work/todos", { method: "POST", body: JSON.stringify(body) });
+    const gap = { title: "Write about 2019–2021", todo_type: "gap", gap_from: "2019", gap_to: "2021" };
+    const r = await add(gap);
+    assert.equal(r.status, 200);
+    assert.equal(r.data.added, true);
+    assert.equal(r.data.todo_type, "gap");
+    assert.equal(r.data.gap_from, "2019");
+    assert.equal(r.data.gap_to, "2021");
+    const shown = (await api(`/api/work/todos/${r.data.id}`)).data;
+    assert.equal(shown.gap_from, "2019");
+    assert.equal(shown.gap_to, "2021");
+    assert.equal(shown.tags, undefined, "no work tag on a gap to-do");
+
+    // The same again: the one already there.
+    const again = (await add(gap)).data;
+    assert.equal(again.id, r.data.id);
+    assert.equal(again.added, undefined);
+
+    const bad = await add({ title: "Write about soon", todo_type: "gap", gap_from: "soon" });
+    assert.equal(bad.status, 400);
+    assert.match(bad.data.error, /Bad gap date/);
+    const backwards = await add({ title: "Write about 2021–2019", todo_type: "gap", gap_from: "2021", gap_to: "2019" });
+    assert.equal(backwards.status, 400);
+    assert.match(backwards.data.error, /ends before it starts/);
+
+    // Other kinds ignore the period; a task with no project is still work.
+    const task = await add({ title: "Call the bus company", todo_type: "task", gap_from: "2019" });
+    assert.equal(task.status, 200);
+    assert.equal(task.data.gap_from, undefined);
+    assert.deepEqual(task.data.tags, ["work"]);
+  } finally {
+    await close();
+  }
+});
