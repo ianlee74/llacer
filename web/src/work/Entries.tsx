@@ -231,6 +231,16 @@ export function EntryCard({ entry, projects, onChanged, onClosed, onDeleted, onD
   // conflict (or this a stale write). The server checks end ≥ start and keeps the earlier version.
   const [timeConflict, setTimeConflict] = useState(false);
   const lastTimes = useRef<TimesPatch | null>(null);
+  /** A time save under way: leaving a field by clicking Done starts it, and Done waits for it. */
+  const pendingTimes = useRef<Promise<TimesResult> | null>(null);
+  /** The entry as the last time save returned it (what Done reports, rather than the props then). */
+  const timesSaved = useRef<WorkEntry | null>(null);
+  function onTimes(patch: TimesPatch): Promise<TimesResult> {
+    const p = saveTimes(patch);
+    pendingTimes.current = p;
+    void p.finally(() => { if (pendingTimes.current === p) pendingTimes.current = null; });
+    return p;
+  }
   async function saveTimes(patch: TimesPatch): Promise<TimesResult> {
     if (entry.body !== undefined && !(await auto.flush())) return "conflict";
     try {
@@ -239,6 +249,7 @@ export function EntryCard({ entry, projects, onChanged, onClosed, onDeleted, onD
       changed.current = true;
       setNotice("");
       setTimeConflict(false);
+      timesSaved.current = next;
       onChanged(next);
       return "ok";
     } catch (err) {
@@ -253,7 +264,7 @@ export function EntryCard({ entry, projects, onChanged, onClosed, onDeleted, onD
   }
   /** The day the entry was on when the editor opened: a start on another day moves it on Done. */
   const openedOn = useRef(entry.occurred.slice(0, 10));
-  useEffect(() => { if (editing) openedOn.current = entry.occurred.slice(0, 10); }, [editing]);
+  useEffect(() => { if (editing) { openedOn.current = entry.occurred.slice(0, 10); timesSaved.current = null; } }, [editing]);
   const moves = onClosed && entry.occurred.slice(0, 10) !== openedOn.current ? `Moves to ${dayLabel(entry.occurred)} when you're done.` : undefined;
 
   async function reload() {
@@ -266,6 +277,7 @@ export function EntryCard({ entry, projects, onChanged, onClosed, onDeleted, onD
     onChanged(fresh);
   }
   async function close() {
+    if (pendingTimes.current) await pendingTimes.current;
     const s = mentioned();
     if (s) await meta({ project: s });
     if (!(await auto.flush())) return;
@@ -275,7 +287,9 @@ export function EntryCard({ entry, projects, onChanged, onClosed, onDeleted, onD
       changed.current = false;
       await tagging.start().catch((err) => setNotice((err as Error).message));
     }
-    onClosed?.(entry);
+    // The start as last saved: the props may not have caught up with a save Done waited for.
+    const saved = timesSaved.current;
+    onClosed?.(saved ? { ...entry, occurred: saved.occurred, end: saved.end } : entry);
   }
   async function remove() {
     if (!sure) { setSure(true); return; }
@@ -339,7 +353,7 @@ export function EntryCard({ entry, projects, onChanged, onClosed, onDeleted, onD
         )}
         {editing
           ? <>
-              {entry.occurred.length >= 10 && <TimesRow entry={entry} onSave={saveTimes} moves={moves} />}
+              {entry.occurred.length >= 10 && <TimesRow entry={entry} onSave={onTimes} moves={moves} />}
               <MdEditor value={text} onChange={setText} mode={mode} onMode={setMode} label={`Text of ${entry.title}`} autoFocus privateParts={!entry.private}
                 onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); void close(); } }} />
               {!entry.private && <PartsNote text={text} onChange={setText} onUnlock={onUnlock} />}
@@ -409,6 +423,9 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
   const [startVal, setStartVal] = useState("");
   /** Escape: the start stays as it was (the input's blur doesn't save). */
   const skipStart = useRef(false);
+  /** The start being saved (leaving the input by clicking Append starts it; Append waits for it). */
+  const pendingStart = useRef<Promise<void> | null>(null);
+  const startSaved = () => pendingStart.current ?? Promise.resolve();
   function openStart() {
     skipStart.current = false;
     setStartVal(draft.started.slice(0, 16));
@@ -433,6 +450,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
     setBusy(true);
     setError("");
     try {
+      await startSaved();
       if (!(await auto.flush())) throw new Error("Save the draft first.");
       const r = await api.work.appendDraft(draft.id);
       onAppended(r.entry, r.todos_created.length);
@@ -443,6 +461,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
   }
   async function discard() {
     if (!confirm) { setConfirm(true); return; }
+    await startSaved();
     if (draft.conversation) await api.archiveConversation(draft.conversation, true).catch(() => {});
     await api.work.discardDraft(draft.id).catch(() => {});
     onDiscarded();
@@ -453,6 +472,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
     setBusy(true);
     setError("");
     try {
+      await startSaved();
       if (!(await auto.flush())) throw new Error("Save the draft first.");
       if (!text.trim() && !title.trim()) throw new Error("Write something first.");
       const conversation = globalThis.crypto?.randomUUID?.() ?? `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -544,7 +564,8 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
         <div className="bfoot">
           <span className="fine">
             {editStart
-              ? <label className="bstart">Start <input type="datetime-local" value={startVal} autoFocus aria-label="Start" onChange={(e) => setStartVal(e.target.value)} onBlur={() => void commitStart()}
+              ? <label className="bstart">Start <input type="datetime-local" value={startVal} autoFocus aria-label="Start" onChange={(e) => setStartVal(e.target.value)}
+                  onBlur={() => { const p = commitStart(); pendingStart.current = p; void p.finally(() => { if (pendingStart.current === p) pendingStart.current = null; }); }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
                     if (e.key === "Escape") { e.preventDefault(); skipStart.current = true; e.currentTarget.blur(); }
