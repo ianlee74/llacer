@@ -13,7 +13,7 @@ import path from "node:path";
 import { parseDoc, stringifyDoc, wikilinks } from "./frontmatter.ts";
 import { decryptText, encryptText } from "./crypto.ts";
 import { localIso, pathStamp } from "./time.ts";
-import { atomicWrite, slugify, toPosix, ulid, uniq } from "./util.ts";
+import { atomicWrite, isGuideFile, safeSlug, slugify, toPosix, ulid, uniq } from "./util.ts";
 import type { LocalVault } from "./vault.ts";
 
 export const HISTORY_DIR = ".llacer/history";
@@ -297,7 +297,7 @@ export class Templates {
     try {
       names = await readdir(this.vault.p(TEMPLATES_DIR));
     } catch { /* none yet */ }
-    for (const n of names.filter((n) => n.endsWith(".md") && !n.startsWith("."))) {
+    for (const n of names.filter((n) => n.endsWith(".md") && !n.startsWith(".") && !isGuideFile(n))) {
       const t = await this.read(n.slice(0, -3));
       if (t) own.set(t.slug, t);
     }
@@ -323,9 +323,11 @@ export class Templates {
   /** Creates or changes a template (changing a built-in saves your own copy). */
   async save(input: { slug?: string; name: string; type?: string; project?: string; panel?: boolean; body: string }): Promise<Template> {
     if (!input.name?.trim()) throw new Error("A template needs a name.");
-    const slug = input.slug ? slugify(input.slug, 60) : slugify(input.name, 60);
+    const slug = safeSlug(input.slug ? slugify(input.slug, 60) : slugify(input.name, 60));
     if (!slug) throw new Error("A template needs a name with letters or digits.");
-    const meta = Object.fromEntries(Object.entries({ name: input.name.trim(), type: input.type || undefined, project: input.project || undefined, panel: input.panel || undefined }).filter(([, v]) => v !== undefined));
+    const before = existsSync(this.file(slug)) ? parseDoc<any>(await readFile(this.file(slug), "utf8")).meta : {};
+    const own = Object.fromEntries(Object.entries({ name: input.name.trim(), type: input.type || undefined, project: input.project || undefined, panel: input.panel || undefined }).filter(([, v]) => v !== undefined));
+    const meta = { ...own, ...otherFields(before, TEMPLATE_KEYS) };
     await mkdir(this.vault.p(TEMPLATES_DIR), { recursive: true });
     await atomicWrite(this.file(slug), stringifyDoc(meta, input.body));
     return (await this.read(slug))!;
@@ -383,7 +385,7 @@ export class ProjectPages {
       throw err;
     }
     const pages: PageMeta[] = [];
-    for (const n of names.filter((n) => n.endsWith(".md") && !n.startsWith("."))) {
+    for (const n of names.filter((n) => n.endsWith(".md") && !n.startsWith(".") && !isGuideFile(n))) {
       const p = await this.read(project, n.slice(0, -3)).catch(() => null);
       if (p) pages.push({ slug: p.slug, title: p.title, order: p.order, created: p.created, updated: p.updated });
     }
@@ -404,6 +406,7 @@ export class ProjectPages {
       created: String(meta.created ?? ""), updated: String(meta.updated ?? ""), body, rev: "",
     };
     p.rev = revOf(pageMeta(p), body);
+    pageExtras.set(p, otherFields(meta, PAGE_KEYS));
     return p;
   }
 
@@ -414,7 +417,7 @@ export class ProjectPages {
   async create(project: string, input: { title: string; body?: string }): Promise<ProjectPage> {
     if (!input.title?.trim()) throw new Error("A page needs a title.");
     const pages = await this.list(project);
-    const base = slugify(input.title, 60) || "page";
+    const base = safeSlug(slugify(input.title, 60) || "page");
     let slug = base;
     for (let i = 2; pages.some((p) => p.slug === slug); i++) slug = `${base}-${i}`;
     const now = localIso();
@@ -430,7 +433,7 @@ export class ProjectPages {
       throw new ConflictError(`This page was changed somewhere else (saved ${p.updated}).`, p.rev);
     }
     if (patch.body !== undefined && patch.body !== p.body) {
-      await this.vault.history.keep(`pages/${project}/${page}`, stringifyDoc(pageMeta(p), p.body));
+      await this.vault.history.keep(`pages/${project}/${page}`, stringifyDoc({ ...pageMeta(p), ...pageExtras.get(p) }, p.body));
       p.body = patch.body;
     }
     if (patch.title !== undefined) {
@@ -475,8 +478,16 @@ export class ProjectPages {
 
   private async write(project: string, p: ProjectPage) {
     await mkdir(this.dir(project), { recursive: true });
-    await atomicWrite(this.file(project, p.slug), stringifyDoc(pageMeta(p), p.body));
+    await atomicWrite(this.file(project, p.slug), stringifyDoc({ ...pageMeta(p), ...pageExtras.get(p) }, p.body));
   }
+}
+
+// Fields another app wrote on a template or page, kept when llacer saves it (docs/brain-vault-spec.md §10.1).
+const TEMPLATE_KEYS = ["name", "type", "project", "panel"];
+const PAGE_KEYS = ["title", "order", "created", "updated"];
+const pageExtras = new WeakMap<ProjectPage, Record<string, unknown>>();
+function otherFields(meta: Record<string, unknown>, own: string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(meta).filter(([k, v]) => !own.includes(k) && v !== undefined && v !== null));
 }
 
 const pageMeta = (p: ProjectPage) => ({ title: p.title, order: p.order, created: p.created, updated: p.updated });

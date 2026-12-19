@@ -13,7 +13,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { parseDoc, stringifyDoc } from "./frontmatter.ts";
 import { localIso } from "./time.ts";
-import { atomicWrite, normName, similarity, slugify, toPosix, uniq, walk } from "./util.ts";
+import { atomicWrite, normName, safeSlug, similarity, slugify, toPosix, uniq, walk } from "./util.ts";
 import { History } from "./work.ts";
 import { LABEL_NUTRIENTS, NUTRIENT_IDS, addNutrients, convertNutrientUnit, nutrient, roundAll, type Nutrients } from "../shared/nutrients.ts";
 import { normalizeUnit, toGrams, toMl, unitKind } from "../shared/units.ts";
@@ -246,7 +246,7 @@ export class Foods {
     const now = localIso();
     let existing = input.slug ? await this.get(input.slug) : undefined;
     if (!existing && !input.slug && input.name) {
-      const slug = slugify(input.brand ? `${input.brand} ${input.name}` : input.name);
+      const slug = safeSlug(slugify(input.brand ? `${input.brand} ${input.name}` : input.name));
       existing = await this.get(slug);
       if (existing) warnings.push(`A food "${slug}" already exists; this call updated it.`);
     }
@@ -259,7 +259,7 @@ export class Foods {
       body = existing.body;
     } else {
       if (!input.name?.trim()) throw new FoodError("name is required for a new food");
-      const slug = input.slug ? slugify(input.slug) : slugify(input.brand ? `${input.brand} ${input.name}` : input.name);
+      const slug = safeSlug(input.slug ? slugify(input.slug) : slugify(input.brand ? `${input.brand} ${input.name}` : input.name));
       if (!input.serving && !input.components?.length) throw new FoodError("serving is required for a new food (e.g. {label: \"1 sandwich\", g: 219})");
       meta = {
         slug, kind: input.kind ?? (input.components?.length ? "composite" : input.brand ? "branded" : "generic"), name: input.name.trim(),

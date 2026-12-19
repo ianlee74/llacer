@@ -1,6 +1,6 @@
 # Brain Vault specification
 
-Version 0.2 (draft)
+Version 0.3 (draft)
 
 A **Brain Vault** is a folder of plain markdown files that holds what a person or an
 organization knows. People read it in any markdown editor (it is a valid Obsidian vault). Apps
@@ -301,7 +301,7 @@ and never edited by hand.
 ```
 ---
 kind: index
-generated: 2026-12-19T10:00:00-06:00
+generator: <app>
 count: 214
 ---
 
@@ -320,6 +320,8 @@ The folder is the truth: anything missing here still exists.
 - **Records** follow, sorted by name (or newest first in a collection filed by date), each as
   `[[path|title]] — summary`. A record with no `summary` is listed with its title alone.
 - Wikilinks make the index a browsable page in Obsidian as well.
+- `generator` names the app that wrote it. An index carries **no timestamp**, so two computers
+  that generate it from the same files write identical bytes and a sync client sees no conflict.
 
 ### 9.2 Where indexes go
 
@@ -335,16 +337,24 @@ A folder's guide sets `index`:
   collection → record.
 - **Keep each index under about 300 lines.** Past that, partition the folder (§3.1) and index the
   partitions instead. An index too big to read whole has stopped doing its job.
+- **Index pages.** When a folder can't be partitioned (its file paths are fixed), its index is
+  split into pages instead: `_index-<part>.md`, by the first letter of the title (`_index-a.md`,
+  …, `_index-0.md` for anything that doesn't start with a letter), then by two letters for a
+  letter still over the limit (`_index-ma.md`). The folder's `_index.md` then lists its pages
+  under `## Pages`, each with its record count.
 
 ### 9.3 Keeping indexes current
 
 - One app owns indexing; the profile names it. It rebuilds an index after its folder changes.
   It waits for writes to settle, and writes only when the content differs, so a sync client
   isn't kept busy.
+- The indexing app removes an index it generated once nothing needs it, and never overwrites an
+  `_index.md` it didn't generate.
 - An index may lag. **The folder is the truth.** A tool that adds a file doesn't need to update
   the index.
-- `AGENTS.md`, `CLAUDE.md` and `_index.md` are guides, not records. Any tool that scans folders
-  for records MUST skip them.
+- `AGENTS.md`, `CLAUDE.md`, `_index.md` and `_index-<part>.md`, in any letter case, are guides,
+  not records. Any tool that scans folders for records MUST skip them, and no record may take one
+  of these names.
 
 ## 10. Rules for writing
 
