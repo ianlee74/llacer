@@ -41,6 +41,16 @@ code { font: 13px var(--f-mono); }
 .brand { display: flex; align-items: center; gap: 10px; font: 600 15px/1 var(--f-display); letter-spacing: .02em; flex: none; }
 .brand img { width: 28px; height: 28px; }
 .top-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+/* The desktop app (desktop/src/main.ts): no window frame, so the masthead is the title bar. It
+   drags the window, its controls don't, and the window's buttons sit over its right end
+   (titlebar-area-*: the part of the top the buttons leave free). Screens without a masthead
+   (sign-in) get a strip along the top to drag by. */
+.desktop .masthead {
+  -webkit-app-region: drag; app-region: drag; min-height: 52px; padding-block: 8px;
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px);
+}
+.desktop .masthead :is(button, a, input, select, textarea, [role="button"], .views, .seg, .lockchip) { -webkit-app-region: no-drag; app-region: no-drag; }
+.desktop body:not(:has(.masthead))::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 36px; -webkit-app-region: drag; app-region: drag; z-index: 1000; }
 /* A phone: the views take a row of their own, under the brand and the lock. */
 @media (max-width: 520px) {
   .masthead { padding: 8px 12px; }

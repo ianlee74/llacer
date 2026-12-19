@@ -44,7 +44,7 @@ it, and open the `.apk`. Android asks to allow installing apps from that source,
 - `app/build.gradle` reads `-PllacerHost` and `-PllacerVersion`; the release build is signed with
   `$LLACER_KEYSTORE`. Pull requests that touch `android/` build it unsigned with a placeholder
   host, as a check.
-- The launcher icon is `web/public/icon-512.png`, copied in at build time.
+- The icons are drawn from the web app's logo (`web/public/favicon.svg`) by `node android/scripts/icons.ts` (needs ImageMagick); the PNGs are committed. The launcher icon is adaptive: the logo fills whatever shape the launcher uses, on the dark background.
 - The share sheet entry posts to `/share`, which the web app's service worker takes
   (`web/sw.js`): what's shared waits on the phone only until the app picks it up.
 - Notifications are Web Push (`src/server/push.ts`): encrypted for the phone, carried by

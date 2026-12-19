@@ -8,7 +8,7 @@
 //   … --quit                        stop the running app cleanly
 //   … --lock                        lock private data in the running app
 //   desktop/dist/…                  the installed app (npm --prefix desktop run dist)
-import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, powerMonitor, session, shell } from "electron";
+import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, nativeTheme, powerMonitor, session, shell } from "electron";
 import { spawnSync } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, renameSync, type WriteStream } from "node:fs";
 import path from "node:path";
@@ -23,6 +23,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const ICON = path.join(ROOT, "web", "public", "icon-192.png");
 const APP_ID = "net.llacer.desktop";
 const WIN = process.platform === "win32";
+/** The web app's masthead height in px (.masthead in web/src/app.css), where the window's buttons sit. */
+const MASTHEAD_HEIGHT = 52;
 /** How long a clean stop may take before the app exits anyway. */
 const STOP_GRACE_MS = 15_000;
 
@@ -38,7 +40,10 @@ app.setPath("sessionData", path.join(desktopDir, "profile"));
 if (!app.requestSingleInstanceLock()) process.exit(0);
 // Nothing running to stop or lock: don't start llacer just to do that.
 if (process.argv.includes("--quit") || process.argv.includes("--lock")) process.exit(0);
-if (WIN) app.setAppUserModelId(APP_ID);
+// The app's identity on the taskbar (its icon and name come from the Start menu shortcut with
+// this ID). Run from the checkout it gets an ID of its own: Electron makes a Start menu shortcut
+// to electron.exe for its notifications, which would otherwise give the installed app Electron's icon.
+if (WIN) app.setAppUserModelId(app.isPackaged ? APP_ID : `${APP_ID}.dev`);
 
 // ── log ─────────────────────────────────────────────────────────────────────
 
@@ -88,6 +93,7 @@ async function main(): Promise<void> {
     return;
   }
   guardSession();
+  followTheme();
   watchSessionEnd();
   tray = makeTray();
   if (!hidden) show();
@@ -117,6 +123,10 @@ function show(url?: string): void {
     win = new BrowserWindow({
       width: 1280, height: 860, minWidth: 380, minHeight: 500,
       show: false, autoHideMenuBar: true, title: "llacer", icon: ICON,
+      // No title bar of its own: the web app's masthead is it (draggable; see .desktop in
+      // web/src/app.css), with the window's buttons drawn over its right end.
+      ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const } : { titleBarStyle: "hidden" as const, titleBarOverlay: overlay() }),
+      backgroundColor: theme().bg,
       webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true },
     });
     win.once("ready-to-show", () => win?.show());
@@ -144,6 +154,23 @@ function show(url?: string): void {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+}
+
+/** The web app's colors (web/src/theme.css), which follow the system's light or dark setting. */
+function theme(): { bg: string; fg: string } {
+  return nativeTheme.shouldUseDarkColors ? { bg: "#0D0F22", fg: "#ECEAF4" } : { bg: "#F4F1EC", fg: "#1C1F44" };
+}
+/** The window's buttons: on the masthead's own background, as tall as the masthead. */
+function overlay(): Electron.TitleBarOverlay {
+  return { color: "#00000000", symbolColor: theme().fg, height: MASTHEAD_HEIGHT };
+}
+/** The system switching between light and dark: the window's buttons follow the web app. */
+function followTheme(): void {
+  nativeTheme.on("updated", () => {
+    if (!win || win.isDestroyed()) return;
+    if (process.platform !== "darwin") win.setTitleBarOverlay(overlay());
+    win.setBackgroundColor(theme().bg);
+  });
 }
 
 /** The window may use the microphone, notifications and the clipboard, for llacer's own pages only. */

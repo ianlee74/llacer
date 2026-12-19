@@ -13,6 +13,9 @@ import "./app.css";
 import { App } from "./App.tsx";
 import { Enroll } from "./SignIn.tsx";
 
+// In the desktop app the masthead is the window's title bar (see .desktop in app.css).
+if (/\bElectron\//.test(navigator.userAgent)) document.documentElement.classList.add("desktop");
+
 createRoot(document.getElementById("root")!).render(<StrictMode>{location.pathname === "/enroll" ? <Enroll /> : <App />}</StrictMode>);
 
 // The app shell works offline (and says it can't reach llacer); data is never cached. See public/sw.js.
