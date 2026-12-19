@@ -38,6 +38,7 @@ const choice = (): ThemeChoice => (current ??= readChoice());
 
 export function applyTheme(c: ThemeChoice): void {
   current = c;
+  watch(); // also on SignIn/Enroll, which have no subscribers
   const root = document.documentElement;
   // Never "system": Mermaid and theme.css treat a missing attribute as "follow the system".
   if (c === "system") delete root.dataset.theme;
