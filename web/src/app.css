@@ -389,6 +389,12 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
 .vorb .face { fill: var(--surface-solid); stroke: var(--line-strong); }
 .vorb .hands { stroke: var(--fg); stroke-width: 5; stroke-linecap: round; fill: none; transform-origin: 120px 120px; }
 .vorb .nowdot { fill: var(--live); }
+/* Silence confirms a save: a thin ring drains over the countdown (dimmed with the orb in pocket mode). */
+.vorb .confirm { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 100; transform: rotate(-90deg); transform-origin: 120px 120px; animation: vdrain var(--left, 3000ms) linear forwards; }
+@keyframes vdrain { from { stroke-dashoffset: var(--from, 0); } to { stroke-dashoffset: 100; } }
+.vtop .pill-btn.on { border-color: var(--accent); color: var(--accent); }
+.vcap .vhint { margin-top: 6px; font-size: 12.5px; line-height: 1.4; color: var(--fg-3); }
+.vcap.off .vhint { visibility: hidden; }
 .vstate { position: absolute; bottom: 4px; left: 16px; right: 16px; text-align: center; font: 500 11px/1.4 var(--f-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--vcol); transition: opacity .4s; }
 .vchips { min-height: 30px; display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; padding: 0 20px; transition: opacity .4s; }
 .vchips .chip { animation: rise .4s ease-out both; }

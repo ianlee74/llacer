@@ -373,6 +373,16 @@ test("prompts, tool policy and stream-json translation", () => {
   assert.match(prompt, /Unlock button, private data shows up in your tools/);
   assert.match(prompt, /\[Maya Ortiz\]\(llacer:topic\/maya-ortiz\)/, "replies link vault items for citation chips");
   assert.match(prompt, /starts with \[voice\] was spoken/);
+  // Spoken turns: silence confirms a journal read-back, and the app (not the prompt) gates private read-aloud.
+  const spoken = prompt.slice(prompt.indexOf("### Spoken turns"));
+  assert.match(spoken, /"Saving it in a few seconds\." and end the reply with <!-- llacer:confirm-save --> on its own line/);
+  assert.match(spoken, /Use the marker only for this journal read-back: never for merges, deletes/);
+  assert.match(spoken, /A "no" means ask what to change/);
+  assert.match(spoken, /A "save" with nothing waiting to be saved gets "There's nothing to save\." and saves nothing/);
+  assert.match(spoken, /The app decides what's read aloud: it doesn't read private vault data aloud unless the user has allowed it/);
+  assert.match(spoken, /Don't add your own "that part is private" offer/);
+  assert.doesNotMatch(prompt, /offer to show it on screen/, "the old prompt-only privacy rule is gone");
+  assert.match(prompt, /On a spoken turn, don't show a block: say in one sentence what you'll save, then "Saving it in a few seconds\." and <!-- llacer:confirm-save -->/);
   assert.match(prompt, /tagged `draft`/);
   assert.match(prompt, /<private suggested=/, "drafts mark private parts inline");
   assert.match((translate({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, error_status: 401, error: "authentication_failed" })[0] as any).text, /signed in/);
@@ -485,6 +495,83 @@ test("unlock_needed: when a result hides private data, and when Claude asks to u
   } finally {
     await close();
   }
+});
+
+test("private_read: when a result held decrypted private data (read-aloud stops there)", async () => {
+  const { v, api, chat, stored, server, close } = await setup();
+  const reads = (events: any[]) => events.filter((e) => e.t === "private_read");
+  try {
+    const { id: secret } = await v.createEntry({ title: "Aldo Ferretti's news", body: "A private detail.", topics: ["maya-ortiz"] } as any, { private: true });
+    const parted = await v.createEntry({ title: "Lake day", body: "Swam at Pine Lake. <private>Felt low after.</private> Then home." } as any);
+    const plain = await v.createEntry({ title: "Coffee", body: "Coffee with Theo at Northwind Labs." } as any);
+    await chat(`call upsert_topic {"slug":"maya-ortiz","title":"Maya Ortiz","type":"people","private":{"notes":"Passport renewal due.","ids":[{"kind":"passport","value":"X555"}]}}`);
+    await chat(`call upsert_topic {"slug":"theo","title":"Theo","type":"people"}`);
+
+    // Locked: nothing private is in the results (and this conversation stays public).
+    const pub = await chat("hello");
+    for (const call of [`read_entry {"id":"${parted.id}"}`, `read_topic {"slug":"maya-ortiz"}`, `list_entries {}`, `search {"query":"detail"}`]) {
+      assert.deepEqual(reads((await chat(`call ${call}`)).events), [], `locked ${call}`);
+    }
+
+    assert.equal((await api("/api/unlock", { method: "POST", body: JSON.stringify({ passphrase: PASSPHRASE }) })).status, 200);
+    const yes = async (call: string) => {
+      const turn = await chat(`call ${call}`);
+      assert.deepEqual(reads(turn.events), [{ t: "private_read", tool: call.split(" ")[0] }], `${call} reads private data`);
+      return turn;
+    };
+    const no = async (call: string) => assert.deepEqual(reads((await chat(`call ${call}`)).events), [], `${call} reads nothing private`);
+
+    const first = await yes(`read_entry {"id":"${secret}"}`);
+    await yes(`read_entry {"id":"${parted.id}"}`);
+    await yes(`read_topic {"slug":"maya-ortiz"}`);
+    await yes(`list_entries {}`);
+    await yes(`timeline {}`);
+    await yes(`search {"query":"detail"}`);
+    await yes(`search {"query":"Passport"}`);
+    await yes(`search {"query":"low"}`);
+    await no(`read_entry {"id":"${plain.id}"}`);
+    await no(`read_topic {"slug":"theo"}`);
+    await no(`search {"query":"Northwind"}`);
+    await no(`create_entry {"title":"Just for me","body":"A private note.","private":true}`);
+    await no(`prepare_entry {"text":"had lunch"}`);
+    await no(`get_context {}`);
+
+    // A private conversation resumed with its earlier turns decrypted into it.
+    const c = first.job.conversation;
+    await stored(c, 1);
+    assert.equal((await api(`/api/conversations/${c}`)).data.info.private, true);
+    const closed = (conversation: string) => fetch(`${server.origin}/worker/conversations/${conversation}/closed`, { method: "POST", headers: { Authorization: `Bearer ${server.workerToken}` } });
+    await closed(c);
+    const resumed = await chat("what did I say?", c);
+    assert.deepEqual(reads(resumed.events), [{ t: "private_read", tool: "history" }]);
+    // A public conversation resumed doesn't.
+    await stored(pub.job.conversation, 1);
+    assert.ok(!(await api(`/api/conversations/${pub.job.conversation}`)).data.info.private);
+    await closed(pub.job.conversation);
+    assert.deepEqual(reads((await chat("and again?", pub.job.conversation)).events), []);
+  } finally {
+    await close();
+  }
+});
+
+test("a stored turn's private_read becomes the reply's privateAt (where read-aloud stops)", async () => {
+  const { itemsFromTurns, apply, shownItems } = await import("../web/src/chat.ts");
+  const turn = (events: any[]) => ({ at: "2026-01-01T00:00:00Z", answered: "2026-01-01T00:00:01Z", text: "what did Aldo say?", voice: true, events });
+  const [, before, , later, , plain] = itemsFromTurns([
+    turn([{ t: "private_read", tool: "read_entry" }, { t: "text", text: "Aldo said he's moving." }]),
+    turn([{ t: "text", text: "Let me check. " }, { t: "private_read", tool: "search" }, { t: "text", text: "It was in May." }, { t: "private_read", tool: "read_entry" }, { t: "text", text: " More." }]),
+    turn([{ t: "text", text: "Nothing private." }]),
+  ]) as any[];
+  assert.equal(before.privateAt, 0, "read before any text");
+  assert.equal(later.privateAt, "Let me check. ".length, "the first private read of the turn counts");
+  assert.equal(plain.privateAt, undefined);
+  const r = { role: "llacer" as const, key: "k", ask: "", text: "Hi. ", tools: [], changes: [], done: false };
+  assert.equal(apply(r, { t: "private_read", tool: "history" }).privateAt, 4);
+  // A draft edit written out moves the text: the whole reply is withheld then.
+  const draft = { role: "llacer" as const, key: "d1", ask: "", text: "```draft\n# Lunch\nLunch with Priya.\n```", tools: [], changes: [], done: true };
+  const edit = { role: "llacer" as const, key: "d2", ask: "", text: "Here.\n```draft-edit\n<<<<\nLunch with Priya.\n====\nDinner with Priya.\n>>>>\n```", tools: [], changes: [], done: true, privateAt: 6 };
+  assert.equal((shownItems([draft, edit])[1] as any).privateAt, 0);
+  assert.equal((shownItems([draft, { ...edit, text: "Here." }])[1] as any).privateAt, 6);
 });
 
 test("Converse API: suggestions, chip refs and peeks", async () => {

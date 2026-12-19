@@ -57,6 +57,11 @@ export interface Reply {
   hidden?: boolean;
   /** A tool is waiting for an unlock right now (request_unlock). */
   waiting?: boolean;
+  /**
+   * Where in `text` private vault data came in (`private_read`): nothing from here on is read
+   * aloud unless the user allowed it. Often 0 (read before any text), so test `!== undefined`.
+   */
+  privateAt?: number;
   /** Tool results that arrived before their tool line. */
   early?: Extract<JobEvent, { t: "tool_result" }>[];
   /** Claude Code isn't available: may this conversation use API credits? (The turn didn't run.) */
@@ -118,7 +123,7 @@ const RECONNECTING = "Lost the connection to llacer. Reconnecting…";
 const pause = (tries: number) => new Promise((r) => setTimeout(r, Math.min(30_000, 1000 * 2 ** Math.min(tries, 5))));
 /** The reply before any of its turn's events: a new attempt at the turn streams from the start. */
 const restart = (r: Reply): Reply => ({
-  ...r, text: "", tools: [], changes: [], error: undefined, hidden: undefined, waiting: undefined, early: undefined, approval: undefined, usage: undefined, sent: undefined, done: false,
+  ...r, text: "", tools: [], changes: [], error: undefined, hidden: undefined, waiting: undefined, privateAt: undefined, early: undefined, approval: undefined, usage: undefined, sent: undefined, done: false,
 });
 
 /** llacer's opening question as a chat item: a finished reply that answers nothing. */
@@ -497,7 +502,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
   const current = threads[currentId] ?? blank(currentId);
   const all = Object.values(threads);
   return {
-    current, currentId, items: useMemo(() => expandReplies(current.sealed ? current.items.slice(current.sealed) : current.items), [current.items, current.sealed]), busy: current.busy,
+    current, currentId, items: useMemo(() => shownItems(current.sealed ? current.items.slice(current.sealed) : current.items), [current.items, current.sealed]), busy: current.busy,
     /** Conversations with a turn in flight, and ones with a reply not yet seen. */
     busyIds: all.filter((t) => t.busy).map((t) => t.id),
     unseenIds: all.filter((t) => t.unseen).map((t) => t.id),
@@ -506,8 +511,18 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
   };
 }
 
+/**
+ * The items as shown: draft edits written out as whole drafts. That moves text around, so a reply
+ * it changed that read private data withholds all of its text from read-aloud (its `privateAt`
+ * no longer points into the same text).
+ */
+export function shownItems(items: Item[]): Item[] {
+  const shown = expandReplies(items);
+  return shown.map((m, i) => (m !== items[i] && m.role === "llacer" && m.privateAt !== undefined ? { ...m, privateAt: 0 } : m));
+}
+
 /** One event into a reply. Tool results can arrive before their tool line (the server reports them directly). */
-function apply(r: Reply, e: JobEvent): Reply {
+export function apply(r: Reply, e: JobEvent): Reply {
   const early = r.early ?? [];
   switch (e.t) {
     case "text":
@@ -525,6 +540,8 @@ function apply(r: Reply, e: JobEvent): Reply {
     }
     case "unlock_needed":
       return e.waiting ? { ...r, waiting: true } : { ...r, hidden: true };
+    case "private_read":
+      return r.privateAt !== undefined ? r : { ...r, privateAt: r.text.length };
     case "status":
       return { ...r, status: e.text };
     case "approval_needed":
