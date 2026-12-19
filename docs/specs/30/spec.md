@@ -52,7 +52,10 @@ start more than 5 minutes in the future from the UI, and date + time inputs.
 - **`web/src/work/Entries.tsx`**:
   - `EntryCard` in edit mode shows a times row with Start and End inputs;
   - `DraftCard`'s "Started HH:MM" becomes an editable control.
-- **`web/src/Today.tsx`**: `setEntry` drops an entry whose start moved to another day and says so.
+- **`src/core/vault.ts`, file move**: when `occurred` changes, the entry file moves to its new
+  date-stamped path.
+- **`web/src/Today.tsx`**: an entry whose start moved to another day leaves the log when its editor
+  closes (Done), and a draft appended to another day isn't added to the shown day. Both say so.
 - **`web/src/app.css`**: styles for the times row.
 - **Docs**: `docs/ui-build-plan.md` (the drafts and Today notes).
 
@@ -61,9 +64,6 @@ start more than 5 minutes in the future from the UI, and date + time inputs.
 - A planned end on a draft before Append. Drafts still get their end at Append, and it's editable on
   the entry after that.
 - History for drafts. Drafts don't keep versions today, and this issue doesn't add them.
-- Renaming an entry's file when its start moves to another day. The path keeps its original date
-  stamp, as it already does when MCP `update_entry_meta` changes `occurred`. Day logs and the index
-  use `meta.occurred`, not the path.
 - Validating `end` ≥ `occurred` in `createEntry` for agent-written entries. Only `Drafts.append`
   checks its explicit `end` there. Tightening `createEntry` could break agent writes and is left for
   a later issue.
@@ -82,7 +82,9 @@ start more than 5 minutes in the future from the UI, and date + time inputs.
    - anything else: `normalizeDate`.
 3. With the new values, if `end` is set and comes before `occurred`, it throws
    `Error("The end (HH:MM, D Mon) is before the start (HH:MM, D Mon).")`. Nothing is written.
-   - The comparison is by instant when both values have a time (`Date.parse` of the offset form).
+   - The comparison is by instant when both values have a time (`Date.parse` of the offset form),
+     with both rounded down to the minute. The inputs have no seconds, so a quick draft stored as
+     09:12:40–09:12:55 with its end re-entered as 09:12 still passes.
    - Otherwise it compares their wall-clock keys (`startKey(occurred)` against the latest moment
      `end` can mean). So a date-only end on the same day as a timed start is fine.
 4. If the normalized `occurred` or `end` differs from what was stored:
@@ -91,8 +93,19 @@ start more than 5 minutes in the future from the UI, and date + time inputs.
    - it sets `m.edited = localIso()`.
    An identical value (for example the same time sent again) keeps no version and doesn't set
    `edited`.
-5. It writes through `saveEntry`, as now, so the index and the entry list see the new `occurred`
-   at once.
+5. **When `occurred` changes, the file moves.** The entry file's path carries its start
+   (`journal|private/YYYY/MM/<stamp>_<name>`). The locked private tier reads dates from that path:
+   `listPrivateStubs` parses `timestamp_key` from the file name. If the file didn't move, a private
+   entry would show on its old day while the vault is locked. So, following `retypeTopic`'s
+   pattern (`vault.ts` ~1417: write the new file, `unlink` the old one, `store.removePath`):
+   - it computes the new path with `entryRel(meta, …)` (same dir and name rule as at creation:
+     the slug for public entries, the id for private ones);
+   - it writes there through `writeEntry`/`writePrivate`;
+   - it unlinks the old file and drops the old path from the index (`removePath` for public
+     entries; private entries are keyed by id and re-put by `writePrivate`).
+   History is keyed by id, so it's unaffected. An `end`-only change keeps the path.
+6. Otherwise it writes through `saveEntry`, as now. Either way, the index and the entry list see
+   the new `occurred` at once.
 
 Every caller gets checks 2–4: the work API, MCP `update_entry_meta`, and anything else.
 
@@ -136,9 +149,15 @@ Every caller gets checks 2–4: the work API, MCP `update_entry_meta`, and anyth
   - **Start** is a `datetime-local` input with the stored wall clock (`occurred.slice(0, 16)`), or a
     `date` input when `occurred` is date-only. **End** works the same way and is empty when there's
     no end.
-  - A change commits on blur or Enter, not on each keystroke. It calls
-    `api.work.editEntry(id, { occurred | end, expected_rev: rev.current })`, then updates
-    `rev.current` and calls `onChanged(next)`.
+  - A change commits on blur or Enter, not on each keystroke. Then it updates `rev.current` and
+    calls `onChanged(next)`.
+  - **A Start change moves the whole entry.** When the entry has an end, End shifts by the same
+    amount, so the duration stays the same. One PATCH sends both:
+    `{ occurred, end, expected_rev }`. So moving a meeting later never trips end ≥ start, and
+    moving it to yesterday doesn't leave End behind as a 24-hour entry. With no end, only
+    `occurred` is sent.
+  - **An End change sends only `end`.** This is where end < start can happen, and the server
+    refuses it.
   - It waits for `auto.flush()` first, so a pending body autosave doesn't race it and turn into a
     409.
   - The values go as offsetless wall-clock (`YYYY-MM-DDTHH:mm`). The server adds its own offset,
@@ -168,9 +187,22 @@ Every caller gets checks 2–4: the work API, MCP `update_entry_meta`, and anyth
 
 - The log already re-sorts by `e.occurred.slice(11, 16)` on every render, so a new time moves the
   card.
-- `setEntry` in `Today.tsx`: if `e.occurred.slice(0, 10) !== date`, the entry leaves the day's list
-  and a notice says "Moved to Fri 18 Dec." with a "Go there" link-button that opens that day.
-  Otherwise the entry is replaced in place, as now.
+- **Moving to another day happens on Done, not on the time commit.** Dropping the card while it's
+  still open would unmount it mid-edit. The side panel would close (`panelEntry` comes from
+  `day.entries`), and `close()` would never run, so the stopped background review would never
+  restart. Instead:
+  - while editing, the card stays in the log, and the times row shows "Moves to Fri 18 Dec. when
+    you're done.";
+  - `EntryCard.close()` runs as usual (flush, restart the review), then calls a new optional
+    `onClosed(entry)` prop;
+  - `Today.tsx` passes an `onClosed` that, if `e.occurred.slice(0, 10) !== date`, drops the entry
+    from the day's list (closing the side panel if it was focused there). It also sets the notice
+    "Moved to Fri 18 Dec." with a "Go there" link-button that opens that day.
+  - `setEntry` stays as it is (replace in place).
+- **A draft appended with a start on another day**: `appended()` in `Today.tsx` today inserts the
+  new entry into the shown day and then reloads. If `e.occurred.slice(0, 10) !== date`, it skips the
+  insert and sets the notice "Appended to Fri 18 Dec." with "Go there" (plus the to-dos count, as
+  now). The background review still starts.
 - The project hub (`Hub.tsx`) already reloads on `onChanged()`, so it needs no change.
 
 ## Edge cases
@@ -179,9 +211,10 @@ Every caller gets checks 2–4: the work API, MCP `update_entry_meta`, and anyth
 - **End cleared** (`""`): allowed. The entry becomes a point in time.
 - **Only `occurred` changes, and the new start is after the stored end**: refused. The user moves
   the end first, or sends both in one request (the API accepts both and checks the pair).
-- **The UI sends one field per request**: moving an entry forward past its end takes two steps:
-  end first, then start. The error message says which field is wrong, so the user can see what to
-  do.
+- **The UI's Start change shifts End with it** (see Web: entry), so that case only comes from API
+  or MCP callers that send `occurred` alone.
+- **Seconds**: the comparison is at minute resolution, and values from the inputs are stored with
+  `:00` seconds.
 - **Across DST or offsets**: the comparison uses instants, so `09:30-05:00` against `09:00-06:00`
   is ordered correctly.
 - **Date-only entries** (`occurred_precision` day/month/year): date inputs. Comparing a date-only
@@ -199,7 +232,12 @@ Every caller gets checks 2–4: the work API, MCP `update_entry_meta`, and anyth
 - **Invalid input** (a blank start, or junk typed into a browser that falls back to text):
   `normalizeDate` throws, and the API gives 400 with its message. A blank Start in the UI just
   doesn't send (start can't be cleared).
-- **Same value sent again**: no version is kept, `edited` isn't set, and the rev doesn't change.
+- **Same value sent again**: no version is kept, `edited` isn't set, and the file doesn't move.
+  (`saveEntry` still stamps `updated`, so the rev can change. That's harmless, because the response
+  carries the new rev.)
+- **Where the old times can be seen**: each version file holds the full frontmatter.
+  `GET /entries/:id/history?file=` (`entryVersion`) returns its `meta`, including the old
+  `occurred`/`end`.
 - **Entry in another vault on the Projects view**: the PATCH route already finds the entry's vault.
   `occurred`/`end` go through the same lookup, so no new routing is needed. Check this in
   `test/work-vaults.test.ts` if that path differs.
@@ -217,8 +255,13 @@ Every caller gets checks 2–4: the work API, MCP `update_entry_meta`, and anyth
 4. On a private entry (unlocked), a time change keeps an `.md.age` version.
 5. `end: ""` clears `end`.
 6. `updateEntryMeta` with a stale `expected_rev` throws `ConflictError`. Without it, it succeeds.
-7. Moving `occurred` to another day: `allEntries()` reports the new `occurred`, and the entry file
-   path is unchanged.
+7. Moving `occurred` to another day:
+   - `allEntries()` reports the new `occurred`;
+   - the file is now under the new `YYYY/MM/<stamp>_…` path, and the old file is gone;
+   - `loadEntry(id)` and the history both still work.
+   For a private entry, after locking, `listPrivateStubs` puts it on the new day. An end-only change
+   keeps the path. Times stored with seconds (09:12:40–09:12:55) with the end set to `…T09:12`
+   pass the check.
 8. Comparison across offsets: `occurred 2026-10-07T09:30:00-05:00`, `end 2026-10-07T09:00:00-06:00`
    is accepted (it's 10:00 in -05:00).
 9. `Drafts.save({ started })` changes `started`, a date-only value is refused, and `Drafts.append`
@@ -254,8 +297,11 @@ Web (no automated web tests yet, #32). Manual checklist, also in `plan.md`:
   already displays (`hm()` slices the stored string).
 - **Race with body autosave**: guarded by `auto.flush()` before a time save. If that guard is
   missed, the user sees spurious 409s.
-- **Moving day leaves a stale path date**: cosmetic, and consistent with the existing MCP
-  behaviour. File-browsing users may be surprised.
+- **Moving the file on a start change**: anything that holds an entry's path rather than its id
+  (open editors outside llacer, git history, a remote vault's catalogue until its next sync) sees
+  the old path disappear. The build must grep for stored entry paths (`path:` in research runs,
+  references, catalogue) and confirm they're all re-derived from the index. Mid-write failure:
+  write the new file before unlinking the old one, so the worst case is a duplicate, never a loss.
 - **Medium risk overall**: a change to a core vault write path (`updateEntryMeta`) that MCP, the
   work API and health/meal flows all use. The new checks only apply when `occurred`/`end`/
   `expected_rev` is in the patch, so other patches behave exactly as before.

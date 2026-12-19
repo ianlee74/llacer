@@ -17,6 +17,8 @@ differs. There are no inputs.
   "Start of {title}" and "End of {title}".
 - Inputs: `type="datetime-local"` (or `type="date"` for a date-only entry). End has
   `min` = the Start value.
+- Changing Start moves End by the same amount, so the duration stays the same. Changing End only
+  moves the end.
 - A change saves on blur or Enter. There's no Save button. While saving, the header `SaveBadge`
   shows its usual "Saving…" / "Saved".
 - Error state: the input gets `aria-invalid="true"` and a red outline (existing `.error` colour),
@@ -31,12 +33,17 @@ differs. There are no inputs.
 
 ## Moving to another day (Today)
 
-When a new start falls on another day, the card leaves the log and the page notice shows:
+When a new start falls on another day, the card stays where it is while it's being edited, and the
+times row adds `.fine` text: "Moves to Fri 18 Dec. when you're done." On **Done**, the card leaves
+the log (and the side panel, if it was there), and the page notice shows:
 
 > Moved to Fri 18 Dec. **Go there**
 
 "Go there" is a `linkbtn` that switches Today to that date. The notice uses the same slot as
 "Deleted. It's in the vault's trash…".
+
+A draft whose start was set to another day isn't added to the shown day when it's appended. The
+notice says "Appended to Fri 18 Dec. **Go there**" instead (plus the to-dos count, as now).
 
 ## Draft card
 
@@ -60,7 +67,8 @@ The footer note is today "Started 09:12 · autosaves · Ctrl Enter appends".
 | Entry | edit | Start/End inputs, saves on blur or Enter |
 | Entry | invalid | input `aria-invalid`, error line with the server message, value put back |
 | Entry | conflict | existing conflict banner |
-| Entry | moved day | card leaves the log, notice "Moved to {Ddd D Mon}. Go there" |
+| Entry | moved day, still editing | "Moves to {Ddd D Mon} when you're done." |
+| Entry | moved day, Done | card leaves the log, notice "Moved to {Ddd D Mon}. Go there" |
 | Draft | writing | "Started HH:MM" link-button |
 | Draft | editing start | Start `datetime-local` input |
 | Draft | reviewing | start display-only |

@@ -15,6 +15,11 @@
      is mutated.
    - If either time changed, `history.keep(..., { encrypt: !!m.private, always: true })` with the
      pre-edit meta, and set `m.edited`.
+   - Compare at minute resolution.
+   - When `occurred` changes, move the file to `entryRel(...)`: write the new file, unlink the old
+     one, then `store.removePath(old)` for public entries.
+   - Grep for code that stores entry paths instead of ids, and confirm it re-derives them from the
+     index.
    - Widen the patch type to take `expected_rev` and allow `end: ""`.
    - Check: spec tests 1–8 in `test/work.test.ts`. Also check that the existing `updateEntryMeta`
      tests still pass (`npm test`).
@@ -43,6 +48,10 @@
 6. **Entry times row** (`web/src/work/Entries.tsx` `EntryCard`, `web/src/app.css`).
    - In edit mode, render the times row (`design.md`). Commit on blur or Enter after
      `auto.flush()`, with `expected_rev: rev.current`.
+   - A Start change sends `{ occurred, end }`, with End shifted by the same amount when there is
+     one. An End change sends `{ end }`.
+   - Add an optional `onClosed(entry)` prop, called at the end of `close()`. When the start's date
+     differs from the date the card was opened on, the row says "Moves to {date} when you're done."
    - On 400, put the stored value back, show the message in `notice` and set `aria-invalid`. On 409,
      show the conflict banner.
    - Set `changed.current = true` on success, and update the footer note.
@@ -57,10 +66,16 @@
      shows that start and an end of now.
 
 8. **Moving day on Today** (`web/src/Today.tsx`).
-   - When the updated entry's date differs from the shown `date`, `setEntry` drops it and sets the
-     notice "Moved to Fri 18 Dec." with a "Go there" link-button that opens that day.
-   - Check: manual. Move an entry to yesterday, see the notice, follow the link and find it there in
-     time order.
+   - Pass `onClosed` to both `EntryCard`s (inline and side panel). If the entry's date differs from
+     the shown `date`, drop it, clear `focusEntry` if it was focused, and set the notice
+     "Moved to Fri 18 Dec." with a "Go there" link-button that opens that day.
+   - In `appended()`, when the new entry's date differs, skip the insert and set the notice
+     "Appended to Fri 18 Dec." with "Go there".
+   - Check: manual.
+     - Move an entry to yesterday: the card stays while editing. On Done, see the notice and the
+       restarted review. Follow the link and find it there in time order, with the same duration.
+     - Do the same from the side panel.
+     - Append a draft whose start was set to yesterday.
 
 9. **User docs** (`docs/ui-build-plan.md`).
    - In the drafts note (around line 492), add: "Its start can be changed (Started HH:MM ✎); Append

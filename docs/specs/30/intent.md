@@ -45,8 +45,9 @@ written afterward. Today:
 2. **Does a time-only edit set `edited`, and is it its own history version?** Yes to both. It sets
    `edited` and always keeps a version (`always: true`, encrypted when private), so a time change
    is never folded into a text-editing burst.
-3. **Move to another day?** Yes. The entry leaves the day's log and shows up in the other day's,
-   sorted by its new start.
+3. **Move to another day?** Yes. When the editor closes, the entry leaves the day's log and shows
+   up in the other day's, sorted by its new start. Its file moves to the matching date path. A Start
+   change moves End by the same amount.
 4. **Start in the future?** Refused from the UI (work API and draft save) when it's more than
    5 minutes ahead of now. The vault layer itself doesn't restrict this, because agents legitimately
    write future-dated entries through MCP.
