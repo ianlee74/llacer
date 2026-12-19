@@ -9,6 +9,7 @@
     "dev": "vite",
     "build": "tsc -p . && vite build",
     "typecheck": "tsc -p .",
+    "test": "vitest run",
     "preview": "vite preview"
   },
   "dependencies": {

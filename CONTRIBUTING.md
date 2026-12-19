@@ -2,10 +2,14 @@
 
 Thanks for helping with llacer. A few things keep it healthy:
 
-- **Tests and types.** `npm test` and `npm run typecheck` must pass. Node 24 runs the TypeScript
-  directly, so there's no build step. For changes to the web app, `npm --prefix web run typecheck`
-  and `npm run web:build` must pass too. Tests never call Claude: a fake `claude` and a fake
-  Anthropic client stand in, so you need no account or key.
+- **Tests and types.** Before a pull request, run `npm run check`: the server tests (`npm test`),
+  the root typecheck (`npm run typecheck`), the web typecheck (`npm run web:typecheck`) and the web
+  tests (`npm run web:test`), stopping at the first that fails. Run `npm ci` and
+  `npm run web:install` once first. Node 24 runs the TypeScript directly, so there's no build
+  step. For changes to the web app, `npm run web:build` must pass too. Tests never call Claude: a
+  fake `claude` and a fake Anthropic client stand in, so you need no account or key. The web tests
+  (Vitest and Testing Library, in `web/test/`) mock `web/src/api.ts`, use invented data only and
+  never touch the network.
 - **The container image.** If you change what the server needs at run time (files it reads,
   settings, ports), check that `docker build -t llacer .` still works and that `/healthz`
   answers (see [docs/container.md](docs/container.md)).
