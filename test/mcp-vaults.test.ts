@@ -107,6 +107,30 @@ test("MCP vaults: a research run's entries go to its vault; to-dos are found in 
   }
 });
 
+test("MCP vaults: drafts are found in their vault; templates are per vault", async () => {
+  const { client, call } = await setup();
+  try {
+    const d = await call("create_draft", { title: "Standup notes", vault: "work" });
+    assert.equal(d.vault, "work");
+    assert.deepEqual((await call("list_drafts", {})).drafts, []);
+    assert.deepEqual((await call("list_drafts", { vault: "work" })).drafts.map((x: any) => x.id), [d.id]);
+    const u = await call("update_draft", { id: d.id, body: "- [ ] Ping Sam" });
+    assert.equal(u.vault, "work", "found without naming the vault");
+    const r = await call("append_draft", { id: d.id });
+    assert.equal(r.vault, "work");
+    assert.equal((await call("read_entry", { id: r.id })).vault, "work");
+    assert.equal(r.todos_created.length, 1);
+    assert.equal((await call("read_todo", { id: r.todos_created[0] })).vault, "work");
+    assert.deepEqual((await call("list_drafts", { vault: "work" })).drafts, []);
+
+    await call("save_template", { name: "Retro", body: "x", vault: "work" });
+    assert.ok((await call("list_templates", { vault: "work" })).templates.some((t: any) => t.slug === "retro"));
+    assert.ok(!(await call("list_templates", {})).templates.some((t: any) => t.slug === "retro"));
+  } finally {
+    await client.close();
+  }
+});
+
 test("MCP vaults: --vault keeps the server to one vault, with a warning", async () => {
   const solo = await tempVault();
   solo.close();

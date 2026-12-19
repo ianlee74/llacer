@@ -40,6 +40,10 @@ Start with `get_context`. Its `todos` field shows open counts and how many are d
    Confirm in one line. Don't show a draft for a simple task.
 6. If the result says `created: false`, the item already existed. Say so.
 
+A draft's unchecked `- [ ]` items (`list_drafts`) become to-dos when it's appended
+(`append_draft`), so don't add them again with `add_todo`. "Start notes on this task" opens a
+draft (`create_draft`) titled after the to-do, with its project, as the web app's ✎ does.
+
 For a longer session that also explores empty stretches of the timeline and people with
 no known relationship, use **interview-me**.
 
