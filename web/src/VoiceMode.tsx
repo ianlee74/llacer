@@ -1,4 +1,7 @@
-// Voice mode: a full-screen, eyes-free conversation. Turns pass back and forth on their own:
+// Voice mode: an eyes-free conversation. On a narrow screen it takes the whole screen (a modal
+// dialog, with pocket mode); on a wide one it's a card floating over Explore (a region, no pocket
+// mode), and Explore selects the newest chip of each reply as llacer mentions it. The layout can
+// change mid-call without restarting anything. Turns pass back and forth on their own:
 // llacer listens until you pause (1.2 s), thinks, answers aloud, then listens again. The microphone
 // stays open throughout: start talking and llacer goes quiet and listens (barge-in), carrying
 // on if what it heard was only noise; talk while it's thinking and what you say goes next. Tapping anywhere interrupts it too.
@@ -12,6 +15,7 @@ import { noteActivity } from "./api.ts";
 import type { Change, Item, Reply } from "./chat.ts";
 import { Chip, llacerLinks, type LinkTarget } from "./Markdown.tsx";
 import { LoopOrb, type OrbState } from "./Orb.tsx";
+import { followKey, nextFollow } from "./voiceFollow.ts";
 import {
   asksToSave, canSpeak, ConfirmCountdown, dropEcho, END_OF_TURN_MS, EndOfTurn, fromUser, Listener, READ_PRIVATE, Speaker, speakable, speakLimit,
   useReadAloud, useReadPrivate, useWakeLock,
@@ -33,12 +37,17 @@ const clock = (ms: number) => {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
 
-export function VoiceMode({ items, send, onClose, onOpen }: {
+export function VoiceMode({ items, send, onClose, onOpen, layout, onMention }: {
   items: Item[];
   send(text: string, how: { voice?: boolean }): Promise<string | null>;
   onClose(): void;
   onOpen(target: LinkTarget, label: string): void;
+  /** `full`: the whole screen (narrow screens). `float`: a card over Explore (wide screens). Switching never remounts. */
+  layout: "full" | "float";
+  /** Float: a new chip in llacer's reply, for Explore to select. */
+  onMention?(target: LinkTarget): void;
 }) {
+  const float = layout === "float";
   const [turn, setTurn] = useState<"user" | "llacer">("user");
   const [listening, setListening] = useState(false);
   const [heard, setHeard] = useState("");
@@ -332,15 +341,31 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
     }
   }, [turn, reply?.done, aloud.speaking, ended, muted, listen, aloud]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The clock, and pocket mode after 20 seconds without a touch.
+  // The clock, and pocket mode after 20 seconds without a touch (full screen only: the card
+  // never blacks out Explore). Going full screen mid-call starts pocket mode's wait from then.
   useEffect(() => {
     if (ended !== null) return;
+    if (float) setPocket(false);
+    else lastTouch.current = Date.now();
     const t = setInterval(() => {
       setNow(Date.now());
-      if (Date.now() - lastTouch.current > POCKET_AFTER_MS) setPocket(true);
+      if (!float && Date.now() - lastTouch.current > POCKET_AFTER_MS) setPocket(true);
     }, 1000);
     return () => clearInterval(t);
-  }, [ended]);
+  }, [ended, float]);
+
+  // Float: Explore follows the newest chip of each reply as it streams in, each one once.
+  const followed = useRef(new Set<string>());
+  useEffect(() => { followed.current = new Set(); }, [replyKey]);
+  const mentionRef = useRef(onMention);
+  mentionRef.current = onMention;
+  useEffect(() => {
+    if (!float || !reply || ended !== null) return;
+    const hit = nextFollow(llacerLinks(reply.text), followed.current);
+    if (!hit) return;
+    followed.current.add(followKey(hit));
+    mentionRef.current?.({ kind: hit.kind, id: hit.id });
+  }, [float, reply?.key, reply?.text, ended]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The countdown's seconds, while it runs.
   useEffect(() => {
@@ -409,18 +434,21 @@ export function VoiceMode({ items, send, onClose, onOpen }: {
 
   if (ended !== null) {
     return <Summary replies={sessionKeys.current.map((k) => items.find((i): i is Reply => i.role === "llacer" && i.key === k)).filter((r): r is Reply => !!r)}
-      ms={ended - started.current} onClose={onClose} onOpen={onOpen} />;
+      ms={ended - started.current} onClose={onClose} onOpen={onOpen} float={float} />;
   }
 
+  const frame = float
+    ? { className: "voice float", role: "region" }
+    : { className: `voice${pocket ? " pocket" : ""}`, role: "dialog", "aria-modal": true };
   return (
-    <div className={`voice${pocket ? " pocket" : ""}`} data-state={state} role="dialog" aria-modal="true" aria-label="Voice mode" onPointerDown={touch}>
+    <div {...frame} data-state={state} aria-label="Voice mode" onPointerDown={touch}>
       <div className="vtop">
         <span className="eyebrow">Voice</span>
         <span className="mono">{clock(now - started.current)}</span>
         <button type="button" className={`pill-btn${allowed ? " on" : ""}`} aria-pressed={allowed} aria-label="Read private things aloud" onClick={togglePrivate}>
           {allowed ? `Private: read aloud${readPrivate ? "" : " (this call)"}` : "Private: on screen"}
         </button>
-        <button type="button" className="pill-btn" onClick={() => setPocket(true)}>Pocket</button>
+        {!float && <button type="button" className="pill-btn" onClick={() => setPocket(true)}>Pocket</button>}
       </div>
       <div className="vstage">
         <LoopOrb state={state} energy={energy} ring={ring ? { style: ring, key: confirm!.n } : undefined} />
@@ -468,7 +496,7 @@ const CHANGE_LABEL: Record<string, Record<Change["change"], string>> = {
 };
 
 /** What happened during the call: everything llacer wrote, and everything it mentioned. */
-function Summary({ replies, ms, onClose, onOpen }: { replies: Reply[]; ms: number; onClose(): void; onOpen(target: LinkTarget, label: string): void }) {
+function Summary({ replies, ms, onClose, onOpen, float }: { replies: Reply[]; ms: number; onClose(): void; onOpen(target: LinkTarget, label: string): void; float: boolean }) {
   const { changes, mentioned } = useMemo(() => {
     const byRef = new Map<string, Change>();
     for (const c of replies.flatMap((r) => r.changes)) {
@@ -484,7 +512,7 @@ function Summary({ replies, ms, onClose, onOpen }: { replies: Reply[]; ms: numbe
   const min = Math.floor(ms / 60000), sec = Math.round((ms % 60000) / 1000);
 
   return (
-    <div className="voice summary" role="dialog" aria-modal="true" aria-label="Conversation summary">
+    <div className={`voice${float ? " float" : ""} summary`} role={float ? "region" : "dialog"} aria-modal={float ? undefined : true} aria-label="Conversation summary">
       <div className="sum">
         <span className="eyebrow">Conversation ended · {min ? `${min} min ` : ""}{sec} s</span>
         <h2>{changes.length ? "Here's what we did" : "Nothing was saved"}</h2>

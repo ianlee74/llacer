@@ -284,8 +284,16 @@ Built. Notes from building it:
 - **Markdown:** react-markdown + remark-gfm, raw HTML skipped, images shown as their alt text,
   only `llacer:` and http(s) links.
 - `translate()` puts a paragraph break between text blocks of a turn.
-- Not done here: the orb's long-press into voice mode (a Voice mode button instead; the orb's
-  hold is push-to-talk). Voice on a phone needs Phase 3's HTTPS.
+- Not done here: voice on a phone needs Phase 3's HTTPS.
+- **Into voice mode, and the orb over Explore** (issue #33): holding the composer's orb for 500 ms
+  opens voice mode (it opens while still held; a tap still starts and stops listening, and there's
+  no push-to-talk). The "◉ Voice mode" pill and the rail's entry stay, as the keyboard and
+  screen-reader way in. On a wide screen (≥ 1100 px) voice mode is a card floating at the bottom
+  left over Explore (a "Voice mode" region, not a modal; no pocket mode), and starting a call goes
+  to Explore. Explore selects the newest chip of each llacer reply as it streams in (each once per
+  reply, in the current lens; the first follow pushes history, later ones replace it), and chips
+  clicked during the call select there too, without ending it. On a phone or narrow window voice
+  mode is full screen as before.
 - **Hands-free voice mode** (issue #25):
   - **Silence confirms a save.** On a spoken turn Claude reads back in one sentence what it will
     save, adds "Saving it in a few seconds." and ends the reply with `<!-- llacer:confirm-save -->`
@@ -485,8 +493,7 @@ Built. Notes from building it:
     context pointing llacer at the interview-me skill for that period. A gap with an open gap
     to-do says `· TO-DO`.
   - The table view adds Milestones, Gaps (with both actions) and Rough dates.
-- Not done here: Converse's orb floating over Explore in voice mode. (The fuzzy bars and the
-  day-level zoom came later, in the zoomable timeline below.)
+- The fuzzy bars and the day-level zoom came later, in the zoomable timeline below.
 - **More lenses** (issue #26): River, Timeline, Constellation, Places and Tags.
   - **Timeline** (`Timeline.tsx`, `GET /api/explore/timeline?from=&to=&people=&tags=&places=&limit=`):
     one axis that zooms continuously from decades to days (buttons, keys 1–4, `+`/`-`, the scroll wheel,
