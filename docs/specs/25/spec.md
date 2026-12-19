@@ -8,6 +8,7 @@ files_touched:
   - web/src/App.tsx
   - web/src/chat.ts
   - web/src/app.css
+  - web/src/Orb.tsx
   - src/shared/api.ts
   - src/server/tool-events.ts
   - src/server/server.ts
@@ -29,8 +30,8 @@ the user has allowed it, and this check runs in the client, not only in the prom
 
 1. **Silence confirms a save.** Claude marks its one-sentence spoken read-back with a hidden marker.
    Voice mode then runs a 3 s countdown after the read-back finishes. If no words are heard, it sends
-   `save`. Any words from the user cancel the countdown and go to Claude as an ordinary turn, so
-   "yes" saves and "no" or a correction changes the draft.
+   `save`. Words from the user cancel the countdown and go to Claude as an ordinary turn, so "yes"
+   saves and "no" or a correction changes the draft. A "no" heard in the echo tail counts as well.
 2. **A 1.2 s end-of-turn timer.** On the user's turn, voice mode keeps the recognizer listening
    through pauses. The turn ends 1.2 s after the last recognition result, not when the browser's
    recognizer decides speech is over.
@@ -48,8 +49,10 @@ the user has allowed it, and this check runs in the client, not only in the prom
 - Auto-saving in Converse outside voice mode, and changing the orb's push-to-talk (`hold`) in
   Converse. The 1.2 s timer applies to voice mode only.
 - Recognising "yes" or "no" in the client. Claude already reads them (prompt: "a yes is enough to save").
-- Guarding what the user said in this same turn. A read-back of words the user just spoke isn't
-  vault content. Neither is the "Saved." line after a private `create_entry`.
+- Telling vault content apart from what the user just said. A private `create_entry` doesn't emit
+  `private_read`, so its own "Saved." isn't guarded. But once a conversation has had a private read,
+  every later reply is guarded, journal read-backs included (see Risks: over-withholding). Then the
+  user says "read it aloud" or "yes".
 - Finer private spans in reply text (such as Claude tagging `<private>` in prose). The guard goes by
   where data came from, not by what the model marks.
 - A general settings screen. The one control lives in voice mode.
@@ -59,7 +62,8 @@ the user has allowed it, and this check runs in the client, not only in the prom
 ### 1. Silence confirms
 
 - **Marker.** On a spoken turn, before saving a journal entry, Claude says in one sentence what it
-  will save and adds "I'll save it unless you say no." The reply ends with
+  will save and adds "Saving it in a few seconds." That phrase deliberately has none of the answer
+  words below, so its echo can't cancel the countdown. The reply ends with
   `<!-- llacer:confirm-save -->` on its own line. The prompt says to use this marker only for the
   journal read-back. It is never used for merges, deletes, unlocks, API credits or any other
   question.
@@ -80,11 +84,24 @@ the user has allowed it, and this check runs in the client, not only in the prom
 - **During the countdown (3000 ms).**
   - The status label reads "Saving in 3 s · say no to change". It counts down 3, 2, 1, and the orb
     shows a draining ring (see design.md).
-  - The mic listens as normal, and echo still goes through the existing `audible()`, `fromUser` and
-    `dropEcho` checks.
-  - An interim or final result with words (`/[\p{L}\p{N}]/u`) from the user cancels the countdown.
-    Those words go to Claude as a normal voice turn when the user's turn ends.
-  - Noise without words, and llacer's own echo, don't cancel it.
+  - The mic listens as normal. The countdown starts as llacer goes quiet, so it overlaps the 2.5 s
+    echo tail, when `audible()` is true. In that window `fromUser` alone would throw away a spoken
+    "no" or "no, it was dinner", because those reuse the read-back's words. So cancelling doesn't
+    depend on attribution alone.
+  - A worded result (`/[\p{L}\p{N}]/u`, interim or final) cancels the countdown if either:
+    - `fromUser(text, said)` is true; or
+    - it contains an answer word: no, nope, nah, yes, yeah, yep, wait, stop, change, cancel, don't.
+      This is a pure `ANSWER_WORDS` test in `speech.ts`.
+  - Once cancelled, the words go to Claude as a normal voice turn when the user's turn ends: the
+    `dropEcho` text, or the raw text if nothing is left. This happens even when `fromUser` is false,
+    so a bare "no" during the echo tail is sent, not dropped.
+  - Pure echo without answer words, and noise without words, don't cancel it. If llacer's read-back
+    itself contains an answer word, its echo may cancel the auto-save. That fails safe: the user says
+    "yes".
+  - **Speech start.** Interim results lag speech by a few hundred ms, so `Listener` gains an
+    optional `onSpeechStart` (the recognizer's `onspeechstart`). It pauses the countdown. If that
+    stretch of audio ends with no cancelling words, the countdown resumes with whatever time was
+    left, but at least 1 s. Where `onspeechstart` doesn't fire, only results cancel.
   - Muting, ending the call or an error cancels it. So does a tap: tapping means the user is
     looking at the screen.
 - **When it runs out.** Any listener still open is aborted, since it has heard nothing that counts.
@@ -131,6 +148,15 @@ the user has allowed it, and this check runs in the client, not only in the prom
 
     The builder confirms these result shapes against `read_entry`, `read_topic`, `search`,
     `timeline`, `list_entries` and `connections` while unlocked.
+
+    `prepare_entry` is exempt. It runs on every journal turn, and its `same_day_entries` lists
+    private entries as `private: m.private` (`src/mcp/tools.ts:860`), only so Claude can spot a
+    continuation. Counting it would guard almost every journal turn on a day that has a private
+    entry. Claude has no reason to say those titles, and the prompt rule below still covers them.
+  - **Private history.** When a turn is sent with the earlier transcript of a private conversation
+    decrypted into it (`userMessage` with `history` while unlocked), the server also emits
+    `private_read` (tool `"history"`) at the start of the turn. This is required: the prompt rule no
+    longer holds private content back on its own (see below).
   - `mcpHooks().onResult` in `src/server/server.ts` calls it and notes
     `{ t: "private_read", tool }` on the job. It must not reuse the `session.unlocked` test that
     `markPrivate` uses, because that would mark every unlocked call.
@@ -138,7 +164,8 @@ the user has allowed it, and this check runs in the client, not only in the prom
     stored with the turn, like `unlock_needed`.
 - **Client state.** `apply()` in `web/src/chat.ts` sets `Reply.privateAt` to `r.text.length` at the
   first `private_read` of the turn. Later ones in the same turn don't move it. Replayed stored turns
-  (`itemsFromTurns`) get the same value.
+  (`itemsFromTurns`) get the same value. `privateAt` is often `0`, because the read happens before
+  any text. So every check uses `privateAt !== undefined`, never truthiness.
 - **Scope.** Private text read in one turn stays in Claude's context for the rest of the
   conversation. So once any reply in the conversation has `privateAt`, every later reply in it is
   guarded from character 0. A pure `speakLimit(reply, items, allowed): number | undefined` does
@@ -160,10 +187,18 @@ the user has allowed it, and this check runs in the client, not only in the prom
     aloud" (see design.md). Converse's read-aloud obeys the same setting.
   - **By voice.** `READ_PRIVATE = /^(please )?read (it|that|them)( out)? ?(aloud|out loud)[.!]*$/i`
     is checked like `END_PHRASE` and never sent to Claude. It reads the withheld part of the last
-    reply, and allows private read-aloud for the rest of this call without saving the setting.
+    reply, and allows private read-aloud for the rest of this call without saving the setting. If
+    that replay is a journal read-back with the marker and it's spoken to the end, the silence
+    countdown starts after it, as for any read-back.
   - The notice doesn't contain the trigger words, so llacer's own echo can't trigger it.
-- **The prompt rule stays.** "Don't read private entries or private notes aloud…" remains as the
-  first layer. The client guard is the backstop.
+- **The prompt rule changes.** Today `prompts.ts:81` has Claude leave private content out of spoken
+  replies and only offer to show it. With that rule, the reply holds nothing private, so "it's on
+  screen" and "read it aloud" would have nothing to show or read. The bullet becomes roughly: "Answer
+  normally, private details included. The app doesn't read private vault data aloud unless the user
+  has allowed it: it shows it on screen and says so. Don't add your own 'that part is private' offer,
+  and don't put private details in the first sentence when a public answer can lead." The client
+  guard is now the gate, and the prompt only orders the reply so the public part comes first.
+  `test/server.test.ts` asserts the new wording.
 
 ### 4. Barge-in (unchanged)
 
@@ -175,8 +210,15 @@ On the speaker, llacer's echo doesn't trigger a cut-in.
 
 - **Silence after a non-save question.** Nothing happens unless the marker is there. The marker is
   only valid as the last line, and the prompt forbids it outside the journal read-back.
-- **User starts talking at 2.9 s.** The first interim with words cancels the countdown, and the
-  words go to Claude.
+- **User starts talking at 2.9 s.** `onSpeechStart` pauses the countdown before any interim
+  arrives, and the first worded result cancels it. Where `onspeechstart` doesn't fire, there's a
+  window of a few hundred ms in which `save` can go before the words are recognised. The user's words
+  then follow as the next turn ("no, wait"), and Claude can fix the saved entry.
+- **A bare "no" during the echo tail.** The answer word cancels the countdown, and the "no" is sent
+  even though `fromUser` says it might be echo.
+- **Journaling after a private read in the same conversation.** The read-back is guarded, so llacer
+  says "Part of this is private, so it's on screen." and there's no countdown. The user says "read it
+  aloud" (the read-back plays, then the countdown runs) or "yes".
 - **"No, make it Tuesday".** This is an ordinary turn, and Claude edits and reads back again,
   possibly with a new marker. The countdown restarts for the new reply only.
 - **Queued message.** The user spoke while llacer was still thinking, and the message is waiting.
@@ -221,16 +263,27 @@ globals and `node:test` mock timers.
   and a reply with no private read returns `undefined`.
 - `READ_PRIVATE` matches "read it aloud" and "Read that out loud." It doesn't match "Part of this is
   private, so it's on screen."
-- A silence-confirm countdown helper with mock timers: it fires `save` after 3000 ms, a worded
-  interim cancels it, and a wordless one doesn't.
+- A silence-confirm countdown helper with mock timers:
+  - it fires `save` after 3000 ms;
+  - a worded interim from the user cancels it, and a wordless one doesn't;
+  - "no" cancels it even when `fromUser("no", readBack)` is false (assert that it is false);
+  - pure echo of "…Saving it in a few seconds." doesn't cancel it;
+  - speech start pauses it, and a wordless end resumes it with at least 1 s left.
+- `ANSWER_WORDS` matches "no", "No, it was dinner" and "yeah", and doesn't match "Saving it in a few
+  seconds."
+- `speakLimit` with a reply whose `privateAt` is `0` withholds everything. That's the case of a
+  `private_read` before any text.
 - The existing hold, resume and cancel tests still pass.
 
 `test/server.test.ts`:
 - With the fake engine and an unlocked vault, reading a private entry (or a public entry with a
   private part) emits `private_read`. The same read while locked doesn't. Reading a public entry
-  doesn't. `create_entry` with `private: true` doesn't.
-- The prompt asserts `/llacer:confirm-save/` and `/unless you say no/` in the spoken-turns section.
-  It also asserts the marker is limited to the journal read-back.
+  doesn't. `create_entry` with `private: true` doesn't. `prepare_entry` on a day with a private entry
+  doesn't. A turn resumed with an unlocked private history emits `private_read` with tool
+  `"history"`.
+- The prompt asserts `/llacer:confirm-save/` and `/Saving it in a few seconds/` in the spoken-turns
+  section, that the marker is limited to the journal read-back, the new private wording (the app
+  decides what's read aloud), and the "nothing to save" line.
 - `itemsFromTurns` on stored events with `private_read` gives `privateAt`. If `chat.ts` can't be
   imported in node because of React, test the pure `apply` (exported) instead.
 
@@ -240,12 +293,17 @@ then headphones:
 2. While it answers, say "wait, just the first one". llacer stops, and the answer is about the
    first one.
 3. Say "journal: had lunch with Priya, um… at the lake". The pause before "at the lake" doesn't end
-   the turn. llacer reads back and adds "I'll save it unless you say no."
+   the turn. llacer reads back and adds "Saving it in a few seconds."
 4. Stay silent. The countdown shows, and after about 3 s "save" is sent and "Saved" is spoken.
-5. Repeat step 3 and say "no, it was dinner". llacer reads back the change, and silence saves it.
+5. Repeat step 3, and right after the read-back (within the echo tail) say just "no", on the phone
+   speaker. Nothing is saved, and llacer asks what to change. Say "it was dinner". llacer reads back
+   the change, and silence saves it.
 6. Unlock, then ask about a private entry. llacer says "Part of this is private, so it's on screen."
    Captions show it. Saying "read it aloud" reads it.
-7. Say "that's all". The summary lists the saved entries. The screen was never touched.
+7. In the same conversation, in a fresh call with the setting off, journal something after a private
+   read. The read-back is withheld. Say "read it aloud". The read-back plays, the countdown runs, and
+   silence saves it.
+8. Say "that's all". The summary lists the saved entries. The screen was never touched.
 
 ## Risks
 
@@ -259,15 +317,17 @@ then headphones:
   `save` with no draft pending gets "There's nothing to save." and saves nothing. The prompt also
   restricts the marker, and the client sends
   `save`, never `yes`, so a misplaced marker can't confirm a merge or delete.
-- **Over-withholding.** The conversation-wide guard can silence a whole unlocked session after one
-  private read. That's deliberate, because it's the safe default, and "read it aloud" or the setting
-  lifts it. The finer per-reply option was weighed and set aside: later turns would again rely on
-  the prompt.
-- **Gaps in the guard.** Private data that reaches Claude without a matching result shape isn't
-  caught. Examples are a tool result shape not covered by `readsPrivate`, and the resumed-history
-  transcript of a private conversation. The prompt rule still covers these. The builder should add
-  the history case if it's cheap: emit `private_read` when a turn is sent with unlocked private
-  history.
+- **Over-withholding (the main trade-off).** The conversation-wide guard silences every later reply
+  in a conversation after one private read, journal read-backs included. Hands-free then needs a
+  "read it aloud" per call, or the setting on. That's deliberate, because it's the safe default. The
+  finer per-reply option was weighed and set aside: later turns would again rely on the prompt.
+  `prepare_entry` is exempt so journaling alone doesn't trip it.
+- **Gaps in the guard, now wider.** The prompt no longer holds private content back. So private data
+  that reaches Claude without a matching result shape would be spoken. One example is a tool whose
+  result shape `readsPrivate` misses. Another is `prepare_entry`'s private titles, if Claude repeats
+  them. Mitigations: the private-history case is required, detection errs broad (any `"private":
+  true`, in-place part, or non-empty topic `private`), and the server tests cover each reading tool
+  while unlocked.
 - **Timing interplay** between the countdown, the 1.2 s timer, `ECHO_TAIL_MS` and `again()`
   restarts in `VoiceMode.tsx`. Keep each timer in its own ref, and clear them all in `end()` and on
   unmount.

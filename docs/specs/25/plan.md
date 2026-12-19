@@ -9,8 +9,12 @@ Build in this order. Each step leaves `npm test` and `npm run typecheck` green.
    - First, read real results while unlocked (`read_entry`, `read_topic`, `search`, `timeline`,
      `list_entries`, `connections`) to confirm the three signals: `"private": true`, in-place
      `<private id="…">…</private>`, and a non-empty topic `private` object.
+   - Exempt `prepare_entry`.
+   - Also emit `private_read` (tool `"history"`) when a turn goes out with an unlocked private
+     conversation's history: find where the server builds the job's `history`.
    - Check: new `test/server.test.ts` cases (unlocked private read emits it, locked doesn't, public
-     doesn't, a private `create_entry` doesn't).
+     doesn't, a private `create_entry` doesn't, `prepare_entry` doesn't, and the private-history
+     resume does).
 
 2. **Carry it into the reply (client state).**
    - Changes `web/src/chat.ts`: `Reply.privateAt`, the `apply()` case for `private_read` (first one
@@ -54,10 +58,12 @@ Build in this order. Each step leaves `npm test` and `npm run typecheck` green.
      end. Talk over llacer on the speaker and on headphones, and barge-in still works.
 
 6. **The confirm-save marker (prompt).**
-   - Changes `src/agent/prompts.ts`, in the "Spoken turns" bullet on saving and the spoken-turn
-     sentence in `DRAFT`:
-     - the read-back ends "I'll save it unless you say no." and then `<!-- llacer:confirm-save -->`
-       on its own line;
+   - Changes `src/agent/prompts.ts`. Rewrite the "Don't read private entries or private notes
+     aloud" bullet, so Claude answers normally, public part first, and the app decides what's read
+     aloud.
+   - In the "Spoken turns" bullet on saving and the spoken-turn sentence in `DRAFT`:
+     - the read-back ends "Saving it in a few seconds." and then `<!-- llacer:confirm-save -->` on
+       its own line;
      - the marker is only for the journal read-back, never for merges, deletes or other questions;
      - "no" means ask what to change;
      - "save" (what silence sends) saves exactly what was read back;
@@ -66,15 +72,22 @@ Build in this order. Each step leaves `npm test` and `npm run typecheck` green.
      (`card-changes`, `logged`, `speed`, `api-engine`) still pass.
 
 7. **Silence confirms (client).**
-   - Changes `web/src/speech.ts`: `asksToSave()` and a small `ConfirmCountdown` (start, cancel on
-     words, fire after 3000 ms).
+   - Changes `web/src/speech.ts`:
+     - `asksToSave()`, and `ANSWER_WORDS`;
+     - a small `ConfirmCountdown`: start, pause and resume (at least 1 s left), cancel, fire after
+       3000 ms;
+     - `Listener`'s optional `onSpeechStart`.
    - Changes `web/src/VoiceMode.tsx`:
      - start the countdown when the reply is done, `asksToSave`, spoken to the end (track cut, stop
        and withheld), `canSpeak`, not muted, no error, no queued message, and no approval or error;
-     - cancel it on worded interims from the user, on mute, a tap, `end()` and unmount;
+     - pause it on speech start;
+     - cancel it on a worded result that is `fromUser` or holds an answer word, and send those words
+       even if `fromUser` is false;
+     - also cancel it on mute, a tap, `end()` and unmount;
      - when it fires, abort the listener and send `save` as a voice turn;
      - the label "Saving in 3 s · say no to change" with a countdown, and the orb ring.
-   - Changes `web/src/app.css` for the countdown ring.
+   - Changes `web/src/app.css`, and `web/src/Orb.tsx` if the ring needs a new orb state, for the
+     countdown ring.
    - Check: `test/speech.test.ts` cases for `asksToSave`, `speakable` dropping the marker, and the
      countdown with mock timers. Then by hand: steps 3–5 of the manual script.
 

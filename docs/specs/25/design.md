@@ -30,7 +30,8 @@ three controls. This change adds one pill to the top bar, one new state, and one
 - **Leaving Confirming.** It goes back to Listening when the user starts talking, and the ring
   disappears. A tap or mute also cancels it.
 - **Pocket mode.** The ring is drawn with the same dim ring as the pocket screen, so a glance at a
-  pocketed phone shows it. The read-back itself already says "I'll save it unless you say no".
+  pocketed phone shows it. The read-back itself ends "Saving it in a few seconds." That phrase
+avoids "no" and "yes", so its echo on the speaker can't be mistaken for an answer.
 
 ## Captions
 

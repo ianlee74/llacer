@@ -25,8 +25,8 @@ talking. Privacy for read-aloud must not rest only on the system prompt.
    own end-of-speech, so short pauses mid-thought don't end the user's turn.
 4. **A client-side guard on private content: to build.** Text that came from private vault data is
    not sent to `speechSynthesis` unless the user has allowed it. llacer offers to show it on screen
-   instead. The prompt rule (`src/agent/prompts.ts:81`, cited as line 55 in the issue) stays as a
-   second layer.
+   instead. The prompt rule (`src/agent/prompts.ts:81`, cited as line 55 in the issue) stops being
+   the only guard. spec.md explains why it is reworded.
 
 ## Done when
 
