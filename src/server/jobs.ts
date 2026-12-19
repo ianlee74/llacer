@@ -195,6 +195,8 @@ export class JobQueue {
     if (!job) return;
     // One "private data was left out" per turn is enough; requests to unlock always go through.
     if (event.t === "unlock_needed" && !event.waiting && job.events.some((e) => e.t === "unlock_needed" && !e.waiting)) return;
+    // Only the first private read of a turn matters (read-aloud stops there).
+    if (event.t === "private_read" && job.events.some((e) => e.t === "private_read")) return;
     this.emit(job, event);
   }
 

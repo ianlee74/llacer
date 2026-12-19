@@ -35,7 +35,7 @@ import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from ".
 import { JobQueue, type Job } from "./jobs.ts";
 import { ConversationLocked, ConversationStore, compactEvents } from "./conversations.ts";
 import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
-import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
+import { hidesPrivate, readsPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
 import { handleWorkAcross } from "./work-vaults.ts";
@@ -530,6 +530,8 @@ export class LlacerServer {
           void this.conversations.markPrivate(conversation).catch(() => {});
         }
         this.jobs.note(conversation, toolResultEvent(this.vault, tool, args, outcome, ms));
+        // Noted now, before Claude says anything about it: read-aloud stops from here (not the `unlocked` test above, which marks every call).
+        if (readsPrivate(this.vault, tool, args, outcome)) this.jobs.note(conversation, { t: "private_read", tool });
         void hidesPrivate(this.vault, tool, args, outcome).then((hidden) => {
           if (hidden) this.jobs.note(conversation, { t: "unlock_needed", tool });
         }, () => {});
@@ -1357,6 +1359,10 @@ export class LlacerServer {
           history = shown.length ? shown.map((t) => ({ opening: t.opening?.ask, text: withPhotos(t.text, t.photos), reply: replyText(t.events) })) : undefined;
           if (before !== undefined && history) earlier = true;
           this.missing.delete(c);
+          // A private conversation's earlier turns go to Claude decrypted: what it says may draw on them.
+          if (history && this.vault.session.unlocked && (await this.conversations.get(c))?.private) {
+            this.jobs.note(c, { t: "private_read", tool: "history" });
+          }
         }
         this.live.add(c);
       }

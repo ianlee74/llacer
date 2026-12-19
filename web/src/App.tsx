@@ -20,7 +20,7 @@ import { ConversationsSheet, type ConversationListProps } from "./Conversations.
 import { SignIn } from "./SignIn.tsx";
 import { RefsProvider, type LinkTarget } from "./Markdown.tsx";
 import { Orb, type OrbState } from "./Orb.tsx";
-import { canListen, canSpeak, Listener, listenProblem, useReadAloud } from "./speech.ts";
+import { canListen, canSpeak, Listener, listenProblem, speakLimit, useReadAloud, useReadPrivate } from "./speech.ts";
 import { VoiceMode } from "./VoiceMode.tsx";
 import { Explore } from "./Explore.tsx";
 import { Today } from "./Today.tsx";
@@ -269,7 +269,10 @@ export function App() {
 
   // Spoken questions get spoken answers (in Converse; voice mode reads its own).
   const aloudReply = aloud ? items.find((i): i is Reply => i.role === "llacer" && i.key === aloud.key) : undefined;
-  const reading = useReadAloud(voiceOpen || !aloud ? null : `${aloud.key}#${aloud.n}`, aloudReply?.text ?? "", aloudReply?.done ?? false);
+  // Private vault data isn't read aloud unless the user allowed it (the reply is on screen anyway).
+  const [readPrivate] = useReadPrivate();
+  const reading = useReadAloud(voiceOpen || !aloud ? null : `${aloud.key}#${aloud.n}`, aloudReply?.text ?? "", aloudReply?.done ?? false,
+    { limit: speakLimit(aloudReply, items, readPrivate) });
 
   /** Sends a message: in the conversation showing, or (`fresh`) in a new one. */
   const sendText = useCallback(async (text: string, opts: { voice?: boolean; fresh?: boolean; photos?: string[] } = {}) => {
