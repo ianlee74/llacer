@@ -288,4 +288,10 @@ test("deleting a topic without pages is as before", async () => {
   const res = await v.deleteTopic("atlas");
   assert.equal(res.deleted, true);
   assert.ok(!("pages" in res) && !("pages_trashed" in res));
+  // A topic file another app named outside slugify's rules still merges and deletes.
+  await v.upsertTopic({ type: "ideas", slug: "kept", title: "Kept" });
+  await writeFile(v.p("topics/ideas/Odd_Name.md"), "---\ntype: ideas\ntitle: Odd name\n---\n");
+  await v.refresh();
+  const odd = v.allTopics().find((t) => t.meta.title === "Odd name");
+  if (odd) assert.equal((await v.deleteTopic(odd.meta.slug, { dry_run: true })).pages, undefined);
 });

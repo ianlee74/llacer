@@ -158,7 +158,12 @@ export function Hub({ slug, tab, week, projects, reloadKey, go, onChanged }: {
                 if (drop?.slug !== p.slug || drop.side !== side) setDrop({ slug: p.slug, side });
               }}
               onDragLeave={() => { if (drop?.slug === p.slug) setDrop(null); }}
-              onDrop={(e) => { e.preventDefault(); if (drop?.slug === p.slug) dropOn(p.slug, drop.side); endDrag(); }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const r = e.currentTarget.getBoundingClientRect();
+                dropOn(p.slug, e.clientX < r.left + r.width / 2 ? "before" : "after");
+                endDrag();
+              }}
               onDragEnd={endDrag}>{p.title}</button>
           ))}
         </div>

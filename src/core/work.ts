@@ -494,7 +494,8 @@ export class ProjectPages {
   // Read straight from topics/projects/<slug>/, whatever the topic's type: it may be mid-merge.
 
   private rawDir(slug: string) {
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(slug)) throw new Error(`Not a topic slug: "${slug}".`);
+    // Any topic's slug (a file another app wrote may not be slugify's), but never a path.
+    if (!slug || /[\\/\0]|^\.\.?$/.test(slug)) throw new Error(`Not a topic slug: "${slug}".`);
     return this.vault.p("topics", "projects", slug);
   }
 
