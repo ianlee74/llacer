@@ -545,9 +545,23 @@ Built. Notes from building it:
   - Entry `type` (Meeting, 1:1, …) and one `project` per work entry.
   - Templates as Markdown files (`templates/`).
   - Project pages: a project topic owns ordered pages (`topics/projects/<slug>/<page>.md`).
+    They follow the topic: `merge_topics` moves them (and their history) to the project kept, a
+    clashing page name getting `-2` (reported in `pages` and `warnings`), and refuses to merge a
+    topic with pages into a non-project. `delete_topic` counts them as references (`pages`), so a
+    project with pages needs `force`, which moves them and their history to the trash
+    (`.llacer/trash/pages/<slug>/`, `.llacer/trash/page-history/`). Dry runs report both.
   - To-dos gain `priority`, `due` and a manual `order`.
 - UI: Today log (inline editing, drafts, side panel, templates), project hub (Overview, History,
   To-dos, pages with Mermaid), and the reminders and to-dos panel.
+  - The hub's sparkline is a row of week buttons: one opens History for that week
+    (`/projects/<slug>/history?week=<Monday>`, the API's `week` on `…/entries`), with a
+    "Week of … · Show all" chip that clears it. Search and type still apply.
+  - Overview starts with the project's Goal: its `goal` field, else the opening section of its
+    Goals page (an untouched template is no goal; capped at about 600 characters, with Open Goals or
+    Read the rest). Its To-dos section lists the first 5 open to-dos in the user's order, with their
+    priorities, and links to the full list.
+  - Page tabs can be dragged into order, or moved with Alt+←/→ on a focused tab; the page editor's
+    ← → buttons stay (the way on a phone).
 
 ### Phase 6: packaging
 Built. Notes from building it:

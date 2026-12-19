@@ -744,7 +744,7 @@ export function App() {
           onUnlock={() => setUnlockAsk({ reason: "Today leaves private entries out while they're locked." })} />
       )}
       {route.view === "projects" && (
-        <Work project={route.project} tab={route.tab} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} />
+        <Work project={route.project} tab={route.tab} week={route.week} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} />
       )}
       {route.view === "health" && (
         <Health tab={route.tab} date={route.date} food={route.food} range={route.range} go={go} reloadKey={reloadKey}

@@ -183,8 +183,9 @@ export const api = {
     /** `vault`: where it goes, when several are read (default: the default vault). */
     newProject: (title: string, vault?: string) => send<WorkProject>("POST", "/api/work/projects", { title, vault }),
     hub: (slug: string) => call<ProjectHub>(`/api/work/projects/${enc(slug)}`),
-    history: (slug: string, q: { q?: string; type?: string; offset?: number } = {}) =>
-      call<{ items: WorkEntry[]; total: number; types: string[]; locked: boolean }>(`/api/work/projects/${enc(slug)}/entries?${new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`),
+    /** `week`: any day of it; the reply's `week` is its Monday (absent from an older llacer, which ignores it). */
+    history: (slug: string, q: { q?: string; type?: string; week?: string; offset?: number } = {}) =>
+      call<{ items: WorkEntry[]; total: number; types: string[]; week?: string; locked: boolean }>(`/api/work/projects/${enc(slug)}/entries?${new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`),
     entry: (id: string) => call<WorkEntry>(`/api/work/entries/${enc(id)}`),
     editEntry: (id: string, patch: { body?: string; title?: string; project?: string; type?: string; expected_rev?: string }) =>
       send<WorkEntry>("PATCH", `/api/work/entries/${enc(id)}`, patch),

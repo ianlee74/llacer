@@ -1269,15 +1269,24 @@ button.todo-h:hover { color: var(--fg-2); }
 .ph-meta { font: 400 11.5px var(--f-mono); color: var(--fg-3); margin-top: 4px; }
 .ph-stats { display: flex; flex-wrap: wrap; gap: 4px 16px; font: 400 12px var(--f-mono); color: var(--fg-3); }
 .ph-stats b { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
-.spark svg { display: block; width: 100%; height: 40px; }
-.spark rect { fill: var(--line-strong); }
-.spark rect.on { fill: var(--t-projects); }
+/* The sparkline: a button per week, the full column high so it's easy to hit. */
+.spark-bars { display: flex; gap: 2px; height: 40px; }
+.spark-bar { flex: 1; min-width: 0; display: flex; align-items: flex-end; border: 0; background: none; padding: 0; border-radius: 2px; cursor: pointer; }
+.spark-bar span { display: block; width: 100%; border-radius: 2px; background: var(--line-strong); }
+.spark-bar.on span { background: var(--t-projects); }
+.spark-bar.on:hover span { background: color-mix(in srgb, var(--t-projects) 70%, var(--bg)); }
+.spark-bar:focus-visible { outline: 2px solid var(--t-projects); outline-offset: 1px; }
+.spark-bar:disabled { cursor: default; }
 .spark-axis { display: flex; justify-content: space-between; gap: 8px; font: 400 10.5px var(--f-mono); color: var(--fg-3); margin-top: 4px; }
 .hubtabs-wrap { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid var(--line); padding-right: 10px; }
 .hubtabs { display: flex; gap: 2px; padding: 0 14px; overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0; }
 .hubtabs button { border: 0; background: none; padding: 9px 12px; font: 600 12.5px var(--f-body); color: var(--fg-3); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
 .hubtabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--t-projects); }
 .hubtabs .mono { font-size: 10.5px; color: var(--fg-3); }
+/* Dragging a page tab: where it would land. */
+.hubtabs button.drop-before { box-shadow: inset 2px 0 0 var(--t-projects); }
+.hubtabs button.drop-after { box-shadow: inset -2px 0 0 var(--t-projects); }
+.hub-notice { margin: 8px 18px 0; font-size: 12.5px; }
 .addpage-wrap { position: relative; flex: none; }
 .addpage { border: 1px dashed var(--line-strong); background: none; color: var(--fg-2); border-radius: 8px; padding: 5px 10px; font: 600 12px var(--f-body); cursor: pointer; }
 .hub-body { min-height: 0; overflow-y: auto; }
@@ -1286,6 +1295,15 @@ button.todo-h:hover { color: var(--fg-2); }
 .ov-sec { display: grid; gap: 8px; align-content: start; min-width: 0; }
 .ov-sec.wide { grid-column: 1 / -1; }
 .ov-line { font-size: 13.5px; margin: 0; }
+.ov-sec > .linkbtn { justify-self: start; font-size: 12.5px; }
+.ov-todos { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ov-todo { width: 100%; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 8px; border: 0; background: none; padding: 4px 4px; border-radius: 6px; font: 400 13px var(--f-body); color: var(--fg); text-align: left; cursor: pointer; }
+.ov-todo:hover { background: var(--surface); }
+.ov-todo .prio.ro { cursor: inherit; text-align: center; padding: 1px 0; }
+.ov-todo .qmark { justify-self: center; }
+.ov-todo-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-todo-due { white-space: nowrap; }
+.hist-week { margin-top: 8px; }
 .declist { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; font-size: 13px; }
 .declist li { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 8px; }
 .declist time { font: 500 11px var(--f-mono); color: var(--fg-3); padding-top: 3px; }

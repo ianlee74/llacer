@@ -21,8 +21,8 @@ type Pane = "projects" | "log" | "todos";
 const LAST = "llacer.work.project";
 const remembered = () => { try { return localStorage.getItem(LAST) ?? undefined; } catch { return undefined; } };
 
-export function Work({ project, tab, go, reloadKey }: {
-  project?: string; tab?: WorkTab; go(r: Route, opts?: { replace?: boolean }): void; reloadKey: string;
+export function Work({ project, tab, week, go, reloadKey }: {
+  project?: string; tab?: WorkTab; week?: string; go(r: Route, opts?: { replace?: boolean }): void; reloadKey: string;
 }) {
   const [day, setDay] = useState<TodayResponse | null>(null);
   const [projects, setProjects] = useState<WorkProject[]>([]);
@@ -130,9 +130,9 @@ export function Work({ project, tab, go, reloadKey }: {
     }
   }
 
-  const goTab = (t: WorkTab) => project && go({ view: "projects", project, tab: t });
+  const goTab = (t: WorkTab, w?: string) => project && go({ view: "projects", project, tab: t, week: w });
   const center = project
-    ? <Hub slug={project} tab={tab} projects={projects} reloadKey={reloadKey} go={goTab} onChanged={() => { void loadProjects(); void loadDay(); }} />
+    ? <Hub slug={project} tab={tab} week={week} projects={projects} reloadKey={reloadKey} go={goTab} onChanged={() => { void loadProjects(); void loadDay(); }} />
     : loaded && !projects.length
       ? <p className="muted hubsec">No projects yet. <button type="button" className="linkbtn" onClick={() => { setNewProject(""); setPane("projects"); }}>Start one</button>, or ask llacer, e.g. “Start a project called Q4 offsite”.</p>
       : <div className="hubsec"><div className="skel" /></div>;
