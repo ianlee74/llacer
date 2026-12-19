@@ -21,6 +21,7 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
+  if (req.method === "POST" && url.origin === self.location.origin && url.pathname === "/share") return event.respondWith(receiveShare(req));
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
   if (req.mode === "navigate") {
     // Network first, so a new build or a sign-in redirect shows; the cached shell when offline.
@@ -75,17 +76,13 @@ self.addEventListener("notificationclick", (event) => {
 // Android's share sheet posts the text, link and photos here. They wait in a cache of their own,
 // only until the app (opened at /?share) picks them up and deletes them.
 const SHARE_CACHE = "llacer-share";
-self.addEventListener("fetch", (event) => {
-  const url = new URL(event.request.url);
-  if (event.request.method !== "POST" || url.origin !== self.location.origin || url.pathname !== "/share") return;
-  event.respondWith((async () => {
-    const form = await event.request.formData();
-    const cache = await caches.open(SHARE_CACHE);
-    const text = [form.get("title"), form.get("text"), form.get("url")].filter((s) => typeof s === "string" && s.trim()).join("\n");
-    await cache.put("/share/text", new Response(text));
-    const files = form.getAll("photos").filter((f) => f instanceof File && f.type.startsWith("image/")).slice(0, 8);
-    await cache.put("/share/count", new Response(String(files.length)));
-    await Promise.all(files.map((f, i) => cache.put(`/share/photo/${i}`, new Response(f, { headers: { "content-type": f.type, "x-name": encodeURIComponent(f.name || `photo-${i}.jpg`) } }))));
-    return Response.redirect("/?share", 303);
-  })());
-});
+async function receiveShare(request) {
+  const form = await request.formData();
+  const cache = await caches.open(SHARE_CACHE);
+  const text = [form.get("title"), form.get("text"), form.get("url")].filter((s) => typeof s === "string" && s.trim()).join("\n");
+  await cache.put("/share/text", new Response(text));
+  const files = form.getAll("photos").filter((f) => f instanceof File && f.type.startsWith("image/")).slice(0, 8);
+  await cache.put("/share/count", new Response(String(files.length)));
+  await Promise.all(files.map((f, i) => cache.put(`/share/photo/${i}`, new Response(f, { headers: { "content-type": f.type, "x-name": encodeURIComponent(f.name || `photo-${i}.jpg`) } }))));
+  return Response.redirect("/?share", 303);
+}

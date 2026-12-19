@@ -563,4 +563,18 @@ test("PWA service worker: caches the shell, never the API; offline navigation ge
   assert.equal(await get("/", "navigate"), "cached /", "offline: the cached shell");
   assert.equal(await get("/assets/font-1.woff2").catch(() => "failed"), "failed");
   assert.ok(![...stored.keys()].some((k) => k.startsWith("/api")), "nothing from the API is stored");
+
+  // A push shows the notification it carries; tapping it opens its page in llacer's window.
+  const shown: any[] = [];
+  scope.registration = { showNotification: async (title: string, o: any) => { shown.push({ title, ...o }); } };
+  await run("push", { data: { json: () => ({ tag: "journal", title: "Time to journal", body: "No entry for 5 hours.", url: "https://llacer.example.com/?journal" }) } });
+  assert.deepEqual([shown[0].title, shown[0].body, shown[0].tag, shown[0].data.url], ["Time to journal", "No entry for 5 hours.", "journal", "https://llacer.example.com/?journal"]);
+  const navigated: string[] = [];
+  scope.clients.matchAll = async () => [{ url: "https://llacer.example.com/", focus: async () => {}, navigate: async (u: string) => { navigated.push(u); } }];
+  let closed = false;
+  await run("notificationclick", { notification: { data: { url: "https://llacer.example.com/?journal" }, close: () => { closed = true; } } });
+  assert.ok(closed);
+  assert.deepEqual(navigated, ["https://llacer.example.com/?journal"]);
+  await run("notificationclick", { notification: { data: { url: "https://evil.example/" }, close: () => {} } });
+  assert.equal(navigated.length, 1, "a notification never opens another site");
 });
