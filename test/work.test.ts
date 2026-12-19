@@ -8,6 +8,7 @@ import { parseDoc, stringifyDoc } from "../src/core/frontmatter.ts";
 import { generateKeypair, protectIdentity, openIdentity } from "../src/core/crypto.ts";
 import { ConflictError, openTasks } from "../src/core/work.ts";
 import { normalizePriority, type Priority } from "../src/core/todos.ts";
+import { aheadOfNow, endBeforeStart, whenText } from "../src/core/time.ts";
 
 async function withProject() {
   const v = await tempVault();
@@ -74,7 +75,7 @@ test("drafts: autosave, conflicts, append with start and end, and - [ ] items be
   assert.match(d.body, /\*\*Project:\*\* Q4 offsite/);
   assert.ok(existsSync(v.p(".llacer", "drafts", `${d.meta.id}.md`)));
 
-  const saved = await v.drafts.save(d.meta.id, { body: "Talked venues.\n\n- [ ] Book the bus\n- [x] Send invite\n- [ ] Ask Priya about catering", expected_rev: d.rev });
+  const saved = await v.drafts.save(d.meta.id, { body: "Talked venues.\n\n- [ ] Book the bus\n- [x] Send invite\n- [ ] Ask Priya about catering", started: "2026-10-07T13:02:00-05:00", expected_rev: d.rev });
   await assert.rejects(v.drafts.save(d.meta.id, { body: "late", expected_rev: d.rev }), ConflictError);
   assert.equal((await v.drafts.list()).length, 1);
 
@@ -82,7 +83,7 @@ test("drafts: autosave, conflicts, append with start and end, and - [ ] items be
   const e = await v.loadEntry(res.id);
   assert.equal(e.meta.title, "Meeting");
   assert.match(e.body, /Book the bus/);
-  assert.equal(e.meta.occurred, d.meta.started);
+  assert.equal(e.meta.occurred, "2026-10-07T13:02:00-05:00");
   assert.equal(e.meta.end, "2026-10-07T13:58:00-05:00");
   assert.equal(e.meta.project, "q4-offsite");
   assert.equal(e.meta.type, "meeting");
@@ -249,4 +250,166 @@ test("today by when it happened: an entry's moments land on their own days; one 
   await v.updateEntryMeta(old.id, { moments: [] });
   assert.deepEqual(dayMoments(v, "2026-10-14").unsplit, [], "picked apart with nothing to show");
   await assert.rejects(v.updateEntryMeta(old.id, { moments: [{ at: "2026-10", summary: "x" }] }), /a day or a time/);
+});
+
+// --- #30: editable start and end times ---------------------------------------------------------
+
+test("entry times: end ≥ start for every caller, history and edited on a real change, end can be cleared", async () => {
+  const v = await withProject();
+  const { id } = await v.createEntry({ title: "Venue call", occurred: "2026-10-07T09:00:00-05:00", end: "2026-10-07T09:30:00-05:00", body: "Lodge." });
+  const path0 = v.getEntry(id)!.path;
+  const disk0 = await readFile(v.p(path0), "utf8");
+
+  // 1. An end before the start is refused, and nothing changes.
+  await assert.rejects(v.updateEntryMeta(id, { end: "2026-10-07T08:50:00-05:00" }), /The end \(08:50, 7 Oct\) is before the start \(09:00, 7 Oct\)/);
+  assert.equal(await readFile(v.p(path0), "utf8"), disk0);
+  assert.equal(v.getEntry(id)!.meta.end, "2026-10-07T09:30:00-05:00");
+  // 2. A start past the stored end is refused; both moved together is fine.
+  await assert.rejects(v.updateEntryMeta(id, { occurred: "2026-10-07T10:00:00-05:00" }), /before the start/);
+  assert.equal(v.getEntry(id)!.meta.occurred, "2026-10-07T09:00:00-05:00");
+  assert.equal((await v.entryHistory(id)).length, 0, "a refused change keeps no version");
+
+  // 3. Each time change keeps a version (even within a burst) and marks the entry edited.
+  await v.updateEntryMeta(id, { occurred: "2026-10-07T10:00:00-05:00", end: "2026-10-07T10:30:00-05:00" });
+  let m = v.getEntry(id)!.meta;
+  assert.equal(m.occurred, "2026-10-07T10:00:00-05:00");
+  assert.equal(m.end, "2026-10-07T10:30:00-05:00");
+  assert.ok(m.edited);
+  await v.updateEntryMeta(id, { end: "2026-10-07T10:45:00-05:00" });
+  const versions = await v.entryHistory(id);
+  assert.equal(versions.length, 2, "two time changes within a burst keep two versions");
+  const first = await Promise.all(versions.map((x) => v.entryVersion(id, x.file)));
+  assert.ok(first.some((x) => x.meta.occurred === "2026-10-07T09:00:00-05:00" && x.meta.end === "2026-10-07T09:30:00-05:00"), "a version keeps the earlier times");
+  // The same value again keeps nothing, doesn't mark it edited again and doesn't move the file.
+  const pathNow = v.getEntry(id)!.path;
+  const edited = v.getEntry(id)!.meta.edited;
+  await v.updateEntryMeta(id, { end: "2026-10-07T10:45:00-05:00", occurred: "2026-10-07T10:00:00-05:00" });
+  assert.equal((await v.entryHistory(id)).length, 2);
+  assert.equal(v.getEntry(id)!.path, pathNow);
+  assert.equal(v.getEntry(id)!.meta.edited, edited);
+  // Other patches behave as before: no version.
+  await v.updateEntryMeta(id, { title: "Venue call (lodge)" });
+  assert.equal((await v.entryHistory(id)).length, 2);
+
+  // 5. end "" clears the end.
+  await v.updateEntryMeta(id, { end: "" });
+  m = v.getEntry(id)!.meta;
+  assert.equal(m.end, undefined);
+  assert.doesNotMatch(await readFile(v.p(v.getEntry(id)!.path), "utf8"), /^end:/m);
+  assert.equal((await v.entryHistory(id)).length, 3);
+
+  // 6. A stale expected_rev is a conflict; without one it goes through.
+  const rev = v.entryRev(await v.loadEntry(id));
+  await v.updateEntryMeta(id, { end: "2026-10-07T11:00:00-05:00" });
+  await assert.rejects(v.updateEntryMeta(id, { end: "2026-10-07T11:15:00-05:00", expected_rev: rev }), ConflictError);
+  await v.updateEntryMeta(id, { end: "2026-10-07T11:15:00-05:00", expected_rev: v.entryRev(await v.loadEntry(id)) });
+  assert.equal(v.getEntry(id)!.meta.end, "2026-10-07T11:15:00-05:00");
+});
+
+test("entry times: minute resolution, offsets, date-only ends", async () => {
+  const v = await withProject();
+  // Seconds: a quick draft 09:12:40–09:12:55, its end re-entered as 09:12.
+  const { id } = await v.createEntry({ title: "Quick note", occurred: "2026-10-07T09:12:40-05:00", end: "2026-10-07T09:12:55-05:00", body: "x" });
+  await v.updateEntryMeta(id, { end: "2026-10-07T09:12:00-05:00" });
+  assert.equal(v.getEntry(id)!.meta.end, "2026-10-07T09:12:00-05:00");
+  // 8. Offsets compare as instants: 09:00-06:00 is 10:00-05:00.
+  const b = await v.createEntry({ title: "Across zones", occurred: "2026-10-07T09:30:00-05:00", body: "y" });
+  await v.updateEntryMeta(b.id, { end: "2026-10-07T09:00:00-06:00" });
+  assert.equal(v.getEntry(b.id)!.meta.end, "2026-10-07T09:00:00-06:00");
+  await assert.rejects(v.updateEntryMeta(b.id, { end: "2026-10-07T08:00:00-06:00" }), /before the start/);
+  // A date-only end on the start's day is fine; the day before isn't.
+  await v.updateEntryMeta(b.id, { end: "2026-10-07" });
+  await assert.rejects(v.updateEntryMeta(b.id, { end: "2026-10-06" }), /before the start/);
+});
+
+test("entry times: a new start moves the file to its new day; an end-only change keeps the path", async () => {
+  const v = await withProject();
+  const { id } = await v.createEntry({ title: "Offsite debrief", occurred: "2026-10-07T09:00:00-05:00", end: "2026-10-07T10:00:00-05:00", body: "Went well." });
+  const oldPath = v.getEntry(id)!.path;
+  assert.match(oldPath, /^journal\/2026\/10\/2026-10-07T090000-0500_/);
+  await v.updateEntryMeta(id, { end: "2026-10-07T10:15:00-05:00" });
+  assert.equal(v.getEntry(id)!.path, oldPath, "an end-only change keeps the path");
+
+  // 7. Moved to another day.
+  await v.updateEntryMeta(id, { occurred: "2026-09-30T16:00:00-05:00", end: "2026-09-30T17:15:00-05:00" });
+  const newPath = v.getEntry(id)!.path;
+  assert.match(newPath, /^journal\/2026\/09\/2026-09-30T160000-0500_offsite-debrief\.md$/);
+  assert.ok(existsSync(v.p(newPath)));
+  assert.ok(!existsSync(v.p(oldPath)), "the old file is gone");
+  const listed = v.allEntries().filter((e) => e.meta.id === id);
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].meta.occurred, "2026-09-30T16:00:00-05:00");
+  assert.equal((await v.loadEntry(id)).body.trim(), "Went well.");
+  assert.equal((await v.entryHistory(id)).length, 2);
+  await v.refresh();
+  assert.equal(v.allEntries().filter((e) => e.meta.id === id).length, 1, "still one entry after a rescan");
+});
+
+test("entry times: a private entry's time change keeps an encrypted version and moves on the locked day list", async () => {
+  const { identity, recipient } = await generateKeypair();
+  const v = await tempVault({ recipient });
+  await writeFile(v.identityPath, await protectIdentity(identity, "pw"));
+  const { id } = await v.createEntry({ title: "Doctor", occurred: "2026-10-07T09:00:00-05:00", body: "Private." }, { private: true });
+  v.session.unlock(await openIdentity(new Uint8Array(await readFile(v.identityPath)), "pw"), 5);
+  await v.loadPrivate();
+  const oldPath = v.getEntry(id)!.path;
+  // 4. An encrypted version.
+  await v.updateEntryMeta(id, { occurred: "2026-10-05T14:30:00-05:00" });
+  const versions = await v.entryHistory(id);
+  assert.equal(versions.length, 1);
+  assert.ok(versions[0].file.endsWith(".md.age"));
+  assert.equal((await v.entryVersion(id, versions[0].file)).meta.occurred, "2026-10-07T09:00:00-05:00");
+  // 7. The file moved, and while locked the stub list puts it on its new day.
+  const newPath = v.getEntry(id)!.path;
+  assert.match(newPath, /^private\/2026\/10\/2026-10-05T143000-0500_/);
+  assert.ok(!existsSync(v.p(oldPath)));
+  v.session.lock();
+  const stubs = await v.listPrivateStubs();
+  assert.equal(stubs.length, 1);
+  assert.equal(stubs[0].id, id);
+  assert.equal(stubs[0].timestamp_key, "2026-10-05T14:30:00");
+});
+
+test("drafts: the start can be edited and Append uses it; an end before the start is refused", async () => {
+  const v = await withProject();
+  const d = await v.drafts.create({ title: "Late standup" });
+  // 9. A new start; a date-only one is refused.
+  const saved = await v.drafts.save(d.meta.id, { started: "2026-10-07T08:45", expected_rev: d.rev });
+  assert.match(saved.meta.started, /^2026-10-07T08:45:00[+-]\d{2}:\d{2}$/);
+  await assert.rejects(v.drafts.save(d.meta.id, { started: "2026-10-07" }), /Give the start a time/);
+  await assert.rejects(v.drafts.save(d.meta.id, { started: "nonsense" }), /Invalid date/);
+  await assert.rejects(v.drafts.save(d.meta.id, { started: "2026-10-07T09:00", expected_rev: d.rev }), ConflictError, "the rev covers the start");
+  assert.equal((await v.drafts.get(d.meta.id)).meta.started, saved.meta.started);
+  // 10. An end before the start: refused, and the draft stays.
+  await assert.rejects(v.drafts.append(d.meta.id, { end: "2026-10-07T08:30" }), /before the start/);
+  assert.equal((await v.drafts.list()).length, 1);
+  const r = await v.drafts.append(d.meta.id, { end: "2026-10-07T09:10" });
+  const m = v.getEntry(r.id)!.meta;
+  assert.equal(m.occurred, saved.meta.started);
+  assert.match(m.end!, /^2026-10-07T09:10:00/);
+  // No end, and a start a little ahead of now: the end is the start.
+  const ahead = await v.drafts.create({ title: "Ahead" });
+  const soon = new Date(Date.now() + 3 * 60_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const wall = `${soon.getFullYear()}-${pad(soon.getMonth() + 1)}-${pad(soon.getDate())}T${pad(soon.getHours())}:${pad(soon.getMinutes())}`;
+  const s2 = await v.drafts.save(ahead.meta.id, { started: wall });
+  const r2 = await v.drafts.append(ahead.meta.id);
+  assert.equal(v.getEntry(r2.id)!.meta.end, s2.meta.started);
+});
+
+test("time helpers: endBeforeStart, aheadOfNow, whenText", () => {
+  assert.equal(endBeforeStart("2026-10-07T09:30:00-05:00", "2026-10-07T09:00:00-06:00"), false);
+  assert.equal(endBeforeStart("2026-10-07T09:30:00-05:00", "2026-10-07T09:29:00-05:00"), true);
+  assert.equal(endBeforeStart("2026-10-07T09:12:40-05:00", "2026-10-07T09:12:00-05:00"), false);
+  assert.equal(endBeforeStart("2026-10-07", "2026-10-07T00:00:00-05:00"), false);
+  assert.equal(endBeforeStart("2026-10-07T09:00:00-05:00", "2026-10-07"), false);
+  assert.equal(endBeforeStart("2026-10-07T09:00:00-05:00", "2026-10-06"), true);
+  const now = Date.parse("2026-10-07T09:00:00-05:00");
+  assert.equal(aheadOfNow("2026-10-07T09:04:00-05:00", 5 * 60_000, now), false);
+  assert.equal(aheadOfNow("2026-10-07T10:00:00-05:00", 5 * 60_000, now), true);
+  assert.equal(aheadOfNow("2020-01-01"), false);
+  assert.equal(aheadOfNow("2999-01-01"), true);
+  assert.equal(whenText("2026-10-07T09:12:00-05:00"), "09:12, 7 Oct");
+  assert.equal(whenText("2026-12-19"), "19 Dec");
+  assert.equal(whenText("2026-12"), "Dec 2026");
 });
