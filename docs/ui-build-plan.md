@@ -519,7 +519,9 @@ Built. Notes from building it:
   copies one in, after anything already written, filling {{date}}, {{time}} and {{project}} and
   setting the draft's type and project when it has none (Projects' side-panel drafts too).
   An entry can be deleted there (🗑, then "Delete it?"): `DELETE /api/work/entries/<id>` moves it to
-  `.llacer/trash` (`trashEntry`), so it can be recovered. Work, since renamed Projects (`/projects` opens the last project), keeps
+  `.llacer/trash` (`trashEntry`), so it can be recovered. A logged entry's project reads as a
+  label; it's picked while the entry is edited (not in View), and typing `[[Project]]` or
+  `#project` there sets it. Work, since renamed Projects (`/projects` opens the last project), keeps
   projects, hubs and work to-dos; an entry started there is written in the side panel.
 - **API:** `/api/work/*` (`src/server/work.ts`): `today`, `projects[/<slug>[/entries|/pages…]]`,
   `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423
