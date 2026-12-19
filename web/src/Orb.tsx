@@ -2,6 +2,7 @@
 // different (listening breathes, thinking spins teal, speaking pulses), so you can tell what's
 // happening without reading. With reduced motion, states change color and dashes only.
 import { useEffect, useRef, type CSSProperties, type PointerEvent } from "react";
+import { LONG_PRESS_MS } from "./voiceFollow.ts";
 
 export type OrbState = "idle" | "listening" | "thinking" | "speaking" | "muted";
 
@@ -9,34 +10,34 @@ const LABELS: Record<OrbState, string> = {
   idle: "Talk to llacer", listening: "Listening. Tap to send", thinking: "llacer is thinking", speaking: "Speaking. Tap to stop", muted: "Voice unavailable",
 };
 
+/** The idle orb's tooltip mentions the hold, which has no keyboard equivalent on the orb itself. */
+const IDLE_TIP = "Tap to talk · hold for voice mode";
+
 /**
- * The composer's orb. Tap to start and stop listening; hold to talk (push-to-talk) and
- * release to send.
+ * The composer's orb. Tap to start and stop listening; hold for voice mode (it opens once the
+ * hold passes `LONG_PRESS_MS`, while the pointer is still down).
  */
 export function Orb(props: {
   state: OrbState; disabled?: boolean; title?: string;
-  onTap(): void; onHoldStart(): void; onHoldEnd(): void;
+  onTap(): void; onLongPress(): void;
 }) {
-  // `held`: this press became a hold, so the click that follows it isn't a tap.
-  const hold = useRef<{ timer?: number; held: boolean; holding: boolean }>({ held: false, holding: false });
+  // `held`: this press became a long-press, so the click that follows it isn't a tap.
+  const hold = useRef<{ timer?: number; held: boolean }>({ held: false });
   const down = (e: PointerEvent) => {
     if (props.disabled || e.button !== 0) return;
     hold.current.held = false;
-    hold.current.timer = window.setTimeout(() => {
-      hold.current.held = hold.current.holding = true;
-      props.onHoldStart();
-    }, 350);
-  };
-  const up = () => {
     clearTimeout(hold.current.timer);
-    if (hold.current.holding) {
-      hold.current.holding = false;
-      props.onHoldEnd();
-    }
+    hold.current.timer = window.setTimeout(() => {
+      hold.current.held = true;
+      props.onLongPress();
+    }, LONG_PRESS_MS);
   };
+  const up = () => clearTimeout(hold.current.timer);
+  useEffect(() => () => clearTimeout(hold.current.timer), []);
+  const label = props.title ?? LABELS[props.state];
   return (
     <button type="button" className="orb" data-state={props.state} disabled={props.disabled}
-      aria-label={props.title ?? LABELS[props.state]} title={props.title ?? LABELS[props.state]}
+      aria-label={label} title={props.title === undefined && props.state === "idle" ? IDLE_TIP : label}
       onPointerDown={down} onPointerUp={up} onPointerLeave={up} onPointerCancel={up}
       onClick={() => {
         if (hold.current.held) hold.current.held = false;

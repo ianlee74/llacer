@@ -418,6 +418,31 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
 .sum-actions { display: flex; gap: 8px; margin-top: 8px; }
 .sum-actions button { flex: 1; height: 46px; border-radius: 23px; border: 1px solid var(--line-strong); background: var(--surface); font: 600 14px var(--f-body); cursor: pointer; }
 .sum-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+/* Wide screens: voice mode is a card floating over Explore, bottom left, clear of the record
+   panel. Below dialogs (the unlock dialog stays on top); Explore stays usable around it. */
+.voice.float {
+  inset: auto auto 20px 20px; width: min(340px, calc(100vw - 40px)); max-height: 70vh; padding: 0;
+  border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: 0 20px 50px rgba(0, 0, 0, .35);
+  background: radial-gradient(220px 200px at 50% 30%, color-mix(in srgb, var(--vcol) 18%, transparent), transparent 70%), var(--surface-solid);
+  animation: vfloat-in .25s ease-out both;
+}
+.voice.float > * { max-width: none; }
+.voice.float .vtop { padding: 10px 14px 0; }
+.voice.float .vstage { flex: none; padding: 4px 0 22px; }
+.voice.float .vorb { width: 120px; }
+.voice.float .vstate { bottom: 2px; }
+.voice.float .vchips { padding: 0 12px; min-height: 0; }
+.voice.float .vcap { padding: 8px 16px 4px; min-height: 0; gap: 6px; }
+.voice.float .vcap .prev { font-size: 12px; }
+.voice.float .vcap .cur { font-size: 15px; max-height: 5.4em; }
+.voice.float .vctl { padding: 8px 16px 14px; }
+.voice.float .vbtn, .voice.float .vbtn.end { width: 44px; height: 44px; }
+.voice.float .vbtn.end { font-size: 18px; }
+.voice.float.summary { overflow-y: auto; }
+.voice.float .sum { padding: 16px 14px; }
+.voice.float .sum h2 { font-size: 18px; }
+@keyframes vfloat-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .voice.float { animation: none; } }
 
 /* sign-in */
 .signin { margin: auto; width: min(380px, 100%); display: grid; gap: 14px; padding: 28px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
