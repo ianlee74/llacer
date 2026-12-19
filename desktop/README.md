@@ -48,7 +48,29 @@ production dependencies into `desktop/build/app` (the repository's layout, so ev
 path still holds), and packages it with electron-builder. It installs per user (no
 administrator), unsigned for now, so Windows SmartScreen asks before the first run.
 
-## What the installed app doesn't do
+## Releases (GitHub Actions)
+
+- **Every pull request** is checked on Linux, where Actions minutes cost half what Windows ones do:
+  the typechecks, the tests, and the Linux build of the app started on a demo vault and stopped
+  again (`scripts/smoke.ts`, under `xvfb-run`).
+- **After a push to main**, *Release llacer* works out whether the PRs merged since the last
+  published release need one and, if so, builds that version's Windows installer at once (a
+  newer push cancels a build still running and starts its own). *Publish llacer* publishes it as
+  release `vX.Y.Z` on the commit it was built from. The tag is the version; nothing is committed
+  back to main. The Windows installer is only built for releases, or with *Run workflow* on the
+  *Desktop* workflow.
+- **How much a PR bumps:** a `release:none`, `release:patch`, `release:minor` or `release:major`
+  label wins. Otherwise its title decides: `feat: …` minor, `fix!: …` (or a `BREAKING CHANGE:`
+  line in the body) major, `docs:`/`chore:`/`test:`/`ci:`/`build:` none, and anything else,
+  such as "Chat: …", a patch. So by default every merge ships a patch release.
+- **The first release** is made by hand: push a `v0.1.0` tag, and *Draft tagged release* builds
+  it and drafts the release; publish the draft on GitHub. Until a release is published, pushes to
+  main release nothing.
+- **Signing:** set the `CSC_LINK` (certificate, base64 or URL) and `CSC_KEY_PASSWORD` secrets
+  and the installer is signed; without them it isn't.
+- Only a Windows installer is released. The Linux build is only started in the checks, and macOS
+  hasn't been tried.
+
 
 **Voice input** uses the browser's speech recognition, which Electron doesn't include: the
 microphone button won't transcribe in the app's window. Use the tray's *Open in

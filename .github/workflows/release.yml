@@ -1,0 +1,47 @@
+# After each push to main: if the PRs merged since the last published release need one, build
+# and check that version (a newer push cancels a build still running and starts its own).
+# publish.yml publishes it. How much each PR bumps: desktop/scripts/release.ts.
+name: Release llacer
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Only the latest main revision needs a candidate build.
+concurrency:
+  group: llacer-release-candidate-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Find the highest bump since the last published release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(git rev-parse origin/main)" == "$GITHUB_SHA" ]]; then
+            node desktop/scripts/release.ts plan
+          fi
+  candidate:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+    secrets:
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}

@@ -5,6 +5,8 @@
 //
 //   npm --prefix desktop run dist             the Windows installer (NSIS) and the unpacked app
 //   npm --prefix desktop run dist -- --dir    only the unpacked app (faster; for trying it out)
+//                                            (on Linux, how pull requests are checked)
+//   … -- --version 1.2.3                     build as that version (releases: from their tag)
 //
 // No asar archive: Node runs src/ as TypeScript, and PowerShell reads src/core/ps/*.ps1, both
 // straight from the folder.
@@ -18,6 +20,9 @@ const REPO = path.resolve(DESKTOP, "..");
 const STAGE = path.join(DESKTOP, "build", "app");
 const WIN = process.platform === "win32";
 const dirOnly = process.argv.includes("--dir");
+const versionAt = process.argv.indexOf("--version");
+const versionArg = versionAt >= 0 ? process.argv[versionAt + 1]?.replace(/^v/, "") : undefined;
+if (versionArg !== undefined && !/^\d+\.\d+\.\d+$/.test(versionArg)) throw new Error(`--version wants X.Y.Z, not "${versionArg}"`);
 
 function run(cmd: string, args: string[], cwd: string): void {
   const r = spawnSync(cmd, args, { cwd, stdio: "inherit", shell: WIN });
@@ -45,7 +50,7 @@ const desktop = JSON.parse(readFileSync(path.join(DESKTOP, "package.json"), "utf
 writeFileSync(path.join(STAGE, "package.json"), JSON.stringify({
   name: "llacer",
   productName: "llacer",
-  version: desktop.version,
+  version: versionArg ?? desktop.version,
   description: "llacer: your second brain, in time order",
   author: root.author,
   license: root.license,
@@ -69,6 +74,7 @@ const config = {
     oneClick: false,
     perMachine: false, // installs for this user only: no administrator, and llacer runs as you
     allowToChangeInstallationDirectory: true,
+    artifactName: "llacer-Setup-${version}.${ext}", // no spaces: release assets keep this name
     createDesktopShortcut: true,
     shortcutName: "llacer",
   },

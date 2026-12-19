@@ -1,0 +1,59 @@
+# Publishes the installer a finished "Release llacer" run built, as release vX.Y.Z tagged on the
+# commit it was built from, unless main has moved on since (a newer run will publish instead).
+# Nothing is committed back to main: the tag is the version.
+name: Publish llacer
+on:
+  workflow_run:
+    workflows: ["Release llacer"]
+    branches: [main]
+    types: [completed]
+
+# Publication is separate from the cancellable candidate build.
+concurrency:
+  group: llacer-publication
+  cancel-in-progress: false
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check the candidate build
+        id: candidate
+        run: node desktop/scripts/release.ts check
+      - uses: actions/download-artifact@v4
+        if: steps.candidate.outputs.version != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+          pattern: llacer-*-latest-${{ steps.candidate.outputs.version }}
+          merge-multiple: true
+          path: packages
+      - name: Publish the installer
+        if: steps.candidate.outputs.version != ''
+        env:
+          VERSION: ${{ steps.candidate.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$SOURCE_SHA" ]]; then
+            echo "A newer main revision superseded this candidate."
+            exit 0
+          fi
+          node desktop/scripts/release.ts assets
+          gh release create "v$VERSION" packages/* --target "$SOURCE_SHA" \
+            --title "llacer $VERSION" --generate-notes

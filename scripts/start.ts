@@ -199,7 +199,8 @@ async function pull(): Promise<void> {
     }
     say(`Updated to ${git("log", "-1", "--format=%h %s")} (${behind} commit${behind === 1 ? "" : "s"}).`);
     const changed = (git("diff", "--name-only", before, "HEAD") ?? "").split("\n");
-    if (changed.some((f) => /(^|\/)package(-lock)?\.json$/.test(f))) {
+    // Only the server's and the web app's dependencies; desktop/'s aren't used here.
+    if (changed.some((f) => /^(web\/)?package(-lock)?\.json$/.test(f))) {
       say("Dependencies changed; reinstalling and restarting.");
       await Promise.all([kill(server), kill(web)]);
       ensureDeps(REPO);
