@@ -51,7 +51,7 @@ administrator), unsigned for now, so Windows SmartScreen asks before the first r
 ## What the installed app doesn't do
 
 **Voice input** uses the browser's speech recognition, which Electron doesn't include: the
-microphone button reports that it can't reach the speech service. Use the tray's *Open in
+microphone button won't transcribe in the app's window. Use the tray's *Open in
 browser* (Chrome or Edge) to talk to llacer; replies are still read aloud in the app.
 
 `Start llacer.cmd` follows `origin/main`: it pulls merged pull requests every minute and
