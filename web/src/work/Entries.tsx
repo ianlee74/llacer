@@ -8,12 +8,15 @@
 // Both can move to the side panel (⤢) or full width. A draft's "Template ▾" copies a template into
 // its text, after anything already written. In the editor, ◌ keeps selected words private, and
 // the list under it makes a part public again (one marked private by mistake). While locked, an
-// entry with private parts says how many are hidden, and unlocking shows them.
+// entry with private parts says how many are hidden, and unlocking shows them. An entry's project
+// reads as text until ✎: while it's edited (not in View) the project can be picked, or filled in
+// by typing [[Project]] or #project. A draft's project can always be picked.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, Conflict, type TemplateInfo, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MdEditor, SaveBadge, unwrapPart, useAutosave, type EditMode } from "./Editor.tsx";
 import { parseParts } from "../../../src/shared/private-parts.ts";
+import { newMention, projectMentions } from "../../../src/shared/project-mentions.ts";
 import { VaultDot } from "../Vaults.tsx";
 import { DraftReview, reviewMessage } from "./Review.tsx";
 import { fillTemplate, TemplatePick, withTemplate } from "./Templates.tsx";
@@ -22,8 +25,19 @@ export const hm = (iso?: string) => (iso && iso.length > 10 ? iso.slice(11, 16) 
 export const TYPES = ["meeting", "1:1", "standup", "decision", "idea", "learning", "reflection"];
 
 /** The project pill: which project an entry or draft belongs to. */
-export function ProjectPill({ value, projects, onChange, disabled }: { value?: string; projects: WorkProject[]; onChange(slug: string): void; disabled?: boolean }) {
+export function ProjectPill({ value, projects, onChange, disabled, readOnly }: {
+  value?: string; projects: WorkProject[]; onChange(slug: string): void; disabled?: boolean;
+  /** A plain label (not focusable) instead of the selector: an entry that isn't being edited. */ readOnly?: boolean;
+}) {
   const known = projects.some((p) => p.slug === value);
+  if (readOnly) {
+    const label = value ? (projects.find((p) => p.slug === value)?.title ?? value) : "No project";
+    return (
+      <span className={`pp ro${value ? "" : " none"}`}>
+        <span className="pp-label" title={`Project: ${label}`}>{label}</span>
+      </span>
+    );
+  }
   return (
     <span className={`pp${value ? "" : " none"}`}>
       <select className="ppick" value={value ?? ""} disabled={disabled} aria-label="Project" onChange={(e) => onChange(e.target.value)}>
@@ -111,7 +125,29 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, ta
     onChanged(next);
   }, { enabled: editing && entry.body !== undefined });
 
+  // Typing [[Project]] or #project while editing fills in the project. Only mentions typed since
+  // the editor opened count (the text then is the baseline), and the newest one wins.
+  const baseline = useRef(text);
+  const latest = useRef({ projects, project: entry.project });
+  latest.current = { projects, project: entry.project };
+  useEffect(() => { if (editing) baseline.current = text; }, [editing]);
+  /** The project a newly typed mention names, if it isn't the entry's already (the baseline moves on). */
+  function mentioned(): string | undefined {
+    if (!editing || entry.body === undefined) return undefined;
+    const { projects: known, project } = latest.current;
+    const s = newMention(projectMentions(baseline.current, known), projectMentions(text, known));
+    baseline.current = text;
+    return s && s !== project ? s : undefined;
+  }
+  useEffect(() => {
+    if (!editing || entry.body === undefined) return;
+    const t = setTimeout(() => { const s = mentioned(); if (s) void meta({ project: s }); }, 900);
+    return () => clearTimeout(t);
+  }, [text, editing, entry.body !== undefined]);
+
   async function meta(patch: { project?: string; type?: string }) {
+    // The text is saved first, so the patch's new rev doesn't make the next autosave a conflict.
+    if (editing && entry.body !== undefined && !(await auto.flush())) return;
     try {
       const next = await api.work.editEntry(entry.id, patch);
       rev.current = next.rev;
@@ -124,12 +160,16 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, ta
     const fresh = await api.work.entry(entry.id);
     rev.current = fresh.rev;
     setText(fresh.body ?? "");
+    baseline.current = fresh.body ?? "";
     auto.reset(fresh.body ?? "");
     onChanged(fresh);
   }
   async function close() {
+    const s = mentioned();
+    if (s) await meta({ project: s });
     if (!(await auto.flush())) return;
     setEditing(false);
+    setMode("edit");
     if (changed.current && tagging) {
       changed.current = false;
       await tagging.start().catch((err) => setNotice((err as Error).message));
@@ -154,7 +194,7 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, ta
       <div className="body">
         <div className="bhead">
           <VaultDot id={entry.vault} />
-          <ProjectPill value={entry.project} projects={projects} onChange={(p) => void meta({ project: p })} />
+          <ProjectPill value={entry.project} projects={projects} onChange={(p) => void meta({ project: p })} readOnly={!(editing && mode !== "view")} />
           <TypePick value={entry.type} onChange={(t) => void meta({ type: t })} />
           {entry.private && <span className="bmeta priv-tag">private</span>}
           {!!entry.hidden_parts && !editing && (onUnlock

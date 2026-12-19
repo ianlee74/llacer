@@ -10,7 +10,7 @@
 // the records opened from it) and, wider still, a rail of ideas. The ask box is on every view (at
 // the foot of Converse's column, or the top on a phone): Enter asks, and its jump-to list opens
 // things in Explore. Ctrl K focuses it.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, noteActivity, NotSignedIn, type ContextResponse, type ConversationInfo, type Opening, type SearchHit, type Suggestion } from "./api.ts";
 import { newId, useChat, type Reply } from "./chat.ts";
 import { Message, when } from "./Message.tsx";
@@ -35,6 +35,33 @@ import { closeStaleNudges, takeShared, usePush } from "./push.ts";
 import { selectIn, useRoute, type Route, type Selection } from "./router.ts";
 import { ConverseContext, ConverseRail } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
+import { nextChoice, setChoice, useThemeChoice, type ThemeChoice } from "./theme.ts";
+
+const THEME_UI: Record<ThemeChoice, { title: string; label: string; icon: ReactNode }> = {
+  system: {
+    title: "Theme: follows the system. Switch to dark", label: "Theme: system. Switch to dark",
+    icon: <><circle cx="8" cy="8" r="5.8" /><path d="M8 2.2a5.8 5.8 0 0 1 0 11.6z" fill="currentColor" /></>,
+  },
+  dark: {
+    title: "Theme: dark. Switch to light", label: "Theme: dark. Switch to light",
+    icon: <path d="M13.2 10.1A5.8 5.8 0 0 1 5.9 2.8a5.8 5.8 0 1 0 7.3 7.3z" />,
+  },
+  light: {
+    title: "Theme: light. Switch to follow the system", label: "Theme: light. Switch to follow the system",
+    icon: <><circle cx="8" cy="8" r="2.8" /><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" /></>,
+  },
+};
+
+/** The masthead's theme button: shows the current mode; a click moves to the next (system → dark → light). */
+function ThemeButton() {
+  const choice = useThemeChoice();
+  const ui = THEME_UI[choice];
+  return (
+    <button type="button" className="iconbtn theme-btn" onClick={() => setChoice(nextChoice(choice))} title={ui.title} aria-label={ui.label}>
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">{ui.icon}</svg>
+    </button>
+  );
+}
 
 /** Whether a media query matches, following changes. */
 function useMedia(query: string): boolean {
@@ -593,6 +620,7 @@ export function App() {
           <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={isLocal && (ctx?.vaults?.length ?? 0) > 0 ? () => setManageVaults(true) : undefined} />
           {nudgeUi}
           {lockUi}
+          <ThemeButton />
           {notifications.available && (
             <button type="button" className={`iconbtn${notifications.on ? " on" : ""}`} onClick={() => void notifications.toggle()} disabled={notifications.busy}
               title={notifications.on ? "Notifications are on for this device (journal reminders). Turn them off" : "Get journal reminders on this device, even with llacer closed"}

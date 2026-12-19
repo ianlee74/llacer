@@ -39,7 +39,9 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
 ```
 - The full file formats, for other apps and AI tools that read or write the vault directly, are in
   [docs/brain-vault-spec.md](docs/brain-vault-spec.md) (the base standard) and
-  [docs/llacer-vault-profile.md](docs/llacer-vault-profile.md) (what llacer adds).
+  [docs/llacer-vault-profile.md](docs/llacer-vault-profile.md) (what llacer adds). `llacer guides`
+  writes `AGENTS.md` guides and `_index.md` lists into the vault so an AI tool opening the folder
+  can find its way; `llacer guides on` keeps the lists current while the app runs.
 - The markdown files are the source of truth. The search index is a cache kept outside the
   vault, so a sync client (OneDrive, Dropbox, iCloud Drive) never syncs database files.
 - **Decrypted private content is never written to disk.**

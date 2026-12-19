@@ -248,6 +248,8 @@ Built. Notes from building it:
 - Add `/mcp` (Streamable HTTP) to the server, with per-conversation tokens and policy enforcement.
 - Engine interface. ClaudeCodeEngine runs against `/mcp`.
 - Scaffold `web/` (Vite, React, TS), using the design doc's theme tokens and fonts as CSS variables.
+- The masthead theme button cycles system → dark → light. It sets `data-theme` on `<html>` (none
+  for system), is remembered per device (`llacer.theme`), and the desktop window buttons follow it.
 - Add `llacer serve`, which serves `web/dist` and the API. Use `vite dev` with a proxy during development.
 - **Verify:** an Ask round trip with the fake `claude` and with the real CLI. The UI's Unlock now also
   unlocks the chat's tools (the same `Vault`).
@@ -517,7 +519,9 @@ Built. Notes from building it:
   copies one in, after anything already written, filling {{date}}, {{time}} and {{project}} and
   setting the draft's type and project when it has none (Projects' side-panel drafts too).
   An entry can be deleted there (🗑, then "Delete it?"): `DELETE /api/work/entries/<id>` moves it to
-  `.llacer/trash` (`trashEntry`), so it can be recovered. Work, since renamed Projects (`/projects` opens the last project), keeps
+  `.llacer/trash` (`trashEntry`), so it can be recovered. A logged entry's project reads as a
+  label; it's picked while the entry is edited (not in View), and typing `[[Project]]` or
+  `#project` there sets it. Work, since renamed Projects (`/projects` opens the last project), keeps
   projects, hubs and work to-dos; an entry started there is written in the side panel.
 - **API:** `/api/work/*` (`src/server/work.ts`): `today`, `projects[/<slug>[/entries|/pages…]]`,
   `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423
