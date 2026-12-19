@@ -76,7 +76,8 @@ const OPEN_PART = /<private(?:\s[^>]*)?(?<!\/)>/;
  * - an in-place private part with its text;
  * - a topic's `private` object (ID numbers, private notes) with something in it;
  * - a search hit of kind "private" or "contact" (private notes and ID numbers), or a journal hit
- *   on an entry with private parts (its snippet may come from one).
+ *   on an entry with private parts (its snippet may come from one);
+ * - any item whose `id` (or `entry_id`) is a private entry, flagged or not (connections).
  * Writes (a `change` in their tool_result) don't count: what they say back is what the user said.
  */
 export function readsPrivate(vault: LocalVault, tool: string, args: any, outcome: ToolOutcome): boolean {
@@ -84,7 +85,10 @@ export function readsPrivate(vault: LocalVault, tool: string, args: any, outcome
   if (toolResultEvent(vault, tool, args, outcome).change) return false;
   const hasContent = (v: unknown): boolean =>
     typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.some(hasContent) : v !== null && typeof v === "object" ? Object.values(v).some(hasContent) : typeof v === "number" || v === true;
-  const sealed = (id: unknown) => typeof id === "string" && !!(vault.getEntry(id)?.meta as any)?.private_parts;
+  const meta = (id: unknown): any => (typeof id === "string" && id ? vault.getEntry(id)?.meta : undefined);
+  const sealed = (id: unknown) => !!meta(id)?.private_parts;
+  // Some results name a private entry without saying so (connections' "recent" entries).
+  const privateEntry = (o: Record<string, unknown>) => meta(o.id)?.private === true || meta(o.entry_id)?.private === true;
   const walk = (v: unknown, depth: number): boolean => {
     if (depth > 12) return false;
     if (typeof v === "string") return OPEN_PART.test(v);
@@ -94,6 +98,7 @@ export function readsPrivate(vault: LocalVault, tool: string, args: any, outcome
     if (o.private === true) return true;
     if (o.private && typeof o.private === "object" && !(o.private as any).locked && hasContent(o.private)) return true;
     if (o.kind === "private" || o.kind === "contact") return true;
+    if (privateEntry(o)) return true;
     if (tool === "search" && o.kind === "journal" && sealed(o.id)) return true;
     return Object.entries(o).some(([k, x]) => k !== "private" && walk(x, depth + 1));
   };

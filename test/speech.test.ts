@@ -196,6 +196,8 @@ test("asksToSave: only a finished reply whose last line is the marker", () => {
 test("the marker is never spoken or shown in captions", () => {
   const out = speakable(`Save it? ${CONFIRM_MARKER}`);
   assert.ok(!/llacer|confirm/.test(out), out);
+  // Captions show speakable(reply.text) as it streams: a half-arrived marker doesn't flash.
+  assert.equal(speakable("Saving it in a few seconds.\n<!-- llacer:conf"), "Saving it in a few seconds.");
   const feed = new SentenceFeed();
   const said = feed.take("Lunch with Priya. Saving it in a few seconds.\n<!-- llacer:conf", false) + feed.take(`Lunch with Priya. Saving it in a few seconds.\n${CONFIRM_MARKER}`, true);
   assert.ok(!/llacer|confirm/.test(said), said);
@@ -269,7 +271,7 @@ test("ConfirmCountdown: silence saves; the user's words, an answer word or speec
     c.start(readBack);
     mock.timers.tick(2600);
     c.pause(); // speech started
-    mock.timers.tick(10_000);
+    mock.timers.tick(1000);
     assert.equal(fired, 1, "paused while someone may be talking");
     assert.equal(c.remaining(), 400);
     c.resume(); // it came to no words
@@ -279,6 +281,22 @@ test("ConfirmCountdown: silence saves; the user's words, an answer word or speec
     mock.timers.tick(1);
     assert.equal(fired, 2);
 
+    // A pause that no words follow (and no end of the stretch is heard) resumes by itself.
+    c.start(readBack);
+    mock.timers.tick(2800);
+    c.pause();
+    mock.timers.tick(1499);
+    assert.equal(c.state, "paused");
+    mock.timers.tick(1);
+    assert.equal(c.state, "running");
+    mock.timers.tick(1000);
+    assert.equal(fired, 3, "it still saves");
+    c.start(readBack);
+    c.pause();
+    assert.equal(c.heard("no"), true);
+    mock.timers.tick(5000);
+    assert.equal(fired, 3, "words during the pause cancel it");
+
     c.start(readBack);
     mock.timers.tick(500);
     c.pause();
@@ -286,7 +304,7 @@ test("ConfirmCountdown: silence saves; the user's words, an answer word or speec
     assert.equal(c.remaining(), 2500, "resumes with what was left");
     c.cancel();
     mock.timers.tick(5000);
-    assert.equal(fired, 2, "cancelled (a tap, mute, the end)");
+    assert.equal(fired, 3, "cancelled (a tap, mute, the end)");
   } finally {
     mock.timers.reset();
   }

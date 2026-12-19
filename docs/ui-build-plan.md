@@ -303,8 +303,8 @@ Built. Notes from building it:
   - **Private read-aloud guard.** The server adds `private_read` to a turn when a tool result held
     decrypted private data (`readsPrivate` in tool-events.ts: an item marked `private: true`, an
     in-place private part with its text, a topic's private notes or ID numbers, a search hit of
-    kind private or contact, or a journal hit on an entry with private parts; `prepare_entry` and
-    writes don't count), and when a private conversation's earlier turns go to Claude decrypted
+    kind private or contact, a journal hit on an entry with private parts, or any item whose id is
+    a private entry, as in connections; `prepare_entry` and writes don't count), and when a private conversation's earlier turns go to Claude decrypted
     (`tool: "history"`). Nothing after it is read aloud, and once a conversation has had one, every
     later reply in it is guarded from the start. llacer says "Part of this is private, so it's on
     screen." instead, and voice mode turns captions on with a hint. Allowing it: the voice-mode

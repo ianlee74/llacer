@@ -501,7 +501,8 @@ test("private_read: when a result held decrypted private data (read-aloud stops 
   const { v, api, chat, stored, server, close } = await setup();
   const reads = (events: any[]) => events.filter((e) => e.t === "private_read");
   try {
-    const { id: secret } = await v.createEntry({ title: "Aldo Ferretti's news", body: "A private detail.", topics: ["maya-ortiz"] } as any, { private: true });
+    await chat(`call upsert_topic {"slug":"aldo-ferretti","title":"Aldo Ferretti","type":"people"}`);
+    const { id: secret } = await v.createEntry({ title: "Aldo Ferretti's news", body: "A private detail.", topics: ["maya-ortiz", "aldo-ferretti"] } as any, { private: true });
     const parted = await v.createEntry({ title: "Lake day", body: "Swam at Pine Lake. <private>Felt low after.</private> Then home." } as any);
     const plain = await v.createEntry({ title: "Coffee", body: "Coffee with Theo at Northwind Labs." } as any);
     await chat(`call upsert_topic {"slug":"maya-ortiz","title":"Maya Ortiz","type":"people","private":{"notes":"Passport renewal due.","ids":[{"kind":"passport","value":"X555"}]}}`);
@@ -524,6 +525,8 @@ test("private_read: when a result held decrypted private data (read-aloud stops 
     const first = await yes(`read_entry {"id":"${secret}"}`);
     await yes(`read_entry {"id":"${parted.id}"}`);
     await yes(`read_topic {"slug":"maya-ortiz"}`);
+    await yes(`read_topic {"slug":"aldo-ferretti"}`); // no private notes: the private entry on its timeline
+    await yes(`connections {"slug":"aldo-ferretti"}`); // names the private entry without a flag
     await yes(`list_entries {}`);
     await yes(`timeline {}`);
     await yes(`search {"query":"detail"}`);

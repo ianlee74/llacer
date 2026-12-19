@@ -224,6 +224,7 @@ export function speakable(md: string): string {
     .replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_, slug: string, text?: string) => text ?? slug.replace(/-/g, " "))
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/<!--[\s\S]*?(-->|$)|<!-?$/g, " ") // comments (the confirm-save marker), even half streamed in
     .replace(/<[^>]+>/g, " ")
     .replace(/^\s*\|.*\|\s*$/gm, " ")
     .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
@@ -396,6 +397,8 @@ export const CONFIRM_MARKER = "<!-- llacer:confirm-save -->";
 export const CONFIRM_MS = 3000;
 /** The least a paused countdown resumes with. */
 export const CONFIRM_RESUME_MS = 1000;
+/** The longest a pause (sound that may be speech) holds the countdown without words. */
+export const CONFIRM_PAUSE_MS = 1500;
 
 /** Whether a finished reply ends with the confirm-save marker (its last non-blank line). */
 export function asksToSave(text: string, done = true): boolean {
@@ -458,16 +461,22 @@ export class ConfirmCountdown {
     this.onChange?.();
   }
 
+  /**
+   * Sound that may be speech: wait for words. If none cancel it within CONFIRM_PAUSE_MS (a
+   * cough, llacer's echo, a continuous recognizer that never ends the stretch), it resumes.
+   */
   pause(): void {
     if (this.state !== "running") return;
     clearTimeout(this.timer);
     this.left = Math.max(0, this.deadline - Date.now());
     this.state = "paused";
+    this.timer = setTimeout(() => this.resume(), CONFIRM_PAUSE_MS);
     this.onChange?.();
   }
 
   resume(): void {
     if (this.state !== "paused") return;
+    clearTimeout(this.timer);
     this.run(Math.max(this.left, CONFIRM_RESUME_MS));
   }
 
