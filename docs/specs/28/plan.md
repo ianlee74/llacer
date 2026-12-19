@@ -32,9 +32,10 @@ goes (see `intent.md`). Run `npm test` after every step.
    *Check:* tool-handler tests in `test/work.test.ts` (or the existing MCP test file, if there is
    one) see the to-dos created.
 6. **Web.** `web/src/api.ts`: add `work.captureEntry(id)`. `web/src/work/Entries.tsx` `close()`:
-   after a successful `auto.flush()`, call capture (ignoring a 404), pass the returned entry to
-   `onChanged`, show the notice from `design.md`, and reload the to-do lists through the existing
-   callback.
+   after a successful `auto.flush()`, call capture (ignoring a 404) and pass the returned entry to
+   `onChanged`. Add an optional `onCaptured(todos, reminders)` prop to `EntryCard`. Wire it in
+   `web/src/Today.tsx` and `web/src/work/Work.tsx` like the drafts' `appended(...)`: set the notice
+   from `design.md` and reload the day.
    *Check:* `npm run build` in `web/`. By hand: edit an entry, add `- [ ] Test capture`, wait for
    autosave (no to-do appears), press Done (the to-do appears and the notice shows).
 7. **Docs and skills.** Update `skills/journal/SKILL.md` and `skills/todo/SKILL.md` (edits and
@@ -48,9 +49,11 @@ goes (see `intent.md`). Run `npm test` after every step.
 8. **Parser.** Create `src/core/remind.ts` with `parseRemind(line, now)` covering the formats table
    in `spec.md`, and `remindNote(due, text)` for the `⏰ … — …` note.
    *Check:* `test/remind.test.ts` with a fixed `now`, including the error and `null` cases.
-9. **Capture.** In `captureEntry`, before the task scan: find `/remind` lines (same skips as
+9. **Capture.** Give `Vault.editEntry` (`src/core/vault.ts`) an optional third argument,
+   `{ keep?: "always"; mark_edited?: boolean }`, passed through to `History.keep({ always })` and
+   used to decide whether to set `meta.edited`. Then, in `captureEntry`, before the task scan: find `/remind` lines (same skips as
    phase 1); for each, call `todos.add` with `due`, then rewrite all the lines in one
-   `vault.editEntry`; collect `reminders_created` and the warnings. Set `body_changed`.
+   `vault.editEntry(id, { body }, { keep: "always", mark_edited: !fromDraft })`; collect `reminders_created` and the warnings. Set `body_changed`.
    *Check:* the phase 2 cases in `test/work.test.ts`: rewrite, single to-do, a second capture is a
    no-op, the unreadable warning, a draft append with `/remind`, `today()` shows the reminder.
 10. **Web and MCP text.** Make the notice in `Entries.tsx` count reminders (labels in `design.md`).

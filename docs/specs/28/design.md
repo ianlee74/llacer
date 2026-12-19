@@ -11,14 +11,15 @@ Screen: an entry card in Today or Projects (`Entry` in `web/src/work/Entries.tsx
 |---|---|
 | Typing (autosave) | As today: the save state ("Saving…", "Saved 14:02"). No capture and no notice. |
 | Done, nothing new | The editor closes, as today. No notice. |
-| Done, new tasks | The editor closes. The notice under the entry reads **"Added 2 to-dos from this entry."** (1: **"Added a to-do from this entry."**). The to-do list on the right reloads and shows them. |
-| Done, new reminders | **"Added a reminder for Sun 20 Dec 15:00."** (several: **"Added 3 reminders."**). Combined with tasks: **"Added 2 to-dos and a reminder."** The entry text now shows the `⏰` note in place of the `/remind` line. |
+| Done, new tasks | The editor closes. The view's notice (the same line drafts use after appending) reads **"Saved. 2 to-dos added from its checklist."** (1: **"Saved. 1 to-do added from its checklist."**), in the wording of the existing append notice. The to-do list on the right reloads and shows them. |
+| Done, new reminders | **"Saved. 1 reminder added."** (several: **"Saved. 3 reminders added."**). Combined with tasks: **"Saved. 2 to-dos added from its checklist, 1 reminder."** The entry text now shows the `⏰` note in place of the `/remind` line. |
 | Done, unreadable `/remind` | Notice: **Couldn't read the time in "/remind tomorow 3pm …". Try 15:00, 3pm, tomorrow 9am, fri, 2027-01-04 or in 2h.** The line stays as typed. |
 | Done, private entry with `- [ ]` or `/remind` | Notice: **"To-dos and reminders aren't made from private entries."** |
 | Done, save conflict | As today: the conflict notice. The editor stays open and nothing is captured. |
 
-The notice uses the existing `notice` line in the entry card and clears on the next edit, like the
-other notices there.
+The counts use the view's notice (`setNotice` in `Today.tsx` / `Work.tsx`, through the new
+`onCaptured`). Warnings (unreadable `/remind`, private entry) use the entry card's own `notice`
+line, like its other errors.
 
 ### The `⏰` note in the entry text
 
@@ -34,8 +35,10 @@ note text doesn't change the reminder (see the user docs below).
 ## 2. Draft append (phase 1 and 2)
 
 Screen: a draft in Today or the Projects side panel. "Append" works as today. The existing notice
-after appending (which counts `todos_created`) now also counts reminders:
-**"Appended. Added 2 to-dos and a reminder."** Any `/remind` warning follows on the same line.
+after appending, **"Appended. 2 to-dos added from its checklist."** (in `Today.tsx` and `Work.tsx`),
+now also counts reminders: **"Appended. 2 to-dos added from its checklist, 1 reminder."** or, with
+reminders only, **"Appended. 1 reminder added."** Any `/remind` warning follows on the same line.
+`onAppended` gains a third argument, the reminder count.
 
 ## 3. Projects: "Reminders" panel (phase 3, recommended placement)
 

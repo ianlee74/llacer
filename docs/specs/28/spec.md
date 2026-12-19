@@ -18,6 +18,7 @@ files_touched:
   - web/src/work/Entries.tsx
   - web/src/work/Todos.tsx
   - web/src/Today.tsx
+  - web/src/work/Work.tsx
   - web/src/app.css
   - skills/journal/SKILL.md
   - skills/todo/SKILL.md
@@ -111,6 +112,12 @@ become to-dos. It runs at these points:
 | MCP `edit_entry` | After `editEntry` returns. The tool's result gains `todos_created`, `reminders_created`, and `warnings` merged in. |
 | MCP `append_to_entry` | After `appendToEntry`. The result gains the same fields. Dedupe keeps the earlier lines from coming back. |
 | `PATCH /api/work/entries/<id>` | Unchanged: no capture (it is the autosave path). |
+| MCP `log_entry` (`createEntry`) | Unchanged: no capture. New entries from Converse keep using `follow_ups`, which already become tasks. |
+
+**Rev.** `revOf` hashes the meta as well as the body, so `setCaptured` changes the entry's rev. The
+capture response returns the entry with its new rev, and the editor is closing anyway. Another tab
+still editing the same entry gets the usual "changed somewhere else" conflict on its next save.
+That is accepted.
 
 `POST /api/work/entries/<id>/capture` (new, in `src/server/work.ts`, routed by
 `src/server/work-vaults.ts` to the entry's vault the same way as `PATCH /api/work/entries/<id>`)
@@ -118,10 +125,11 @@ returns `CaptureResponse { entry: WorkEntry; todos_created: string[]; reminders_
 warnings: string[] }` (new in `src/shared/api.ts`). If a remote vault's server is older and returns
 404, the client ignores it.
 
-**Web after capture.** When `todos_created.length + reminders_created.length > 0`, the entry shows a
-notice (see `design.md`), and the Projects/Today to-do lists reload, as they already do after a draft
-append (`onAppended(r.entry, r.todos_created.length)`). `onChanged(entry)` gets the returned entry so
-the shown text includes any `/remind` rewrite.
+**Web after capture.** `EntryCard` has only `onChanged` today, with no way to reload the to-do
+lists. It gains an optional `onCaptured(todos: number, reminders: number)` prop, wired in
+`web/src/Today.tsx` and `web/src/work/Work.tsx` the same way as the drafts' `appended(...)`
+handler: set the notice (see `design.md`) and reload the day. `onChanged(entry)` gets the returned
+entry, so the shown text includes any `/remind` rewrite.
 
 ### Phase 2: `/remind`
 
@@ -157,8 +165,13 @@ be empty.
 2. The line is rewritten in the entry, keeping its indentation and list marker:
    `⏰ 2026-12-20 15:00 — call Maya` (timed) or `⏰ 2026-12-20 — call Maya` (all day). The note
    has no `/remind`, so it never matches again.
-3. All the rewrites in one pass go in one `vault.editEntry(id, { body })` call. That makes a history
-   version, and a `/remind` that fires twice is undone by restoring it.
+3. All the rewrites in one pass go in one `vault.editEntry(id, { body }, { keep: "always",
+   mark_edited })` call. `editEntry` gains this optional third argument:
+   - `keep: "always"` passes `always: true` to `History.keep`. Without it, a rewrite on Done right
+     after autosaves falls inside the 5-minute burst and keeps no version, so the typed `/remind`
+     line could not be got back.
+   - `mark_edited: false` (used by the draft path) leaves `meta.edited` unset, so an entry just
+     appended from a draft doesn't show as edited. The editor and MCP paths keep the default (`true`).
 4. The to-do is created **before** the rewrite. If the rewrite then fails (for example a conflict),
    the next capture finds the open to-do through `todos.add`'s dedupe, so it is never doubled.
 
@@ -216,8 +229,8 @@ Every consumer that keys on or uses `r.todo` (`Reminders`, `NextReminder` and `o
 reminders (Projects/Work: that date. Today, `scope=all`: today through two days ahead). Calendar
 events belong to the **server**, not a vault, so in `src/server/work-vaults.ts` the merged
 `TodayResponse` adds them **once**, after merging the vaults, and before the `byWhen` sort. A remote
-vault's server does not contribute events. `byWhen` is unchanged: same day and time sort together,
-with to-dos before events at the same minute.
+vault's server does not contribute events. `byWhen` gets one tiebreak: at the same day and time, to-dos
+come before events (`kind` absent or `"todo"` sorts first).
 - Projects' "Reminders" panel shows events among the to-do reminders around the existing NOW line.
 - Today's single "Reminder" (`NextReminder`) can be an event. Its ✎ (start a journal draft about it)
   works for events too, using the event's title.
@@ -227,10 +240,45 @@ with to-dos before events at the same minute.
 signed-in session (remote included). Event titles aren't treated as private. That is stated in
 `docs/configuration.md`.
 
+## Owner decisions (block phase 3 only)
+
+Phases 1 and 2 go ahead on the assumed defaults in `intent.md` unless the owner overrides them.
+
+**Q1: Calendar source.**
+- **(a) ICS sources, opt-in (recommended).** A secret `https`/`webcal` URL or a local `.ics` path in
+  `config.json`, fetched by the server. It works with Google, Outlook and iCloud "secret address"
+  links and with exported files. Costs: outbound network, a secret in config, and our own ICS parser.
+- **(b) Local export file only.** No network and no secret. But the user has to keep re-exporting,
+  so it goes stale.
+- **(c) Claude's calendar connector at sync time.** No parser and no secret in llacer. But it only
+  works while an engine is running and a conversation syncs. The server-rendered Today can't fetch
+  it, so events would be stale or missing, and they would have to be stored in the vault.
+- **(d) Drop calendar events from this issue.**
+
+**Q2: Where the full list with the NOW line lives.**
+- **(a) Projects' "Reminders" panel (recommended).** It already draws the NOW line. Today keeps its
+  single "Reminder", which can now be an event. Nothing that was cut back gets undone.
+- **(b) Today gets the full list back** (Overdue / today with NOW / Coming up). This undoes the trim
+  and repeats what the to-do list shows.
+- **(c) Both.**
+
+**Q9: One issue or three.**
+- **(a) Three issues (recommended):** capture on edit, `/remind`, calendar. Each is reviewed and
+  shipped on its own, and calendar can wait for Q1 and Q2.
+- **(b) One issue, three PRs** in the phase order of `plan.md`.
+
 ## Edge cases
 
 - **Half-typed lines while autosaving**: never captured, because capture runs only at an explicit
   finish. Closing the editor on a half-typed `- [ ] Sen` does capture it. That is the user's choice.
+- **Old entries with `- [ ]` lines that were never captured** (written before this change, or by
+  hand in Obsidian): capture scans the whole body, not a diff. So the **first** Done or
+  `append_to_entry` on such an entry, even for a typo fix, turns all its unchecked lines into
+  to-dos, unless a linked to-do with that title already exists. This also brings back a to-do that
+  was captured by a draft append and then **deleted** before `captured` existed. That is accepted:
+  it happens once per entry, it matches "an unchecked line is a task", and the notice says what was
+  added. The other option is a diff against the text from before the edit, which misses lines when
+  the user never presses Done. Covered by a test.
 - **Same item twice in one body**: `openTasks` dedupes it (`uniq`), so one to-do is made.
 - **Item text changed slightly** (`- [ ] Send deck` → `- [ ] Send the deck`): a new key, so a new
   to-do. The old one stays (no sync).
@@ -275,6 +323,10 @@ Phase 1 (`test/work.test.ts`, `test/work-api.test.ts`):
 - A public entry whose `<private>` part holds `- [ ] secret thing`: no to-do. No to-do file on disk
   contains "secret thing".
 - `- [ ]` inside a fenced code block: ignored.
+- An entry written before this change with two unchecked lines, one of which already has a linked
+  to-do: the first capture adds only the other one and records both in `captured`.
+- `editEntry(..., { keep: "always" })` keeps a version within a burst. `mark_edited: false` leaves
+  `edited` unset.
 - `Drafts.append` still returns `todos_created` for the draft's items (regression), and no longer
   captures text from a `<private>` part of the draft.
 - MCP `edit_entry` and `append_to_entry` return `todos_created` and create the to-dos (through the
