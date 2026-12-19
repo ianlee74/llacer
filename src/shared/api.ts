@@ -14,7 +14,8 @@ export interface VaultRef {
 /**
  * What happens while Claude works; the browser renders these. The engine reports text, tool
  * calls, status and the result. The server's /mcp endpoint adds what the tools did
- * (`tool_result`) and when private data was left out or an unlock was asked for (`unlock_needed`).
+ * (`tool_result`), when private data was left out or an unlock was asked for (`unlock_needed`), and
+ * when a result held private data (`private_read`).
  */
 export type JobEvent =
   | { t: "text"; text: string }
@@ -22,6 +23,12 @@ export type JobEvent =
   | { t: "tool_result"; name: string; ok: boolean; ref?: VaultRef; change?: "created" | "updated" | "resolved"; ms?: number }
   /** `waiting`: a tool is waiting for the unlock right now (request_unlock). Otherwise a result left private data out. */
   | { t: "unlock_needed"; tool: string; waiting?: boolean }
+  /**
+   * A tool result in this turn held decrypted private data (or the turn went out with a private
+   * conversation's earlier turns, `tool: "history"`). The web app doesn't read anything after it
+   * aloud unless the user allowed it.
+   */
+  | { t: "private_read"; tool: string }
   | { t: "status"; text: string }
   /**
    * From the router: Claude Code isn't available, and the API key may only be used once the user
@@ -453,9 +460,37 @@ export interface RiverYear {
   items: number;
 }
 
+/** A key dated moment for the owner or their immediate family, drawn as a pin. */
+export interface RiverMilestone extends ExploreItem {
+  /** birth | death | marriage | divorce | adoption | graduation | move | job */
+  what: string;
+  /** Day keys (YYYY-MM-DD) of the interval the date can mean; equal for a day-precise date. */
+  start: string;
+  end: string;
+  /** Whose it is, when it isn't the owner's ("Maya Ortiz"). */
+  who?: string;
+}
+
+/** An item dated coarser than a month (year, decade, approx), drawn as a blurred bar. */
+export interface RiverSpan extends ExploreItem {
+  /** Day keys (YYYY-MM-DD) of the interval the date can mean. */
+  start: string;
+  end: string;
+  precision: string;
+}
+
+/** An open gap to-do, so a gap it covers shows that it has one. */
+export interface RiverGapTodo { id: string; title: string; from: number; to: number }
+
 /** GET /api/explore/river: every year from the first item to the last, empty years included. */
 export interface RiverResponse {
   years: RiverYear[];
+  /** Key dated moments (owner and immediate family), sorted by start; may fall outside `years`. */
+  milestones: RiverMilestone[];
+  /** Items with a rough date (year, decade, approx, or across years), sorted by start. */
+  spans: RiverSpan[];
+  /** Open gap to-dos, by year range. */
+  gap_todos: RiverGapTodo[];
   /** Private entries left out because the private tier is locked. */
   hidden_private: number;
 }
@@ -991,6 +1026,9 @@ export interface WorkTodo {
   review?: { going?: true; error?: string };
   /** Only in the answer to adding it: it's new (not an identical open one already there). */
   added?: true;
+  /** A gap to-do's missing period (date text). */
+  gap_from?: string;
+  gap_to?: string;
   vault?: string;
 }
 

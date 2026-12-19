@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { parseDoc, stringifyDoc } from "./frontmatter.ts";
 import { endKey, localIso, normalizeDate, pathStamp, startKey } from "./time.ts";
-import { atomicWrite, normName, page, slugify, toPosix, ulid, uniq, walk } from "./util.ts";
+import { atomicWrite, isGuideFile, normName, page, slugify, toPosix, ulid, uniq, walk } from "./util.ts";
 import type { LocalVault } from "./vault.ts";
 
 // The To Do list: questions llacer needs answered, tasks for the user, and gaps
@@ -227,7 +227,7 @@ export class Todos {
   async importLegacyQuestions(): Promise<number> {
     const dir = this.vault.p(".llacer", "research", "questions");
     if (!existsSync(dir)) return 0;
-    const files = (await readdir(dir)).filter((n) => n.endsWith(".md"));
+    const files = (await readdir(dir)).filter((n) => n.endsWith(".md") && !isGuideFile(n));
     if (!files.length) return 0;
     const done = new Set((await this.load()).map((t) => t.meta.legacy_ref).filter(Boolean));
     let n = 0;

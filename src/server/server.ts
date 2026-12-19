@@ -27,6 +27,7 @@ import { LinkError, formatCode } from "../core/link.ts";
 import { UnlockPrompt } from "../core/unlock.ts";
 import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
+import { GuideKeeper } from "../core/guides.ts";
 import { appDataDir } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
 import { CSRF_HEADER, type AuthState, type VaultStatus, type VaultsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse, type WorkTodo } from "../shared/api.ts";
@@ -34,7 +35,7 @@ import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from ".
 import { JobQueue, type Job } from "./jobs.ts";
 import { ConversationLocked, ConversationStore, compactEvents } from "./conversations.ts";
 import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
-import { hidesPrivate, toolResultEvent } from "./tool-events.ts";
+import { hidesPrivate, readsPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
 import { handleWorkAcross } from "./work-vaults.ts";
@@ -228,9 +229,16 @@ export class LlacerServer {
    * something in the last minute, or they're waiting for a reply.
    */
   private busy = () => Date.now() - this.lastActivity < ACTIVE_MS || this.jobs.active;
-  private watch = (b: { reader: { session: MemberSession } }) => {
+  /** Keeps the guide and index files of vaults on this computer current (when a vault turns it on). */
+  private guideKeepers: GuideKeeper[] = [];
+  private watch = (b: { reader: { session: MemberSession }; remote?: boolean; local?: LocalVault }) => {
     b.reader.session.lockListeners.add(this.onLocked);
     if ("keepAlive" in b.reader.session) b.reader.session.keepAlive = this.busy; // vaults on this computer
+    if (b.remote === false && b.local) {
+      const keeper = new GuideKeeper(b.local, (msg) => this.log(msg));
+      this.guideKeepers.push(keeper);
+      keeper.start();
+    }
   };
   /** Who asked for the lock that's about to happen (for the audit log). */
   private lockOrigin: Omit<AuditEvent, "event"> | null = null;
@@ -388,6 +396,8 @@ export class LlacerServer {
       if ("keepAlive" in b.reader.session) b.reader.session.keepAlive = null;
     }
     this.vaults.onOpen = null;
+    for (const k of this.guideKeepers) k.stop();
+    this.guideKeepers = [];
     this.unwatchTls?.();
     this.jobs.close();
     this.links.close();
@@ -520,6 +530,8 @@ export class LlacerServer {
           void this.conversations.markPrivate(conversation).catch(() => {});
         }
         this.jobs.note(conversation, toolResultEvent(this.vault, tool, args, outcome, ms));
+        // Noted now, before Claude says anything about it: read-aloud stops from here (not the `unlocked` test above, which marks every call).
+        if (readsPrivate(this.vault, tool, args, outcome)) this.jobs.note(conversation, { t: "private_read", tool });
         void hidesPrivate(this.vault, tool, args, outcome).then((hidden) => {
           if (hidden) this.jobs.note(conversation, { t: "unlock_needed", tool });
         }, () => {});
@@ -1347,6 +1359,10 @@ export class LlacerServer {
           history = shown.length ? shown.map((t) => ({ opening: t.opening?.ask, text: withPhotos(t.text, t.photos), reply: replyText(t.events) })) : undefined;
           if (before !== undefined && history) earlier = true;
           this.missing.delete(c);
+          // A private conversation's earlier turns go to Claude decrypted: what it says may draw on them.
+          if (history && this.vault.session.unlocked && (await this.conversations.get(c))?.private) {
+            this.jobs.note(c, { t: "private_read", tool: "history" });
+          }
         }
         this.live.add(c);
       }

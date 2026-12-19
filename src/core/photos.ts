@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { appDataDir } from "./app-config.ts";
-import { atomicWrite, slugify, toPosix } from "./util.ts";
+import { atomicWrite, isGuideFile, slugify, toPosix } from "./util.ts";
 
 export const MEDIA_DIR = "media";
 export const INBOX_DIR = "inbox";
@@ -159,7 +159,7 @@ export class Photos {
     const dir = path.join(this.root, INBOX_DIR);
     const out: InboxPhoto[] = [];
     for (const name of await readdir(dir).catch(() => [] as string[])) {
-      if (name.startsWith(".")) continue;
+      if (name.startsWith(".") || isGuideFile(name)) continue;
       const s = await stat(path.join(dir, name)).catch(() => null);
       if (!s?.isFile()) continue;
       const ext = path.extname(name).toLowerCase();

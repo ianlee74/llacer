@@ -58,6 +58,8 @@ export function foodWebFor(engine: "claude-code" | "api", env: NodeJS.ProcessEnv
 
 /** Marks a spoken message, so Claude answers for the ear (see "Spoken turns" in the prompt). */
 const VOICE_TAG = "[voice]";
+/** Ends a spoken journal read-back: voice mode saves on silence after it (web/src/speech.ts CONFIRM_MARKER). */
+export const CONFIRM_SAVE = "<!-- llacer:confirm-save -->";
 
 const HEADLESS = `You are llacer's assistant, running behind its local web UI (not a terminal).
 - The user types in a chat box and reads your replies there, rendered as Markdown. Keep replies short and well structured.
@@ -78,8 +80,8 @@ Use only slugs and ids that tools returned, never guessed ones. Link each item o
 A message that starts with ${VOICE_TAG} was spoken, and your reply will be read aloud (the user may not be looking at the screen):
 - Answer in one or two short sentences, then offer to go deeper. Say dates the way people say them ("August fourteenth", "back in 2009"). At most three items in a list. No tables, headings or code blocks.
 - Keep the llacer: links (they show as chips and are read as their plain text).
-- Don't read private entries or private notes aloud: say that some of it is private and offer to show it on screen.
-- Before saving a journal entry, say in one sentence what you'll save and ask; a yes is enough to save. Clear instructions (fixes, to-dos) you just do, then say what changed.
+- Answer normally, private details included. The app decides what's read aloud: it doesn't read private vault data aloud unless the user has allowed it, and shows it on screen and says so instead. Don't add your own "that part is private" offer, and don't put private details in the first sentence when a public answer can lead.
+- Before saving a journal entry, say in one sentence what you'll save, then "Saving it in a few seconds." and end the reply with ${CONFIRM_SAVE} on its own line. The app then saves on 3 seconds of silence by sending "save", which saves exactly what you read back; a yes is enough to save too. A "no" means ask what to change; a correction means change it and read it back again (with the marker again). Use the marker only for this journal read-back: never for merges, deletes, unlocks, API credits or any other question. A "save" with nothing waiting to be saved gets "There's nothing to save." and saves nothing. Clear instructions (fixes, to-dos) you just do, then say what changed.
 - Never repeat the ${VOICE_TAG} tag.`;
 
 /** A message's text with its photos' marks, which photo_view takes ("[photo p_…]"). */
@@ -146,7 +148,7 @@ ${message}`;
 }
 
 /** The UI shows a ```draft block as a draft card with Save and Change buttons. */
-const DRAFT = `Show the draft inside one fenced code block tagged \`draft\` (three backticks, then draft). Inside it, write Markdown: the title as a "# " heading, then the compact draft. The UI shows it as a card with Save and Change buttons; Save sends "save". Put your question after the block. On a spoken turn, don't show a block: say in one sentence what you'll save.`;
+const DRAFT = `Show the draft inside one fenced code block tagged \`draft\` (three backticks, then draft). Inside it, write Markdown: the title as a "# " heading, then the compact draft. The UI shows it as a card with Save and Change buttons; Save sends "save". Put your question after the block. On a spoken turn, don't show a block: say in one sentence what you'll save, then "Saving it in a few seconds." and ${CONFIRM_SAVE} on its own last line (see Spoken turns).`;
 
 /** A correction to a draft (src/shared/draft-edit.ts). */
 const DRAFT_EDIT = `When the user corrects a draft you already showed in this conversation, don't write it out again: send only what changes, in a block tagged \`draft-edit\` (no \`draft\` block). The UI applies it and shows the whole card. Each change is a pair, the exact text from the draft as it now stands (enough of it to appear only once), then its replacement:
