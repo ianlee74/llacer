@@ -115,7 +115,25 @@ Build the `create_entry` arguments:
 - **project** (work entries): the one project the entry is about (a `projects` topic slug,
   found with `find_topic`). Meetings, 1:1s, standups and decisions about work usually have
   one. `list_templates` shows the shapes the user keeps for them (Meeting, 1:1, Standup,
-  Decision record and their own); follow one when it fits, and set `type` to match.
+  Decision record and their own); follow one when it fits, and set `type` to match. If the
+  user asks to change how a template looks, call `save_template` (with a built-in's slug,
+  that saves their own copy).
+- **Drafts** (`list_drafts`, `create_draft`, `update_draft`, `append_draft`,
+  `discard_draft`) are entries still being written in the web app's Today and Projects
+  views. Keep creating entries directly with `create_entry`. Use `create_draft` only when the
+  user asks for a draft, or to "keep notes" on something still going on (a meeting in
+  progress) that they'll add to and send later:
+  1. Start it from a template when one fits (`template: "meeting"`, with its `project`).
+  2. Add to it with `update_draft`, passing the `rev` you last read as `expected_rev` (the
+     user may be typing in the web app too; on a conflict, read it again with `list_drafts`).
+  3. When they say it's done, remove empty `- [ ]` lines, then call `append_draft`. Don't
+     also call `create_entry`, and don't add its `- [ ]` items with `add_todo`: they become
+     to-dos on append.
+  - Never put private material in a draft (drafts are plain text): it goes through
+    `create_entry` with `private: true` or `<private>` parts.
+  - Don't append or discard a draft that has a `conversation` (it's being reviewed in
+    Today) unless the user asks. `discard_draft` deletes it outright: confirm first.
+  - The "draft" you show in chat for confirmation below is not a saved draft.
 - **importance** 1–5 (milestones 4–5, routine 1–2). Also fill `mood` and `energy` when
   known.
 - **Decisions** get a body section with Context, Options, Choice, Why, and Revisit date.

@@ -600,6 +600,8 @@ Built. Notes from building it:
   and is left out of every list.
 - **MCP:** `edit_entry`, `entry_history`, `list_project_pages`, `read_project_page`,
   `write_project_page`, `delete_project_page` (confirmed first in Converse), `list_templates`,
+  `save_template`, `delete_template` (confirmed first), `list_drafts`, `create_draft`,
+  `update_draft` (with `expected_rev`), `append_draft`, `discard_draft` (confirmed first),
   `reorder_todos`, `project` on entries, P1–P3 on to-dos. The journal, todo, interview-me and tellme
   skills say when to edit rather than append.
 - **Mermaid** (`mermaid` 11.17.2, strict security) loads only when a page has a diagram, in its own

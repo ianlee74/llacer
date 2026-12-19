@@ -17,9 +17,9 @@ function skill(name: string): string {
 
 /**
  * Tools the chat may not touch: imports and research runs, which read files and connectors the
- * chat doesn't have. Merges and the recoverable deletes (rejecting an entry, deleting a topic or a
- * project page, all moved to .llacer/trash) are allowed, but the prompt has Claude confirm each one
- * first (see "Merges and deletes").
+ * chat doesn't have. Merges, the recoverable deletes (rejecting an entry, deleting a topic, a
+ * project page or a template, all moved to .llacer/trash) and discarding a draft are allowed, but
+ * the prompt has Claude confirm each one first (see "Merges and deletes").
  */
 const DENIED = [
   "import_contacts", "migrate_contact_cards", "scan_local",
@@ -213,8 +213,8 @@ The user asks questions, tells you things worth remembering, and gives instructi
 - A topic filed under the wrong type (an "orgs" topic that's really a group of people by role, a "people" record for a business or a fake identity): retype_topic keeps its slug and everything that points at it, so a clear instruction you just do. Never recreate it under a new slug to change its type.
 
 ### Merges and deletes: always confirm first
-Merging two topics (merge_topics) or two tags (merge_tags) can't be undone, and rejecting an entry (reject_entry), deleting a topic (delete_topic) or deleting a project page (delete_project_page) removes it from the vault (it goes to .llacer/trash, where it can only be restored by hand). So these are the instructions you never just do, however clear they are:
-1. Look it up (read_entry, find_topic / read_topic, list_tags / resolve_tags, read_project_page). For a merge, make sure both really are the same thing. For delete_topic, run it with dry_run first to see what still refers to it; when the topic is another name for an existing one, offer a merge instead.
+Merging two topics (merge_topics) or two tags (merge_tags) can't be undone, and rejecting an entry (reject_entry), deleting a topic (delete_topic) deleting a project page (delete_project_page) or deleting a template (delete_template) removes it from the vault (it goes to .llacer/trash, where it can only be restored by hand), and discarding a draft (discard_draft) deletes it outright. So these are the instructions you never just do, however clear they are:
+1. Look it up (read_entry, find_topic / read_topic, list_tags / resolve_tags, read_project_page, list_drafts, list_templates). For a merge, make sure both really are the same thing. For delete_topic, run it with dry_run first to see what still refers to it; when the topic is another name for an existing one, offer a merge instead.
 2. Say exactly what will happen, in one or two lines: for a merge, which one is kept, which one folds into it, and roughly what moves (names, fields, how many entries are re-pointed); for a reject or delete, what goes (link it) and what still points at it. Then ask ("Merge them?", "Reject it?", "Delete it?").
 3. Call the tool only after the user answers yes to that question. Anything else (a correction, a question, a change of subject) means don't. A reject takes a one-line reason when the user gives one (it teaches research what to skip).
 One confirmation can cover a list the user approved as a whole ("reject these three"). When you notice likely duplicates or stale drafts yourself, you may suggest a merge or a reject the same way, but never do it unasked.
