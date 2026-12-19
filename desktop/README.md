@@ -50,13 +50,15 @@ administrator), unsigned for now, so Windows SmartScreen asks before the first r
 
 ## Releases (GitHub Actions)
 
-- **Every pull request** builds the installer on Windows after the typechecks and tests, then
-  starts the packaged app on a demo vault and stops it (`scripts/smoke.ts`). The installer is
-  kept as the run's artifact.
+- **Every pull request** is checked on Linux, where Actions minutes cost half what Windows ones do:
+  the typechecks, the tests, and the Linux build of the app started on a demo vault and stopped
+  again (`scripts/smoke.ts`, under `xvfb-run`).
 - **After a push to main**, *Release llacer* works out whether the PRs merged since the last
-  published release need one, waits for 30 quiet minutes (a newer push restarts the wait), then
-  builds that version. *Publish llacer* publishes it as release `vX.Y.Z` on the commit it was
-  built from. The tag is the version; nothing is committed back to main.
+  published release need one and, if so, builds that version's Windows installer at once (a
+  newer push cancels a build still running and starts its own). *Publish llacer* publishes it as
+  release `vX.Y.Z` on the commit it was built from. The tag is the version; nothing is committed
+  back to main. The Windows installer is only built for releases, or with *Run workflow* on the
+  *Desktop* workflow.
 - **How much a PR bumps:** a `release:none`, `release:patch`, `release:minor` or `release:major`
   label wins. Otherwise its title decides: `feat: …` minor, `fix!: …` (or a `BREAKING CHANGE:`
   line in the body) major, `docs:`/`chore:`/`test:`/`ci:`/`build:` none, and anything else,
@@ -66,7 +68,8 @@ administrator), unsigned for now, so Windows SmartScreen asks before the first r
   main release nothing.
 - **Signing:** set the `CSC_LINK` (certificate, base64 or URL) and `CSC_KEY_PASSWORD` secrets
   and the installer is signed; without them it isn't.
-- Windows only for now: the app hasn't been tried on macOS or Linux.
+- Only a Windows installer is released. The Linux build is only started in the checks, and macOS
+  hasn't been tried.
 
 
 **Voice input** uses the browser's speech recognition, which Electron doesn't include: the

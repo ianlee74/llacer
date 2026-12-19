@@ -1,13 +1,13 @@
-# After each push to main: if the PRs merged since the last published release need one, wait for
-# 30 quiet minutes (a newer push cancels this run and starts the wait again), then build and check
-# that version. publish.yml publishes it. How much each PR bumps: desktop/scripts/release.ts.
+# After each push to main: if the PRs merged since the last published release need one, build
+# and check that version (a newer push cancels a build still running and starts its own).
+# publish.yml publishes it. How much each PR bumps: desktop/scripts/release.ts.
 name: Release llacer
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
-# Only the latest main revision needs a timer and a candidate build.
+# Only the latest main revision needs a candidate build.
 concurrency:
   group: llacer-release-candidate-${{ github.ref }}
   cancel-in-progress: true
@@ -18,9 +18,9 @@ jobs:
   plan:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
     outputs:
-      version: ${{ steps.final.outputs.version }}
+      version: ${{ steps.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -33,19 +33,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$(git rev-parse origin/main)" == "$GITHUB_SHA" ]]; then
-            node desktop/scripts/release.ts plan
-          fi
-      - name: Wait for 30 quiet minutes
-        if: steps.plan.outputs.version != '' && github.event_name != 'workflow_dispatch'
-        run: sleep 1800
-      - name: Check the release baseline and labels again before building
-        id: final
-        if: steps.plan.outputs.version != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git fetch origin main --tags
           if [[ "$(git rev-parse origin/main)" == "$GITHUB_SHA" ]]; then
             node desktop/scripts/release.ts plan
           fi

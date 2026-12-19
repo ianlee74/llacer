@@ -1,5 +1,7 @@
-# Builds and checks the desktop app: on every pull request, by hand, and for the release
-# workflows (release.yml, draft.yml), which pass the version to build. See desktop/README.md.
+# Builds and checks the desktop app. Pull requests are checked on Linux (Actions bills Windows
+# minutes at twice the rate): typechecks, tests, and the packaged app started on a demo vault.
+# The Windows installer is built only for a release (release.yml and draft.yml pass the version)
+# or by hand (Run workflow). See desktop/README.md.
 name: Desktop
 on:
   pull_request:
@@ -17,13 +19,9 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
-    # Windows only for now: the app hasn't been tried on macOS or Linux yet.
-    strategy:
-      matrix:
-        os: [windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -41,7 +39,34 @@ jobs:
       - run: npm --prefix web run typecheck
       - run: npm --prefix desktop run typecheck
       - run: npm test
-      - name: Package the desktop app
+      - name: Package the desktop app for Linux (unpacked)
+        run: node desktop/scripts/dist.ts --dir
+      - name: Start the packaged app on a demo vault, then stop it
+        run: xvfb-run --auto-servernum node desktop/scripts/smoke.ts
+
+  installer:
+    # Releases and Run workflow only; the code was checked on Linux above.
+    if: inputs.version != '' || github.event_name == 'workflow_dispatch'
+    needs: check
+    strategy:
+      matrix:
+        os: [windows-latest] # the app hasn't been tried on macOS yet
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+            desktop/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm --prefix web ci --no-audit --no-fund
+      - run: npm --prefix desktop ci --no-audit --no-fund
+      - name: Package the Windows installer
         shell: bash
         run: |
           if [[ -z "${CSC_LINK:-}" ]]; then
@@ -58,9 +83,7 @@ jobs:
         with:
           name: llacer-${{ matrix.os }}-${{ inputs.version || github.sha }}
           if-no-files-found: error
-          # Pull requests' installers are only for trying out; a release's are published within
-          # the hour. Short retention keeps the private repository's artifact storage free.
-          retention-days: ${{ inputs.version != '' && 7 || 1 }}
+          retention-days: 7
           path: |
             desktop/dist/*.exe
             desktop/dist/*.blockmap

@@ -5,6 +5,7 @@
 //
 //   npm --prefix desktop run dist             the Windows installer (NSIS) and the unpacked app
 //   npm --prefix desktop run dist -- --dir    only the unpacked app (faster; for trying it out)
+//                                            (on Linux, how pull requests are checked)
 //   … -- --version 1.2.3                     build as that version (releases: from their tag)
 //
 // No asar archive: Node runs src/ as TypeScript, and PowerShell reads src/core/ps/*.ps1, both
