@@ -106,7 +106,32 @@ export async function atomicWrite(file: string, data: string | Uint8Array): Prom
   }
 }
 
-/** Recursively lists files under dir whose names match the predicate. Missing dir → []. */
+/**
+ * The vault's guide and index files (docs/brain-vault-spec.md §8-9): AGENTS.md, CLAUDE.md and
+ * _index.md (or an index page, _index-<part>.md), in any case. They describe a folder for people
+ * and AI tools and are never records, so every scan of a record folder skips them.
+ */
+export function isGuideFile(name: string): boolean {
+  return /^(agents|claude)\.md$|^_index(-[a-z0-9-]+)?\.md$/i.test(name);
+}
+
+/** Names that would collide with a guide or index file once ".md" is added. */
+export function isReservedName(slug: string): boolean {
+  return isGuideFile(`${slug}.md`);
+}
+
+/** Text squeezed onto one line (a record's `summary`): whitespace runs become one space, cut at `max`. */
+export function oneLine(text: string, max = 160): string {
+  const s = text.replace(/\s+/g, " ").trim();
+  return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
+}
+
+/** A record's file slug, steered off the guide names: a topic called "Claude" is stored as claude-1.md. */
+export function safeSlug(slug: string): string {
+  return isReservedName(slug) ? `${slug}-1` : slug;
+}
+
+/** Recursively lists files under dir whose names match the predicate, skipping guide and index files. Missing dir → []. */
 export async function walk(dir: string, match: (name: string) => boolean): Promise<string[]> {
   const out: string[] = [];
   let items;
@@ -120,7 +145,7 @@ export async function walk(dir: string, match: (name: string) => boolean): Promi
     if (item.name.startsWith(".")) continue;
     const full = path.join(dir, item.name);
     if (item.isDirectory()) out.push(...(await walk(full, match)));
-    else if (item.isFile() && match(item.name)) out.push(full);
+    else if (item.isFile() && !isGuideFile(item.name) && match(item.name)) out.push(full);
   }
   return out;
 }

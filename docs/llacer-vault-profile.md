@@ -1,6 +1,6 @@
 # llacer vault profile
 
-Version 0.2 (draft). Inherits [Brain Vault specification](brain-vault-spec.md) 0.2.
+Version 0.3 (draft). Inherits [Brain Vault specification](brain-vault-spec.md) 0.3.
 
 This document is everything an app or AI tool needs, beyond the base specification, to read and
 write a vault that llacer also uses. Everything in the base specification applies; this
@@ -21,27 +21,40 @@ department.
 | record kinds (`kind`) | `journal` (an entry), `topic` (refined by `type`: `people`, `places`…), `todo`. Foods, goals, plans and templates have no `kind` field; their folder says what they are. |
 | name uniqueness (base §5.3) | **topic slugs are unique across the whole vault**, across all types. Every other name is unique in its folder. |
 | links (base §7) | in front matter and wikilinks, a topic is named by its **bare slug** (`people: [sam-lee]`, `[[sam-lee]]`); find it with the glob `topics/*/<slug>.md`. Entries are linked by `id`. |
-| indexes (base §9.2) | planned: `topics/<type>/` → `folder`; `journal/YYYY/` → `rollup` (one index per year); month folders → `none`; `todos/` → a single index of open items. llacer is the indexing app. |
+| indexes (base §9.2) | the root, `topics/` and each `topics/<type>/` (split into letter pages past 300 records); `journal/` (the years) and `journal/YYYY/` (that year's entries, or its months with a month index each past 300); `todos/` (open items only); `foods/`; `goals/`. Not `plans/`, `templates/` or `water/`. llacer is the indexing app (§1). |
 | app folder (base §3.2) | `.llacer/` (§10); tag registry `.llacer/tags.yaml` |
 | reserved body markup (base §10.4) | the generated block and private-passage placeholders (§5.5) |
 
-## 1. Status: what llacer doesn't do yet
+## 1. Guides and indexes in llacer
 
-The base specification describes some things llacer doesn't do today. Until these are built,
-other tools must not depend on them:
-
-| Base spec feature | llacer today |
-|---|---|
-| Root `AGENTS.md`, `CLAUDE.md` and `_index.md` | Not written. |
-| Folder `AGENTS.md` guides | Not written. A guide at the vault root, directly in `topics/`, or in `water/` or `plans/log/` is ignored by llacer and safe to add now. **Don't add them elsewhere yet**: in `topics/<type>/`, `templates/`, `goals/` and `plans/` llacer would read them as records (a topic, template, goal or plan). In `journal/` and `todos/` it skips them but logs an error on every scan. |
-| Generated `_index.md` | Not generated. The same problem applies. |
-| `summary` field (base §4.2) | Not written on any record. The nearest thing is `relationship` on people and `job_title`, `industry` or the first line of the body elsewhere. |
-| Unknown fields survive a rewrite (base §10.1) | True for entries, topics, to-dos, foods and goals. **Plans, project pages and templates** keep only their own fields, so llacer drops unknown fields there on its next save. |
+- **Every scan skips** `AGENTS.md`, `CLAUDE.md`, `_index.md` and `_index-<part>.md` in any letter
+  case, and no new record takes one of those names (a topic titled "Claude" is stored as
+  `claude-1.md`). **Versions of llacer from before this change read some of these files as
+  records** (in `topics/<type>/`, `templates/`, `goals/` and `plans/`), so update every computer
+  that uses a vault before turning the files on.
+- **`llacer guides`** writes the guides and indexes once. Guides are written only where missing;
+  `--refresh` also rewrites the ones that still carry llacer's marker (`<!-- llacer:guide v1 -->`).
+  **Remove the marker from a guide you edit** and llacer will never touch it. An `_index.md`
+  llacer didn't generate is never overwritten.
+- **`llacer guides on`** sets `agent_guides: true` in `.llacer/config.json`. While the llacer app
+  runs, it then checks the vault once a minute and rewrites only the indexes whose content
+  changed. Off by default. `llacer guides off` stops it; `llacer guides remove` deletes the indexes
+  and the guides llacer wrote.
+- **Index lines.** A topic's line is its `summary`; without one, llacer works one out from its
+  fields (relationship, job and employer, species, industry, headquarters, place kind and city,
+  project status) or the first line of its public notes. Entries show date, title and tags.
+  Private entries, private passages and plans are never indexed.
+- **`summary`** is a one-line field on topics (`upsert_topic` `fields.summary`). Nothing fills it in
+  for existing records yet, so many contacts show no description.
+- **Unknown fields** survive llacer's saves of every record kind, plans, project pages and
+  templates included.
 
 ## 2. Layout
 
 ```
 <vault>/
+  AGENTS.md, CLAUDE.md, _index.md            guides and the map of areas (§1)
+  <folder>/AGENTS.md, <folder>/_index.md     a folder's guide and its generated index
   journal/YYYY/MM/<stamp>_<slug>.md          entries (§5)
   private/YYYY/MM/<stamp>_<id>.md.age        encrypted entries — leave alone
   topics/<type>/<slug>.md                    topics (§6)
@@ -298,7 +311,7 @@ A projects topic may have `status` (`idea`, `active`, `paused`, `done`, `dropped
 `end`. Its **pages** live at `topics/projects/<project>/<page>.md`:
 
 - `<page>` matches `^[a-z0-9][a-z0-9-]*$`.
-- Front matter: `title`, `order`, `created`, `updated`. **Only these four survive a save.**
+- Front matter: `title`, `order`, `created`, `updated`. Other fields are kept.
 - Pages are shown by `order`, then title. llacer gives a new page the last `order` + 10.
 - The body is markdown (Mermaid diagrams allowed).
 
@@ -418,7 +431,7 @@ The body is the person's own words.
 
 ### 8.4 Plans
 
-Path: `plans/<slug>.md`. **Only the fields below survive a llacer save.**
+Path: `plans/<slug>.md`. Fields llacer doesn't know are kept, after its own.
 
 | Field | Format |
 |---|---|
@@ -460,7 +473,7 @@ Path: `water/<YYYY-MM>.json`. A JSON object keyed by date; each day holds a list
 
 ### 8.6 Templates
 
-Path: `templates/<slug>.md`. Front matter (all optional, and **only these four survive a save**):
+Path: `templates/<slug>.md`. Front matter (all optional; other fields are kept):
 `name`, `type` (the entry `type` it sets), `project` (a projects slug), `panel` (true to show it
 in the side panel). The body is the template; `{{date}}`, `{{time}}` and `{{project}}` are filled
 in. Built-in templates (`meeting`, `one-on-one`, `standup`, `decision-record`) have no file until

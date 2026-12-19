@@ -4,7 +4,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Entry, EntryEvent, EntryMeta, Role, Stop, Topic } from "./types.ts";
-import { toPosix } from "./util.ts";
+import { isGuideFile, toPosix } from "./util.ts";
 import { cacheDir } from "./app-config.ts";
 
 // The search/metadata index persisted outside the vault (never synced by OneDrive):
@@ -494,5 +494,6 @@ export class Store {
  */
 export function indexed(rel: string): boolean {
   const parts = rel.split("/");
+  if (isGuideFile(parts[parts.length - 1])) return false;
   return parts[0] === "journal" || (parts[0] === "topics" && parts.length === 3);
 }

@@ -27,6 +27,7 @@ import { LinkError, formatCode } from "../core/link.ts";
 import { UnlockPrompt } from "../core/unlock.ts";
 import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
+import { GuideKeeper } from "../core/guides.ts";
 import { appDataDir } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
 import { CSRF_HEADER, type AuthState, type VaultStatus, type VaultsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse, type WorkTodo } from "../shared/api.ts";
@@ -228,9 +229,16 @@ export class LlacerServer {
    * something in the last minute, or they're waiting for a reply.
    */
   private busy = () => Date.now() - this.lastActivity < ACTIVE_MS || this.jobs.active;
-  private watch = (b: { reader: { session: MemberSession } }) => {
+  /** Keeps the guide and index files of vaults on this computer current (when a vault turns it on). */
+  private guideKeepers: GuideKeeper[] = [];
+  private watch = (b: { reader: { session: MemberSession }; remote?: boolean; local?: LocalVault }) => {
     b.reader.session.lockListeners.add(this.onLocked);
     if ("keepAlive" in b.reader.session) b.reader.session.keepAlive = this.busy; // vaults on this computer
+    if (b.remote === false && b.local) {
+      const keeper = new GuideKeeper(b.local, (msg) => this.log(msg));
+      this.guideKeepers.push(keeper);
+      keeper.start();
+    }
   };
   /** Who asked for the lock that's about to happen (for the audit log). */
   private lockOrigin: Omit<AuditEvent, "event"> | null = null;
@@ -388,6 +396,8 @@ export class LlacerServer {
       if ("keepAlive" in b.reader.session) b.reader.session.keepAlive = null;
     }
     this.vaults.onOpen = null;
+    for (const k of this.guideKeepers) k.stop();
+    this.guideKeepers = [];
     this.unwatchTls?.();
     this.jobs.close();
     this.links.close();
