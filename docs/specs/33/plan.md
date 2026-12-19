@@ -26,8 +26,8 @@
 3. **App: one way in, and the mount moved.** In `web/src/App.tsx`:
    - Add `openVoice()`, which runs `listenProblem()`. If there's a reason, it calls
      `setVoiceError` and stops there. Otherwise it aborts a running listener, stops reading
-     aloud, calls `setVoiceOpen(true)` and, if `wide && route.view !== "explore"`, calls
-     `go({ view: "explore" })`.
+     aloud, calls `setVoiceOpen(true)` and, if `wide`, closes any peek sheet (`setPeek(null)`)
+     and, if `route.view !== "explore"`, calls `go({ view: "explore" })`.
    - Use `openVoice()` from the orb (`onLongPress`), the "◉ Voice mode" pill (add the title from
      `design.md`) and `ConverseRail`'s `onVoice`.
    - Drop the `hold` argument from `listen()` and the `listen(true)`/`stop` hold wiring.
