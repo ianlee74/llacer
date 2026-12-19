@@ -358,3 +358,68 @@ test("Work API: Today's to-do list pages by due day and priority, and reorders i
     await close();
   }
 });
+
+test("Work API: an entry's start and end, and a draft's start, can be edited (#30)", async () => {
+  const { v, api, close } = await setup();
+  try {
+    const yesterday = addDays(today, -1);
+    const { id } = await v.createEntry({ title: "Venue call", occurred: `${today}T00:10:00`, end: `${today}T00:40:00`, body: "Lodge.", project: "q4-offsite" });
+    const e = (await api(`/entries/${id}`)).data;
+
+    // 12. An end before the start: 400 with the message.
+    const bad = await api(`/entries/${id}`, "PATCH", { end: `${today}T00:05`, expected_rev: e.rev });
+    assert.equal(bad.status, 400);
+    assert.match(bad.data.error, /^The end \(00:05, .+\) is before the start \(00:10, .+\)\.$/);
+    // 13. A start an hour ahead: 400.
+    const ahead = localIso(new Date(Date.now() + 60 * 60_000)).slice(0, 16);
+    const future = await api(`/entries/${id}`, "PATCH", { occurred: ahead, expected_rev: e.rev });
+    assert.equal(future.status, 400);
+    assert.equal(future.data.error, "The start can't be in the future.");
+    assert.equal((await api(`/entries/${id}`, "PATCH", { occurred: "not a date", expected_rev: e.rev })).status, 400);
+    assert.equal((await api(`/entries/${id}/history`)).data.versions.length, 0, "nothing refused was kept");
+
+    // 11. Moved to yesterday, start and end together.
+    const moved = (await api(`/entries/${id}`, "PATCH", { occurred: `${yesterday}T16:00`, end: `${yesterday}T16:30`, expected_rev: e.rev })).data;
+    assert.equal(moved.occurred.slice(0, 16), `${yesterday}T16:00`);
+    assert.equal(moved.end.slice(0, 16), `${yesterday}T16:30`);
+    assert.ok(moved.edited);
+    assert.notEqual(moved.rev, e.rev);
+    assert.ok(!(await api(`/today?date=${today}`)).data.entries.some((x: any) => x.id === id), "off the old day");
+    assert.ok((await api(`/today?date=${yesterday}`)).data.entries.some((x: any) => x.id === id), "on the new day");
+
+    // 14. A stale rev: 409.
+    const stale = await api(`/entries/${id}`, "PATCH", { end: `${yesterday}T17:00`, expected_rev: e.rev });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.data.conflict, true);
+    // Clearing the end.
+    const cleared = (await api(`/entries/${id}`, "PATCH", { end: "", expected_rev: moved.rev })).data;
+    assert.equal(cleared.end, undefined);
+
+    // 16. History lists the version from before the time edit, with the old times.
+    const versions = (await api(`/entries/${id}/history`)).data.versions;
+    assert.equal(versions.length, 2);
+    const metas = await Promise.all(versions.map(async (x: any) => (await api(`/entries/${id}/history?file=${encodeURIComponent(x.file)}`)).data.meta));
+    assert.ok(metas.some((m: any) => m.occurred.startsWith(`${today}T00:10`) && m.end.startsWith(`${today}T00:40`)));
+
+    // A text edit and a time edit in one request.
+    const both = (await api(`/entries/${id}`, "PATCH", { body: "Lodge booked.", occurred: `${yesterday}T15:00`, expected_rev: cleared.rev })).data;
+    assert.equal(both.body, "Lodge booked.");
+    assert.equal(both.occurred.slice(0, 16), `${yesterday}T15:00`);
+
+    // 15. A draft's start.
+    const draft = (await api("/drafts", "POST", { title: "Late standup" })).data;
+    const started = localIso(new Date(Date.now() - 20 * 60_000)).slice(0, 16);
+    const saved = (await api(`/drafts/${draft.id}`, "PUT", { started, expected_rev: draft.rev })).data;
+    assert.equal(saved.started.slice(0, 16), started);
+    assert.equal((await api(`/drafts/${draft.id}`, "PUT", { started: ahead })).status, 400);
+    assert.equal((await api(`/drafts/${draft.id}`, "PUT", { started: today })).data.error, "Give the start a time.");
+    const appended = (await api(`/drafts/${draft.id}/append`, "POST", {})).data;
+    assert.equal(appended.entry.occurred, saved.started);
+    const early = (await api("/drafts", "POST", { title: "x" })).data;
+    const r = await api(`/drafts/${early.id}/append`, "POST", { end: "2020-01-01T09:00" });
+    assert.equal(r.status, 400);
+    assert.match(r.data.error, /before the start/);
+  } finally {
+    await close();
+  }
+});

@@ -1,7 +1,8 @@
 // Today: the day's journal and what's on your plate. The journal in the middle is every entry
 // that day, work or not; you write in it ("+ Write an entry", or N; "Template ▾" in the editor
 // copies a template in), ✎ or a double-click edits an earlier entry in place, and ⤢ moves one into
-// the side panel (or full width). A new entry is reviewed with llacer before it's saved: it asks
+// the side panel (or full width). An entry whose start is changed to another day stays while it's
+// edited and leaves on Done, with a notice that goes there. A new entry is reviewed with llacer before it's saved: it asks
 // about what's unclear, shows a draft to approve, and saves it with its dated facts on the
 // timeline; then the review leaves the page. "Append as written" saves it straight away instead,
 // and llacer links the people, places and topics it mentions in the background, flagging (⚑) the
@@ -26,7 +27,7 @@ import { api, type DayMoment, type Opening, type TemplateInfo, type TodayRespons
 import type { Route } from "./router.ts";
 import { PlanToday } from "./PlanToday.tsx";
 import { CheckIn, type OpenCheckIn } from "./work/CheckIn.tsx";
-import { DraftCard, EntryCard, type ReviewOptions } from "./work/Entries.tsx";
+import { DraftCard, EntryCard, dayLabel, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager } from "./work/Templates.tsx";
 import { NextReminder, PRIORITY_RANK, sameDayAndPriority, TodoItems } from "./work/Todos.tsx";
 
@@ -127,6 +128,9 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const moreRef = useRef<HTMLDivElement>(null);
   const [fresh, setFresh] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  /** An entry went to another day (its start was changed, or a draft's): the notice offers to go there. */
+  const [movedTo, setMovedTo] = useState<{ date: string; text: string } | null>(null);
+  useEffect(() => setMovedTo(null), [date]);
   const [now, setNow] = useState(() => localNow().slice(11, 16));
 
   // A reload keeps as many to-dos as were loaded, so the list doesn't jump back while scrolled.
@@ -206,6 +210,14 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   }, [newDraft]);
 
   const setEntry = (e: WorkEntry) => setDay((cur) => cur && { ...cur, entries: cur.entries.map((x) => (x.id === e.id ? e : x)) });
+  // Done on an entry whose start is now on another day: it leaves this day (and the side panel).
+  const closedEntry = (e: WorkEntry) => {
+    const to = e.occurred.slice(0, 10);
+    if (to === date) return;
+    setDay((cur) => cur && { ...cur, entries: cur.entries.filter((x) => x.id !== e.id) });
+    setFocusEntry((f) => (f?.id === e.id ? null : f));
+    setMovedTo({ date: to, text: `Moved to ${dayLabel(e.occurred)}.` });
+  };
   const dropEntry = (id: string) => {
     setDay((cur) => cur && { ...cur, entries: cur.entries.filter((x) => x.id !== id) });
     setNotice("Deleted. It's in the vault's trash (.llacer/trash) if you need it back.");
@@ -216,8 +228,15 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   // "Append as written": the entry is saved as it is, then llacer links what it mentions in the background.
   const appended = (draftId: string) => (e: WorkEntry, todos: number) => {
     dropDraft(draftId);
-    setDay((cur) => cur && { ...cur, entries: [...cur.entries, e].sort((a, b) => a.occurred.localeCompare(b.occurred)) });
-    setNotice(todos ? `Appended. ${todos} to-do${todos === 1 ? "" : "s"} added from its checklist.` : "");
+    const added = todos ? ` ${todos} to-do${todos === 1 ? "" : "s"} added from its checklist.` : "";
+    const elsewhere = e.occurred.slice(0, 10) !== date; // its start was set to another day
+    if (elsewhere) {
+      setMovedTo({ date: e.occurred.slice(0, 10), text: `Appended to ${dayLabel(e.occurred)}.` });
+      setNotice(added.trim());
+    } else {
+      setDay((cur) => cur && { ...cur, entries: [...cur.entries, e].sort((a, b) => a.occurred.localeCompare(b.occurred)) });
+      setNotice(todos ? `Appended.${added}` : "");
+    }
     void tagging(e).start().catch((err) => setNotice(`“${e.title}” is saved, but llacer couldn't review it: ${(err as Error).message}`)).finally(() => void loadDay());
   };
   /** llacer's background review of an entry (tagging.ts on the server), for its card. */
@@ -270,7 +289,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     for (const e of day.entries) {
       items.push({
         at: e.occurred.slice(11, 16), node: (
-          <EntryCard key={e.id} entry={e} projects={projects} onChanged={setEntry} onDeleted={() => dropEntry(e.id)}
+          <EntryCard key={e.id} entry={e} projects={projects} onChanged={setEntry} onClosed={closedEntry} onDeleted={() => dropEntry(e.id)}
             onDiscuss={() => onDiscuss(discussOpening(e), `About “${e.title}”`)} tagging={tagging(e)} focused={panelEntry?.id === e.id} onFocus={(mode) => setFocusEntry({ id: e.id, mode })} onUnlock={onUnlock} />
         ),
       });
@@ -370,7 +389,12 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
           </button>
         )}
       </header>
-      {notice && <div className="banner err w-notice" role="status">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
+      {(notice || movedTo) && (
+        <div className="banner err w-notice" role="status">
+          {movedTo && <>{movedTo.text} <button type="button" className="linkbtn" onClick={() => { const d = movedTo.date; setMovedTo(null); setNotice(""); goDay(d); }}>Go there</button> </>}
+          {notice} <button type="button" className="linkbtn" onClick={() => { setNotice(""); setMovedTo(null); }}>Dismiss</button>
+        </div>
+      )}
       <div className="wtabs" role="tablist" aria-label="Today">
         {(["log", "todos"] as const).map((p) => (
           <button key={p} type="button" role="tab" aria-selected={pane === p} onClick={() => setPane(p)}>{p === "log" ? "Journal" : "To-dos"}</button>
@@ -447,7 +471,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
                   <button type="button" className="bicon" aria-label={focusEntry!.mode === "full" ? "Side panel" : "Full width"} onClick={() => setFocusEntry({ id: panelEntry.id, mode: focusEntry!.mode === "full" ? "panel" : "full" })}>{focusEntry!.mode === "full" ? "⇥" : "⇤"}</button>
                   <button type="button" className="bicon" aria-label="Close the side panel" onClick={() => setFocusEntry(null)}>✕</button>
                 </div>
-                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} onDeleted={() => dropEntry(panelEntry.id)} tagging={tagging(panelEntry)} startEditing focused onUnlock={onUnlock} /></div>
+                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} onClosed={closedEntry} onDeleted={() => dropEntry(panelEntry.id)} tagging={tagging(panelEntry)} startEditing focused onUnlock={onUnlock} /></div>
               </div>
             )}
             {focusMode === "full" && dock}

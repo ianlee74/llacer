@@ -476,7 +476,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
 
   tool(
     "update_entry_meta",
-    "Change an entry's metadata (tags, review status, itinerary, events, people...). Does not change the body.",
+    "Change an entry's metadata (tags, review status, itinerary, events, people...). Does not change the body. A new occurred/end is refused if the end comes before the start (send both to move an entry); end \"\" clears the end. A time change keeps the earlier version in the entry's history.",
     { id: z.string(), ...Object.fromEntries(Object.entries(entryFields).filter(([k]) => k !== "body").map(([k, s]) => [k, (s as any).optional()])), add_tags: z.array(z.string()).optional(), remove_tags: z.array(z.string()).optional(), add_intake: z.array(intakeItem).optional().describe("Foods to add to the entry's intake"), add_activity: z.array(activityItem).optional(), add_photos: z.array(photoItem).optional().describe("Meal photos to add") },
     async ({ id, ...patch }: any) => (await targetOf({ entryId: id })).local.updateEntryMeta(id, patch),
   );
