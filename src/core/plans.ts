@@ -22,7 +22,7 @@ import { parseDoc, stringifyDoc } from "./frontmatter.ts";
 import { FoodError } from "./foods.ts";
 import { normalizeActivity, normalizeIntake, type ActivityInput, type IntakeInput } from "./health.ts";
 import { localIso, normalizeDate, today } from "./time.ts";
-import { atomicWrite, slugify, ulid } from "./util.ts";
+import { atomicWrite, isGuideFile, safeSlug, slugify, ulid } from "./util.ts";
 import { MEALS, type ActivityItem, type IntakeItem, type Meal } from "./types.ts";
 import type { History } from "./work.ts";
 import type { LocalVault } from "./vault.ts";
@@ -162,7 +162,7 @@ export class Plans {
     const live = new Set<string>();
     let names: string[] = [];
     try {
-      names = readdirSync(this.dir).filter((n) => n.endsWith(".md"));
+      names = readdirSync(this.dir).filter((n) => n.endsWith(".md") && !isGuideFile(n));
     } catch {
       names = [];
     }
@@ -304,7 +304,7 @@ export class Plans {
     }
 
     meta.updated = now;
-    if (!existing) meta.slug = this.freshSlug(kind === "medication" ? `medication-${meta.id.slice(-4)}` : slugify(input.slug || meta.name));
+    if (!existing) meta.slug = this.freshSlug(kind === "medication" ? `medication-${meta.id.slice(-4)}` : safeSlug(slugify(input.slug || meta.name)));
     const rel = existing?.path ?? `${PLANS_DIR}/${meta.slug}.md`;
     if (existing) await this.history.keep(`plans/${meta.slug}`, await readFile(this.vault.p(rel), "utf8"), { always: true, encrypt: kind === "medication" });
     await this.write(rel, meta, body);
@@ -577,6 +577,8 @@ const ORDER: (keyof PlanMeta)[] = ["id", "slug", "kind", "name", "status", "meal
 function orderMeta(m: PlanMeta): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of ORDER) if (m[k] !== undefined) out[k] = m[k];
+  // Fields another app wrote are kept, after llacer's own (docs/brain-vault-spec.md §10.1).
+  for (const [k, v] of Object.entries(m)) if (!(ORDER as string[]).includes(k) && v !== undefined) out[k] = v;
   return out;
 }
 

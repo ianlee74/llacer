@@ -5,7 +5,7 @@ import { relationKind, type Relation } from "./connections.ts";
 import { contactFields, mergeBase, mergeFields, type Conflict, type MergeBase } from "./contact-record.ts";
 import { classifyContact, classifyLabel, classifyOrganization, isRealName, readContactsMap, updateContactsMap, type ContactsMap } from "./contacts-classify.ts";
 import { localIso } from "./time.ts";
-import { atomicWrite, normName, slugify, toPosix, ulid, uniq } from "./util.ts";
+import { atomicWrite, normName, safeSlug, slugify, toPosix, ulid, uniq } from "./util.ts";
 import { CONTACT_TYPES, type ContactPrivatePatch, type Topic, type TopicMeta } from "./types.ts";
 import type { Research } from "./research.ts";
 import type { LocalVault } from "./vault.ts";
@@ -218,7 +218,7 @@ export async function importContacts(vault: LocalVault, research: Research, opts
     const title = name ?? c.emails[0]?.value ?? c.phones[0]?.value ?? "Unnamed contact";
     let created = false;
     if (!slug) {
-      const base = name ? slugify(name, 80) : `contact-${slugify(g.key, 70)}`;
+      const base = name ? safeSlug(slugify(name, 80)) : `contact-${slugify(g.key, 70)}`;
       slug = base;
       for (let n = 2; topics.has(slug) || claimed.has(slug); n++) slug = `${base}-${n}`;
       via = "new";
@@ -262,7 +262,7 @@ export async function importContacts(vault: LocalVault, research: Research, opts
   const orgTopic = (name: string, summary: string): string | undefined => {
     const hit = lookup(name);
     if (hit.slug && topics.get(hit.slug)?.meta.type === "orgs") return hit.slug;
-    let slug = slugify(name, 80);
+    let slug = safeSlug(slugify(name, 80));
     if (topics.get(slug) && topics.get(slug)!.meta.type !== "orgs") slug = `${slug}-org`;
     if (!topics.has(slug)) {
       const to = redirects[slug];
@@ -350,7 +350,7 @@ export async function importContacts(vault: LocalVault, research: Research, opts
         if (org) addRelation(t, { kind: "works-at", with: org, title: c.job_title, source: refs[0] });
       }
       for (const label of labels) {
-        const existingOrg = topics.get(lookup(label).slug ?? slugify(label, 80))?.meta.type === "orgs";
+        const existingOrg = topics.get(lookup(label).slug ?? safeSlug(slugify(label, 80)))?.meta.type === "orgs";
         const k = classifyLabel(label, map, existingOrg);
         if (k.as === "ask") { askLabels.set(label, [...(askLabels.get(label) ?? []), slug]); continue; }
         if (k.as === "ignore") { labelKinds.ignored.add(label); continue; }
@@ -365,8 +365,8 @@ export async function importContacts(vault: LocalVault, research: Research, opts
       if (!isRealName(r.name) || /^[0-9a-f-]{20,}$/i.test(r.name)) continue;
       let other = lookup(r.name).slug;
       if (!other) {
-        other = slugify(r.name, 80);
-        for (let n = 2; topics.has(other) && topics.get(other)!.meta.type !== "people"; n++) other = `${slugify(r.name, 80)}-${n}`;
+        other = safeSlug(slugify(r.name, 80));
+        for (let n = 2; topics.has(other) && topics.get(other)!.meta.type !== "people"; n++) other = `${safeSlug(slugify(r.name, 80))}-${n}`;
         if (!topics.has(other)) indexName(other, r.name);
         getTopic(other, "people", r.name, `Named as ${r.label} of [[${slug}]] in Google Contacts.`);
       }
