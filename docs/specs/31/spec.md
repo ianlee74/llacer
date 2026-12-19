@@ -42,7 +42,8 @@ when to use them.
 - No change to `src/core/work.ts` or the web API. In particular, `Drafts.discard` still deletes the
   file outright (it doesn't go to the trash), as it does from the web app.
 - `interview_agenda` doesn't list work drafts.
-- `update_draft` doesn't take `conversation`, which the web app sets for Today's review.
+- `update_draft` doesn't take `conversation`. This departs from the assessment's default; see
+  intent.md, question 4.
 - No `read_draft` or `read_template` tool. Drafts and templates are few and short, and their list
   tools return the whole text.
 - The journal-today, interview-me and tellme skills don't change.
@@ -60,11 +61,21 @@ when to use them.
   and `rev`. That is `{ id, title, type?, project?, template?, started, saved, view?, conversation?,
   body, rev }`. The helper is a few lines in `tools.ts`, so the MCP code doesn't import from
   `src/server`.
-- **Finding a draft by id** (`update_draft`, `append_draft`, `discard_draft`): with `vault`, only
-  that vault is looked in. Without it, the default vault is tried first, then the other open local
-  vaults. A new helper, `vaultOfDraft(id, vault?)`, does this by trying `drafts.get(id)` in each
-  vault. If no vault has the draft, the error is `Draft <id> not found.`, and with several vaults it
-  adds: `If it's in a vault on another computer, name that vault.`
+- **Finding a draft by id** (`update_draft`, `append_draft`, `discard_draft`): with `vault`, the
+  tool uses `targetOf({ vault })`, so a vault on another computer is forwarded. Without `vault`, a
+  new `McpContext.vaultOfDraft(id)` mirrors `vaultOfTodo` (`tools.ts` ~131): it opens the vaults,
+  searches the open ones and then the rest, and skips any vault that won't open. Each vault is
+  checked with `b.local.drafts.get(id)`, and only vaults on this computer are checked, because a
+  remote vault's catalogue doesn't hold drafts. If none has the draft, it falls back to the default
+  vault (forwarded if that vault is remote), whose own `Draft <id> not found.` is the error. With
+  several vaults the tool description says: "Name `vault` for a draft in a vault on another
+  computer."
+- **Drafts are public.** Draft files are plain text in `drafts/` (`Drafts` is commented "Public
+  entries only"), and `append` has no `private` option. So `create_draft` and `update_draft` never
+  get private material: no `<private>` parts, no ID numbers, nothing the user asked to keep
+  private. Both tool descriptions say so, and say that private material goes through
+  `create_entry` with `private: true` or `<private>` parts. The tools don't scan text for this, just
+  as the web editor doesn't.
 
 ### Drafts
 - **`list_drafts`** `{ vault? }` returns `{ drafts: Draft[] }`, oldest first by `started`. It is
@@ -78,8 +89,9 @@ when to use them.
   project "x".` or `"x" is a people topic, not a project.`). An unknown template gives `No template
   "x".`. The tool returns the draft.
 - **`update_draft`** `{ id, title?, type?, project?, view?, body?, expected_rev?, vault? }` calls
-  `drafts.save`. A field that is left out stays as it is, and an empty string clears it (title
-  becomes ""). `body` replaces the whole text. If `expected_rev` is given and differs from the
+  `drafts.save`. A field that is left out stays as it is. For `title`, `type` and `project`, an
+  empty string clears it (title becomes ""). `view` is a zod enum (`inline`/`panel`/`full`), so it
+  can be changed but not cleared, which is enough. `body` replaces the whole text. If `expected_rev` is given and differs from the
   draft's current `rev`, nothing is written and the tool fails with the `ConflictError` message
   followed by ` Its rev is now <current>; read it again with list_drafts before changing it.`. The
   tool returns the draft with its new `rev`. Description: say to pass the `rev` it last read as
@@ -133,8 +145,10 @@ Add `case "append_draft"`: `{ ...event, change: "created", ref: entry(r.id) }`.
   directly with `create_entry`. Use `create_draft` only when the user asks for a draft or to "keep
   notes" on something still going on, such as a meeting in progress, which they'll add to and send
   later. Start it from a template when one fits (`template: "meeting"`), and add to it with
-  `update_draft`, passing `expected_rev`. When they say it's done, call `append_draft`, and don't
-  also call `create_entry`. If the user asks to change how a template looks, call `save_template`
+  `update_draft`, passing `expected_rev`. When they say it's done, remove empty `- [ ]` lines and
+  call `append_draft`, and don't also call `create_entry`. Never put private material in a draft:
+  that goes through `create_entry`. Don't append a draft that has a `conversation` (it's being
+  reviewed in Today) unless the user asks. If the user asks to change how a template looks, call `save_template`
   (on a built-in, that saves their own copy). Also add one line to make clear that the "draft"
   shown in chat for confirmation is not a saved draft.
 - **todo**: in "Add an item", add that a draft's `- [ ]` items become to-dos when it's appended
@@ -151,6 +165,15 @@ Add `case "append_draft"`: `{ ...event, change: "created", ref: entry(r.id) }`.
   system outside `drafts/`.
 - `append_draft` on a draft with only a title makes an entry with an empty body. `- [ ]` items
   repeated in the body make one to-do each (`openTasks` removes duplicates).
+- A template's empty action item (`- [ ] ` with nothing after it) can make `openTasks` take the
+  next line as a to-do, or make an empty one. The journal skill says to remove empty checkboxes
+  before calling `append_draft`.
+- A Today draft under review in the web app (it has `conversation`): if Claude appends or
+  discards it, the draft goes away, but its review conversation isn't archived. The web app
+  archives it only when it saves or discards the draft itself (`web/src/work/Review.tsx:99`,
+  `Entries.tsx:270`). The conversation stays in Converse's history, which is harmless. The
+  `list_drafts` result shows `conversation`, and the skill says not to append a draft that's
+  being reviewed unless the user asks.
 - `save_template` whose name slugifies to nothing ("!!!") fails: `A template needs a name with
   letters or digits.`.
 - `delete_template` on a built-in you saved a copy of, called twice: the first call restores the
@@ -175,9 +198,11 @@ projects test, which already makes `q4-offsite`:
 3. `update_draft({ id, body: "…\n- [ ] Book the bus\n- [x] Done already", expected_rev: rev })`
    succeeds and returns a different `rev`. The same call again with the old `rev` fails with an
    error matching `/changed somewhere else/` and `/rev is now/`.
-4. `update_draft` with `project: "jane-doe"` (a person) fails with `/not a project/`.
-5. `append_draft({ id })`: the result has an `id`, and `todos_created` has exactly one entry. That
-   to-do (`read_todo`) is titled "Book the bus" and its `about_entries` includes the new entry.
+4. After `upsert_topic({ type: "people", slug: "sam-lee", title: "Sam Lee" })`,
+   `update_draft` with `project: "sam-lee"` fails with `/not a project/`.
+5. `append_draft({ id })`: the result has an `id`, and among `todos_created` is a to-do
+   (`read_todo`) titled "Book the bus" whose `about_entries` includes the new entry. No to-do is
+   titled "Done already".
    `read_entry` shows `type: "meeting"` and `project: "q4-offsite"`. `list_drafts` is empty
    afterwards.
 6. `append_draft` on a blank `create_draft({})` fails with `/empty/`. `discard_draft` on it returns
@@ -186,23 +211,26 @@ projects test, which already makes `q4-offsite`:
    `list_templates` includes it. `delete_template({ slug: "retro" })` returns `{ removed: true,
    builtin_restored: false }`, and the template is gone from the list.
 8. `save_template({ slug: "meeting", name: "Meeting", body: "My own" })`: in `list_templates`,
-   `meeting` has the body "My own" and no `builtin` flag. `delete_template({ slug: "meeting" })`
+   `meeting`'s body matches `/^My own\s*$/` (template bodies aren't trimmed) and it has no
+   `builtin` flag. `delete_template({ slug: "meeting" })`
    returns `builtin_restored: true`, and `meeting` is built in again (`builtin: true`). A second
    `delete_template({ slug: "meeting" })` fails with `/built in/`.
-9. `save_template({ name: "  " })` fails with `/needs a name/`.
+9. `save_template({ name: "  ", body: "x" })` fails with `/needs a name/`. (`body` is required
+   by the schema, so without it zod would reject the call first.)
+10. `client.getInstructions()` mentions `append_draft` and `save_template`.
 
 In `test/mcp-vaults.test.ts`, a new test with the two vaults (personal, which is the default, and
 work):
-10. `create_draft({ title: "Standup notes", vault: "work" })` is tagged `vault: "work"`.
+11. `create_draft({ title: "Standup notes", vault: "work" })` is tagged `vault: "work"`.
     `list_drafts({})` (personal) is empty, and `list_drafts({ vault: "work" })` has it.
     `update_draft({ id, body: "- [ ] Ping Sam" })` without `vault` finds it in work.
     `append_draft({ id })` creates the entry and the to-do in work. Check this with the
     vault tag on the result and by reading the entry in work (or by finding it absent from
     personal), whichever the existing helpers in that file make easiest.
-11. `save_template({ name: "Retro", body: "x", vault: "work" })` shows in work's `list_templates`
+12. `save_template({ name: "Retro", body: "x", vault: "work" })` shows in work's `list_templates`
     and not in personal's.
 
-`npm test` and the typecheck pass.
+`npm test` and `npm run typecheck` pass.
 
 ## Risks
 - **`discard_draft` can't be undone.** It deletes the file, as the web app's Discard does. This is
@@ -214,6 +242,10 @@ work):
 - **Duplicate to-dos.** Claude might add a draft's `- [ ]` items with `add_todo` and then append the
   draft. The skills and the `append_draft` description warn against it, and `add_todo` already
   reports `created: false` for an exact duplicate.
+- **Private material in a plaintext draft.** Draft files aren't encrypted. If Claude put a
+  private part in a draft, it would sit unencrypted in `drafts/` until it was appended. This is
+  mitigated by the tool descriptions and the journal skill (private matter goes through
+  `create_entry`, never a draft). Encrypted drafts are out of scope.
 - **Choosing the wrong vault.** Without `vault`, `create_draft` and `save_template` write to the
   default vault. That's the same rule as for every other write tool, and the result says which
   vault was used.
