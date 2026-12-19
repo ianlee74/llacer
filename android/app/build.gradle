@@ -58,20 +58,10 @@ android {
     lint {
         checkReleaseBuilds false
     }
-    sourceSets {
-        main.res.srcDirs += "$buildDir/generated/llacer-icons"
-    }
 }
 
-// The launcher icon is the web app's (web/public), so the two never drift apart.
-def copyIcons = tasks.register('copyLlacerIcons', Copy) {
-    from("$rootDir/../web/public") {
-        include 'icon-512.png'
-        rename { 'ic_launcher.png' }
-    }
-    into "$buildDir/generated/llacer-icons/mipmap-xxxhdpi"
-}
-tasks.named('preBuild') { dependsOn copyIcons }
+// The icons (res/mipmap-*, res/drawable-xxxhdpi/splash.png) are drawn from the web app's logo by
+// android/scripts/icons.ts.
 
 dependencies {
     implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
