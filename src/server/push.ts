@@ -155,10 +155,11 @@ export class PushService {
 
   private save(d = this.data): Promise<void> {
     const text = JSON.stringify(d, null, 2);
+    // A failed write is logged and doesn't stop the next one.
     this.writing = this.writing.then(async () => {
       await mkdir(path.dirname(this.file), { recursive: true });
       await writeFile(this.file, text, { mode: 0o600 });
-    });
+    }).catch((err) => { (this.opts.log ?? logger("push"))(`llacer: couldn't save ${this.file} (${err.message}).`, { level: "warn" }); });
     return this.writing;
   }
 

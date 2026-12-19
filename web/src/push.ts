@@ -18,13 +18,14 @@ async function registration(): Promise<ServiceWorkerRegistration | null> {
   return (await navigator.serviceWorker.getRegistration()) ?? null;
 }
 
-/** Whether notifications are on here, and a switch for them. */
-export function usePush(onError: (message: string) => void) {
+/** Whether notifications are on here, and a switch for them (looked up once signed in: `ready`). */
+export function usePush(onError: (message: string) => void, ready: boolean) {
   const [on, setOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [available, setAvailable] = useState(false);
 
   useEffect(() => {
+    if (!ready) return;
     let live = true;
     void (async () => {
       const reg = await registration();
@@ -39,9 +40,9 @@ export function usePush(onError: (message: string) => void) {
       setOn(true);
       // Tell llacer again, in case it lost it (a passkey re-added).
       await api.pushSubscribe(sub.toJSON()).catch(() => setOn(false));
-    })();
+    })().catch(() => {});
     return () => { live = false; };
-  }, []);
+  }, [ready]);
 
   const toggle = useCallback(async () => {
     if (busy) return;

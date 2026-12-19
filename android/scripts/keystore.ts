@@ -36,9 +36,12 @@ Its fingerprint (SHA-256): ${fingerprint}
    and restart llacer. https://<your llacer>/.well-known/assetlinks.json then names the app.
 
 2. So GitHub can build the app, store the key in the repository's secrets and your llacer's
-   host name in a variable (gh, from this folder):
-     node -e "process.stdout.write(require('fs').readFileSync(process.argv[1]).toString('base64'))" "${keystore}" | gh secret set LLACER_ANDROID_KEYSTORE
-     gh secret set LLACER_ANDROID_KEYSTORE_PASSWORD < "${passwordFile}"
+   host name in a variable (gh, from this folder${process.platform === "win32" ? ", in PowerShell" : ""}):
+${process.platform === "win32"
+  ? `     [Convert]::ToBase64String([IO.File]::ReadAllBytes("${keystore}")) | gh secret set LLACER_ANDROID_KEYSTORE
+     Get-Content -Raw "${passwordFile}" | gh secret set LLACER_ANDROID_KEYSTORE_PASSWORD`
+  : `     base64 -w0 "${keystore}" | gh secret set LLACER_ANDROID_KEYSTORE
+     gh secret set LLACER_ANDROID_KEYSTORE_PASSWORD < "${passwordFile}"`}
      gh variable set LLACER_ANDROID_HOST --body <your llacer's host name>
    Then run the "Android app" workflow (Actions, Run workflow) and install the APK it makes.
 

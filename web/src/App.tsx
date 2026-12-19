@@ -431,7 +431,7 @@ export function App() {
     setSignedIn(false);
   }
 
-  const notifications = usePush(setNotice);
+  const notifications = usePush(setNotice, !!ctx);
   // A pushed nudge that's over (journaled since) shouldn't stay in the phone's notifications.
   useEffect(() => { if (ctx) void closeStaleNudges(!!ctx.nudges?.some((n) => n.kind === "journal")).catch(() => {}); }, [ctx]);
   // Shared to llacer from another app (Android's share sheet): its text and photos into the ask
