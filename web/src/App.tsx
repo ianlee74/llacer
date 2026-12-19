@@ -296,6 +296,14 @@ export function App() {
     history.replaceState(history.state, "", location.pathname);
     journalToday();
   }, [ctx, journalToday]);
+  // The desktop app's tray "Unlock…" opens /?unlock: show the Unlock dialog once, then tidy the address.
+  const fromTray = useRef(new URLSearchParams(location.search).has("unlock"));
+  useEffect(() => {
+    if (!fromTray.current || !ctx) return;
+    fromTray.current = false;
+    history.replaceState(history.state, "", location.pathname);
+    if (ctx.private_tier !== "unlocked") setUnlockAsk({});
+  }, [ctx]);
 
   // Out of its pill, the ask box goes back once llacer waits on something else.
   useEffect(() => {

@@ -1,0 +1,113 @@
+// Starting and stopping everything `llacer serve` runs: the vaults, the server, the journal nudge
+// and the Claude Code worker. Shared by the command line (src/cli/llacer.ts) and the desktop app
+// (desktop/), which runs it inside its own process.
+import { VaultSet } from "../core/vaults.ts";
+import { ClaudeCodeEngine, claudeSettings } from "../agent/claude-code.ts";
+import { ApiEngine, apiSettings } from "../agent/api.ts";
+import { foodWebSetting } from "../agent/prompts.ts";
+import { EngineRouter } from "../agent/router.ts";
+import { Worker, type WorkerOptions } from "../agent/worker.ts";
+import { LlacerServer, browserToken, type ServerInfo } from "./server.ts";
+import { linkListen, mapTiles, remoteSettings } from "./settings.ts";
+import { JournalNudge, journalNudgeHours, windowsToasts, type Notifier } from "./nudges.ts";
+import { logFormat, logger, type LogFormat } from "./log.ts";
+
+export interface ServeOptions {
+  /** One vault folder instead of the registered vaults (--vault <path>, or $LLACER_VAULT). */
+  vaultPath?: string;
+  /** Default: $PORT, else 4823. */
+  port?: number;
+  /** No Claude Code worker: chat turns run in a separate `llacer worker`. */
+  noWorker?: boolean;
+  /** A new browser token, signing every browser out. */
+  newToken?: boolean;
+  /** The Claude Code executable. */
+  claude?: string;
+  model?: string;
+  /**
+   * Shows the journal nudge on this computer. Default: Windows toasts (none behind a proxy or off
+   * Windows). `openUrl` is the page a click should open.
+   */
+  notifier?: (openUrl: () => string) => Notifier | null;
+  /** Where log lines go (default stdout). */
+  write?: (line: string) => void;
+}
+
+export interface Serving {
+  server: LlacerServer;
+  vaults: VaultSet;
+  remote: ReturnType<typeof remoteSettings>;
+  /** Stops the worker, the nudge and the server, then closes the vaults (and their indexes). */
+  stop(): Promise<void>;
+}
+
+/** Starts what `llacer serve` runs. Bad settings throw before anything starts. */
+export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
+  const format = logFormat(); // a bad LLACER_LOG_FORMAT stops here, before anything starts
+  if (!opts.noWorker) { apiSettings(); claudeSettings({ model: opts.model }); foodWebSetting(); } // and so does a bad LLACER_API_EFFORT or LLACER_FOOD_WEB
+  const remote = remoteSettings(); // and a half-done remote access setup
+  const tiles = mapTiles(); // and a bad LLACER_MAP_TILES
+  const nudgeHours = journalNudgeHours(); // and a bad LLACER_JOURNAL_NUDGE_HOURS
+  const lan = linkListen(); // and a bad LLACER_LINK_LISTEN
+  const log = logger("server", format, opts.write);
+  // Every enabled vault (and the default one) opens now; others open when a browser selects them.
+  const vaults = VaultSet.resolve({ vaultArg: opts.vaultPath });
+  await vaults.open();
+  const v = vaults.default().local; // the journal nudge watches the default vault
+  const openUrl = () => `${server.browserOrigin}/?journal`;
+  // Toasts on the PC itself (Windows); a container has no desktop to show them on.
+  const notifier = opts.notifier
+    ? opts.notifier(openUrl)
+    : process.platform === "win32" && !remote?.proxy ? windowsToasts(openUrl, log) : null;
+  const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier, log }) : null;
+  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan });
+  try {
+    await server.start(opts.port ?? (Number(process.env.PORT) || 4823));
+  } catch (err) {
+    vaults.close();
+    throw err;
+  }
+  nudge?.start();
+  if (remote?.proxy) {
+    // No browser on this machine (a container): the launch link only works from inside it.
+    log(`llacer: ${remote.origin} through a TLS-ending proxy, which reaches llacer over HTTP on ${remote.proxy.host}:${server.proxyPort}. Signing in with a passkey. Remote unlocks last ${remote.unlockMinutes} minute${remote.unlockMinutes === 1 ? "" : "s"}.`,
+      { origin: remote.origin, listen: `${remote.proxy.host}:${server.proxyPort}` });
+  } else {
+    log(`llacer: ${server.launchUrl}`);
+    if (remote) {
+      log(`Remote: ${remote.origin} (HTTPS on port ${server.httpsPort}), signing in with a passkey. Remote unlocks last ${remote.unlockMinutes} minute${remote.unlockMinutes === 1 ? "" : "s"}.`,
+        { origin: remote.origin, https_port: server.httpsPort });
+    }
+  }
+  if (remote && !server.auth!.passkeyCount) log("No passkeys yet: run `llacer passkey add` to add one.");
+  if (lan) log(`Links: other computers' llacer can reach this one's vaults on ${lan.host}:${server.linkPort} (codes from \`llacer link add\`).`, { link_listen: `${lan.host}:${server.linkPort}` });
+  for (const [id, why] of vaults.problems) log(`llacer: vault "${id}" isn't available: ${why}`, { level: "warn" });
+  const worker = opts.noWorker ? null : startWorker({ url: server.origin, worker_token: server.workerToken, pid: process.pid }, format, opts);
+
+  let stopped: Promise<void> | undefined;
+  const stop = () => stopped ??= (async () => {
+    worker?.stop();
+    await nudge?.stop();
+    await server.stop();
+    vaults.close();
+  })();
+  return { server, vaults, remote, stop };
+}
+
+/**
+ * A worker running chat turns with Claude Code (the user's subscription), falling back to the
+ * Claude API when ANTHROPIC_API_KEY is set, Claude Code isn't available and the user says yes.
+ */
+export function startWorker(info: ServerInfo, format: LogFormat, opts: Pick<ServeOptions, "claude" | "model" | "write"> = {}, locate?: WorkerOptions["locate"]): Worker {
+  let worker: Worker | undefined = undefined;
+  const out = logger("worker", format, opts.write);
+  const log = (msg: string) => out(format === "json" ? msg : `[worker] ${msg}`);
+  const onClose = (conversation: string) => worker?.conversationClosed(conversation);
+  const claudeCode = new ClaudeCodeEngine({ claude: opts.claude, model: opts.model, onClose, log });
+  const api = process.env.ANTHROPIC_API_KEY?.trim() ? new ApiEngine({ onClose, log }) : undefined;
+  if (api) log(`API fallback ready (${api.model}, effort ${api.effort}); used only after you approve it in a conversation.`);
+  const engine = new EngineRouter({ claudeCode, api });
+  worker = new Worker({ url: info.url, token: info.worker_token, engine, log, locate });
+  void worker.run();
+  return worker;
+}

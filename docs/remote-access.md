@@ -194,6 +194,10 @@ It uses the vault from when you installed it (`--vault`) and reads the remote se
 The PC must be on and signed in; set Windows not to sleep while plugged in if you want llacer
 available all day.
 
+Or use the **desktop app** ([desktop/README.md](../desktop/README.md)) instead of the task: turn on
+*Start at sign-in* in its tray menu (it offers to remove this task). It serves the phone the same
+way, from the same `config.json`, and keeps running in the tray when its window is closed.
+
 ## 6. Add a passkey to the phone
 
 On the PC:

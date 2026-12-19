@@ -194,6 +194,9 @@ changes, so merged pull requests go live on their own. `--no-pull` turns that of
 skips opening the browser, and other options go to `llacer serve` (e.g. `--port 4900`). It won't
 start while something else (such as the `llacer service` task) holds the port.
 
+Or as a **desktop app**: `llacer serve` and the web app in one tray app, which keeps serving
+your phone while its window is closed and can start at sign-in. See [desktop/README.md](desktop/README.md).
+
 ## CLI
 `llacer setup | init | doctor | tag add <slug> [--parent P] [--alias A] | tag list | index-photos | passphrase | mcp-config | serve | worker | passkey add|list|remove | service install|remove|status`
 (`node src/cli/llacer.ts …`, or `npm link` to get the `llacer` command)
