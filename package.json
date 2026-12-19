@@ -10,6 +10,8 @@
     "web:install": "npm --prefix web ci",
     "web:dev": "npm --prefix web run dev",
     "web:build": "npm --prefix web run build",
+    "desktop": "npm --prefix desktop start",
+    "desktop:dist": "npm --prefix desktop run dist",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc -p .",
     "research:gate": "node scripts/research-gate.ts",

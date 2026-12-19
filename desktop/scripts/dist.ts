@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+// Builds the installable desktop app: stages what the app runs into desktop/build/app (the
+// repository's layout, so every relative path in src/ still holds), installs the server's
+// production dependencies there, and has electron-builder package it into desktop/dist.
+//
+//   npm --prefix desktop run dist             the Windows installer (NSIS) and the unpacked app
+//   npm --prefix desktop run dist -- --dir    only the unpacked app (faster; for trying it out)
+//
+// No asar archive: Node runs src/ as TypeScript, and PowerShell reads src/core/ps/*.ps1, both
+// straight from the folder.
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const DESKTOP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const REPO = path.resolve(DESKTOP, "..");
+const STAGE = path.join(DESKTOP, "build", "app");
+const WIN = process.platform === "win32";
+const dirOnly = process.argv.includes("--dir");
+
+function run(cmd: string, args: string[], cwd: string): void {
+  const r = spawnSync(cmd, args, { cwd, stdio: "inherit", shell: WIN });
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed in ${cwd}`);
+}
+
+// The web app, built fresh.
+run("npm", ["--prefix", "web", "run", "build"], REPO);
+
+console.log(`Staging ${path.relative(REPO, STAGE)}…`);
+rmSync(STAGE, { recursive: true, force: true });
+mkdirSync(STAGE, { recursive: true });
+const copy = (from: string, to = from) => cpSync(path.join(REPO, from), path.join(STAGE, to), { recursive: true });
+copy("src");
+copy("skills"); // the chat's guides (src/agent/prompts.ts)
+copy(path.join("web", "dist"));
+copy(path.join("web", "public"));
+copy("LICENSE");
+copy(path.join("desktop", "main.mjs"));
+copy(path.join("desktop", "src"));
+copy("package-lock.json");
+
+const root = JSON.parse(readFileSync(path.join(REPO, "package.json"), "utf8"));
+const desktop = JSON.parse(readFileSync(path.join(DESKTOP, "package.json"), "utf8"));
+writeFileSync(path.join(STAGE, "package.json"), JSON.stringify({
+  name: "llacer",
+  productName: "llacer",
+  version: desktop.version,
+  description: "llacer: your second brain, in time order",
+  author: root.author,
+  license: root.license,
+  type: "module",
+  main: "desktop/main.mjs",
+  dependencies: root.dependencies,
+}, null, 2));
+run("npm", ["ci", "--omit=dev", "--no-audit", "--no-fund"], STAGE);
+
+const electronVersion = JSON.parse(readFileSync(path.join(DESKTOP, "node_modules", "electron", "package.json"), "utf8")).version;
+const config = {
+  appId: "net.llacer.desktop",
+  productName: "llacer",
+  electronVersion,
+  asar: false,
+  npmRebuild: false,
+  directories: { app: STAGE, output: path.join(DESKTOP, "dist") },
+  files: ["**/*"],
+  win: { target: dirOnly ? "dir" : "nsis", icon: path.join(REPO, "web", "public", "icon-512.png") },
+  nsis: {
+    oneClick: false,
+    perMachine: false, // installs for this user only: no administrator, and llacer runs as you
+    allowToChangeInstallationDirectory: true,
+    createDesktopShortcut: true,
+    shortcutName: "llacer",
+  },
+  mac: { target: dirOnly ? "dir" : "dmg", category: "public.app-category.productivity" },
+  linux: { target: dirOnly ? "dir" : "AppImage", category: "Office" },
+};
+const configPath = path.join(DESKTOP, "build", "electron-builder.json");
+writeFileSync(configPath, JSON.stringify(config, null, 2));
+if (!existsSync(path.join(DESKTOP, "node_modules", "electron-builder"))) run("npm", ["ci", "--no-audit", "--no-fund"], DESKTOP);
+run("npx", ["electron-builder", "--config", configPath, ...(dirOnly ? ["--dir"] : [])], DESKTOP);
+console.log(`Done: ${path.join(DESKTOP, "dist")}`);

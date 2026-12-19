@@ -1,0 +1,20 @@
+{
+  "name": "llacer-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "llacer's desktop app: llacer serve and the web app in one tray app",
+  "license": "MIT",
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "typecheck": "tsc -p .",
+    "dist": "node scripts/dist.ts"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.4",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "typescript": "7.0.2"
+  }
+}
