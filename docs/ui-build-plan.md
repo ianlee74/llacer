@@ -400,7 +400,7 @@ Built. Notes from building it:
 ### Phase 4: Explore
 Built. Notes from building it:
 - **Endpoints** (`src/server/explore.ts`, types in `src/shared/api.ts`), all `GET`, behind the
-  same sign-in as the rest of `/api`: `/api/explore/river` (per-year counts by stream),
+  same sign-in as the rest of `/api`: `/api/explore/river` (per-year counts by stream, with milestones, rough-date spans and open gap to-dos since #27),
   `/api/explore/river/<year>` (per-month counts, items dated only to the year as "undated", and the
   year's items), `/api/explore/date?d=`, `/api/explore/graph` (nodes and edges, the 500
   best-connected topics by default, `?limit=` up to 1000), `/api/explore/path?from=&to=`

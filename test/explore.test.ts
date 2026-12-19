@@ -113,6 +113,13 @@ test("Explore: the river's milestones, rough-date spans and gap to-dos", async (
     await v.createEntry({ title: "Settling in", occurred: "2024-03-09", body: "Boxes everywhere.", events: [{ date: "2024-03-08", summary: "Moved into the lodge", kind: "move" }] });
     await v.createEntry({ title: "First week", occurred: "2024-09-06", body: "New desk.", events: [{ date: "2024-09-02", summary: "First day at Northwind", kind: "new-job" }] });
     await v.createEntry({ title: "Growing up by the river", occurred: "2020", occurred_precision: "decade", body: "Those years." });
+    // Entry events naming someone: family counts, others don't.
+    await v.createEntry({ title: "Lena's first birthday", occurred: "2025-04-02", body: "Cake.", people: ["lena-ortiz"],
+      events: [{ date: "2021-04-02", summary: "Lena arrived", kind: "birth", people: ["lena-ortiz", "maya-ortiz"] }] });
+    await v.createEntry({ title: "Theo's news", occurred: "2025-05-10", body: "Good news.",
+      events: [{ date: "2025-05-09", summary: "Theo started a new job", kind: "job", people: ["theo"] }] });
+    await v.createEntry({ title: "Priya's news", occurred: "2025-05-12", body: "Congrats.",
+      events: [{ date: "2025-05-11", summary: "Priya got married", kind: "marriage", people: ["priya-raman"] }] });
     await v.todos.add({ todo_type: "gap", title: "Write about 2021–2022", gap_from: "2021", gap_to: "2022", author: "me", origin: "manual" });
     const done = await v.todos.add({ todo_type: "gap", title: "Write about 2016", gap_from: "2016", author: "me", origin: "manual" });
     await v.todos.resolve(done.todo.id, { status: "done" });
@@ -123,6 +130,11 @@ test("Explore: the river's milestones, rough-date spans and gap to-dos", async (
     assert.equal(lena.who, "Lena Ortiz");
     assert.equal(lena.start, "2021-04-02");
     assert.ok(!r.milestones.some((m: any) => m.topic === "sam-okafor"), "an unrelated contact's birthday isn't a pin");
+    const arrived = r.milestones.find((m: any) => m.title === "Lena arrived");
+    assert.equal(arrived?.what, "birth", "an entry event naming the owner's child is a pin");
+    assert.equal(arrived.who, undefined, "it names the owner too, so it's theirs");
+    assert.equal(r.milestones.find((m: any) => m.title === "Theo started a new job")?.who, "Theo", "the spouse's");
+    assert.ok(!r.milestones.some((m: any) => m.title === "Priya got married"), "a friend's event isn't a pin");
     const moves = r.milestones.filter((m: any) => m.what === "move" && m.start.startsWith("2024-03"));
     assert.equal(moves.length, 1, "a move event and a home role start in the same month are one pin");
     assert.equal(moves[0].title, "Moved into the lodge", "the event wins");

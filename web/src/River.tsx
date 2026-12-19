@@ -33,8 +33,11 @@ export function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number]
 
 const sum = (c: StreamCounts, hidden: Set<ExploreStream>) => EXPLORE_STREAMS.reduce((n, s) => n + (hidden.has(s) ? 0 : c[s] ?? 0), 0);
 
-/** A run of empty years: plain, or rough (a decade or approximate date may fall in it). */
-interface Gap { a: number; b: number; rough: boolean; todo: boolean }
+/**
+ * A run of empty years: plain, or rough (a decade or approximate date may fall in it). `todo`: an
+ * open gap to-do overlaps it; `covered`: one covers all of it (so there's nothing to add).
+ */
+interface Gap { a: number; b: number; rough: boolean; todo: boolean; covered: boolean }
 /** Where "Add a gap to-do" got to, per gap (`a-b`). */
 type GapStatus = { s: "sending" } | { s: "added" | "dup"; title: string } | { s: "error"; msg: string };
 
@@ -76,9 +79,12 @@ function gapsOf(data: RiverResponse): Gap[] {
     if (y.items) continue;
     const r = rough(y.year), last = gaps.at(-1);
     if (last && last.b === y.year - 1 && last.rough === r) last.b = y.year;
-    else gaps.push({ a: y.year, b: y.year, rough: r, todo: false });
+    else gaps.push({ a: y.year, b: y.year, rough: r, todo: false, covered: false });
   }
-  for (const g of gaps) g.todo = (data.gap_todos ?? []).some((t) => t.from <= g.b && g.a <= t.to);
+  for (const g of gaps) {
+    g.todo = (data.gap_todos ?? []).some((t) => t.from <= g.b && g.a <= t.to);
+    g.covered = (data.gap_todos ?? []).some((t) => t.from <= g.a && g.b <= t.to);
+  }
   return gaps;
 }
 
@@ -212,7 +218,7 @@ function GapAdd({ g, status, onAdd, menu }: { g: Gap; status?: GapStatus; onAdd(
   if (status?.s === "added") return <span className="rv-gapdone" role="status">✓ Added to your to-dos: {status.title}</span>;
   if (status?.s === "dup") return <span className="rv-gapdone" role="status">✓ Already on your to-do list</span>;
   if (status?.s === "error") return <span className="rv-gaperr"><span className="error" role="alert">Couldn't add it: {status.msg}</span> <button type="button" className="btn-ghost" onClick={onAdd}>Try again</button></span>;
-  if (g.todo) return <>
+  if (g.covered) return <>
     <button type="button" className="btn-ghost" disabled>On your to-do list</button>
     {menu && <p className="fine">A gap to-do is open for these years.</p>}
   </>;
@@ -304,9 +310,19 @@ function Stream({ data, hidden, year, onYear, onItem, gaps, reloadKey, actions }
   useEffect(() => {
     if (!menuKey) return;
     menuRef.current?.querySelector<HTMLButtonElement>("button:not(.rv-gapx):not(:disabled)")?.focus();
-    const away = (e: PointerEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuKey(null); };
+    const away = (e: PointerEvent) => {
+      if (!menuRef.current || menuRef.current.contains(e.target as Node)) return;
+      setMenuKey(null);
+      // Back to the chart, unless the click is on something that takes focus itself (the chart does:
+      // a click on another gap opens its menu, which takes focus).
+      const t = e.target as Element;
+      if (!svgRef.current?.contains(t) && !t.closest?.("button, a, input, select, textarea, [tabindex]")) setTimeout(() => svgRef.current?.focus()); // after the click's own focus change
+    };
+    // Escape closes it even when focus has left it (the button it was on turned into a result).
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); setMenuKey(null); svgRef.current?.focus(); } };
     document.addEventListener("pointerdown", away);
-    return () => document.removeEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
   }, [menuKey]);
 
   /** Show the stretch `to` picks from the one in view, kept within the river and at least a few

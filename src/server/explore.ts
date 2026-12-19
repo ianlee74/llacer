@@ -170,7 +170,7 @@ export function riverMilestones(vault: VaultReader, all: Item[] = items(vault)):
   for (const t of topics) {
     for (const r of t.meta.roles ?? []) {
       if (!r.from) continue;
-      const name = roleNames(r).find((n) => n in roleKinds);
+      const name = roleNames(r).find((n) => Object.hasOwn(roleKinds, n));
       if (!name) continue;
       let iv: { start: string; end: string };
       try { iv = interval(String(r.from), r.from_precision); } catch { continue; }
