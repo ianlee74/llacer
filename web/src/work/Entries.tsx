@@ -10,8 +10,10 @@
 // the list under it makes a part public again (one marked private by mistake). While locked, an
 // entry with private parts says how many are hidden, and unlocking shows them. An entry's project
 // reads as text until ✎: while it's edited (not in View) the project can be picked, or filled in
-// by typing [[Project]] or #project. A draft's project can always be picked.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+// by typing [[Project]] or #project. A draft's project can always be picked. While an entry is
+// edited, its Start and End can be changed (the server refuses an end before the start and keeps
+// the earlier times in history); a draft's "Started HH:MM" changes when it began.
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, Conflict, type TemplateInfo, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MdEditor, SaveBadge, unwrapPart, useAutosave, type EditMode } from "./Editor.tsx";
@@ -22,6 +24,70 @@ import { DraftReview, reviewMessage } from "./Review.tsx";
 import { fillTemplate, TemplatePick, withTemplate } from "./Templates.tsx";
 
 export const hm = (iso?: string) => (iso && iso.length > 10 ? iso.slice(11, 16) : "");
+/** A day as the notices name it ("Fri, Dec 18" in the reader's locale). */
+export const dayLabel = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+
+// Times as the date/time inputs show and send them: the stored wall clock, without seconds or
+// offset (the server adds its own offset, as it does for new entries).
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const asInput = (iso: string | undefined, dateOnly: boolean) => (!iso ? "" : dateOnly ? iso.slice(0, 10) : iso.slice(0, 16));
+const wallMs = (v: string) => { const [y, mo, d, h = 0, mi = 0] = v.split(/[-T:]/).map(Number); return new Date(y, mo - 1, d, h, mi).getTime(); };
+const toWall = (ms: number, dateOnly: boolean) => {
+  const t = new Date(ms);
+  const day = `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`;
+  return dateOnly ? day : `${day}T${pad2(t.getHours())}:${pad2(t.getMinutes())}`;
+};
+
+type TimesPatch = { occurred?: string; end?: string };
+type TimesResult = "ok" | "invalid" | "conflict";
+
+/**
+ * An entry's Start and End while it's edited. A change saves on blur or Enter. A new start moves
+ * the end by as much, so the entry keeps its length; a refused value goes back to the stored one.
+ */
+function TimesRow({ entry, onSave, moves }: { entry: WorkEntry; onSave(patch: TimesPatch): Promise<TimesResult>; moves?: string }) {
+  const startDate = entry.occurred.length === 10;
+  const endDate = entry.end ? entry.end.length === 10 : startDate;
+  const storedStart = asInput(entry.occurred, startDate);
+  const storedEnd = asInput(entry.end, endDate);
+  const [start, setStart] = useState(storedStart);
+  const [end, setEnd] = useState(storedEnd);
+  const [invalid, setInvalid] = useState<"start" | "end" | null>(null);
+  useEffect(() => setStart(storedStart), [storedStart]);
+  useEffect(() => setEnd(storedEnd), [storedEnd]);
+
+  async function commitStart() {
+    if (!start || start === storedStart) { setStart(storedStart); return; } // a start can't be cleared
+    const patch: TimesPatch = { occurred: start };
+    if (entry.end) patch.end = toWall(wallMs(storedEnd) + wallMs(start) - wallMs(storedStart), endDate);
+    const r = await onSave(patch);
+    if (r !== "ok") setStart(storedStart);
+    setInvalid(r === "invalid" ? "start" : null);
+  }
+  async function commitEnd() {
+    if (end === storedEnd) return;
+    const r = await onSave({ end }); // "" clears the end
+    if (r !== "ok") setEnd(storedEnd);
+    setInvalid(r === "invalid" ? "end" : null);
+  }
+  const keys = (reset: () => void) => (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+    if (e.key === "Escape") { e.stopPropagation(); reset(); }
+  };
+  return (
+    <div className="btimes">
+      <label className="fine">Start
+        <input type={startDate ? "date" : "datetime-local"} value={start} aria-label={`Start of ${entry.title}`} aria-invalid={invalid === "start" || undefined}
+          onChange={(e) => { setStart(e.target.value); setInvalid(null); }} onBlur={() => void commitStart()} onKeyDown={keys(() => setStart(storedStart))} />
+      </label>
+      <label className="fine">End
+        <input type={endDate ? "date" : "datetime-local"} value={end} min={endDate ? start.slice(0, 10) : start.length > 10 ? start : undefined} aria-label={`End of ${entry.title}`} aria-invalid={invalid === "end" || undefined}
+          onChange={(e) => { setEnd(e.target.value); setInvalid(null); }} onBlur={() => void commitEnd()} onKeyDown={keys(() => setEnd(storedEnd))} />
+      </label>
+      {moves && <span className="fine">{moves}</span>}
+    </div>
+  );
+}
 export const TYPES = ["meeting", "1:1", "standup", "decision", "idea", "learning", "reflection"];
 
 /** The project pill: which project an entry or draft belongs to. */
@@ -86,8 +152,13 @@ function PartsNote({ text, onChange, onUnlock }: { text: string; onChange(t: str
 }
 
 /** A logged entry: read it, or edit it in place. */
-export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, tagging, onFocus, focused, dim, startEditing, onUnlock }: {
+export function EntryCard({ entry, projects, onChanged, onClosed, onDeleted, onDiscuss, tagging, onFocus, focused, dim, startEditing, onUnlock }: {
   entry: WorkEntry; projects: WorkProject[]; onChanged(e: WorkEntry): void;
+  /**
+   * The editor closed (Done). Today drops an entry whose start moved to another day here, not
+   * while it's open; with it, the times row says where the entry will go.
+   */
+  onClosed?: (e: WorkEntry) => void;
   /** Offers to unlock when its private parts are hidden. */ onUnlock?: () => void;
   /** Offers 🗑; called once it's in the trash. */ onDeleted?: () => void;
   /** Offers ⚑ when llacer flagged the entry: talks its flags through. */ onDiscuss?: () => void;
@@ -156,15 +227,57 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, ta
       setNotice((err as Error).message);
     }
   }
+  // A start or end change: the text is saved first, so the new rev doesn't make the next autosave a
+  // conflict (or this a stale write). The server checks end ≥ start and keeps the earlier version.
+  const [timeConflict, setTimeConflict] = useState(false);
+  const lastTimes = useRef<TimesPatch | null>(null);
+  /** A time save under way: leaving a field by clicking Done starts it, and Done waits for it. */
+  const pendingTimes = useRef<Promise<TimesResult> | null>(null);
+  /** The entry as the last time save returned it (what Done reports, rather than the props then). */
+  const timesSaved = useRef<WorkEntry | null>(null);
+  function onTimes(patch: TimesPatch): Promise<TimesResult> {
+    const p = saveTimes(patch);
+    pendingTimes.current = p;
+    void p.finally(() => { if (pendingTimes.current === p) pendingTimes.current = null; });
+    return p;
+  }
+  async function saveTimes(patch: TimesPatch): Promise<TimesResult> {
+    if (entry.body !== undefined && !(await auto.flush())) return "conflict";
+    try {
+      const next = await api.work.editEntry(entry.id, { ...patch, expected_rev: rev.current });
+      rev.current = next.rev;
+      changed.current = true;
+      setNotice("");
+      setTimeConflict(false);
+      timesSaved.current = next;
+      onChanged(next);
+      return "ok";
+    } catch (err) {
+      if (err instanceof Conflict) {
+        lastTimes.current = patch;
+        setTimeConflict(true);
+        return "conflict";
+      }
+      setNotice((err as Error).message);
+      return "invalid";
+    }
+  }
+  /** The day the entry was on when the editor opened: a start on another day moves it on Done. */
+  const openedOn = useRef(entry.occurred.slice(0, 10));
+  useEffect(() => { if (editing) { openedOn.current = entry.occurred.slice(0, 10); timesSaved.current = null; } }, [editing]);
+  const moves = onClosed && entry.occurred.slice(0, 10) !== openedOn.current ? `Moves to ${dayLabel(entry.occurred)} when you're done.` : undefined;
+
   async function reload() {
     const fresh = await api.work.entry(entry.id);
     rev.current = fresh.rev;
     setText(fresh.body ?? "");
     baseline.current = fresh.body ?? "";
     auto.reset(fresh.body ?? "");
+    setTimeConflict(false);
     onChanged(fresh);
   }
   async function close() {
+    if (pendingTimes.current) await pendingTimes.current;
     const s = mentioned();
     if (s) await meta({ project: s });
     if (!(await auto.flush())) return;
@@ -174,6 +287,9 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, ta
       changed.current = false;
       await tagging.start().catch((err) => setNotice((err as Error).message));
     }
+    // The start as last saved: the props may not have caught up with a save Done waited for.
+    const saved = timesSaved.current;
+    onClosed?.(saved ? { ...entry, occurred: saved.occurred, end: saved.end } : entry);
   }
   async function remove() {
     if (!sure) { setSure(true); return; }
@@ -223,15 +339,25 @@ export function EntryCard({ entry, projects, onChanged, onDeleted, onDiscuss, ta
             : <button type="button" className="bicon" title="Delete (to the trash)" aria-label={`Delete ${entry.title}`} onClick={() => void remove()}>{"\u{1F5D1}︎"}</button>)}
         </div>
         {notice && <p className="error">{notice}</p>}
-        {auto.state.state === "conflict" && (
-          <div className="banner err">This entry changed somewhere else. <button type="button" className="linkbtn" onClick={() => void reload()}>Load theirs</button> or <button type="button" className="linkbtn" onClick={() => { void api.work.entry(entry.id).then((f) => { rev.current = f.rev; auto.retry(); }); }}>keep mine</button></div>
+        {(auto.state.state === "conflict" || timeConflict) && (
+          <div className="banner err">This entry changed somewhere else. <button type="button" className="linkbtn" onClick={() => void reload()}>Load theirs</button> or <button type="button" className="linkbtn" onClick={() => {
+            void api.work.entry(entry.id).then((f) => {
+              rev.current = f.rev;
+              if (auto.state.state === "conflict") auto.retry();
+              if (timeConflict) {
+                setTimeConflict(false);
+                if (lastTimes.current) void saveTimes(lastTimes.current);
+              }
+            });
+          }}>keep mine</button></div>
         )}
         {editing
           ? <>
+              {entry.occurred.length >= 10 && <TimesRow entry={entry} onSave={onTimes} moves={moves} />}
               <MdEditor value={text} onChange={setText} mode={mode} onMode={setMode} label={`Text of ${entry.title}`} autoFocus privateParts={!entry.private}
                 onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); void close(); } }} />
               {!entry.private && <PartsNote text={text} onChange={setText} onUnlock={onUnlock} />}
-              <div className="bfoot"><span className="fine">Saves as you type. The earlier text is kept.</span><span className="spacer" /><button type="button" className="btn-ghost" onClick={() => void close()}>Done</button></div>
+              <div className="bfoot"><span className="fine">Saves as you type. The earlier text and times are kept.</span><span className="spacer" /><button type="button" className="btn-ghost" onClick={() => void close()}>Done</button></div>
             </>
           : <div className="md-wrap" onDoubleClick={() => setEditing(true)}>
               {(entry.body ?? entry.excerpt ?? "").trim() ? <Markdown text={entry.body ?? entry.excerpt ?? ""} /> : <p className="muted">Nothing written.</p>}
@@ -292,11 +418,39 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
     const patch = { ...(!draft.type && t.type ? { type: t.type } : {}), ...(!draft.project && t.project ? { project: t.project } : {}) };
     if (Object.keys(patch).length) void details(patch).catch((e) => setError((e as Error).message));
   }
+  // "Started HH:MM" changes when writing began (the entry's start once appended).
+  const [editStart, setEditStart] = useState(false);
+  const [startVal, setStartVal] = useState("");
+  /** Escape: the start stays as it was (the input's blur doesn't save). */
+  const skipStart = useRef(false);
+  /** The start being saved (leaving the input by clicking Append starts it; Append waits for it). */
+  const pendingStart = useRef<Promise<void> | null>(null);
+  const startSaved = () => pendingStart.current ?? Promise.resolve();
+  function openStart() {
+    skipStart.current = false;
+    setStartVal(draft.started.slice(0, 16));
+    setEditStart(true);
+  }
+  async function commitStart() {
+    setEditStart(false);
+    if (skipStart.current) { skipStart.current = false; return; }
+    if (!startVal || startVal === draft.started.slice(0, 16)) return;
+    try {
+      if (!(await auto.flush())) throw new Error("Save the draft first.");
+      const next = await api.work.saveDraft(draft.id, { started: startVal, expected_rev: rev.current });
+      rev.current = next.rev;
+      setError("");
+      onChanged(next);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
   async function append() {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
+      await startSaved();
       if (!(await auto.flush())) throw new Error("Save the draft first.");
       const r = await api.work.appendDraft(draft.id);
       onAppended(r.entry, r.todos_created.length);
@@ -307,6 +461,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
   }
   async function discard() {
     if (!confirm) { setConfirm(true); return; }
+    await startSaved();
     if (draft.conversation) await api.archiveConversation(draft.conversation, true).catch(() => {});
     await api.work.discardDraft(draft.id).catch(() => {});
     onDiscarded();
@@ -317,6 +472,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
     setBusy(true);
     setError("");
     try {
+      await startSaved();
       if (!(await auto.flush())) throw new Error("Save the draft first.");
       if (!text.trim() && !title.trim()) throw new Error("Write something first.");
       const conversation = globalThis.crypto?.randomUUID?.() ?? `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -406,7 +562,17 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
         <PartsNote text={text} onChange={setText} />
         {error && <p className="error">{error}</p>}
         <div className="bfoot">
-          <span className="fine">Started {hm(draft.started)} · autosaves · Ctrl Enter {review ? "reviews" : "appends"}</span>
+          <span className="fine">
+            {editStart
+              ? <label className="bstart">Start <input type="datetime-local" value={startVal} autoFocus aria-label="Start" onChange={(e) => setStartVal(e.target.value)}
+                  onBlur={() => { const p = commitStart(); pendingStart.current = p; void p.finally(() => { if (pendingStart.current === p) pendingStart.current = null; }); }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); }
+                    if (e.key === "Escape") { e.preventDefault(); skipStart.current = true; e.currentTarget.blur(); }
+                  }} /></label>
+              : <button type="button" className="linkbtn" title="Change when this started" aria-label="Change the start time" onClick={openStart}>Started {hm(draft.started)}</button>}
+            {" "}· autosaves · Ctrl Enter {review ? "reviews" : "appends"}
+          </span>
           <span className="spacer" />
           <button type="button" className={`btn-ghost${confirm ? " warn" : ""}`} onClick={() => void discard()} onBlur={() => setConfirm(false)}>{confirm ? "Discard for good?" : "Discard"}</button>
           {review

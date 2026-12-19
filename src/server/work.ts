@@ -5,7 +5,7 @@ import { momentKey, type LocalVault } from "../core/vault.ts";
 import type { EntryRef } from "../core/store.ts";
 import type { Entry, EntryMeta } from "../core/types.ts";
 import { ConflictError } from "../core/work.ts";
-import { addDays, endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
+import { addDays, aheadOfNow, endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
 import { TODO_SORTS, TODO_STATUSES, type TodoMeta } from "../core/todos.ts";
 import { slugify } from "../core/util.ts";
 import { plainParts } from "../shared/private-parts.ts";
@@ -277,9 +277,21 @@ async function history(vault: LocalVault, slug: string, q: URLSearchParams) {
   return { items, total: list.length, types, locked: lockedNow(vault) };
 }
 
+/** The work API refuses a start more than a few minutes ahead (agents may still plan ahead via MCP). */
+function notFuture(start: unknown): void {
+  if (start !== undefined && start !== null && start !== "" && aheadOfNow(String(start))) throw new WorkError(400, "The start can't be in the future.");
+}
+
 async function editEntry(vault: LocalVault, id: string, b: any): Promise<WorkEntry> {
-  if (b.body !== undefined || b.title !== undefined) {
+  const times = (b.occurred !== undefined && b.occurred !== null) || (b.end !== undefined && b.end !== null);
+  if (times) notFuture(b.occurred);
+  const text = b.body !== undefined || b.title !== undefined;
+  if (text) {
     await vault.editEntry(id, { body: str(b.body), title: str(b.title), expected_rev: str(b.expected_rev) });
+  }
+  if (times) {
+    // After a text edit in the same request the rev has just changed, and the check already passed.
+    await vault.updateEntryMeta(id, { occurred: str(b.occurred), end: str(b.end), expected_rev: text ? undefined : str(b.expected_rev) });
   }
   if (b.project !== undefined || b.type !== undefined) {
     await vault.updateEntryMeta(id, { ...(b.project !== undefined ? { project: String(b.project ?? "") } : {}), ...(b.type !== undefined ? { type: String(b.type ?? "") || undefined } : {}) });
@@ -419,7 +431,11 @@ async function route(vault: LocalVault, req: WorkRequest): Promise<unknown> {
     if (GET && !b) return { items: (await vault.drafts.list()).map(draftView) };
     if (POST && !b) return draftView(await vault.drafts.create(await req.body()));
     if (GET && b && !c) return draftView(await vault.drafts.get(b));
-    if (PUT && b && !c) return draftView(await vault.drafts.save(b, await req.body()));
+    if (PUT && b && !c) {
+      const body = await req.body();
+      notFuture(body.started);
+      return draftView(await vault.drafts.save(b, body));
+    }
     if (DELETE && b && !c) {
       await vault.drafts.discard(b);
       return { discarded: b };

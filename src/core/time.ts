@@ -114,3 +114,43 @@ export function pathStamp(date: string): string {
   const off = /([+-]\d{2}):?(\d{2})$/.exec(date);
   return key.slice(0, 10) + "T" + key.slice(11).replace(/:/g, "") + (off ? off[1] + off[2] : "");
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function hasTime(value: string): boolean {
+  const m = DATE_RE.exec(String(value).trim());
+  return !!m?.[4];
+}
+
+/** Epoch ms of a timed value, rounded down to the minute (offsetless values are local). */
+function minuteMs(value: string): number {
+  const ms = Date.parse(normalizeDate(value));
+  return Math.floor(ms / 60_000) * 60_000;
+}
+
+/**
+ * True when `end` comes before `start`. Two timed values compare as instants (so offsets are
+ * honoured) at minute resolution; otherwise the start's earliest moment is compared with the
+ * latest moment the end can mean, so a date-only end on the start's day is fine.
+ */
+export function endBeforeStart(start: string, end: string): boolean {
+  if (hasTime(start) && hasTime(end)) return minuteMs(end) < minuteMs(start);
+  return endKey(end).slice(0, 16) < startKey(start).slice(0, 16);
+}
+
+/** True when the value starts more than `marginMs` after now. */
+export function aheadOfNow(value: string, marginMs = 5 * 60_000, now = Date.now()): boolean {
+  if (hasTime(value)) return minuteMs(value) > now + marginMs;
+  return startKey(value) > localIso(new Date(now + marginMs)).slice(0, 19);
+}
+
+/** A time for messages: "09:12, 7 Oct", "7 Oct" for a date, "Oct 2026" or "2026" for less. */
+export function whenText(value: string): string {
+  const m = DATE_RE.exec(String(value).trim());
+  if (!m) return String(value);
+  const [, y, mo, d, h, mi] = m;
+  if (!mo) return y;
+  if (!d) return `${MONTHS[+mo - 1]} ${y}`;
+  const date = `${+d} ${MONTHS[+mo - 1]}`;
+  return h ? `${h}:${mi}, ${date}` : date;
+}

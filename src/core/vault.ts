@@ -6,7 +6,7 @@ import { parseDoc, stringifyDoc, wikilinks } from "./frontmatter.ts";
 import { TagRegistry, type TagWarning } from "./tags.ts";
 import { resolveRole, roleConflicts, setRole, type RoleResolution } from "./roles.ts";
 import {
-  PRECISIONS, interval, localIso, normalizeDate, overlaps, pathStamp, startKey, type Precision,
+  PRECISIONS, endBeforeStart, interval, localIso, normalizeDate, overlaps, pathStamp, startKey, whenText, type Precision,
 } from "./time.ts";
 import {
   atomicWrite, distanceKm, normName, oneLine, page, safeSlug, similarity, slugify, toPosix, ulid, uniq, walk, type Coords, type Page,
@@ -705,6 +705,19 @@ export class LocalVault {
   }
 
   /**
+   * Writes an entry whose start changed to the path its new start gives (journal|private/YYYY/MM/
+   * <stamp>_<name>), then removes the old file: the locked private tier reads days from file names.
+   * The new file is written first, so a failure leaves a duplicate, never a loss.
+   */
+  private async moveEntry(entry: Entry): Promise<void> {
+    const old = entry.path;
+    entry.meta.updated = localIso();
+    entry.path = entry.meta.private ? await this.writePrivate(entry.meta, entry.body) : await this.writeEntry(entry.meta, entry.body);
+    await unlink(this.p(old));
+    if (!entry.meta.private) this.store.removePath(old);
+  }
+
+  /**
    * Rewrites an entry's text (and optionally its title). The text before the edit is kept in
    * .llacer/history/entries/<id>/ (encrypted for a private entry), once per burst of edits, so
    * autosave while typing keeps the version from before the burst. With `expected_rev` (from
@@ -850,11 +863,28 @@ export class LocalVault {
     return entry;
   }
 
-  /** Metadata-only update (the body is append-only; use appendToEntry). */
-  async updateEntryMeta(id: string, patch: Partial<EntryInput> & { add_tags?: string[]; remove_tags?: string[]; add_intake?: IntakeInput[]; add_activity?: ActivityInput[] }): Promise<WriteResult> {
+  /**
+   * Metadata-only update (the body is append-only; use appendToEntry). A change to the start
+   * (`occurred`) or end keeps the version before it in history, marks the entry edited and is
+   * refused when the end would come before the start; `end: ""` clears the end. A new start moves
+   * the file to its new date-stamped path. With `expected_rev`, refuses if the entry changed since.
+   */
+  async updateEntryMeta(id: string, patch: Partial<EntryInput> & { add_tags?: string[]; remove_tags?: string[]; add_intake?: IntakeInput[]; add_activity?: ActivityInput[]; expected_rev?: string }): Promise<WriteResult> {
     await this.refresh();
     const entry = await this.loadEntry(id);
     const m = entry.meta;
+    if (patch.expected_rev && patch.expected_rev !== this.entryRev(entry)) {
+      throw new ConflictError(`"${m.title}" was changed somewhere else (at ${m.updated}). Reload it before editing.`, this.entryRev(entry));
+    }
+    // The times first, checked before anything changes.
+    const oldOccurred = m.occurred;
+    const occurred = patch.occurred ? normalizeDate(patch.occurred) : m.occurred;
+    const end = patch.end === undefined || patch.end === null ? m.end : patch.end === "" ? undefined : normalizeDate(patch.end);
+    if ((patch.occurred || (patch.end !== undefined && patch.end !== null)) && end && endBeforeStart(occurred, end)) {
+      throw new Error(`The end (${whenText(end)}) is before the start (${whenText(occurred)}).`);
+    }
+    const timesChanged = occurred !== m.occurred || end !== m.end;
+    const before = timesChanged ? stringifyDoc(structuredClone(m), entry.body) : undefined;
     const warnings: string[] = [];
     let created: string[] = [];
     let tagWarnings: TagWarning[] = [];
@@ -867,8 +897,11 @@ export class LocalVault {
       if (oldProject && oldProject !== m.project && !wikilinks(entry.body).includes(oldProject)) m.topics = m.topics.filter((t) => t !== oldProject);
     }
     if (patch.flags !== undefined) m.flags = cleanFlags(patch.flags);
-    if (patch.occurred) m.occurred = normalizeDate(patch.occurred);
-    if (patch.end) m.end = normalizeDate(patch.end);
+    if (timesChanged) {
+      m.occurred = occurred;
+      if (end) m.end = end;
+      else delete m.end;
+    }
     if (patch.tags || patch.add_tags || patch.remove_tags) {
       const res = this.tags.ensure([...(patch.tags ?? m.tags), ...(patch.add_tags ?? [])]);
       const remove = new Set((patch.remove_tags ?? []).map((t) => this.tags.lookup(t) ?? t));
@@ -885,7 +918,12 @@ export class LocalVault {
     this.resolvePlaceRefs(m, warnings);
     m.topics = this.linkedTopics(m, entry.body, uniq([...(patch.topics ?? []), ...m.topics]), warnings);
     if (m.private && patch.follow_ups !== undefined) m.follow_ups = patch.follow_ups;
-    await this.saveEntry(entry);
+    if (before !== undefined) {
+      await this.history.keep(`entries/${id}`, before, { encrypt: !!m.private, always: true });
+      m.edited = localIso();
+    }
+    if (pathStamp(m.occurred) !== pathStamp(oldOccurred)) await this.moveEntry(entry);
+    else await this.saveEntry(entry);
     const todos = await this.followUpTodos(m, patch.follow_ups ?? []);
     return { id, path: entry.path, tags_created: created, warnings, tag_warnings: tagWarnings, todos_created: todos.length ? todos : undefined, day_so_far: await this.healthLine(m, patch) };
   }

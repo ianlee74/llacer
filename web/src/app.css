@@ -1108,6 +1108,12 @@ button.tag-tog:hover { background: var(--line); color: var(--fg); }
 .saved.error, .saved.conflict { color: var(--danger); }
 .draft-title { border: 0; border-bottom: 1px dashed var(--line-strong); background: none; padding: 4px 0; font: 600 15px var(--f-body); color: var(--fg); }
 .draft-title:focus { outline: none; border-bottom-color: var(--live); }
+/* An entry's Start and End while it's edited; a draft's start when changed (#30). */
+.btimes { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; }
+.btimes label, .bstart { display: inline-flex; align-items: center; gap: 6px; }
+.btimes input, .bstart input { height: 28px; border-radius: 6px; border: 1px solid var(--line-strong); background: none; color: var(--fg); padding: 0 6px; font: 400 12.5px var(--f-mono); }
+.btimes input:focus, .bstart input:focus { outline: none; border-color: var(--live); }
+.btimes input[aria-invalid="true"], .bstart input[aria-invalid="true"] { border-color: var(--danger); outline: 1px solid var(--danger); }
 .newrow { display: flex; gap: 8px; align-items: stretch; margin-left: 64px; position: relative; flex-wrap: wrap; padding: 2px 0 24px; }
 .ghost { flex: 1 1 200px; text-align: left; border: 1px dashed var(--line-strong); background: none; color: var(--fg-3); border-radius: 12px; padding: 12px 14px; font: 400 14px var(--f-body); cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .ghost:hover { border-color: var(--fg-3); color: var(--fg-2); }

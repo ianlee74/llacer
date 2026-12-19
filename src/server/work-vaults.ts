@@ -276,7 +276,7 @@ class Across {
     const next = made.data as WorkDraft;
     const saved = await this.ask(to, {
       method: "PUT", path: `/drafts/${encodeURIComponent(next.id)}`,
-      body: async () => ({ title: patch.title ?? d.title, type: patch.type ?? d.type, view: patch.view ?? d.view, conversation: patch.conversation ?? d.conversation, body: patch.body ?? d.body, expected_rev: next.rev }),
+      body: async () => ({ title: patch.title ?? d.title, type: patch.type ?? d.type, view: patch.view ?? d.view, conversation: patch.conversation ?? d.conversation, body: patch.body ?? d.body, started: patch.started ?? d.started, expected_rev: next.rev }),
     });
     if (saved.status !== 200) return saved;
     await this.ask(from, { method: "DELETE", path: `/drafts/${encodeURIComponent(id)}` });

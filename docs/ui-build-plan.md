@@ -543,7 +543,11 @@ Built. Notes from building it:
   Moving an entry to another project drops the old one from its topics.
 - **Drafts** (`.llacer/drafts/<ulid>.md`) are public only: they're plain text until appended.
   Append makes a journal entry from `started` to now, with the draft's project and type, and turns
-  each `- [ ]` line into a task linked to the entry and the project.
+  each `- [ ]` line into a task linked to the entry and the project. Its start can be changed
+  ("Started HH:MM" in the draft's footer opens a date and time input; Enter or leaving it saves,
+  Escape cancels), and Append uses the edited start. It needs a time, can't be more than 5 minutes
+  in the future, and isn't editable while the draft is reviewed with llacer. Append refuses an
+  explicit end before the start; with none, the end is now (or the start, if that's a little ahead).
 - **Templates:** Meeting, 1:1, Standup and Decision record are built in (no file). Changing one
   saves your copy in `templates/`; deleting your copy restores the original. `{{date}}`,
   `{{time}}`, `{{project}}` are filled in when a draft starts.
@@ -573,7 +577,16 @@ Built. Notes from building it:
   An entry can be deleted there (🗑, then "Delete it?"): `DELETE /api/work/entries/<id>` moves it to
   `.llacer/trash` (`trashEntry`), so it can be recovered. A logged entry's project reads as a
   label; it's picked while the entry is edited (not in View), and typing `[[Project]]` or
-  `#project` there sets it. Work, since renamed Projects (`/projects` opens the last project), keeps
+  `#project` there sets it. In edit mode an entry's Start and End can be changed (date and time
+  inputs, or date inputs for a date-only entry), saving on blur or Enter; read mode has no inputs.
+  End must not be before start (`updateEntryMeta` refuses it for every caller, MCP too, comparing
+  instants at minute resolution), and a start can't be more than 5 minutes in the future from the
+  web app (MCP may still date entries ahead). A new Start moves End by as much, so the entry keeps
+  its length. Each time change keeps the earlier version in history (always, not once per burst;
+  encrypted for a private entry) and marks the entry edited. A start on another day moves the
+  entry's file to that day's `YYYY/MM/<stamp>_…` path; on Today the card stays while it's edited
+  ("Moves to … when you're done") and leaves on Done, with a "Moved to …" notice and "Go there". A
+  draft whose start was set to another day is appended there ("Appended to …", "Go there"). Work, since renamed Projects (`/projects` opens the last project), keeps
   projects, hubs and work to-dos; an entry started there is written in the side panel.
 - **API:** `/api/work/*` (`src/server/work.ts`): `today`, `projects[/<slug>[/entries|/pages…]]`,
   `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423

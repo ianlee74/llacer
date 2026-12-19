@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { parseDoc, stringifyDoc, wikilinks } from "./frontmatter.ts";
 import { decryptText, encryptText } from "./crypto.ts";
-import { localIso, pathStamp } from "./time.ts";
+import { endBeforeStart, localIso, normalizeDate, pathStamp, whenText } from "./time.ts";
 import { atomicWrite, isGuideFile, safeSlug, slugify, toPosix, ulid, uniq } from "./util.ts";
 import type { LocalVault } from "./vault.ts";
 
@@ -135,7 +135,7 @@ export interface DraftMeta {
 
 export interface Draft { meta: DraftMeta; body: string; rev: string }
 
-export type DraftPatch = Partial<Pick<DraftMeta, "title" | "type" | "project" | "view" | "conversation">> & { body?: string; expected_rev?: string };
+export type DraftPatch = Partial<Pick<DraftMeta, "title" | "type" | "project" | "view" | "conversation" | "started">> & { body?: string; expected_rev?: string };
 
 /** Drafts autosave into the vault and become an entry on Append. Public entries only. */
 export class Drafts {
@@ -205,7 +205,13 @@ export class Drafts {
     }
     if (patch.project) this.checkProject(patch.project);
     if (patch.conversation && !/^[\w-]{1,100}$/.test(patch.conversation)) throw new Error("Not a conversation id.");
+    let started: string | undefined;
+    if (patch.started !== undefined && patch.started !== null) {
+      started = normalizeDate(String(patch.started));
+      if (!started.includes("T")) throw new Error("Give the start a time.");
+    }
     for (const k of ["title", "type", "project", "view", "conversation"] as const) if (patch[k] !== undefined) (d.meta as any)[k] = patch[k] || undefined;
+    if (started) d.meta.started = started;
     d.meta.title ??= "";
     if (patch.body !== undefined) d.body = patch.body;
     d.meta.saved = localIso();
@@ -226,8 +232,17 @@ export class Drafts {
     const d = await this.get(id);
     if (!d.body.trim() && !d.meta.title.trim()) throw new Error("The draft is empty.");
     const title = d.meta.title.trim() || firstLine(d.body) || "Untitled";
+    let end: string;
+    if (opts.end) {
+      end = normalizeDate(opts.end);
+      if (endBeforeStart(d.meta.started, end)) throw new Error(`The end (${whenText(end)}) is before the start (${whenText(d.meta.started)}).`);
+    } else {
+      // Now, or the start if it was set a little ahead: the end never comes before the start.
+      const now = localIso();
+      end = endBeforeStart(d.meta.started, now) ? d.meta.started : now;
+    }
     const res = await this.vault.createEntry({
-      title, body: d.body, occurred: d.meta.started, end: opts.end ?? localIso(), type: d.meta.type, project: d.meta.project,
+      title, body: d.body, occurred: d.meta.started, end, type: d.meta.type, project: d.meta.project,
     });
     const todos: string[] = [];
     for (const item of openTasks(d.body)) {
