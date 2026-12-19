@@ -216,6 +216,8 @@ export interface TopicMergeResult extends TopicReferences {
   trashed?: string;
   /** What happened to the merged contact's ID numbers and private notes. */
   private?: "merged" | "moved" | "pending" | "queued";
+  /** A project's pages (topics/projects/<merged>/) and where each went in `into` (renamed when the name was taken). */
+  pages?: { from: string; to: string; renamed: boolean }[];
   advice?: string;
 }
 
@@ -223,6 +225,10 @@ export interface TopicDeleteResult extends TopicReferences {
   deleted: boolean;
   slug: string;
   trashed?: string;
+  /** A project's pages (their slugs): they need force, which trashes them too. */
+  pages?: string[];
+  /** Where its pages and their history went in the trash. */
+  pages_trashed?: string[];
   advice?: string;
 }
 
@@ -1345,6 +1351,14 @@ export class LocalVault {
     const warnings: string[] = [];
     if (src.meta.type !== dst.meta.type) warnings.push(`"${from}" is a ${src.meta.type} topic and "${into}" is a ${dst.meta.type} topic; the merged topic stays ${dst.meta.type}.`);
     const srcPrivate = existsSync(this.p(sidecarPath(src.path))) || this.pendingPrivateFiles(from).length > 0;
+    // A project's pages follow it, so only into another project.
+    const srcPages = await this.pages.pagesIn(from);
+    if (srcPages.length && dst.meta.type !== "projects") {
+      throw new Error(`"${from}" has project pages (topics/projects/${from}/); merge it into a project, or move or delete the pages first.`);
+    }
+    const pagePlan = await this.pages.adopt(from, into, { dry_run: true });
+    for (const p of pagePlan.pages) if (p.renamed) warnings.push(`Page "${p.from}" was renamed "${p.to}" (the name was taken in ${into}).`);
+    warnings.push(...pagePlan.warnings);
 
     const meta = structuredClone(dst.meta);
     const conflicts = mergeTopicMeta(meta, src.meta);
@@ -1356,6 +1370,7 @@ export class LocalVault {
     const result = {
       merged: from, into, title: meta.title, aliases: meta.aliases, conflicts, warnings,
       ...briefReferences({ ...refs, topics }),
+      ...(pagePlan.pages.length ? { pages: pagePlan.pages } : {}),
     };
     if (opts.dry_run) return { dry_run: true, ...result };
     requireReadable(`Can't merge "${from}" into "${into}"`, refs.unreadable);
@@ -1381,6 +1396,8 @@ export class LocalVault {
       for (const s of refs.tags) this.tags.tags[s].topic = this.tags.tags[s].topic!.slice(0, -from.length) + into;
       await this.saveTags();
     }
+    // Its pages move before its file goes, so a failure here leaves `from` in place to merge again.
+    await this.pages.adopt(from, into);
     const privateData = srcPrivate ? await this.mergeContactPrivate(src, dst) : undefined;
     const trashed = await this.trashFile(src.path, "topics");
     this.store.removePath(src.path);
@@ -1400,21 +1417,24 @@ export class LocalVault {
     const t = this.getTopic(slug);
     if (!t) throw new Error(`Topic "${slug}" not found.`);
     const refs = briefReferences(await this.collectReferences(slug));
-    const referenced = refs.entries.length + refs.topics.length + refs.todos.length + refs.tags.length > 0;
+    const pages = (await this.pages.pagesIn(slug)).map((p) => p.slug);
+    const withPages = pages.length ? { pages } : {};
+    const referenced = refs.entries.length + refs.topics.length + refs.todos.length + refs.tags.length + pages.length > 0;
     if (opts.dry_run || (referenced && !opts.force)) {
-      return {
-        deleted: false, slug, ...refs,
-        advice: referenced && !opts.dry_run ? `"${slug}" is still referenced. If it is another name for an existing topic, use merge_topics instead; to delete it anyway (leaving those references pointing at nothing), pass force.` : undefined,
-      };
+      const advice = referenced && !opts.dry_run
+        ? `"${slug}" is still referenced. If it is another name for an existing topic, use merge_topics instead; to delete it anyway (leaving those references pointing at nothing), pass force.${pages.length ? ` It has ${pages.length} project page(s); force moves them to the trash too.` : ""}`
+        : undefined;
+      return { deleted: false, slug, ...refs, ...withPages, advice };
     }
     requireReadable(`Can't delete "${slug}"`, refs.unreadable);
+    const pagesTrashed = pages.length || existsSync(this.p("topics", "projects", slug)) ? await this.pages.trashAll(slug) : [];
     const trashed = await this.trashFile(t.path, "topics");
     if (existsSync(this.p(sidecarPath(t.path)))) await this.trashFile(sidecarPath(t.path), "topics");
     for (const name of this.pendingPrivateFiles(slug)) await this.trashFile(`${PENDING_PRIVATE_DIR}/${name}`, "pending-private");
     this.store.removePath(t.path);
     this.contactPrivate.delete(slug);
     this.store.removePrivate(`contact:${slug}`);
-    return { deleted: true, slug, trashed, ...refs };
+    return { deleted: true, slug, trashed, ...refs, ...withPages, ...(pagesTrashed.length ? { pages_trashed: pagesTrashed } : {}) };
   }
 
   /**
