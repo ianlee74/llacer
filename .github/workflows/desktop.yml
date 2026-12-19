@@ -1,0 +1,63 @@
+# Builds and checks the desktop app: on every pull request, by hand, and for the release
+# workflows (release.yml, draft.yml), which pass the version to build. See desktop/README.md.
+name: Desktop
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: false
+    secrets:
+      CSC_LINK:
+        required: false
+      CSC_KEY_PASSWORD:
+        required: false
+permissions:
+  contents: read
+jobs:
+  build:
+    # Windows only for now: the app hasn't been tried on macOS or Linux yet.
+    strategy:
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+            desktop/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm --prefix web ci --no-audit --no-fund
+      - run: npm --prefix desktop ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm --prefix web run typecheck
+      - run: npm --prefix desktop run typecheck
+      - run: npm test
+      - name: Package the desktop app
+        shell: bash
+        run: |
+          if [[ -z "${CSC_LINK:-}" ]]; then
+            unset CSC_LINK CSC_KEY_PASSWORD
+          fi
+          node desktop/scripts/dist.ts ${VERSION:+--version "$VERSION"}
+        env:
+          VERSION: ${{ inputs.version }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      - name: Start the packaged app on a demo vault, then stop it
+        run: node desktop/scripts/smoke.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: llacer-${{ matrix.os }}-${{ inputs.version || github.sha }}
+          if-no-files-found: error
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.blockmap

@@ -48,7 +48,26 @@ production dependencies into `desktop/build/app` (the repository's layout, so ev
 path still holds), and packages it with electron-builder. It installs per user (no
 administrator), unsigned for now, so Windows SmartScreen asks before the first run.
 
-## What the installed app doesn't do
+## Releases (GitHub Actions)
+
+- **Every pull request** builds the installer on Windows after the typechecks and tests, then
+  starts the packaged app on a demo vault and stops it (`scripts/smoke.ts`). The installer is
+  kept as the run's artifact.
+- **After a push to main**, *Release llacer* works out whether the PRs merged since the last
+  published release need one, waits for 30 quiet minutes (a newer push restarts the wait), then
+  builds that version. *Publish llacer* publishes it as release `vX.Y.Z` on the commit it was
+  built from. The tag is the version; nothing is committed back to main.
+- **How much a PR bumps:** a `release:none`, `release:patch`, `release:minor` or `release:major`
+  label wins. Otherwise its title decides: `feat: …` minor, `fix!: …` (or a `BREAKING CHANGE:`
+  line in the body) major, `docs:`/`chore:`/`test:`/`ci:`/`build:` none, and anything else,
+  such as "Chat: …", a patch. So by default every merge ships a patch release.
+- **The first release** is made by hand: push a `v0.1.0` tag, and *Draft tagged release* builds
+  it and drafts the release; publish the draft on GitHub. Until a release is published, pushes to
+  main release nothing.
+- **Signing:** set the `CSC_LINK` (certificate, base64 or URL) and `CSC_KEY_PASSWORD` secrets
+  and the installer is signed; without them it isn't.
+- Windows only for now: the app hasn't been tried on macOS or Linux.
+
 
 **Voice input** uses the browser's speech recognition, which Electron doesn't include: the
 microphone button won't transcribe in the app's window. Use the tray's *Open in
