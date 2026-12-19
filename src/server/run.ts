@@ -63,7 +63,7 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
     : process.platform === "win32" && !remote?.proxy ? windowsToasts(openUrl, log) : null;
   // And pushed to the phones (and browsers) that turned notifications on, opening llacer there.
   const push = new PushService({ subject: remote?.origin, livePasskeys: () => new Set(listPasskeys().map((p) => p.id)), log });
-  const notifier = allNotifiers(local, push.notifier(() => `${remote?.origin ?? server.browserOrigin}/?journal`));
+  const notifier = allNotifiers(local, push.notifier(() => "/?journal"));
   const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier, log }) : null;
   const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push });
   try {

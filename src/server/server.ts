@@ -871,8 +871,7 @@ export class LlacerServer {
       if (POST && p === "/api/push/unsubscribe") return send(res, 200, { subscribed: false, removed: await push.unsubscribe(endpoint, owner) });
       if (POST && p === "/api/push/test") {
         if (!push.has(owner, endpoint)) throw new HttpError(400, "Notifications aren't on for this device.");
-        const origin = who.where === "local" ? this.browserOrigin : this.remote!.origin;
-        const r = await push.send({ tag: "test", title: "llacer", body: "Notifications work on this device.", url: `${origin}/` }, { endpoint });
+        const r = await push.send({ tag: "test", title: "llacer", body: "Notifications work on this device.", url: "/" }, { endpoint });
         if (!r.sent) throw new HttpError(502, "The push service didn't accept the notification. See llacer's log.");
         return send(res, 200, { sent: r.sent });
       }

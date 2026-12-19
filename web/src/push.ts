@@ -3,9 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
 
-export const canPush = typeof window !== "undefined" && window.isSecureContext
+// Not in the desktop app's window: Electron has no push service, and the desktop shows the
+// nudge itself.
+export const canPush = typeof window !== "undefined" && window.isSecureContext && !/\bElectron\//.test(navigator.userAgent)
   && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
+const bytesToB64 = (b: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+/** Whether the subscription was made with llacer's current key (it makes a new one if push.json is lost). */
+const madeWith = (sub: PushSubscription, key: string) => !sub.options.applicationServerKey || bytesToB64(sub.options.applicationServerKey) === key;
 const b64ToBytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
 
 async function registration(): Promise<ServiceWorkerRegistration | null> {
@@ -27,8 +32,12 @@ export function usePush(onError: (message: string) => void) {
       setAvailable(true);
       const sub = await reg.pushManager.getSubscription();
       if (!sub || Notification.permission !== "granted") return;
+      // One made with an old key can't be sent to: off until turned on again.
+      const { public_key } = await api.pushKey();
+      if (!live) return;
+      if (!madeWith(sub, public_key)) { await sub.unsubscribe().catch(() => {}); return; }
       setOn(true);
-      // Tell llacer again, in case it lost it (a new push key, a passkey re-added).
+      // Tell llacer again, in case it lost it (a passkey re-added).
       await api.pushSubscribe(sub.toJSON()).catch(() => setOn(false));
     })();
     return () => { live = false; };
@@ -51,7 +60,7 @@ export function usePush(onError: (message: string) => void) {
       const { public_key } = await api.pushKey();
       let sub = existing;
       // A subscription made with another key (llacer made a new one) can't be used.
-      if (sub && sub.options.applicationServerKey && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") !== public_key) {
+      if (sub && !madeWith(sub, public_key)) {
         await sub.unsubscribe();
         sub = null;
       }

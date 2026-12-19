@@ -232,7 +232,8 @@ export class PushService {
   }
 
   /**
-   * The journal nudge as a push. Clearing isn't pushed: browsers make every push show a
+   * The journal nudge as a push. `openUrl` is a path: each device opens it on the origin it
+   * subscribed from (this PC's address, or the public one). Clearing isn't pushed: browsers make every push show a
    * notification, so instead the web app closes a nudge that's over when it next opens.
    */
   notifier(openUrl: () => string): Notifier {

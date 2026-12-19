@@ -422,12 +422,13 @@ export function App() {
   const notifications = usePush(setNotice);
   // A pushed nudge that's over (journaled since) shouldn't stay in the phone's notifications.
   useEffect(() => { if (ctx) void closeStaleNudges(!!ctx.nudges?.some((n) => n.kind === "journal")).catch(() => {}); }, [ctx]);
-  // Shared to llacer from another app (Android's share sheet): its text and photos into the ask box.
-  const fromShare = useRef(new URLSearchParams(location.search).has("share"));
+  // Shared to llacer from another app (Android's share sheet): its text and photos into the ask
+  // box. Looked for on every start, not only at /?share, in case a sign-in came in between.
+  const shareChecked = useRef(false);
   useEffect(() => {
-    if (!fromShare.current || !ctx) return;
-    fromShare.current = false;
-    history.replaceState(history.state, "", location.pathname);
+    if (shareChecked.current || !ctx) return;
+    shareChecked.current = true;
+    if (new URLSearchParams(location.search).has("share")) history.replaceState(history.state, "", location.pathname);
     void takeShared().then((shared) => {
       if (!shared) return;
       if (shared.text) setDraft((d) => (d ? `${d}\n${shared.text}` : shared.text));

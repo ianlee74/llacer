@@ -73,13 +73,13 @@ test("push: sends to live subscriptions, drops gone ones and those of removed pa
     await assert.rejects(push.subscribe({ endpoint: "https://push.example/x", keys: { p256dh: "AAAA", auth: phone.keys.auth } }, "pk-phone"), /p256dh/);
 
     const nudge = { kind: "journal" as const, title: "Time to journal", message: "No journal entry for 5 hours.", since: null, raised_at: "" };
-    await allNotifiers(null, push.notifier(() => "https://llacer.example.com/?journal"))!.show(nudge);
+    await allNotifiers(null, push.notifier(() => "/?journal"))!.show(nudge);
     assert.deepEqual(calls.map((c) => c.url), ["https://push.example/phone", "https://push.example/old"]);
     const sent = calls[0];
     assert.equal(sent.headers["content-encoding"], "aes128gcm");
     assert.equal(sent.headers.topic, "journal");
     assert.deepEqual(JSON.parse(decrypt(sent.body, phone.priv, phone.pub, phone.auth)),
-      { tag: "journal", title: "Time to journal", body: "No journal entry for 5 hours.", url: "https://llacer.example.com/?journal" });
+      { tag: "journal", title: "Time to journal", body: "No journal entry for 5 hours.", url: "/?journal" });
 
     // The 410 and the removed passkey's subscription are gone, and that's saved.
     const saved = JSON.parse(readFileSync(path.join(dir, "push.json"), "utf8"));
