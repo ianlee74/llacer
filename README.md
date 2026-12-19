@@ -25,6 +25,7 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   todos/YYYY/MM/<created-stamp>_<slug>.md          To Do items: questions, tasks, journal gaps
   foods/<slug>.md                                  the food library: nutrition per serving, and where each value came from
   goals/<slug>.md                                  health goals: weight, a daily nutrient, weekly exercise
+  plans/<slug>.md, plans/log/<YYYY-MM>.json        scheduled meals, supplements, medications, workouts, and their check-offs
   water/<YYYY-MM>.json                             water drunk, by day (Health › Day's Water card, water_log)
   media/YYYY/MM/<date>-<name>.jpg                  kept food photos: meal photos and nutrition labels (public)
   inbox/                                           drop food photos here for any chat app to read (photo_inbox)
@@ -36,6 +37,9 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   .llacer/history/                                 earlier versions of edited entries and pages (private ones encrypted)
   .llacer/trash/                                   rejected entries, deleted pages and templates (recoverable)
 ```
+- The full file formats, for other apps and AI tools that read or write the vault directly, are in
+  [docs/brain-vault-spec.md](docs/brain-vault-spec.md) (the base standard) and
+  [docs/llacer-vault-profile.md](docs/llacer-vault-profile.md) (what llacer adds).
 - The markdown files are the source of truth. The search index is a cache kept outside the
   vault, so a sync client (OneDrive, Dropbox, iCloud Drive) never syncs database files.
 - **Decrypted private content is never written to disk.**
