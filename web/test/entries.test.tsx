@@ -51,7 +51,7 @@ describe("EntryCard", () => {
     await waitFor(() => expect(api.work.editEntry).toHaveBeenCalledTimes(1), AUTOSAVE);
     expect(api.work.editEntry).toHaveBeenCalledWith(e.id, { body: `${e.body}\n\nNext step: a demo for Theo.`, expected_rev: "rev-1" });
     await waitFor(() => expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ id: e.id, rev: "rev-2" })));
-    expect(status().some((s) => /^Saved \d\d:\d\d$/.test(s ?? ""))).toBe(true);
+    await waitFor(() => expect(status().some((s) => /^Saved \d\d:\d\d$/.test(s ?? ""))).toBe(true));
   });
 
   it("Done saves what's left and closes the editor", async () => {
