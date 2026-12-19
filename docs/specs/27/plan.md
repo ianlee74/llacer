@@ -1,7 +1,7 @@
 # Plan: #27 Timeline river: milestone pins, fuzzy-date bars, gap → to-do
 
-There are three slices, and each one ends green and could merge on its own. Run `npm test` (or
-the repo's server test command) and `npm run build` for the web app after every step.
+There are three slices, and each one ends green and could merge on its own. After every step,
+run `npm test` (`node --test "test/**/*.test.ts"`), `npm run typecheck` and `npm run web:build`.
 
 ## Slice 1: Gap → to-do and interview
 
@@ -21,7 +21,8 @@ the repo's server test command) and `npm run build` for the web app after every 
 3. **River lists open gap to-dos.**
    - Changes: `src/server/explore.ts` (`river()` adds `gap_todos`), `src/shared/api.ts`
      (`RiverGapTodo`; `RiverResponse.gap_todos`).
-   - What to build: a reader without `todos` returns `[]`.
+   - What to build: read `vault.todos.all()` (declared on `VaultReader`) and keep open gap
+     to-dos that have a `gap_from`.
    - Check: the `gap_todos` assertions in the new `test/explore.test.ts` test.
 4. **Interview callback.**
    - Changes: `web/src/App.tsx` (`interviewAbout`, passed to `<Explore onInterview>`),
@@ -29,7 +30,7 @@ the repo's server test command) and `npm run build` for the web app after every 
    - Check: build. Manually: call it from the gap menu (step 5). It opens a new conversation with
      the opening bubble, puts "Your answer…" in the ask box, switches to Converse on wide and
      narrow layouts, and sends nothing.
-5. **Gap menu and rough-gap groundwork.**
+5. **Gap menu** (plain gaps only; rough gaps come in step 10).
    - Changes: `web/src/River.tsx` and `web/src/app.css` (`.rv-gapmenu`, `.rv-gap.todo`).
    - What to build:
      - Each gap gets a click handler that stops propagation, calls `onYear`, and opens the menu.
@@ -53,9 +54,12 @@ the repo's server test command) and `npm run build` for the web app after every 
    - Changes: `src/server/explore.ts` (`MILESTONE_KINDS`, `riverMilestones()`, `river()` adds
      `milestones`), `src/shared/api.ts` (`RiverMilestone`).
    - What to build:
+     - Give the internal `Item` a `people` field, copied from `TimelineItem.people`. Remove it in
+       `strip` and in `timelineLens`.
      - Event pins come from `items(vault)`, and role starts come from topics' `home` and `work`
        roles.
-     - Filter with the `FamilyGraph` self and immediate-family rule.
+     - Filter with the `FamilyGraph` self and immediate-family rule: `kin(self, 1)` with
+       `steps` of `P`, `C`, `S` or `PC`.
      - Dedupe event against role start (same kind, same month).
      - Cap by rank at 200, then sort by start.
    - Check: the milestone assertions in the new `test/explore.test.ts` test, and the

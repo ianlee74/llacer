@@ -98,8 +98,15 @@ export interface RiverResponse {
 **Milestones** (`riverMilestones(vault)` in `src/server/explore.ts`):
 
 - **Kinds.** `MILESTONE_KINDS = birth, death, marriage, divorce, adoption, graduation, move, job`.
-  This is the `derivedFacts` list at `src/core/vault.ts:1596`, plus `job`. `job` is new: an entry
-  event of kind `job` (or `new-job`, normalised to `job`) counts.
+  This is the `derivedFacts` list at `src/core/vault.ts:1596`, plus `job`. An entry event of kind
+  `job` (or `new-job`, normalised to `job`) counts. Nothing writes those kinds today: the
+  `add_event` kind hint at `src/mcp/tools.ts:328` doesn't list them, so in practice new-job pins
+  come from **work** role starts. Adding `job` to that hint is out of scope.
+- **Event people.** The internal `Item` type in `explore.ts` gains `people?: string[]`, copied from
+  `TimelineItem.people`: the event's own people, or the contact record's topic. `about` can't be
+  used here, because it mixes in the place and the entry's topics. Remove the new field wherever
+  `about` and `tags` are removed now (`strip`, and the `({ about, tags, ...i })` in
+  `timelineLens`), so it doesn't leak into `ExploreItem` or `TimelineLensItem`.
 - **Sources:**
   1. **`items(vault)` events** whose `what` is in `MILESTONE_KINDS`. These are entry events and
      contact-record dates (`dateKind` in `src/core/contact-record.ts` already maps labels to
@@ -117,11 +124,11 @@ export interface RiverResponse {
      A span without `from` gives no pin. Roles are the owner's, so these have no `who`.
 - **Whose.** `FamilyGraph(vault.allTopics())`.
   - `self` is the record with `relationship: self`.
-  - *Immediate family* is the people `fam.kin(self)` names as parent, child, sibling, or spouse
-    or partner (mother, father, son, daughter, brother, sister, husband, wife and partner
-    included).
+  - *Immediate family* is the `Kin` entries of `fam.kin(self, 1)` whose `steps` is `P`
+    (parent), `C` (child), `S` (spouse or partner) or `PC` (sibling). Step and half relatives
+    count too. Exes (`X`) and in-laws don't count.
   - An event qualifies when **any** of these holds:
-    - it names `self` or an immediate family member in `people`;
+    - it names `self` or an immediate family member in its own `people`;
     - it's a contact date on one of those records;
     - it's an entry event naming nobody (the journal is first person).
   - `who` is the title of the first family member named, when the event doesn't name `self`.
@@ -151,9 +158,9 @@ export interface RiverResponse {
 **Gap to-dos.** These are open to-dos with `todo_type: "gap"` and a `gap_from`. `from` and `to`
 are the years of `gap_from` and `gap_to ?? gap_from`.
 
-- **Single vault.** Read through `vault.todos.list`, as `interviewAgenda` does at
-  `src/core/interview.ts:60`.
-- **Multi-vault reader with no `todos`.** Return `[]`.
+- **Where they're read.** From `vault.todos.all()`, keeping `status === "open"`. `VaultReader`
+  declares `todos.all()` (`src/core/union.ts:94`), so this works for a single vault and for the
+  union reader alike. Use the same filter as `interviewAgenda` at `src/core/interview.ts:60`.
 - **Private tier.** To-dos aren't private-tier data, so they're returned locked or unlocked.
 
 ### Server: `POST /api/work/todos` (`addTodo` in `src/server/work.ts:298`)
@@ -204,8 +211,8 @@ are the years of `gap_from` and `gap_to ?? gap_from`.
 - **Clicks.** Clicking a pin calls `onItem(pin)` and stops propagation, so the SVG's `onYear`
   doesn't also fire. That opens the entry, or the topic for contact dates and role starts.
 - **Out of view.** Pins outside the zoom window aren't drawn (clipped like the layers).
-- **Hidden streams.** Hiding a stream hides pins whose streams are all hidden. A pin whose stream
-  is `other` always shows.
+- **Hidden streams.** Hiding a stream hides pins whose streams are all hidden. This includes
+  `other`, which can be hidden like any other chip. The table lists every pin either way.
 
 **Fuzzy bars.**
 
@@ -305,8 +312,8 @@ const interviewAbout = useCallback((from: number, to: number) => {
   - **Role span `from` before the river's first year** (`cedar-street` home from 2019 in the
     seed). Not drawn, listed in the table.
   - **A move event and a home role start in the same month.** One pin (the event).
-  - **Multi-vault reader.** Milestones and spans come through the union reader as now. Each item
-    keeps its `vault` for the dot. `gap_todos` is `[]` when the reader has no `todos`.
+  - **Multi-vault reader.** Milestones, spans and gap to-dos come through the union reader as
+    now. Each item keeps its `vault` for the dot.
 - **Bars:**
   - **A bar for a year-precision item** sits over a year that has items, so it never makes a
     rough gap.
@@ -328,10 +335,11 @@ const interviewAbout = useCallback((from: number, to: number) => {
 All server-side, because there's no web harness (#32).
 
 **`test/explore.test.ts`**: new test, "Explore: the river's milestones, rough-date spans and gap
-to-dos". It seeds with `seedExplore`, then adds within the test:
+to-dos". It seeds with `seedExplore`, then adds data **inside the test**. The shared fixture
+`test/fixtures/explore-seed.ts` doesn't change. The seed has no `relationship: self` record yet.
 
-- **Owner and family.** Mark a person `relationship: self`, and give them a child (a `parent-of`
-  relation) and an unrelated contact.
+- **Owner and family.** Mark one seed person `relationship: self`, and give that record a `child`
+  relation to a new person. Add an unrelated person with a contact birthday.
 - **Expected pins:**
   - The child's `birth` event → a pin with `what: "birth"` and `who` set.
   - An unrelated contact's birthday → no pin.
@@ -351,8 +359,9 @@ to-dos". It seeds with `seedExplore`, then adds within the test:
   "2021", gap_to: "2022", … })` → `gap_todos` holds `{ from: 2021, to: 2022 }`. A resolved one is
   absent.
 
-**`test/explore.test.ts`**: extend the locked/unlocked test (around lines 383 and 458). Give the
-private 2023 seed entry a `birth` event for the child and a `decade` precision copy:
+**`test/explore.test.ts`**: extend the locked/unlocked test (around lines 383 and 458). Inside
+the test, before locking, add a private entry with a `birth` event naming nobody, and a private
+`decade`-precision entry. Don't edit the seed's private 2023 entry.
 
 - **Locked.** Neither is in `milestones` or `spans`.
 - **Unlocked.** Both are present, with `private: true`.
