@@ -47,6 +47,7 @@ import type { RemoteSettings } from "./settings.ts";
 import { certProblems, readTls, watchTls } from "./tls.ts";
 import { logger, type Log } from "./log.ts";
 import type { JournalNudge } from "./nudges.ts";
+import type { PushService } from "./push.ts";
 import type { EngineJob } from "../agent/engine.ts";
 import { withPhotos } from "../agent/prompts.ts";
 import { MAX_PHOTO_BYTES, MEDIA_DIR, PhotoError, photoTypeOf, vaultPhotoPath } from "../core/photos.ts";
@@ -184,6 +185,8 @@ export interface LlacerServerOptions {
   nudge?: JournalNudge | null;
   /** Where other computers' llacer reach this one's vaults, besides the public origin (src/server/links.ts). */
   linkListen?: { host: string; port: number } | null;
+  /** Web Push for the journal nudge on phones (src/server/push.ts; default: none). */
+  push?: PushService | null;
 }
 
 export class LlacerServer {
@@ -476,6 +479,13 @@ export class LlacerServer {
       return this.handleApi(req, res, url, who);
     }
     if (req.method === "GET" || req.method === "HEAD") return this.serveStatic(res, p);
+    // Something shared to llacer (the manifest's share_target) reaches the server only when the
+    // service worker didn't take it, so it's lost: open the app anyway.
+    if (req.method === "POST" && p === "/share") {
+      req.resume();
+      res.writeHead(303, { Location: "/" }).end();
+      return;
+    }
     throw new HttpError(404, "Not found.");
   }
 
@@ -840,6 +850,33 @@ export class LlacerServer {
       }
       const r = await handleHealth(b.local, { method: req.method ?? "GET", path: p.slice("/api/health".length), query: url.searchParams, body: () => body(req) });
       return send(res, r.status, r.data);
+    }
+    // Notifications on this device (Web Push): the key to subscribe with, then the subscription,
+    // which belongs to this browser's passkey (or to this PC). A test sends to this device only.
+    if (p === "/api/push" || p.startsWith("/api/push/")) {
+      const push = this.opts.push;
+      if (!push) throw new HttpError(404, "Notifications aren't available on this server.");
+      const owner = who.where === "local" ? "local" : who.session!.passkey;
+      if (GET && p === "/api/push") return send(res, 200, { public_key: push.publicKey });
+      const b = await body(req);
+      const endpoint = typeof b.subscription?.endpoint === "string" ? b.subscription.endpoint : typeof b.endpoint === "string" ? b.endpoint : "";
+      if (POST && p === "/api/push/subscribe") {
+        try {
+          await push.subscribe(b.subscription ?? {}, owner, who.where === "local" ? "this PC" : who.session!.passkeyName);
+        } catch (err: any) {
+          throw new HttpError(400, err.message);
+        }
+        return send(res, 200, { subscribed: true });
+      }
+      if (POST && p === "/api/push/unsubscribe") return send(res, 200, { subscribed: false, removed: await push.unsubscribe(endpoint, owner) });
+      if (POST && p === "/api/push/test") {
+        if (!push.has(owner, endpoint)) throw new HttpError(400, "Notifications aren't on for this device.");
+        const origin = who.where === "local" ? this.browserOrigin : this.remote!.origin;
+        const r = await push.send({ tag: "test", title: "llacer", body: "Notifications work on this device.", url: `${origin}/` }, { endpoint });
+        if (!r.sent) throw new HttpError(502, "The push service didn't accept the notification. See llacer's log.");
+        return send(res, 200, { sent: r.sent });
+      }
+      throw new HttpError(404, "Not found.");
     }
     if (POST && p === "/api/lock") {
       const { vault } = await body(req).catch(() => ({} as any));

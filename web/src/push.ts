@@ -1,0 +1,93 @@
+// Notifications on this device: the journal nudge pushed by llacer (src/server/push.ts), even
+// with the app closed. Off until turned on here, per device.
+import { useCallback, useEffect, useState } from "react";
+import { api } from "./api.ts";
+
+export const canPush = typeof window !== "undefined" && window.isSecureContext
+  && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+
+const b64ToBytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
+
+async function registration(): Promise<ServiceWorkerRegistration | null> {
+  if (!canPush) return null;
+  return (await navigator.serviceWorker.getRegistration()) ?? null;
+}
+
+/** Whether notifications are on here, and a switch for them. */
+export function usePush(onError: (message: string) => void) {
+  const [on, setOn] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [available, setAvailable] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const reg = await registration();
+      if (!reg || !live) return;
+      setAvailable(true);
+      const sub = await reg.pushManager.getSubscription();
+      if (!sub || Notification.permission !== "granted") return;
+      setOn(true);
+      // Tell llacer again, in case it lost it (a new push key, a passkey re-added).
+      await api.pushSubscribe(sub.toJSON()).catch(() => setOn(false));
+    })();
+    return () => { live = false; };
+  }, []);
+
+  const toggle = useCallback(async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const reg = await registration();
+      if (!reg) throw new Error("Notifications need the installed app or a secure connection.");
+      const existing = await reg.pushManager.getSubscription();
+      if (on && existing) {
+        await api.pushUnsubscribe(existing.endpoint).catch(() => {});
+        await existing.unsubscribe();
+        setOn(false);
+        return;
+      }
+      if ((await Notification.requestPermission()) !== "granted") throw new Error("Notifications are blocked for llacer. Allow them in the browser's site settings.");
+      const { public_key } = await api.pushKey();
+      let sub = existing;
+      // A subscription made with another key (llacer made a new one) can't be used.
+      if (sub && sub.options.applicationServerKey && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") !== public_key) {
+        await sub.unsubscribe();
+        sub = null;
+      }
+      sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(public_key) });
+      await api.pushSubscribe(sub.toJSON());
+      setOn(true);
+      await api.pushTest(sub.endpoint);
+    } catch (err) {
+      onError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, on, onError]);
+
+  return { available, on, busy, toggle };
+}
+
+/** Closes a pushed journal nudge that's no longer current (journaled since, on any device). */
+export async function closeStaleNudges(active: boolean): Promise<void> {
+  if (active) return;
+  const reg = await registration();
+  for (const n of (await reg?.getNotifications({ tag: "journal" })) ?? []) n.close();
+}
+
+/** What Android's share sheet sent to llacer (the service worker kept it), taken once. */
+export async function takeShared(): Promise<{ text: string; photos: File[] } | null> {
+  if (!("caches" in window)) return null;
+  const cache = await caches.open("llacer-share");
+  const text = await (await cache.match("/share/text"))?.text();
+  if (text === undefined) return null;
+  const count = Number(await (await cache.match("/share/count"))?.text() ?? 0);
+  const photos: File[] = [];
+  for (let i = 0; i < count; i++) {
+    const res = await cache.match(`/share/photo/${i}`);
+    if (res) photos.push(new File([await res.blob()], decodeURIComponent(res.headers.get("x-name") ?? `photo-${i}.jpg`), { type: res.headers.get("content-type") ?? "image/jpeg" }));
+  }
+  await caches.delete("llacer-share");
+  return { text, photos };
+}

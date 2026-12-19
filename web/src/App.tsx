@@ -31,6 +31,7 @@ import { SearchPalette } from "./Search.tsx";
 import { Omnibox } from "./Omnibox.tsx";
 import { useWaiting } from "./work/waiting.ts";
 import { imageFiles, MAX_PHOTOS, uploadPhoto, type Attachment } from "./photos.ts";
+import { closeStaleNudges, takeShared, usePush } from "./push.ts";
 import { selectIn, useRoute, type Route, type Selection } from "./router.ts";
 import { ConverseContext, ConverseRail } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
@@ -69,6 +70,7 @@ export function App() {
   /** Photos picked for the next message (uploaded as soon as they're picked). */
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const photoInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
   const [placeholder, setPlaceholder] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [unlockAsk, setUnlockAsk] = useState<UnlockAsk | null>(null);
@@ -417,6 +419,22 @@ export function App() {
     setSignedIn(false);
   }
 
+  const notifications = usePush(setNotice);
+  // A pushed nudge that's over (journaled since) shouldn't stay in the phone's notifications.
+  useEffect(() => { if (ctx) void closeStaleNudges(!!ctx.nudges?.some((n) => n.kind === "journal")).catch(() => {}); }, [ctx]);
+  // Shared to llacer from another app (Android's share sheet): its text and photos into the ask box.
+  const fromShare = useRef(new URLSearchParams(location.search).has("share"));
+  useEffect(() => {
+    if (!fromShare.current || !ctx) return;
+    fromShare.current = false;
+    history.replaceState(history.state, "", location.pathname);
+    void takeShared().then((shared) => {
+      if (!shared) return;
+      if (shared.text) setDraft((d) => (d ? `${d}\n${shared.text}` : shared.text));
+      if (shared.photos.length) addPhotos(shared.photos);
+      input.current?.focus();
+    }).catch((err) => setNotice((err as Error).message));
+  }, [ctx]);
   if (!signedIn) return <SignIn />;
   const engine = ctx?.engine;
   const isUnlocked = ctx?.private_tier === "unlocked";
@@ -491,9 +509,20 @@ export function App() {
         )}>
         <input ref={photoInput} type="file" accept="image/*" multiple hidden
           onChange={(e) => { addPhotos(imageFiles(e.target.files)); e.target.value = ""; }} />
+        {/* On a phone: straight to the camera, for a plate or a label, besides picking from the gallery. */}
+        <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden
+          onChange={(e) => { addPhotos(imageFiles(e.target.files)); e.target.value = ""; }} />
+        {phone && (
+          <button type="button" className="attach" aria-label="Take a photo (a label or a plate)" title="Take a photo: a nutrition label or a plate of food"
+            disabled={attachments.length >= MAX_PHOTOS} onClick={() => cameraInput.current?.click()}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
+          </button>
+        )}
         <button type="button" className="attach" aria-label="Add a photo (a label or a plate)" title="Add a photo: a nutrition label or a plate of food"
           disabled={attachments.length >= MAX_PHOTOS} onClick={() => photoInput.current?.click()}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
+          {phone
+            ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="1.5" /><circle cx="9" cy="10" r="1.6" /><path d="M5 17l5-4.5 3.5 3 2.5-2 3 3.5" /></svg>
+            : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>}
         </button>
         {canSend || uploading
           ? <button className="send" disabled={uploading} aria-label={uploading ? "Uploading the photo" : busy ? "Send when llacer is done" : "Send"} title={uploading ? "Uploading the photo…" : busy ? "Goes as soon as llacer finishes this answer" : undefined}>Send</button>
@@ -551,6 +580,13 @@ export function App() {
           <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={isLocal && (ctx?.vaults?.length ?? 0) > 0 ? () => setManageVaults(true) : undefined} />
           {nudgeUi}
           {lockUi}
+          {notifications.available && (
+            <button type="button" className={`iconbtn${notifications.on ? " on" : ""}`} onClick={() => void notifications.toggle()} disabled={notifications.busy}
+              title={notifications.on ? "Notifications are on for this device (journal reminders). Turn them off" : "Get journal reminders on this device, even with llacer closed"}
+              aria-label={notifications.on ? "Turn notifications off on this device" : "Turn notifications on for this device"} aria-pressed={notifications.on}>
+              <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill={notifications.on ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.4"><path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1.2 1.3H2.8z" /><path d="M6.6 14.2a1.5 1.5 0 0 0 2.8 0" /></svg>
+            </button>
+          )}
           {isLocal && remoteOrigin && (
             <button type="button" className="iconbtn" onClick={() => setAddDevice(true)} title="Add a device (a passkey on a phone or laptop)" aria-label="Add a device">
               <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="4" y="1.5" width="8" height="13" rx="1.6" /><path d="M7 12.2h2" /></svg>
