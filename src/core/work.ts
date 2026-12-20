@@ -247,7 +247,10 @@ export class Drafts {
     });
     await unlink(this.file(id));
     // Read from the entry as stored, so nothing inside a <private> part becomes a plain to-do.
-    const cap = await captureEntry(this.vault, res.id, { fromDraft: true });
+    // The entry is saved and the draft gone: a capture that fails is reported, not thrown.
+    const cap = await captureEntry(this.vault, res.id, { fromDraft: true }).catch((err): CaptureResult => ({
+      todos_created: [], reminders_created: [], body_changed: false, warnings: [`The entry is saved, but its to-dos and reminders couldn't be made: ${err?.message ?? err}`],
+    }));
     return {
       ...res, todos_created: [...(res.todos_created ?? []), ...cap.todos_created], reminders_created: cap.reminders_created,
       // An unreadable /remind (the line was left as typed); the view shows these after appending.

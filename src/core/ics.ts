@@ -320,7 +320,8 @@ export function expandEvents(events: IcsEvent[], from: string, to: string): Cale
       out.push(...rows(e, s, fromMs, toMs));
     }
   }
-  return out;
+  // By day, not by a 24-hour span: a day with a DST change is 23 or 25 hours long.
+  return out.filter((r) => r.day >= from && r.day <= to);
 }
 
 /** One time of an event, as a row per local day in [fromMs, toMs). */

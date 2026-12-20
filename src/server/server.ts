@@ -192,7 +192,7 @@ export interface LlacerServerOptions {
   push?: PushService | null;
   /** The Android app's certificate fingerprints, for /.well-known/assetlinks.json (src/server/android.ts). */
   androidFingerprints?: string[];
-  /** Calendar events among the reminders (default: from the app folder's config, off unless set). */
+  /** Calendar events among the reminders (`llacer serve` reads them from the app folder's config; default: none). */
   calendar?: Calendar;
 }
 
@@ -280,7 +280,7 @@ export class LlacerServer {
     this.links = new LinkServer(this.vaults, { dir: opts.authDir, audit: this.audit, log: (msg) => this.log(msg), unlockMinutes: this.remote?.unlockMinutes });
     // Conversations are kept with the default vault (a folder on this computer).
     this.conversations = new ConversationStore(this.vault, opts.conversationsDir);
-    this.calendar = opts.calendar ?? Calendar.fromConfig({ log: (msg) => this.log(msg, { level: "warn" }) });
+    this.calendar = opts.calendar ?? new Calendar([]);
     // Today's background review of an entry appended as written (tagging.ts).
     this.tagging = new BackgroundTagging(this.jobs, {
       opened: async (c, title) => { await this.conversations.begin(c, title); await this.conversations.setArchived(c, true); },

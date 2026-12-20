@@ -304,6 +304,8 @@ export function EntryCard({ entry, projects, onChanged, onCaptured, onClosed, on
         if (r) {
           const next = { ...r.entry, vault: r.entry.vault ?? r.vault ?? entry.vault, tagging: entry.tagging };
           rev.current = next.rev;
+          // A /remind rewrite is the text now saved: reopening the editor mustn't save it again.
+          auto.reset(next.body ?? "");
           onChanged(next);
           if (r.warnings.length) setNotice(r.warnings.join(" "));
           if (r.todos_created.length || r.reminders_created.length) onCaptured?.(r.todos_created.length, r.reminders_created.length);

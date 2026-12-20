@@ -8,6 +8,7 @@ import { VaultSet, addRemoteVault } from "../src/core/vaults.ts";
 import { formatCode } from "../src/core/link.ts";
 import { localIso } from "../src/core/time.ts";
 import { LlacerServer } from "../src/server/server.ts";
+import { Calendar } from "../src/server/calendar.ts";
 import { createLink } from "../src/server/links.ts";
 import { tempVault } from "./helpers.ts";
 
@@ -17,7 +18,7 @@ const today = localIso().slice(0, 10);
  * Personal (default) and Work vaults behind one server. With `remote`, Work is served by another
  * llacer ("the work laptop") and reached through a connection code.
  */
-async function setup(opts: { remote?: boolean } = {}) {
+async function setup(opts: { remote?: boolean; calendar?: () => Calendar } = {}) {
   process.env.LLACER_DATA = await mkdtemp(path.join(os.tmpdir(), "llacer-data-"));
   delete process.env.LLACER_VAULT;
   const personal = await tempVault();
@@ -31,7 +32,7 @@ async function setup(opts: { remote?: boolean } = {}) {
   let laptop: LlacerServer | null = null;
   if (opts.remote) {
     const laptopData = await mkdtemp(path.join(os.tmpdir(), "llacer-laptop-"));
-    laptop = new LlacerServer(VaultSet.fromVault(work, { id: "work", name: "Work" }), { authDir: laptopData, webRoot: path.join(laptopData, "no-web"), log: () => {} });
+    laptop = new LlacerServer(VaultSet.fromVault(work, { id: "work", name: "Work" }), { authDir: laptopData, webRoot: path.join(laptopData, "no-web"), log: () => {}, calendar: opts.calendar?.() });
     await laptop.start(0);
     const { token } = await createLink({ name: "Home", vault: "work", dir: laptopData });
     await writeRegistry({ vaults: [{ id: "personal", name: "Personal", path: personal.root, enabled: true }], default_vault: "personal" });
@@ -48,7 +49,7 @@ async function setup(opts: { remote?: boolean } = {}) {
   }
   const vaults = VaultSet.resolve({ indexPath: (d) => path.join(process.env.LLACER_DATA!, `${d.id}-work.sqlite`) });
   await vaults.open();
-  const server = new LlacerServer(vaults, { webRoot: path.join(process.env.LLACER_DATA, "no-web"), log: () => {} });
+  const server = new LlacerServer(vaults, { webRoot: path.join(process.env.LLACER_DATA, "no-web"), log: () => {}, calendar: opts.calendar?.() });
   await server.start(0);
   const cookie = (await fetch(server.launchUrl, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
   const api = async (p: string, method = "GET", body?: unknown, sel?: string) => {
@@ -75,16 +76,15 @@ for (const remote of [false, true]) {
     const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-ics-"));
     const file = path.join(dir, "cal.ics");
     await writeFile(file, ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:sync@example.com", "SUMMARY:Team sync", `DTSTART:${today.replace(/-/g, "")}T110000`, "END:VEVENT", "END:VCALENDAR"].join("\r\n"));
-    process.env.LLACER_CALENDAR_ICS = file; // both servers have it; the other computer's never adds its own here
     let s: Awaited<ReturnType<typeof setup>> | undefined;
     try {
-      s = await setup({ remote });
+      // Both servers have it; the other computer's never adds its own here.
+      s = await setup({ remote, calendar: () => new Calendar([{ kind: "file", value: file }]) });
       const merged = (await s.api("/today")).data.reminders.filter((r: any) => r.kind === "event");
       assert.deepEqual(merged.map((r: any) => [r.title, r.time, r.vault]), [["Team sync", "11:00", undefined]]);
       const solo = (await s.api("/today", "GET", undefined, "work")).data.reminders.filter((r: any) => r.kind === "event");
       assert.equal(solo.length, 1, "one vault read: still once");
     } finally {
-      delete process.env.LLACER_CALENDAR_ICS;
       await s?.close();
     }
   });

@@ -9,10 +9,11 @@ import { addDays, localIso } from "../src/core/time.ts";
 import { UnlockPrompt } from "../src/core/unlock.ts";
 import { McpContext } from "../src/mcp/tools.ts";
 import { LlacerServer } from "../src/server/server.ts";
+import { Calendar } from "../src/server/calendar.ts";
 
 const PASSPHRASE = "correct horse battery";
 
-async function setup() {
+async function setup(opts: { calendar?: Calendar } = {}) {
   process.env.LLACER_DATA = await mkdtemp(path.join(os.tmpdir(), "llacer-data-"));
   const { identity, recipient } = await generateKeypair();
   const v = await tempVault({ recipient });
@@ -22,7 +23,7 @@ async function setup() {
   await v.upsertTopic({ type: "people", slug: "priya-raman", title: "Priya Raman" });
   await v.upsertTopic({ type: "places", slug: "pine-lake-lodge", title: "Pine Lake lodge" });
   const context = new McpContext(v, { opened: true, unlock: new UnlockPrompt(v, { open: () => {} }) });
-  const server = new LlacerServer(v, { context, webRoot: path.join(process.env.LLACER_DATA, "no-web"), log: () => {} });
+  const server = new LlacerServer(v, { context, webRoot: path.join(process.env.LLACER_DATA, "no-web"), log: () => {}, calendar: opts.calendar });
   await server.start(0);
   const cookie = (await fetch(server.launchUrl, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
   const api = async (p: string, method = "GET", body?: unknown, csrf = true) => {
@@ -502,10 +503,9 @@ test("Work API: calendar events among the reminders (#28), and none without a ca
     "BEGIN:VEVENT", "UID:bday@example.com", "SUMMARY:Maya's birthday", `DTSTART;VALUE=DATE:${d(tomorrow)}`, "END:VEVENT",
     "END:VCALENDAR",
   ].join("\r\n"));
-  process.env.LLACER_CALENDAR_ICS = file;
   let s: Awaited<ReturnType<typeof setup>> | undefined;
   try {
-    s = await setup();
+    s = await setup({ calendar: new Calendar([{ kind: "file", value: file }]) });
     await s.v.todos.add({ todo_type: "task", title: "Send the deck", due: `${today}T15:00`, about_topics: ["q4-offsite"] });
     const work = (await s.api("/today")).data.reminders;
     assert.deepEqual(work.map((r: any) => [r.kind, r.title, r.due, r.time, r.end ?? null, r.location ?? null]), [
@@ -519,7 +519,6 @@ test("Work API: calendar events among the reminders (#28), and none without a ca
     // Events aren't vault data: they show while locked too.
     assert.equal((await s.api("/today")).data.locked, true);
   } finally {
-    delete process.env.LLACER_CALENDAR_ICS;
     await s?.close();
   }
   // No calendar set: no event rows.
