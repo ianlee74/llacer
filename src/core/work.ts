@@ -13,7 +13,8 @@ import path from "node:path";
 import { parseDoc, stringifyDoc, wikilinks } from "./frontmatter.ts";
 import { decryptText, encryptText } from "./crypto.ts";
 import { endBeforeStart, localIso, normalizeDate, pathStamp, whenText } from "./time.ts";
-import { atomicWrite, isGuideFile, safeSlug, slugify, toPosix, ulid, uniq } from "./util.ts";
+import { atomicWrite, isGuideFile, normName, safeSlug, slugify, toPosix, ulid, uniq } from "./util.ts";
+import { isPast, parseRemind, remindNote } from "./remind.ts";
 import type { LocalVault } from "./vault.ts";
 
 export const HISTORY_DIR = ".llacer/history";
@@ -244,15 +245,13 @@ export class Drafts {
     const res = await this.vault.createEntry({
       title, body: d.body, occurred: d.meta.started, end, type: d.meta.type, project: d.meta.project,
     });
-    const todos: string[] = [];
-    for (const item of openTasks(d.body)) {
-      const t = await this.vault.todos.add({
-        todo_type: "task", title: item, origin: "journal", about_entries: [res.id], about_topics: d.meta.project ? [d.meta.project] : undefined,
-      });
-      todos.push(t.id);
-    }
     await unlink(this.file(id));
-    return { ...res, todos_created: [...(res.todos_created ?? []), ...todos] };
+    // Read from the entry as stored, so nothing inside a <private> part becomes a plain to-do.
+    const cap = await captureEntry(this.vault, res.id, { fromDraft: true });
+    return {
+      ...res, todos_created: [...(res.todos_created ?? []), ...cap.todos_created], reminders_created: cap.reminders_created,
+      warnings: [...res.warnings, ...cap.warnings],
+    };
   }
 
   private checkProject(slug: string) {
@@ -272,6 +271,109 @@ const firstLine = (body: string) => body.split("\n").map((l) => l.replace(/^[#>*
 /** The text of each unchecked task-list item: "- [ ] Send the deck" → "Send the deck". */
 export function openTasks(body: string): string[] {
   return uniq([...body.matchAll(/^\s*[-*+]\s+\[ \]\s+(.+?)\s*$/gm)].map((m) => m[1]).filter(Boolean));
+}
+
+// --- Capture: `- [ ]` items and /remind lines become to-dos --------------------------------------
+
+export interface CaptureResult {
+  /** Tasks made from new `- [ ]` items. */
+  todos_created: string[];
+  /** Tasks with a due date made from /remind lines. */
+  reminders_created: string[];
+  warnings: string[];
+  /** A /remind line was rewritten into its note. */
+  body_changed: boolean;
+}
+
+export const PRIVATE_CAPTURE_WARNING = "To-dos and reminders aren't made from private entries.";
+
+/**
+ * The lines capture may read, by index: not inside fenced code, and not holding a private part
+ * (a sealed entry has `<private id="p1"/>` there; the text inside is never read).
+ */
+function capturable(lines: string[]): number[] {
+  const out: number[] = [];
+  let fence: string | null = null;
+  lines.forEach((line, i) => {
+    const f = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (f) {
+      if (!fence) fence = f[1][0];
+      else if (f[1][0] === fence) fence = null;
+      return;
+    }
+    if (fence || /<\/?private\b/i.test(line)) return;
+    out.push(i);
+  });
+  return out;
+}
+
+/** An item's key for "already captured": its normalised text. */
+const itemKey = (text: string) => normName(text) || text.trim().toLowerCase();
+
+/**
+ * Turns an entry's `/remind` lines and new `- [ ]` items into To Do tasks, linked to the entry and
+ * its project. Runs at an explicit finish (the editor's Done, a draft appended, Claude's
+ * edit_entry or append_to_entry), never on autosave, where half-typed lines would count.
+ *
+ * - Reads the stored text: a public entry's private parts are sealed placeholders, so their text
+ *   is never read. Private entries are skipped (a warning, when they hold anything to capture).
+ * - `/remind <when> <text>` makes a task due then, and the line becomes "⏰ <when> — <text>" (the
+ *   typed line is kept in history). Unreadable ones are left as typed, with a warning.
+ * - A `- [ ]` item counts once: not when it's in the entry's `captured` list, nor when a to-do
+ *   linked to the entry, in any status, has its text. So a to-do done, dismissed or deleted
+ *   isn't made again.
+ */
+export async function captureEntry(vault: LocalVault, id: string, opts: { fromDraft?: boolean; now?: Date } = {}): Promise<CaptureResult> {
+  const out: CaptureResult = { todos_created: [], reminders_created: [], warnings: [], body_changed: false };
+  let entry = await vault.loadEntry(id);
+  if (entry.meta.private) {
+    const lines = entry.body.split("\n");
+    const has = capturable(lines).some((i) => openTasks(lines[i]).length || parseRemind(lines[i]) !== null);
+    if (has && vault.session.unlocked) out.warnings.push(PRIVATE_CAPTURE_WARNING);
+    return out;
+  }
+  const now = opts.now ?? new Date();
+  const project = entry.meta.project;
+  const link = { origin: "journal", about_entries: [id], about_topics: project ? [project] : undefined };
+
+  // /remind lines first: a to-do each, then all the rewrites in one edit.
+  const lines = entry.body.split("\n");
+  for (const i of capturable(lines)) {
+    const r = parseRemind(lines[i], now);
+    if (!r) continue;
+    if ("error" in r) {
+      out.warnings.push(r.error);
+      continue;
+    }
+    if (isPast(r.due, now)) out.warnings.push(`The reminder "${r.text}" is for ${r.due.slice(0, 10)}, which has passed; it shows as overdue.`);
+    // Created before the rewrite: if the rewrite fails, the next capture finds this open one (todos.add dedupes).
+    const t = await vault.todos.add({ todo_type: "task", title: r.text, due: r.due, ...link });
+    if (t.created) out.reminders_created.push(t.id);
+    lines[i] = r.prefix + remindNote(r.due, r.text);
+    out.body_changed = true;
+  }
+  if (out.body_changed) {
+    await vault.editEntry(id, { body: lines.join("\n") }, { keep: "always", mark_edited: !opts.fromDraft });
+    entry = await vault.loadEntry(id);
+  }
+
+  // Then the unchecked items.
+  const text = entry.body.split("\n");
+  const items = openTasks(capturable(text).map((i) => text[i]).join("\n"));
+  if (!items.length) return out;
+  const known = new Set((entry.meta.captured ?? []).map(String));
+  for (const t of await vault.todos.all()) if (t.meta.about_entries?.includes(id)) known.add(itemKey(String(t.meta.title ?? "")));
+  const keys: string[] = [];
+  for (const item of items) {
+    const key = itemKey(item);
+    if (keys.includes(key)) continue;
+    keys.push(key);
+    if (known.has(key)) continue;
+    const t = await vault.todos.add({ todo_type: "task", title: item, ...link });
+    if (t.created) out.todos_created.push(t.id);
+  }
+  await vault.setCaptured(id, keys);
+  return out;
 }
 
 // --- Templates ----------------------------------------------------------------------------------

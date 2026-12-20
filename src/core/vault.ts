@@ -729,7 +729,11 @@ export class LocalVault {
    * autosave while typing keeps the version from before the burst. With `expected_rev` (from
    * entryRev), the edit is refused if the entry changed since the caller read it.
    */
-  async editEntry(id: string, patch: { body?: string; title?: string; expected_rev?: string }): Promise<{ id: string; path: string; rev: string; updated: string; edited?: string; topics: string[]; warnings: string[] }> {
+  async editEntry(
+    id: string,
+    patch: { body?: string; title?: string; expected_rev?: string },
+    opts: { keep?: "always"; mark_edited?: boolean } = {},
+  ): Promise<{ id: string; path: string; rev: string; updated: string; edited?: string; topics: string[]; warnings: string[] }> {
     await this.refresh();
     const entry = await this.loadEntry(id);
     const m = entry.meta;
@@ -740,12 +744,12 @@ export class LocalVault {
     // The text as the caller read it: with its private parts in place while unlocked.
     const shown = (await this.revealBody(entry)).body;
     if (patch.body !== undefined && patch.body.trim() !== shown.trim() && patch.body.trim() !== entry.body.trim()) {
-      await this.history.keep(`entries/${id}`, stringifyDoc(m, entry.body), { encrypt: !!m.private });
+      await this.history.keep(`entries/${id}`, stringifyDoc(m, entry.body), { encrypt: !!m.private, always: opts.keep === "always" });
       // Topics that came only from the old text's [[links]] go with it.
       const old = new Set(wikilinks(entry.body));
       const kept = m.topics.filter((t) => !old.has(t));
       entry.body = m.private ? patch.body.trim() : await this.sealParts(m, patch.body.trim(), warnings);
-      m.edited = localIso();
+      if (opts.mark_edited !== false) m.edited = localIso();
       m.topics = this.linkedTopics(m, entry.body, kept, warnings);
     }
     if (patch.title !== undefined) {
@@ -755,6 +759,23 @@ export class LocalVault {
     await this.saveEntry(entry);
     // The fingerprint of what's now on disk (as the next read will see it).
     return { id, path: entry.path, rev: this.entryRev(await this.loadEntry(id)), updated: m.updated, edited: m.edited, topics: m.topics, warnings };
+  }
+
+  /**
+   * Records `- [ ]` items as turned into to-dos (captureEntry in work.ts): merges `keys` into a
+   * public entry's `captured`. A metadata write: no history version, `edited` unchanged, and
+   * nothing written when every key is already there.
+   */
+  async setCaptured(id: string, keys: string[]): Promise<string[]> {
+    await this.refresh();
+    const entry = await this.loadEntry(id);
+    if (entry.meta.private) throw new Error("Private entries don't record captured items.");
+    const had = (entry.meta.captured ?? []).map(String);
+    const next = uniq([...had, ...keys.map(String).filter(Boolean)]);
+    if (next.length === had.length) return had;
+    entry.meta.captured = next;
+    await this.saveEntry(entry);
+    return next;
   }
 
   /** The entry's content fingerprint, for editEntry's `expected_rev`. */

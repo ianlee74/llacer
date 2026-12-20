@@ -490,3 +490,40 @@ test("Work API: an entry's start and end, and a draft's start, can be edited (#3
     await close();
   }
 });
+
+test("Work API: autosave captures nothing; Done (capture) makes the to-dos and reminders (#28)", async () => {
+  const { v, api, unlock, close } = await setup();
+  try {
+    const { id } = await v.createEntry({ title: "Venue call", occurred: `${today}T08:00:00`, body: "Talked venues.", project: "q4-offsite" });
+    const e = (await api(`/entries/${id}`)).data;
+    const saved = (await api(`/entries/${id}`, "PATCH", { body: "Talked venues.\n- [ ] Book the bus\n- /remind tomorrow 9am call Maya", expected_rev: e.rev })).data;
+    assert.equal((await v.todos.all()).length, 0, "PATCH (autosave) alone makes no to-do");
+
+    const cap = await api(`/entries/${id}/capture`, "POST", {});
+    assert.equal(cap.status, 200, JSON.stringify(cap.data));
+    assert.equal(cap.data.todos_created.length, 1);
+    assert.equal(cap.data.reminders_created.length, 1);
+    assert.deepEqual(cap.data.warnings, []);
+    assert.match(cap.data.entry.body, /^- ⏰ \d{4}-\d{2}-\d{2} 09:00 — call Maya$/m, "the entry comes back rewritten");
+    assert.notEqual(cap.data.entry.rev, saved.rev, "with its new rev");
+    assert.equal((await api(`/entries/${id}`, "PATCH", { body: "stale", expected_rev: saved.rev })).status, 409);
+    assert.equal((await api(`/entries/${id}/capture`, "POST", {})).data.todos_created.length, 0, "again: nothing new");
+
+    // The reminder shows on its day, with its time; Today (scope=all) lists it as coming up.
+    const tomorrow = addDays(today, 1);
+    const rem = (await api(`/today?date=${tomorrow}`)).data.reminders;
+    assert.deepEqual(rem.map((r: any) => [r.title, r.due, r.time, r.kind]), [["call Maya", tomorrow, "09:00", "todo"]]);
+    assert.equal(rem[0].id, `todo:${rem[0].todo}`);
+    assert.ok((await api("/today?scope=all")).data.reminders.some((r: any) => r.title === "call Maya"));
+
+    // A private entry (unlocked): nothing, and the warning.
+    await unlock();
+    const priv = await v.createEntry({ title: "Private", occurred: `${today}T07:00:00`, body: "- [ ] Quillfeather errand" }, { private: true });
+    const pc = await api(`/entries/${priv.id}/capture`, "POST", {});
+    assert.deepEqual(pc.data.warnings, ["To-dos and reminders aren't made from private entries."]);
+    assert.equal(pc.data.todos_created.length, 0);
+    assert.equal((await api(`/entries/${id}/capture`, "POST", {}, false)).status, 403, "needs the x-llacer header");
+  } finally {
+    await close();
+  }
+});

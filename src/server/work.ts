@@ -4,13 +4,13 @@
 import { momentKey, type LocalVault } from "../core/vault.ts";
 import type { EntryRef } from "../core/store.ts";
 import type { Entry, EntryMeta } from "../core/types.ts";
-import { ConflictError } from "../core/work.ts";
+import { captureEntry, ConflictError } from "../core/work.ts";
 import { addDays, aheadOfNow, endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
 import { TODO_SORTS, TODO_STATUSES, type TodoMeta } from "../core/todos.ts";
 import { slugify } from "../core/util.ts";
 import { plainParts } from "../shared/private-parts.ts";
 import type {
-  DayMoment, ProjectHub, ProjectPageDoc, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, WorkDraft, WorkEntry, WorkProject, WorkTodo,
+  CaptureResponse, DayMoment, ProjectHub, ProjectPageDoc, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../shared/api.ts";
 
 export interface WorkRequest {
@@ -120,7 +120,7 @@ async function today(vault: LocalVault, date: string, scope: "work" | "all" = "w
     : (m: TodoMeta) => m.due?.slice(0, 10) === date;
   const reminders: Reminder[] = open
     .filter((t) => remind(t.meta))
-    .map((t) => ({ todo: t.meta.id, title: t.meta.title, due: t.meta.due!.slice(0, 10), time: t.meta.due!.length > 10 ? t.meta.due!.slice(11, 16) : undefined, project: projectOf(vault, t.meta) }))
+    .map((t): Reminder => ({ kind: "todo", id: `todo:${t.meta.id}`, todo: t.meta.id, title: t.meta.title, due: t.meta.due!.slice(0, 10), time: t.meta.due!.length > 10 ? t.meta.due!.slice(11, 16) : undefined, project: projectOf(vault, t.meta) }))
     .sort(byWhen);
   const pressing = (m: TodoMeta) => m.priority === "P0" || m.priority === "P1" || (!!m.due && m.due.slice(0, 10) <= soon);
   const matters = (m: TodoMeta) => pressing(m) || m.todo_type === "question" || m.created.slice(0, 10) === date;
@@ -487,7 +487,12 @@ async function route(vault: LocalVault, req: WorkRequest): Promise<unknown> {
       const e = await vault.loadEntry(b);
       return await shownEntry(vault, e);
     }
+    // Autosave (PATCH) never captures: half-typed "- [ ] Sen" lines would become to-dos. The editor's Done does.
     if (PATCH && !c) return editEntry(vault, b, await req.body());
+    if (POST && c === "capture" && !d) {
+      const r = await captureEntry(vault, b);
+      return { entry: await shownEntry(vault, await vault.loadEntry(b)), todos_created: r.todos_created, reminders_created: r.reminders_created, warnings: r.warnings } satisfies CaptureResponse;
+    }
     // Deleted: moved to .llacer/trash, where it can be recovered.
     if (DELETE && !c) return { trashed: await vault.trashEntry(b) };
     if (GET && c === "history") {
@@ -512,7 +517,7 @@ async function route(vault: LocalVault, req: WorkRequest): Promise<unknown> {
     if (POST && b && c === "append") {
       const r = await vault.drafts.append(b, { end: str((await req.body()).end) });
       const e = await vault.loadEntry(r.id);
-      return { entry: await shownEntry(vault, e), todos_created: r.todos_created ?? [], warnings: r.warnings };
+      return { entry: await shownEntry(vault, e), todos_created: r.todos_created ?? [], reminders_created: r.reminders_created ?? [], warnings: r.warnings };
     }
   }
 

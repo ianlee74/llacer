@@ -126,6 +126,15 @@ for (const remote of [false, true]) {
       assert.equal(edited.status, 200, JSON.stringify(edited.data));
       await workVault().refresh();
       assert.match((await workVault().loadEntry(standup.id)).body, /legend/);
+      // Done (capture) runs in the entry's own vault.
+      await api(`/entries/${standup.id}`, "PATCH", { body: "Maps, and the legend.\n- [ ] Print the legend", expected_rev: (await api(`/entries/${standup.id}`)).data.rev });
+      const cap = await api(`/entries/${standup.id}/capture`, "POST", {});
+      assert.equal(cap.status, 200, JSON.stringify(cap.data));
+      assert.equal(cap.data.todos_created.length, 1);
+      assert.equal(cap.data.vault, "work");
+      await workVault().refresh();
+      assert.ok((await workVault().todos.all()).some((t) => t.meta.title === "Print the legend" && t.meta.about_entries?.includes(standup.id)));
+      assert.ok(!(await vaults.vault("personal").todos.all()).some((t) => t.meta.title === "Print the legend"));
 
       // A new project in the vault named.
       const p = (await api("/projects", "POST", { title: "Billing", vault: "work" })).data;
