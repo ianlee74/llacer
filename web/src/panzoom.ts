@@ -2,6 +2,7 @@
 // pointer drags, two pinch, the wheel zooms where it points, and a tap (a press that barely
 // moved) goes to whatever is under it. The drawing is a <g> transformed by `view`.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { localPoint } from "./zoom.ts";
 
 export interface View { x: number; y: number; k: number }
 type Point = { x: number; y: number };
@@ -26,10 +27,8 @@ export function usePanZoom(opts: { onTap(el: Element | null): void; minK?: numbe
     return () => ro.disconnect();
   }, []);
 
-  const local = (e: { clientX: number; clientY: number }): Point => {
-    const r = box.current!.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
-  };
+  /** In the box's own layout pixels, also when the app is zoomed (#142). */
+  const local = (e: { clientX: number; clientY: number }): Point => localPoint(e, box.current!);
   const zoomAt = (p: Point, factor: number, from: View): View => {
     const k = Math.max(minK, Math.min(maxK, from.k * factor));
     return { k, x: p.x - ((p.x - from.x) / from.k) * k, y: p.y - ((p.y - from.y) / from.k) * k };

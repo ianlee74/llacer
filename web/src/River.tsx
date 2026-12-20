@@ -11,6 +11,7 @@ import {
   api, EXPLORE_STREAMS, type ExploreItem, type ExploreStream, type RiverMilestone, type RiverResponse, type RiverSpan, type RiverYearResponse, type StreamCounts,
 } from "./api.ts";
 import { VaultDot } from "./Vaults.tsx";
+import { localPoint } from "./zoom.ts";
 
 export const STREAM_LABELS: Record<ExploreStream, string> = { people: "People", orgs: "Orgs", places: "Places", projects: "Projects", pets: "Pets", other: "Other" };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -346,7 +347,7 @@ function Stream({ data, hidden, year, onYear, onItem, gaps, reloadKey, actions }
         const px = e.shiftKey && !dx ? dy : dx;
         show((lo, hi) => { const dt = (px / PW) * (hi - lo); return [lo + dt, hi + dt]; });
       } else {
-        const p = (e.clientX - el.getBoundingClientRect().left - M.l) / PW;
+        const p = (localPoint(e, el).x - M.l) / PW; // layout pixels, also when the app is zoomed (#142)
         const f = Math.exp(dy * (e.ctrlKey || e.metaKey ? 0.004 : 0.0025));
         show((lo, hi) => { const t = lo + p * (hi - lo); return [t - (t - lo) * f, t + (hi - t) * f]; });
       }
