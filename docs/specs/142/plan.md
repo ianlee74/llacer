@@ -37,23 +37,30 @@
 
 5. **Pointer positions in drawings.** `web/src/panzoom.ts`: `local` uses `localPoint`.
    `web/src/Places.tsx`: `local` and the wheel's point use it. `web/src/Timeline.tsx`: `localX`
-   and the wheel's `clientX - rect.left` use it (x only).
-   Check, at 80 %, 100 % and 150 %, in Chrome or Edge and Firefox: in Graph, Family, Places and
-   Timeline, the wheel zooms about the point under the pointer, a drag keeps the drawing under the
-   pointer, and a two-finger pinch (if a touch screen is available) stays centred. River (which
-   isn't changed) still zooms where it points and picks the year under the pointer. A tap in Graph
-   and Family opens the node under it. If one view is right without the division (its rect is
+   and the wheel's `clientX - rect.left` use it (x only). `web/src/River.tsx`: the wheel's point
+   (~line 349) uses it (x only). River's hover and click ratios stay as they are.
+   Check, at 80 %, 100 % and 150 %, in Chrome or Edge, Firefox, the desktop app, and a phone
+   (Android Chrome or the TWA, iOS Safari if available): in Graph, Family, Places, Timeline and
+   River, the wheel zooms about the point under the pointer, a drag keeps the drawing under the
+   pointer, and a two-finger pinch (on a touch screen) stays centred. River's hover and click
+   still pick the year under the pointer. A tap in Graph and Family opens the node under it. If one view is right without the division (its rect is
    already in layout pixels), adjust `localPoint` and recheck all of them.
 
-6. **The desktop app.** Run `npm --prefix desktop start`. At 150 %: the window drags from the
-   masthead, and the masthead's controls don't sit under the window buttons. If they do, divide
-   the `.desktop .masthead` `padding-right` expression by `var(--zoom, 1)` (or whatever step 4
-   showed). Press Ctrl + = once and check that the page goes up exactly one level. If it zooms
+6. **The desktop app.** `desktop/src/main.ts`: call `win.webContents.setZoomFactor(1)` in the
+   existing `did-finish-load` handler. Run `npm --prefix desktop start`. At 80 % and at 150 %: the
+   window drags from the masthead, and the masthead's controls don't sit under the window buttons
+   (below 100 % the padding shrinks with the zoom, so check there first). If they do, divide the
+   `.desktop .masthead` `padding-right` expression by `var(--zoom, 1)` (or whatever step 4
+   showed). At 80 % the 52 px buttons overhang the masthead: check they don't cover anything
+   clickable. Press Ctrl + = once and check that the page goes up exactly one level. If it zooms
    twice (Electron's default View menu), add an application menu without the zoom roles in
-   `desktop/src/main.ts`. Otherwise leave `desktop/src/main.ts` alone.
-   Check: as above, plus Ctrl + wheel in the desktop window steps the app zoom only.
+   `desktop/src/main.ts`.
+   Check: as above, plus Ctrl + wheel in the desktop window steps the app zoom only. Zoom the
+   window natively before the change (View menu, Alt to show it), then start the new build: it
+   opens at 100 % native.
 
-7. **Layout pass at 150 %.** At 1280 px wide and at 380 px wide, go through the masthead (all its
+7. **Layout pass at 150 %.** At 1100, 1280 and 1440 px wide (just above the breakpoints, where
+   the wide layouts are tightest) and at 380 px wide, go through the masthead (all its
    buttons, with one and with several vaults), Converse with the rail, Today, Projects, Explore
    (each lens), Health, the search palette, a sheet and a dialog. Fix clipping or overlap in
    `web/src/app.css` only (`min-width: 0`, wrapping, overflow). Crowding alone is accepted.

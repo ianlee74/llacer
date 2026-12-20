@@ -11,6 +11,7 @@ files_touched:
   - web/src/panzoom.ts
   - web/src/Places.tsx
   - web/src/Timeline.tsx
+  - web/src/River.tsx
   - desktop/src/main.ts
   - test/zoom.test.ts
   - docs/ui-build-plan.md
@@ -34,10 +35,12 @@ first paint. The defaults are set out in `intent.md`. The owner hasn't confirmed
   popover. It also installs the global Ctrl + wheel and Ctrl + / − / 0 handlers.
 - `web/src/app.css`: styles for the popover, and fixes for the viewport-unit rules that zoom
   breaks (`.shell`, `.side.sheet-full`, `.desktop .masthead`).
-- `web/src/panzoom.ts`, `web/src/Places.tsx`, `web/src/Timeline.tsx`: pointer positions in the
-  drawing's own pixels, so wheel zoom, drag and pinch stay under the pointer when the app is zoomed.
-- `desktop/src/main.ts`: only if the check in plan step 6 shows the desktop window zooming twice
-  (Electron's default menu has its own Ctrl + / − / 0).
+- `web/src/panzoom.ts`, `web/src/Places.tsx`, `web/src/Timeline.tsx`, `web/src/River.tsx`:
+  pointer positions in the drawing's own pixels, so wheel zoom, drag and pinch stay under the
+  pointer when the app is zoomed.
+- `desktop/src/main.ts`: resets the window's own (native) zoom to 100 % on load. If plan step 6
+  shows the window zooming twice (Electron's default menu has its own Ctrl + / − / 0), it also sets
+  a menu without the zoom roles.
 - `test/zoom.test.ts`: unit tests for the pure parts of `zoom.ts`.
 - `docs/ui-build-plan.md`: one line next to the theme button's line.
 
@@ -120,10 +123,13 @@ first paint. The defaults are set out in `intent.md`. The owner hasn't confirmed
   the zoom factor.
 - `zoom.ts` exports `localPoint(e, el)`, which returns `{ x, y }` in the element's own layout
   pixels: `(e.clientX - r.left) / z` and `(e.clientY - r.top) / z`, where `z` is
-  `el.currentCSSZoom ?? 1`.
-- `panzoom.ts` (`local`), `Places.tsx` (`local` and the wheel's `zoomAt` point) and `Timeline.tsx`
-  (`localX` and the wheel's point) use it. River, People, Hub and Todos only compare positions or
-  use ratios of `rect.width`, so they are right as they are. Plan step 5 checks this empirically.
+  `el.currentCSSZoom`, or the current level / 100 where a browser doesn't have `currentCSSZoom`
+  (only `<html>` is zoomed, so the two agree).
+- `panzoom.ts` (`local`), `Places.tsx` (`local` and the wheel's `zoomAt` point), `Timeline.tsx`
+  (`localX` and the wheel's point) and `River.tsx` (the wheel's point at line ~349, which subtracts
+  `M.l` and divides by `PW`, both in layout pixels) use it. River's hover and click handlers
+  (~412–433), People, Hub and Todos only compare positions or use ratios of `rect.width`, so they
+  are right as they are. Plan step 5 checks this empirically.
   If a browser turns out to report the rect in layout pixels already, the helper is the only place
   to change.
 
@@ -136,13 +142,18 @@ first paint. The defaults are set out in `intent.md`. The owner hasn't confirmed
 
 ### Desktop window
 - The window's buttons are drawn over the masthead's right end with a fixed 52 px height
-  (`MASTHEAD_HEIGHT`). At 125 % and 150 % the masthead is taller (65 and 78 px). The buttons stay
-  at the top of it, which is acceptable. The masthead's right padding must still keep its controls
-  clear of the buttons (plan step 6).
-- If Electron's default menu accelerators also zoom the window on Ctrl + / − / 0 (so the page zooms
-  twice), `desktop/src/main.ts` sets an application menu without the zoom roles, and keeps
-  reload, devtools, copy and paste. If the page's `preventDefault()` is enough, the desktop
-  doesn't change.
+  (`MASTHEAD_HEIGHT`). At 125 % and 150 % the masthead is taller (65 and 78 px), and the buttons
+  stay at the top of it, which is acceptable. At 80 % and 90 % it is shorter (about 42 and 47 px),
+  so the buttons overhang its bottom edge. That is also accepted, if they don't cover anything
+  clickable. The masthead's right padding (it scales with the zoom) must keep its controls clear of
+  the buttons at every level, and most likely needs the `--zoom` divisor below 100 % (plan step 6).
+- Electron has no application menu set, so its default View menu probably zooms the window
+  natively on Ctrl + / − / 0, and may remember that zoom per origin. This isn't verified. Once the
+  page takes those keys, a native zoom set earlier could get stuck with no way back. So
+  `desktop/src/main.ts` resets it: `win.webContents.setZoomFactor(1)` on `did-finish-load`.
+- If the default menu's accelerators still fire after the page's `preventDefault()` (so the page
+  zooms twice), `desktop/src/main.ts` also sets an application menu without the zoom roles, and
+  keeps reload, devtools, copy and paste.
 
 ## Edge cases
 - **Stored junk** (`"abc"`, `"0"`, `"9999"`): 100. **`"115"`** snaps to 110, and **`"137.5"`**
@@ -164,8 +175,9 @@ first paint. The defaults are set out in `intent.md`. The owner hasn't confirmed
 - **A browser without CSS zoom** (Firefox before 126): setting `style.zoom` does nothing. The
   control still shows and stores the level. Nothing breaks.
 - **Narrow windows at 150 %:** the layout still uses the window's real width for breakpoints, so
-  between about 520 and 900 px wide some views get crowded. Plan step 7 checks the main views at
-  150 % at 1280 px and at the desktop's minimum width (380 px), and fixes any clipping it finds
+  just above each `min-width` breakpoint some views get crowded. Plan step 7 checks the main views
+  at 150 % at 1100, 1280 and 1440 px (just above the 1100 and 1440 px breakpoints, where the
+  wide layouts begin) and at the desktop's minimum width (380 px), and fixes any clipping it finds
   with `min-width: 0`, wrapping or overflow. A view that only gets crowded is accepted.
 
 ## Tests that prove it
@@ -187,7 +199,8 @@ first paint. The defaults are set out in `intent.md`. The owner hasn't confirmed
 
 `npm test`, `npm run typecheck` and the web build pass.
 
-Manual checks (plan steps 4–8), in Chrome or Edge, Firefox, and the desktop app:
+Manual checks (plan steps 4–8), in Chrome or Edge, Firefox, the desktop app (its Chromium can
+differ from the browser's), and a phone (Android Chrome or the TWA, and iOS Safari if available):
 - Each level from the popover, the keys and the wheel. Reload: same level, and no visible jump.
 - At 150 %: the masthead, Converse, Today, Projects, Explore (each lens), Health, the search
   palette and a sheet show no clipped text, no overlap and no page-level scrollbar (no
@@ -195,8 +208,11 @@ Manual checks (plan steps 4–8), in Chrome or Edge, Firefox, and the desktop ap
 - In Timeline, River, Places, Graph and Family, at 80 % and 150 %: the wheel zooms about the point
   under the pointer, a drag keeps the drawing under the pointer, and a tap opens what is under it.
   Ctrl + wheel there zooms the view and leaves the app zoom alone.
-- Desktop: the page zooms once per key press, the window drags from the masthead, and the masthead
-  controls stay clear of the window buttons.
+- Desktop, at 80 % and 150 %: the page zooms once per key press, the window drags from the
+  masthead, and the masthead controls stay clear of the window buttons. A window that had native
+  zoom before opens at 100 % native.
+- Phone: the gear and popover work, and at 150 % the pages fit the width and the drawings still
+  follow a drag and a pinch.
 
 ## Risks
 - **CSS zoom side effects (medium).** Standardized CSS zoom is newer (Chromium 128, Firefox 126).
@@ -209,7 +225,9 @@ Manual checks (plan steps 4–8), in Chrome or Edge, Firefox, and the desktop ap
 - **Wheel priority is implicit.** It relies on each drawing calling `preventDefault()` before the
   window listener. A future view that uses the wheel must do the same. `zoom.ts` has a comment
   saying so.
-- **The desktop masthead.** Electron's window buttons don't grow with the masthead, and its default
-  menu may double the keyboard zoom. Both are checked in plan step 6, with a small, contained fix.
+- **The desktop masthead.** Electron's window buttons don't grow or shrink with the masthead, and
+  its default menu may double the keyboard zoom. Both are checked in plan step 6, at 80 % and
+  150 %, with a small, contained fix. Resetting native zoom on load drops any native zoom a user
+  set as a workaround. The app zoom replaces it.
 - **Two copies of the boot logic** (`index.html` and `zoom.ts`) can drift. The test pins the levels,
   and comments in both files point at each other, as for the theme.

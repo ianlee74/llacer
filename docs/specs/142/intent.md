@@ -25,8 +25,9 @@ The owner wants:
   pattern: a per-device key, a boot script, and a cross-tab `storage` listener.
 - **There is a desktop shell.** `desktop/src/main.ts` runs the web app in an Electron window with
   no frame, and the masthead is the title bar (`.desktop` in `app.css`, `MASTHEAD_HEIGHT = 52`).
-  There is also an Android TWA (`android/`). So the app doesn't run only in a browser, and in the
-  desktop app the browser's own zoom is not something users can count on.
+  There is also an Android TWA (`android/`). So the app doesn't run only in a browser. Electron's
+  default menu may already zoom the desktop window natively (Ctrl + / − / 0); that isn't verified,
+  and it has no settings control either way.
 - Decision 0024 turned down a separate settings page. "Through settings" is read here as a small
   settings popover in the masthead, not a page.
 
