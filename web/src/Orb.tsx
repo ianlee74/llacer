@@ -1,7 +1,8 @@
 // The orb: the logo's stitched loop and clock hands, brought to life. Each state looks
 // different (listening breathes, thinking spins teal, speaking pulses), so you can tell what's
 // happening without reading. With reduced motion, states change color and dashes only.
-import { useEffect, useRef, type PointerEvent } from "react";
+import { useEffect, useRef, type CSSProperties, type PointerEvent } from "react";
+import { LONG_PRESS_MS } from "./voiceFollow.ts";
 
 export type OrbState = "idle" | "listening" | "thinking" | "speaking" | "muted";
 
@@ -10,33 +11,55 @@ const LABELS: Record<OrbState, string> = {
 };
 
 /**
- * The composer's orb. Tap to start and stop listening; hold to talk (push-to-talk) and
- * release to send.
+ * The orb is gone once voice mode opens, so the long-press's release lands on whatever is under
+ * the pointer (Explore's canvas, the voice card). That release, and the click after it, are
+ * stopped before anything sees them: they mustn't select, pan or interrupt.
+ */
+function swallowRelease() {
+  const stop = (e: Event) => { e.stopPropagation(); e.preventDefault(); };
+  const done = () => {
+    clearTimeout(safety);
+    window.removeEventListener("pointerup", released, true);
+    window.removeEventListener("pointercancel", released, true);
+    window.removeEventListener("click", stop, true);
+  };
+  // The click (if any) follows the pointerup in the same task: stop listening just after it.
+  const released = (e: Event) => { stop(e); setTimeout(done, 0); };
+  window.addEventListener("pointerup", released, true);
+  window.addEventListener("pointercancel", released, true);
+  window.addEventListener("click", stop, true);
+  const safety = window.setTimeout(done, 30_000);
+}
+
+/** The idle orb's tooltip mentions the hold, which has no keyboard equivalent on the orb itself. */
+const IDLE_TIP = "Tap to talk · hold for voice mode";
+
+/**
+ * The composer's orb. Tap to start and stop listening; hold for voice mode (it opens once the
+ * hold passes `LONG_PRESS_MS`, while the pointer is still down).
  */
 export function Orb(props: {
   state: OrbState; disabled?: boolean; title?: string;
-  onTap(): void; onHoldStart(): void; onHoldEnd(): void;
+  onTap(): void; onLongPress(): void;
 }) {
-  // `held`: this press became a hold, so the click that follows it isn't a tap.
-  const hold = useRef<{ timer?: number; held: boolean; holding: boolean }>({ held: false, holding: false });
+  // `held`: this press became a long-press, so the click that follows it isn't a tap.
+  const hold = useRef<{ timer?: number; held: boolean }>({ held: false });
   const down = (e: PointerEvent) => {
     if (props.disabled || e.button !== 0) return;
     hold.current.held = false;
-    hold.current.timer = window.setTimeout(() => {
-      hold.current.held = hold.current.holding = true;
-      props.onHoldStart();
-    }, 350);
-  };
-  const up = () => {
     clearTimeout(hold.current.timer);
-    if (hold.current.holding) {
-      hold.current.holding = false;
-      props.onHoldEnd();
-    }
+    hold.current.timer = window.setTimeout(() => {
+      hold.current.held = true;
+      swallowRelease();
+      props.onLongPress();
+    }, LONG_PRESS_MS);
   };
+  const up = () => clearTimeout(hold.current.timer);
+  useEffect(() => () => clearTimeout(hold.current.timer), []);
+  const label = props.title ?? LABELS[props.state];
   return (
     <button type="button" className="orb" data-state={props.state} disabled={props.disabled}
-      aria-label={props.title ?? LABELS[props.state]} title={props.title ?? LABELS[props.state]}
+      aria-label={label} title={props.title === undefined && props.state === "idle" ? IDLE_TIP : label}
       onPointerDown={down} onPointerUp={up} onPointerLeave={up} onPointerCancel={up}
       onClick={() => {
         if (hold.current.held) hold.current.held = false;
@@ -60,7 +83,11 @@ const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").match
  * Voice mode's big orb: 40 stitches running counter-clockwise, like the logo, whose radius
  * follows the voice. `energy` is bumped (to 1) on each word heard or spoken and decays.
  */
-export function LoopOrb({ state, energy }: { state: OrbState; energy: { current: number } }) {
+export function LoopOrb({ state, energy, ring }: {
+  state: OrbState; energy: { current: number };
+  /** A thin ring that drains (silence confirms a save): `--from` (0–100 drained) and `--left` (its duration); a new `key` restarts it. */
+  ring?: { style: CSSProperties; key: number };
+}) {
   const loop = useRef<SVGPathElement>(null);
   const hands = useRef<SVGPathElement>(null);
   const stateRef = useRef(state);
@@ -106,6 +133,7 @@ export function LoopOrb({ state, energy }: { state: OrbState; energy: { current:
         <circle className="face" cx="120" cy="120" r="54" />
         <path className="hands" ref={hands} d="M120 120 V88 M120 120 L98 134" />
         <circle className="nowdot" cx="120" cy="120" r="6" />
+        {ring && <circle key={ring.key} className="confirm" cx="120" cy="120" r="116" pathLength={100} style={ring.style} />}
       </svg>
     </div>
   );

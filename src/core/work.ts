@@ -7,13 +7,13 @@
 //   templates/<slug>.md                                 templates (the built-ins need no file)
 //   topics/projects/<project>/<page>.md                 project pages (not topics: the index skips them)
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, stat, unlink } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rmdir, stat, unlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { parseDoc, stringifyDoc, wikilinks } from "./frontmatter.ts";
 import { decryptText, encryptText } from "./crypto.ts";
-import { localIso, pathStamp } from "./time.ts";
-import { atomicWrite, slugify, toPosix, ulid, uniq } from "./util.ts";
+import { endBeforeStart, localIso, normalizeDate, pathStamp, whenText } from "./time.ts";
+import { atomicWrite, isGuideFile, safeSlug, slugify, toPosix, ulid, uniq } from "./util.ts";
 import type { LocalVault } from "./vault.ts";
 
 export const HISTORY_DIR = ".llacer/history";
@@ -135,7 +135,7 @@ export interface DraftMeta {
 
 export interface Draft { meta: DraftMeta; body: string; rev: string }
 
-export type DraftPatch = Partial<Pick<DraftMeta, "title" | "type" | "project" | "view" | "conversation">> & { body?: string; expected_rev?: string };
+export type DraftPatch = Partial<Pick<DraftMeta, "title" | "type" | "project" | "view" | "conversation" | "started">> & { body?: string; expected_rev?: string };
 
 /** Drafts autosave into the vault and become an entry on Append. Public entries only. */
 export class Drafts {
@@ -205,7 +205,13 @@ export class Drafts {
     }
     if (patch.project) this.checkProject(patch.project);
     if (patch.conversation && !/^[\w-]{1,100}$/.test(patch.conversation)) throw new Error("Not a conversation id.");
+    let started: string | undefined;
+    if (patch.started !== undefined && patch.started !== null) {
+      started = normalizeDate(String(patch.started));
+      if (!started.includes("T")) throw new Error("Give the start a time.");
+    }
     for (const k of ["title", "type", "project", "view", "conversation"] as const) if (patch[k] !== undefined) (d.meta as any)[k] = patch[k] || undefined;
+    if (started) d.meta.started = started;
     d.meta.title ??= "";
     if (patch.body !== undefined) d.body = patch.body;
     d.meta.saved = localIso();
@@ -226,8 +232,17 @@ export class Drafts {
     const d = await this.get(id);
     if (!d.body.trim() && !d.meta.title.trim()) throw new Error("The draft is empty.");
     const title = d.meta.title.trim() || firstLine(d.body) || "Untitled";
+    let end: string;
+    if (opts.end) {
+      end = normalizeDate(opts.end);
+      if (endBeforeStart(d.meta.started, end)) throw new Error(`The end (${whenText(end)}) is before the start (${whenText(d.meta.started)}).`);
+    } else {
+      // Now, or the start if it was set a little ahead: the end never comes before the start.
+      const now = localIso();
+      end = endBeforeStart(d.meta.started, now) ? d.meta.started : now;
+    }
     const res = await this.vault.createEntry({
-      title, body: d.body, occurred: d.meta.started, end: opts.end ?? localIso(), type: d.meta.type, project: d.meta.project,
+      title, body: d.body, occurred: d.meta.started, end, type: d.meta.type, project: d.meta.project,
     });
     const todos: string[] = [];
     for (const item of openTasks(d.body)) {
@@ -297,7 +312,7 @@ export class Templates {
     try {
       names = await readdir(this.vault.p(TEMPLATES_DIR));
     } catch { /* none yet */ }
-    for (const n of names.filter((n) => n.endsWith(".md") && !n.startsWith("."))) {
+    for (const n of names.filter((n) => n.endsWith(".md") && !n.startsWith(".") && !isGuideFile(n))) {
       const t = await this.read(n.slice(0, -3));
       if (t) own.set(t.slug, t);
     }
@@ -323,9 +338,11 @@ export class Templates {
   /** Creates or changes a template (changing a built-in saves your own copy). */
   async save(input: { slug?: string; name: string; type?: string; project?: string; panel?: boolean; body: string }): Promise<Template> {
     if (!input.name?.trim()) throw new Error("A template needs a name.");
-    const slug = input.slug ? slugify(input.slug, 60) : slugify(input.name, 60);
+    const slug = safeSlug(input.slug ? slugify(input.slug, 60) : slugify(input.name, 60));
     if (!slug) throw new Error("A template needs a name with letters or digits.");
-    const meta = Object.fromEntries(Object.entries({ name: input.name.trim(), type: input.type || undefined, project: input.project || undefined, panel: input.panel || undefined }).filter(([, v]) => v !== undefined));
+    const before = existsSync(this.file(slug)) ? parseDoc<any>(await readFile(this.file(slug), "utf8")).meta : {};
+    const own = Object.fromEntries(Object.entries({ name: input.name.trim(), type: input.type || undefined, project: input.project || undefined, panel: input.panel || undefined }).filter(([, v]) => v !== undefined));
+    const meta = { ...own, ...otherFields(before, TEMPLATE_KEYS) };
     await mkdir(this.vault.p(TEMPLATES_DIR), { recursive: true });
     await atomicWrite(this.file(slug), stringifyDoc(meta, input.body));
     return (await this.read(slug))!;
@@ -383,7 +400,7 @@ export class ProjectPages {
       throw err;
     }
     const pages: PageMeta[] = [];
-    for (const n of names.filter((n) => n.endsWith(".md") && !n.startsWith("."))) {
+    for (const n of names.filter((n) => n.endsWith(".md") && !n.startsWith(".") && !isGuideFile(n))) {
       const p = await this.read(project, n.slice(0, -3)).catch(() => null);
       if (p) pages.push({ slug: p.slug, title: p.title, order: p.order, created: p.created, updated: p.updated });
     }
@@ -391,9 +408,14 @@ export class ProjectPages {
   }
 
   private async read(project: string, page: string): Promise<ProjectPage> {
+    return this.readAt(this.dir(project), project, page);
+  }
+
+  private async readAt(dir: string, project: string, page: string): Promise<ProjectPage> {
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(page)) throw new Error(`No page "${page}".`);
     let text: string;
     try {
-      text = await readFile(this.file(project, page), "utf8");
+      text = await readFile(path.join(dir, `${page}.md`), "utf8");
     } catch {
       throw new Error(`No page "${page}" in ${project}.`);
     }
@@ -404,6 +426,7 @@ export class ProjectPages {
       created: String(meta.created ?? ""), updated: String(meta.updated ?? ""), body, rev: "",
     };
     p.rev = revOf(pageMeta(p), body);
+    pageExtras.set(p, otherFields(meta, PAGE_KEYS));
     return p;
   }
 
@@ -414,7 +437,7 @@ export class ProjectPages {
   async create(project: string, input: { title: string; body?: string }): Promise<ProjectPage> {
     if (!input.title?.trim()) throw new Error("A page needs a title.");
     const pages = await this.list(project);
-    const base = slugify(input.title, 60) || "page";
+    const base = safeSlug(slugify(input.title, 60) || "page");
     let slug = base;
     for (let i = 2; pages.some((p) => p.slug === slug); i++) slug = `${base}-${i}`;
     const now = localIso();
@@ -430,7 +453,7 @@ export class ProjectPages {
       throw new ConflictError(`This page was changed somewhere else (saved ${p.updated}).`, p.rev);
     }
     if (patch.body !== undefined && patch.body !== p.body) {
-      await this.vault.history.keep(`pages/${project}/${page}`, stringifyDoc(pageMeta(p), p.body));
+      await this.vault.history.keep(`pages/${project}/${page}`, stringifyDoc({ ...pageMeta(p), ...pageExtras.get(p) }, p.body));
       p.body = patch.body;
     }
     if (patch.title !== undefined) {
@@ -474,9 +497,134 @@ export class ProjectPages {
   }
 
   private async write(project: string, p: ProjectPage) {
-    await mkdir(this.dir(project), { recursive: true });
-    await atomicWrite(this.file(project, p.slug), stringifyDoc(pageMeta(p), p.body));
+    await this.writeAt(this.dir(project), p);
   }
+
+  private async writeAt(dir: string, p: ProjectPage) {
+    await mkdir(dir, { recursive: true });
+    await atomicWrite(path.join(dir, `${p.slug}.md`), stringifyDoc({ ...pageMeta(p), ...pageExtras.get(p) }, p.body));
+  }
+
+  // --- A topic's pages when it's merged or deleted ---------------------------------------------
+  // Read straight from topics/projects/<slug>/, whatever the topic's type: it may be mid-merge.
+
+  private rawDir(slug: string) {
+    // Any topic's slug (a file another app wrote may not be slugify's), but never a path.
+    if (!slug || /[\\/\0]|^\.\.?$/.test(slug)) throw new Error(`Not a topic slug: "${slug}".`);
+    return this.vault.p("topics", "projects", slug);
+  }
+
+  private async names(dir: string): Promise<string[]> {
+    try {
+      return await readdir(dir);
+    } catch (err: any) {
+      if (err.code === "ENOENT" || err.code === "ENOTDIR") return [];
+      throw err;
+    }
+  }
+
+  /** A topic's pages (the *.md files in topics/projects/<slug>/), in page order. */
+  async pagesIn(slug: string): Promise<ProjectPage[]> {
+    const dir = this.rawDir(slug);
+    const pages: ProjectPage[] = [];
+    for (const n of (await this.names(dir)).filter((n) => n.endsWith(".md") && !n.startsWith(".") && !isGuideFile(n))) {
+      const p = await this.readAt(dir, slug, n.slice(0, -3)).catch(() => null);
+      if (p) pages.push(p);
+    }
+    return pages.sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+  }
+
+  /**
+   * Moves topic `from`'s pages, with their history, to `into` (merging topics): after `into`'s own
+   * pages, in their order. A slug `into` already has gets -2, -3… Other files in the folder come
+   * along, a clashing name getting a unique suffix (a clashing folder guide goes to the trash).
+   * With `dry_run`, only says what would happen.
+   */
+  async adopt(from: string, into: string, opts: { dry_run?: boolean } = {}): Promise<{ pages: { from: string; to: string; renamed: boolean }[]; warnings: string[] }> {
+    const src = this.rawDir(from), dst = this.rawDir(into);
+    const names = await this.names(src);
+    const incoming = await this.pagesIn(from);
+    const own = await this.pagesIn(into);
+    const there = new Set(await this.names(dst));
+    const taken = new Set(own.map((p) => p.slug));
+    const last = own.at(-1)?.order ?? 0;
+    const plan = incoming.map((p, i) => {
+      let slug = p.slug;
+      for (let n = 2; taken.has(slug) || there.has(`${slug}.md`); n++) slug = `${p.slug}-${n}`;
+      taken.add(slug);
+      return { page: p, to: slug, order: last + 10 * (i + 1) };
+    });
+    const pageFiles = new Set(incoming.map((p) => `${p.slug}.md`));
+    const others = names.filter((n) => !pageFiles.has(n));
+    const warnings: string[] = [];
+    const pages = plan.map((x) => ({ from: x.page.slug, to: x.to, renamed: x.to !== x.page.slug }));
+    for (const n of others) {
+      if (there.has(n)) warnings.push(`"${n}" in topics/projects/${from}/ has the same name as a file in ${into}'s; ${isGuideFile(n) ? "it goes to the trash" : "it is kept under a new name"}.`);
+    }
+    if (opts.dry_run) return { pages, warnings };
+    const hist = (project: string, page?: string) => this.vault.p(HISTORY_DIR, "pages", project, ...(page ? [page] : []));
+    if (names.length) await mkdir(dst, { recursive: true });
+    for (const x of plan) {
+      const p = x.page, was = p.slug;
+      p.slug = x.to;
+      p.order = x.order;
+      await this.writeAt(dst, p);
+      await unlink(path.join(src, `${was}.md`));
+      await moveHistory(hist(from, was), hist(into, x.to));
+    }
+    for (const n of others) {
+      let dest = path.join(dst, n);
+      if (existsSync(dest)) {
+        if (isGuideFile(n)) {
+          await this.vault.trashFile(toPosix(path.relative(this.vault.root, path.join(src, n))), `pages/${from}`);
+          continue;
+        }
+        dest = path.join(dst, n.replace(/^([^.]+)/, `$1-${ulid()}`));
+      }
+      await rename(path.join(src, n), dest);
+    }
+    await rmdir(src).catch(() => {});
+    await rmdir(hist(from)).catch(() => {}); // left when pages deleted earlier still have history there
+    return { pages, warnings };
+  }
+
+  /** Moves a topic's pages, their folder and their history to the trash (deleting the topic). Returns what was trashed. */
+  async trashAll(slug: string): Promise<string[]> {
+    const dir = this.rawDir(slug);
+    const trashed: string[] = [];
+    for (const n of await this.names(dir)) {
+      trashed.push(await this.vault.trashFile(toPosix(path.relative(this.vault.root, path.join(dir, n))), `pages/${slug}`));
+    }
+    const hist = `${HISTORY_DIR}/pages/${slug}`;
+    if (existsSync(this.vault.p(hist))) trashed.push(await this.vault.trashFile(hist, "page-history"));
+    await rmdir(dir).catch(() => {});
+    return trashed;
+  }
+}
+
+/** Moves a page's history folder; into an existing one, version by version (-2… on a clash). */
+async function moveHistory(from: string, to: string) {
+  if (!existsSync(from)) return;
+  if (!existsSync(to)) {
+    await mkdir(path.dirname(to), { recursive: true });
+    await rename(from, to);
+    return;
+  }
+  for (const n of await readdir(from)) {
+    const m = /^(.*?)((?:\.md)?(?:\.age)?)$/.exec(n)!;
+    let dest = path.join(to, n);
+    for (let i = 2; existsSync(dest); i++) dest = path.join(to, `${m[1]}-${i}${m[2]}`);
+    await rename(path.join(from, n), dest);
+  }
+  await rmdir(from).catch(() => {});
+}
+
+// Fields another app wrote on a template or page, kept when llacer saves it (docs/brain-vault-spec.md §10.1).
+const TEMPLATE_KEYS = ["name", "type", "project", "panel"];
+const PAGE_KEYS = ["title", "order", "created", "updated"];
+const pageExtras = new WeakMap<ProjectPage, Record<string, unknown>>();
+function otherFields(meta: Record<string, unknown>, own: string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(meta).filter(([k, v]) => !own.includes(k) && v !== undefined && v !== null));
 }
 
 const pageMeta = (p: ProjectPage) => ({ title: p.title, order: p.order, created: p.created, updated: p.updated });

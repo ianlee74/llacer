@@ -33,6 +33,8 @@ export function toolResultEvent(vault: LocalVault, tool: string, args: any, outc
     case "create_entry":
       // While locked, a new private entry isn't readable: the title comes from the call.
       return { ...event, change: "created", ref: entry(r.id, { title: args.title, private: vault.getEntry(r.id) ? undefined : true }) };
+    case "append_draft":
+      return { ...event, change: "created", ref: entry(r.id) };
     case "append_to_entry":
     case "edit_entry":
     case "update_entry_meta":
@@ -58,6 +60,52 @@ export function toolResultEvent(vault: LocalVault, tool: string, args: any, outc
 }
 
 const UNLOCK_TOOLS = new Set(["request_unlock", "unlock_status", "lock"]);
+
+/**
+ * Reads that don't count as reading private data. prepare_entry runs on every journal turn and
+ * lists the day's private entries only so Claude can spot a continuation; counting it would keep
+ * almost every journal read-back on such a day from being read aloud.
+ */
+const NOT_PRIVATE_READS = new Set(["prepare_entry", ...UNLOCK_TOOLS]);
+
+/** An in-place private part with its text (`<private id="…">`), not the locked placeholder (`<private id="…"/>`). */
+const OPEN_PART = /<private(?:\s[^>]*)?(?<!\/)>/;
+
+/**
+ * Whether a finished call's result holds decrypted private data, so what Claude says after it
+ * shouldn't be read aloud unless the user allowed it (the `private_read` event). Errs broad:
+ * - an item marked `"private": true` (a private entry read or listed);
+ * - an in-place private part with its text;
+ * - a topic's `private` object (ID numbers, private notes) with something in it;
+ * - a search hit of kind "private" or "contact" (private notes and ID numbers), or a journal hit
+ *   on an entry with private parts (its snippet may come from one);
+ * - any item whose `id` (or `entry_id`) is a private entry, flagged or not (connections).
+ * Writes (a `change` in their tool_result) don't count: what they say back is what the user said.
+ */
+export function readsPrivate(vault: LocalVault, tool: string, args: any, outcome: ToolOutcome): boolean {
+  if (!outcome.ok || NOT_PRIVATE_READS.has(tool) || !vault.session.unlocked) return false;
+  if (toolResultEvent(vault, tool, args, outcome).change) return false;
+  const hasContent = (v: unknown): boolean =>
+    typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.some(hasContent) : v !== null && typeof v === "object" ? Object.values(v).some(hasContent) : typeof v === "number" || v === true;
+  const meta = (id: unknown): any => (typeof id === "string" && id ? vault.getEntry(id)?.meta : undefined);
+  const sealed = (id: unknown) => !!meta(id)?.private_parts;
+  // Some results name a private entry without saying so (connections' "recent" entries).
+  const privateEntry = (o: Record<string, unknown>) => meta(o.id)?.private === true || meta(o.entry_id)?.private === true;
+  const walk = (v: unknown, depth: number): boolean => {
+    if (depth > 12) return false;
+    if (typeof v === "string") return OPEN_PART.test(v);
+    if (Array.isArray(v)) return v.some((x) => walk(x, depth + 1));
+    if (v === null || typeof v !== "object") return false;
+    const o = v as Record<string, unknown>;
+    if (o.private === true) return true;
+    if (o.private && typeof o.private === "object" && !(o.private as any).locked && hasContent(o.private)) return true;
+    if (o.kind === "private" || o.kind === "contact") return true;
+    if (privateEntry(o)) return true;
+    if (tool === "search" && o.kind === "journal" && sealed(o.id)) return true;
+    return Object.entries(o).some(([k, x]) => k !== "private" && walk(x, depth + 1));
+  };
+  return walk(outcome.result, 0);
+}
 
 /**
  * Tools that read across entries and silently skip private ones while locked. What a private

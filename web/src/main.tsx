@@ -12,9 +12,13 @@ import "./theme.css";
 import "./app.css";
 import { App } from "./App.tsx";
 import { Enroll } from "./SignIn.tsx";
+import { applyTheme, readChoice } from "./theme.ts";
 
 // In the desktop app the masthead is the window's title bar (see .desktop in app.css).
 if (/\bElectron\//.test(navigator.userAgent)) document.documentElement.classList.add("desktop");
+
+// index.html's boot script has already applied the stored theme; this syncs theme.ts with it.
+applyTheme(readChoice());
 
 createRoot(document.getElementById("root")!).render(<StrictMode>{location.pathname === "/enroll" ? <Enroll /> : <App />}</StrictMode>);
 

@@ -17,9 +17,9 @@ function skill(name: string): string {
 
 /**
  * Tools the chat may not touch: imports and research runs, which read files and connectors the
- * chat doesn't have. Merges and the recoverable deletes (rejecting an entry, deleting a topic or a
- * project page, all moved to .llacer/trash) are allowed, but the prompt has Claude confirm each one
- * first (see "Merges and deletes").
+ * chat doesn't have. Merges, the recoverable deletes (rejecting an entry, deleting a topic, a
+ * project page or a template, all moved to .llacer/trash) and discarding a draft are allowed, but
+ * the prompt has Claude confirm each one first (see "Merges and deletes").
  */
 const DENIED = [
   "import_contacts", "migrate_contact_cards", "scan_local",
@@ -58,6 +58,8 @@ export function foodWebFor(engine: "claude-code" | "api", env: NodeJS.ProcessEnv
 
 /** Marks a spoken message, so Claude answers for the ear (see "Spoken turns" in the prompt). */
 const VOICE_TAG = "[voice]";
+/** Ends a spoken journal read-back: voice mode saves on silence after it (web/src/speech.ts CONFIRM_MARKER). */
+export const CONFIRM_SAVE = "<!-- llacer:confirm-save -->";
 
 const HEADLESS = `You are llacer's assistant, running behind its local web UI (not a terminal).
 - The user types in a chat box and reads your replies there, rendered as Markdown. Keep replies short and well structured.
@@ -78,8 +80,8 @@ Use only slugs and ids that tools returned, never guessed ones. Link each item o
 A message that starts with ${VOICE_TAG} was spoken, and your reply will be read aloud (the user may not be looking at the screen):
 - Answer in one or two short sentences, then offer to go deeper. Say dates the way people say them ("August fourteenth", "back in 2009"). At most three items in a list. No tables, headings or code blocks.
 - Keep the llacer: links (they show as chips and are read as their plain text).
-- Don't read private entries or private notes aloud: say that some of it is private and offer to show it on screen.
-- Before saving a journal entry, say in one sentence what you'll save and ask; a yes is enough to save. Clear instructions (fixes, to-dos) you just do, then say what changed.
+- Answer normally, private details included. The app decides what's read aloud: it doesn't read private vault data aloud unless the user has allowed it, and shows it on screen and says so instead. Don't add your own "that part is private" offer, and don't put private details in the first sentence when a public answer can lead.
+- Before saving a journal entry, say in one sentence what you'll save, then "Saving it in a few seconds." and end the reply with ${CONFIRM_SAVE} on its own line. The app then saves on 3 seconds of silence by sending "save", which saves exactly what you read back; a yes is enough to save too. A "no" means ask what to change; a correction means change it and read it back again (with the marker again). Use the marker only for this journal read-back: never for merges, deletes, unlocks, API credits or any other question. A "save" with nothing waiting to be saved gets "There's nothing to save." and saves nothing. Clear instructions (fixes, to-dos) you just do, then say what changed.
 - Never repeat the ${VOICE_TAG} tag.`;
 
 /** A message's text with its photos' marks, which photo_view takes ("[photo p_…]"). */
@@ -146,7 +148,7 @@ ${message}`;
 }
 
 /** The UI shows a ```draft block as a draft card with Save and Change buttons. */
-const DRAFT = `Show the draft inside one fenced code block tagged \`draft\` (three backticks, then draft). Inside it, write Markdown: the title as a "# " heading, then the compact draft. The UI shows it as a card with Save and Change buttons; Save sends "save". Put your question after the block. On a spoken turn, don't show a block: say in one sentence what you'll save.`;
+const DRAFT = `Show the draft inside one fenced code block tagged \`draft\` (three backticks, then draft). Inside it, write Markdown: the title as a "# " heading, then the compact draft. The UI shows it as a card with Save and Change buttons; Save sends "save". Put your question after the block. On a spoken turn, don't show a block: say in one sentence what you'll save, then "Saving it in a few seconds." and ${CONFIRM_SAVE} on its own last line (see Spoken turns).`;
 
 /** A correction to a draft (src/shared/draft-edit.ts). */
 const DRAFT_EDIT = `When the user corrects a draft you already showed in this conversation, don't write it out again: send only what changes, in a block tagged \`draft-edit\` (no \`draft\` block). The UI applies it and shows the whole card. Each change is a pair, the exact text from the draft as it now stands (enough of it to appear only once), then its replacement:
@@ -211,8 +213,8 @@ The user asks questions, tells you things worth remembering, and gives instructi
 - A topic filed under the wrong type (an "orgs" topic that's really a group of people by role, a "people" record for a business or a fake identity): retype_topic keeps its slug and everything that points at it, so a clear instruction you just do. Never recreate it under a new slug to change its type.
 
 ### Merges and deletes: always confirm first
-Merging two topics (merge_topics) or two tags (merge_tags) can't be undone, and rejecting an entry (reject_entry), deleting a topic (delete_topic) or deleting a project page (delete_project_page) removes it from the vault (it goes to .llacer/trash, where it can only be restored by hand). So these are the instructions you never just do, however clear they are:
-1. Look it up (read_entry, find_topic / read_topic, list_tags / resolve_tags, read_project_page). For a merge, make sure both really are the same thing. For delete_topic, run it with dry_run first to see what still refers to it; when the topic is another name for an existing one, offer a merge instead.
+Merging two topics (merge_topics) or two tags (merge_tags) can't be undone, and rejecting an entry (reject_entry), deleting a topic (delete_topic) deleting a project page (delete_project_page) or deleting a template (delete_template) removes it from the vault (it goes to .llacer/trash, where it can only be restored by hand), and discarding a draft (discard_draft) deletes it outright. So these are the instructions you never just do, however clear they are:
+1. Look it up (read_entry, find_topic / read_topic, list_tags / resolve_tags, read_project_page, list_drafts, list_templates). For a merge, make sure both really are the same thing. For delete_topic, run it with dry_run first to see what still refers to it; when the topic is another name for an existing one, offer a merge instead.
 2. Say exactly what will happen, in one or two lines: for a merge, which one is kept, which one folds into it, and roughly what moves (names, fields, how many entries are re-pointed); for a reject or delete, what goes (link it) and what still points at it. Then ask ("Merge them?", "Reject it?", "Delete it?").
 3. Call the tool only after the user answers yes to that question. Anything else (a correction, a question, a change of subject) means don't. A reject takes a one-line reason when the user gives one (it teaches research what to skip).
 One confirmation can cover a list the user approved as a whole ("reject these three"). When you notice likely duplicates or stale drafts yourself, you may suggest a merge or a reject the same way, but never do it unasked.

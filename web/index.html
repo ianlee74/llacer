@@ -11,6 +11,18 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>llacer</title>
+    <script>
+      // The device's theme choice, applied before the first paint (and on SignIn/Enroll).
+      // Keep in step with web/src/theme.ts: the key, the values and the colours (--bg in theme.css).
+      try {
+        var t = localStorage.getItem("llacer.theme");
+        if (t === "dark" || t === "light") {
+          document.documentElement.dataset.theme = t;
+          var bg = t === "dark" ? "#0D0F22" : "#F4F1EC";
+          document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) { m.content = bg; });
+        }
+      } catch (e) { /* private window: follow the system */ }
+    </script>
   </head>
   <body>
     <div id="root"></div>

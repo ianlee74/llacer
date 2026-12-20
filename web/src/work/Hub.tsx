@@ -1,13 +1,13 @@
 // A project hub: Overview, History and To-dos, then the project's own pages (Goals, a Mermaid
 // diagram, a decision log…). Pages are edited in place (Edit, Split, View), can be renamed,
 // moved and deleted, and keep their earlier text.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, type ProjectHub, type ProjectPageDoc, type WorkEntry, type WorkProject } from "../api.ts";
 import { Chip, Markdown } from "../Markdown.tsx";
 import type { WorkTab } from "../router.ts";
 import { MdEditor, SaveBadge, useAutosave, type EditMode } from "./Editor.tsx";
 import { EntryCard } from "./Entries.tsx";
-import { TodoList } from "./Todos.tsx";
+import { TodoList, dueLabel, prioLabel } from "./Todos.tsx";
 import { VaultNames, useVaults } from "../Vaults.tsx";
 
 const day = (iso?: string) => (iso ? iso.slice(0, 10) : "");
@@ -21,16 +21,28 @@ const PAGE_KINDS = [
   { title: "Blank page", body: "" },
 ];
 
-export function Hub({ slug, tab, projects, reloadKey, go, onChanged }: {
+export function Hub({ slug, tab, week, projects, reloadKey, go, onChanged }: {
   slug: string; tab?: WorkTab; projects: WorkProject[]; reloadKey: string;
-  go(tab: WorkTab): void; onChanged(): void;
+  /** History's week (its Monday), picked on the sparkline. */
+  week?: string;
+  go(tab: WorkTab, week?: string): void; onChanged(): void;
 }) {
   const [hub, setHub] = useState<ProjectHub | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [menu, setMenu] = useState(false);
+  // Dragging a page tab: which one, and where it would land.
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ slug: string; side: "before" | "after" } | null>(null);
+  const dragged = useRef(false);
   const { mixed } = useVaults();
   const load = () => api.work.hub(slug).then((h) => { setHub(h); setError(""); }, (e) => setError(e.message));
-  useEffect(() => { setHub(null); void load(); }, [slug, reloadKey]);
+  useEffect(() => { setHub(null); setNotice(""); void load(); }, [slug, reloadKey]);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(""), 8000);
+    return () => clearTimeout(t);
+  }, [notice]);
   // On a narrow screen the tabs scroll: keep the open one in view.
   const tabKey = typeof tab === "object" ? tab.page : tab;
   useEffect(() => {
@@ -51,6 +63,48 @@ export function Hub({ slug, tab, projects, reloadKey, go, onChanged }: {
     go({ page: p.slug });
   }
 
+  /** Saves a new page order: the tabs move at once, and go back (with a notice) if it fails. */
+  async function orderPages(order: string[], focus?: string) {
+    if (!hub) return;
+    const before = hub.pages;
+    if (order.join("/") === before.map((p) => p.slug).join("/")) return;
+    const bySlug = new Map(before.map((p) => [p.slug, p]));
+    const refocus = () => focus && requestAnimationFrame(() => document.querySelector<HTMLElement>(`.hubtabs [data-page="${CSS.escape(focus)}"]`)?.focus());
+    setHub({ ...hub, pages: order.map((s) => bySlug.get(s)!) });
+    setNotice("");
+    refocus();
+    try {
+      await api.work.orderPages(slug, order);
+      void load();
+    } catch (err) {
+      setHub((h) => h && { ...h, pages: before });
+      setNotice(`Couldn't save the page order: ${(err as Error).message}`);
+      refocus();
+    }
+  }
+
+  const pageSlugs = hub.pages.map((p) => p.slug);
+  function endDrag() {
+    setDragging(null);
+    setDrop(null);
+    setTimeout(() => { dragged.current = false; }, 50); // the click that may follow a drag isn't a click
+  }
+  function dropOn(target: string, side: "before" | "after") {
+    if (!dragging || dragging === target) return;
+    const order = pageSlugs.filter((s) => s !== dragging);
+    order.splice(order.indexOf(target) + (side === "after" ? 1 : 0), 0, dragging);
+    void orderPages(order);
+  }
+  function moveKey(e: KeyboardEvent, page: string) {
+    if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    e.preventDefault();
+    const i = pageSlugs.indexOf(page), j = i + (e.key === "ArrowLeft" ? -1 : 1);
+    if (j < 0 || j >= pageSlugs.length) return;
+    const order = [...pageSlugs];
+    [order[i], order[j]] = [order[j], order[i]];
+    void orderPages(order, page);
+  }
+
   return (
     <div className="hub" data-tab={typeof current === "string" ? current : "page"}>
       <div className="hub-head">
@@ -67,13 +121,17 @@ export function Hub({ slug, tab, projects, reloadKey, go, onChanged }: {
           <span><b>{hub.open_todos}</b> open to-dos</span><span><b>{hub.pages.length}</b> pages</span>
         </div>
         {current === "overview" && (
-          <div className="spark" aria-label={`Entries per week, the last 26 weeks: ${hub.weeks.map((w) => w.count).join(", ")}`} role="img">
-            <svg viewBox="0 0 260 40" preserveAspectRatio="none">
-              {hub.weeks.map((w, i) => {
-                const h = w.count ? 4 + (w.count / max) * 34 : 1.5;
-                return <rect key={w.week} x={i * 10 + 1} width={8} y={40 - h} height={h} rx={2} className={w.count ? "on" : ""}><title>{`Week of ${w.week}: ${w.count}`}</title></rect>;
+          <div className="spark" role="group" aria-label="Entries per week, the last 26 weeks. Pick a week to see its entries.">
+            <div className="spark-bars">
+              {hub.weeks.map((w) => {
+                const h = w.count ? 10 + (w.count / max) * 85 : 4; // % of the column
+                const name = w.count ? `Week of ${w.week}: ${w.count} entr${w.count === 1 ? "y" : "ies"}. Show them in History` : `Week of ${w.week}: no entries`;
+                return (
+                  <button key={w.week} type="button" className={`spark-bar${w.count ? " on" : ""}`} disabled={!w.count} aria-label={name} title={name}
+                    onClick={() => go("history", w.week)}><span style={{ height: `${h}%` }} /></button>
+                );
               })}
-            </svg>
+            </div>
             <div className="spark-axis"><span>{hub.weeks[0]?.week}</span><span>this week</span></div>
           </div>
         )}
@@ -86,7 +144,27 @@ export function Hub({ slug, tab, projects, reloadKey, go, onChanged }: {
             </button>
           ))}
           {hub.pages.map((p) => (
-            <button key={p.slug} type="button" role="tab" aria-selected={pageSlug === p.slug} onClick={() => go({ page: p.slug })}>{p.title}</button>
+            <button key={p.slug} type="button" role="tab" aria-selected={pageSlug === p.slug} data-page={p.slug} title="Drag, or Alt ← / → to move" draggable
+              className={[dragging === p.slug && "dragging", drop?.slug === p.slug && `drop-${drop.side}`].filter(Boolean).join(" ") || undefined}
+              onClick={() => { if (!dragged.current) go({ page: p.slug }); }}
+              onKeyDown={(e) => moveKey(e, p.slug)}
+              onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", p.slug); dragged.current = true; setDragging(p.slug); }}
+              onDragOver={(e) => {
+                if (!dragging || dragging === p.slug) { if (drop) setDrop(null); return; }
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                const r = e.currentTarget.getBoundingClientRect();
+                const side = e.clientX < r.left + r.width / 2 ? "before" : "after";
+                if (drop?.slug !== p.slug || drop.side !== side) setDrop({ slug: p.slug, side });
+              }}
+              onDragLeave={() => { if (drop?.slug === p.slug) setDrop(null); }}
+              onDrop={(e) => {
+                e.preventDefault();
+                const r = e.currentTarget.getBoundingClientRect();
+                dropOn(p.slug, e.clientX < r.left + r.width / 2 ? "before" : "after");
+                endDrag();
+              }}
+              onDragEnd={endDrag}>{p.title}</button>
           ))}
         </div>
         <div className="addpage-wrap">
@@ -99,8 +177,9 @@ export function Hub({ slug, tab, projects, reloadKey, go, onChanged }: {
         </div>
       </div>
       <div className="hub-body">
+        {notice && <p className="error hub-notice" role="alert">{notice}</p>}
         {current === "overview" && <Overview hub={hub} go={go} />}
-        {current === "history" && <History slug={slug} projects={projects} onChanged={onChanged} />}
+        {current === "history" && <History slug={slug} week={week} projects={projects} onChanged={onChanged} onClearWeek={() => go("history")} />}
         {current === "todos" && <div className="hubsec"><TodoList project={slug} projects={projects} reloadKey={reloadKey} /></div>}
         {pageSlug && <PageView key={pageSlug} project={slug} page={pageSlug} pages={hub.pages.map((p) => p.slug)}
           onChanged={() => void load()} onDeleted={() => { void load(); go("overview"); }} />}
@@ -113,8 +192,18 @@ function Overview({ hub, go }: { hub: ProjectHub; go(tab: WorkTab): void }) {
   const line = (e: WorkEntry) => (
     <li key={e.id}><time>{day(e.occurred).slice(5)}</time><span><Chip target={{ kind: "entry", id: e.id }} label={e.title} />{e.excerpt && <span className="fine"> {e.excerpt}</span>}</span></li>
   );
+  const goal = hub.goal;
   return (
     <div className="hubsec ov-grid">
+      {goal && (
+        <section className="ov-sec wide">
+          <h4 className="section-label">Goal</h4>
+          <Markdown text={goal.text} />
+          {goal.source === "page" && goal.page && (
+            <button type="button" className="linkbtn" onClick={() => go({ page: goal.page! })}>{goal.truncated ? "Read the rest" : "Open Goals"}</button>
+          )}
+        </section>
+      )}
       <section className="ov-sec wide">
         <h4 className="section-label">About</h4>
         {hub.summary.trim() ? <Markdown text={hub.summary} /> : <p className="muted">No summary yet. Ask llacer to write one, or add a Goals page.</p>}
@@ -138,23 +227,44 @@ function Overview({ hub, go }: { hub: ProjectHub; go(tab: WorkTab): void }) {
       </section>
       <section className="ov-sec">
         <h4 className="section-label">To-dos</h4>
-        <p className="ov-line">{hub.open_todos} open · <button type="button" className="linkbtn" onClick={() => go("todos")}>Open the list</button></p>
+        {!hub.todos
+          // An older llacer (another vault) sends only the count.
+          ? <p className="ov-line">{hub.open_todos} open · <button type="button" className="linkbtn" onClick={() => go("todos")}>Open the list</button></p>
+          : <>
+            {hub.todos.length
+              ? <ul className="ov-todos">{hub.todos.map((t) => (
+                <li key={t.id}>
+                  <button type="button" className="ov-todo" onClick={() => go("todos")}>
+                    {t.todo_type === "question"
+                      ? <span className="qmark" title="A question llacer has for you">?</span>
+                      : <span className={`prio ro ${t.priority ?? "none"}`} title={t.priority === "P0" ? "Do today" : t.priority ? `Priority ${t.priority}` : "No priority"}>{prioLabel(t.priority)}</span>}
+                    <span className="ov-todo-t">{t.title}</span>
+                    {t.due && <span className="fine ov-todo-due">{dueLabel(t.due)}</span>}
+                  </button>
+                </li>
+              ))}</ul>
+              : <p className="muted">No open to-dos.</p>}
+            <button type="button" className="linkbtn" onClick={() => go("todos")}>{hub.open_todos > hub.todos.length ? `All ${hub.open_todos} open to-dos` : "Open the list"}</button>
+          </>}
       </section>
       {hub.locked && <p className="fine ov-sec wide">◌ Private entries aren't included while locked.</p>}
     </div>
   );
 }
 
-function History({ slug, projects, onChanged }: { slug: string; projects: WorkProject[]; onChanged(): void }) {
+function History({ slug, week, projects, onChanged, onClearWeek }: {
+  slug: string; week?: string; projects: WorkProject[]; onChanged(): void; onClearWeek(): void;
+}) {
   const [q, setQ] = useState("");
   const [type, setType] = useState("");
-  const [data, setData] = useState<{ items: WorkEntry[]; total: number; types: string[]; locked: boolean } | null>(null);
+  // `asked`: the week the list was asked for (an older llacer leaves `week` out of its reply).
+  const [data, setData] = useState<{ items: WorkEntry[]; total: number; types: string[]; week?: string; asked?: string; locked: boolean } | null>(null);
   const [open, setOpen] = useState<WorkEntry | null>(null);
   useEffect(() => {
     let live = true;
-    const t = setTimeout(() => api.work.history(slug, { q, type }).then((d) => live && setData(d), () => {}), q ? 200 : 0);
+    const t = setTimeout(() => api.work.history(slug, { q, type, week }).then((d) => live && setData({ ...d, asked: week }), () => {}), q ? 200 : 0);
     return () => { live = false; clearTimeout(t); };
-  }, [slug, q, type]);
+  }, [slug, q, type, week]);
 
   async function expand(e: WorkEntry) {
     setOpen(open?.id === e.id ? null : await api.work.entry(e.id));
@@ -168,6 +278,14 @@ function History({ slug, projects, onChanged }: { slug: string; projects: WorkPr
           {data?.types.map((t) => <button key={t} type="button" className="chip" aria-pressed={type === t} onClick={() => setType(type === t ? "" : t)}>{t}</button>)}
         </div>
       </div>
+      {week && (
+        <div className="chips hist-week">
+          <button type="button" className="chip" aria-pressed="true" aria-label="Show all weeks" onClick={onClearWeek}>
+            Week of {(data?.asked === week && data.week) || week} · Show all <span aria-hidden="true">✕</span>
+          </button>
+        </div>
+      )}
+      {week && data?.asked === week && !data.week && <p className="fine">This vault's llacer is too old to filter by week.</p>}
       {data && <p className="fine">{data.total} entr{data.total === 1 ? "y" : "ies"}{data.locked ? " · private entries aren't included while locked" : ""}</p>}
       {data?.items.map((e) => (
         <div key={e.id} className={`hitem${open?.id === e.id ? " open" : ""}`}>

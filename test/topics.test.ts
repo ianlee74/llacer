@@ -212,3 +212,86 @@ test("merges also check entry files the index had to skip", async () => {
   assert.deepEqual(res.entries.map((x) => x.id), [e.id], "readable again, though not indexed yet");
   assert.match(await readFile(v.p(e.path), "utf8"), /About \[\[kept\]\]\./);
 });
+
+test("merging a project moves its pages and their history to the project kept", async () => {
+  const v = await tempVault();
+  v.history.burstMs = 0;
+  await v.upsertTopic({ type: "projects", slug: "a", title: "Northwind pilot" });
+  await v.upsertTopic({ type: "projects", slug: "b", title: "Northwind rollout" });
+  await v.pages.create("a", { title: "Notes", body: "Call Theo." });
+  await v.pages.create("a", { title: "Goals", body: "- Pilot with 5 teams" });
+  await v.pages.save("a", "goals", { body: "- Pilot with 6 teams" }); // leaves a version in history
+  await v.pages.create("b", { title: "Goals", body: "- Roll out to all" });
+  assert.equal((await v.history.list("pages/a/goals")).length, 1);
+
+  const dry = await v.mergeTopics("a", "b", { dry_run: true });
+  const expected = [{ from: "notes", to: "notes", renamed: false }, { from: "goals", to: "goals-2", renamed: true }];
+  assert.deepEqual(dry.pages, expected);
+  assert.ok(dry.warnings.some((w) => w.includes('Page "goals" was renamed "goals-2"')));
+  assert.ok(existsSync(v.p("topics/projects/a/goals.md")) && !existsSync(v.p("topics/projects/b/goals-2.md")), "a dry run changes nothing");
+
+  const res = await v.mergeTopics("a", "b");
+  assert.deepEqual(res.pages, expected);
+  assert.ok(res.warnings.includes('Page "goals" was renamed "goals-2" (the name was taken in b).'));
+  assert.deepEqual((await v.pages.list("b")).map((p) => p.slug), ["goals", "notes", "goals-2"]);
+  assert.equal((await v.pages.get("b", "goals-2")).body, "- Pilot with 6 teams");
+  assert.equal((await v.pages.get("b", "goals")).body, "- Roll out to all");
+  assert.ok(!existsSync(v.p("topics/projects/a")), "the old folder is gone");
+  assert.equal((await v.pages.history("b", "goals-2")).length, 1, "history moved with it");
+  assert.ok(!existsSync(v.p(".llacer/history/pages/a")));
+});
+
+test("a project with pages merges only into a project", async () => {
+  const v = await tempVault();
+  await v.upsertTopic({ type: "projects", slug: "a", title: "Northwind pilot" });
+  await v.upsertTopic({ type: "orgs", slug: "b", title: "Northwind Labs" });
+  await v.pages.create("a", { title: "Goals", body: "- Ship" });
+  await assert.rejects(v.mergeTopics("a", "b", { dry_run: true }), /has project pages/);
+  await assert.rejects(v.mergeTopics("a", "b"), /has project pages \(topics\/projects\/a\/\); merge it into a project/);
+  assert.ok(v.getTopic("a"));
+  assert.ok(existsSync(v.p("topics/projects/a/goals.md")), "nothing moved");
+  // Without pages, a project still merges into anything (with the type warning).
+  await v.upsertTopic({ type: "projects", slug: "c", title: "Side thing" });
+  const res = await v.mergeTopics("c", "b");
+  assert.equal(res.pages, undefined);
+  assert.ok(res.warnings.some((w) => w.includes("projects topic")));
+});
+
+test("deleting a project needs force for its pages, which go to the trash with their history", async () => {
+  const v = await tempVault();
+  v.history.burstMs = 0;
+  await v.upsertTopic({ type: "projects", slug: "atlas", title: "Atlas" });
+  await v.pages.create("atlas", { title: "Goals", body: "- Ship" });
+  await v.pages.create("atlas", { title: "Risks", body: "" });
+  await v.pages.save("atlas", "goals", { body: "- Ship v1" });
+
+  const dry = await v.deleteTopic("atlas", { dry_run: true });
+  assert.deepEqual([dry.deleted, dry.pages], [false, ["goals", "risks"]]);
+  const refused = await v.deleteTopic("atlas");
+  assert.equal(refused.deleted, false);
+  assert.deepEqual(refused.pages, ["goals", "risks"]);
+  assert.match(refused.advice!, /It has 2 project page\(s\); force moves them to the trash too\./);
+  assert.ok(v.getTopic("atlas"));
+
+  const res = await v.deleteTopic("atlas", { force: true });
+  assert.equal(res.deleted, true);
+  assert.ok(!existsSync(v.p("topics/projects/atlas")));
+  assert.ok(existsSync(v.p(".llacer/trash/pages/atlas/goals.md")) && existsSync(v.p(".llacer/trash/pages/atlas/risks.md")));
+  assert.ok(existsSync(v.p(".llacer/trash/page-history/atlas/goals")));
+  assert.ok(!existsSync(v.p(".llacer/history/pages/atlas")));
+  assert.deepEqual([...res.pages_trashed!].sort(), [".llacer/trash/page-history/atlas", ".llacer/trash/pages/atlas/goals.md", ".llacer/trash/pages/atlas/risks.md"]);
+});
+
+test("deleting a topic without pages is as before", async () => {
+  const v = await tempVault();
+  await v.upsertTopic({ type: "projects", slug: "atlas", title: "Atlas" });
+  const res = await v.deleteTopic("atlas");
+  assert.equal(res.deleted, true);
+  assert.ok(!("pages" in res) && !("pages_trashed" in res));
+  // A topic file another app named outside slugify's rules still merges and deletes.
+  await v.upsertTopic({ type: "ideas", slug: "kept", title: "Kept" });
+  await writeFile(v.p("topics/ideas/Odd_Name.md"), "---\ntype: ideas\ntitle: Odd name\n---\n");
+  await v.refresh();
+  const odd = v.allTopics().find((t) => t.meta.title === "Odd name");
+  if (odd) assert.equal((await v.deleteTopic(odd.meta.slug, { dry_run: true })).pages, undefined);
+});

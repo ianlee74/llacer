@@ -102,7 +102,8 @@ TypeScript directly (Node 24, no build) as it does today.
 interface Engine {
   readonly id: "claude-code" | "api";
   availability(): Promise<{ ok: boolean; reason?: string }>;
-  // One conversation turn. Emits JobEvents: text, tool, status, unlock_needed, usage, result.
+  // One conversation turn. Emits JobEvents: text, tool, status, usage, result (the server adds
+  // tool_result, unlock_needed and private_read from /mcp).
   run(job: Job, emit: (e: JobEvent) => void, signal: AbortSignal): Promise<void>;
   close(conversation: string): void;
 }
@@ -248,6 +249,8 @@ Built. Notes from building it:
 - Add `/mcp` (Streamable HTTP) to the server, with per-conversation tokens and policy enforcement.
 - Engine interface. ClaudeCodeEngine runs against `/mcp`.
 - Scaffold `web/` (Vite, React, TS), using the design doc's theme tokens and fonts as CSS variables.
+- The masthead theme button cycles system → dark → light. It sets `data-theme` on `<html>` (none
+  for system), is remembered per device (`llacer.theme`), and the desktop window buttons follow it.
 - Add `llacer serve`, which serves `web/dist` and the API. Use `vite dev` with a proxy during development.
 - **Verify:** an Ask round trip with the fake `claude` and with the real CLI. The UI's Unlock now also
   unlocks the chat's tools (the same `Vault`).
@@ -256,7 +259,7 @@ Built. Notes from building it:
 Built. Notes from building it:
 - **What tools did comes from the server, not the engine.** `/mcp` reports each finished call
   (`createMcpServer`'s `onResult` hook), and the server adds `tool_result` (with the entry, topic
-  or to-do written) and `unlock_needed` events to the conversation's running job. Both engines
+  or to-do written), `unlock_needed` and `private_read` events to the conversation's running job. Both engines
   get them for free. The chat's "Saved entry" cards and voice mode's end-of-call summary use them.
 - **`unlock_needed`** fires when a result says private data was hidden (`private_hidden`,
   `locked: true`, advice naming request_unlock, "unlock first"), and, while locked with private
@@ -267,7 +270,8 @@ Built. Notes from building it:
 - **Unlock dialog:** `POST /api/unlock {passphrase}` unlocks in process (`UnlockPrompt.submit`);
   five wrong tries lock it out for a minute. Local only until passkeys (Phase 3).
 - **Spoken turns** reach Claude prefixed `[voice]`; the system prompt's "Spoken turns" section
-  asks for short, ear-friendly answers and never reading private content aloud.
+  asks for short, ear-friendly answers (what's private isn't read aloud: see the `private_read`
+  guard below).
 - **Drafts:** Journal and Private show the draft in a ```` ```draft ```` block, which the app turns
   into a card with Save (sends "save") and Change.
 - **Chips:** `llacer:topic/<slug>`, `llacer:entry/<id>`, `llacer:date/<date>` and `[[wikilinks]]`.
@@ -280,9 +284,45 @@ Built. Notes from building it:
 - **Markdown:** react-markdown + remark-gfm, raw HTML skipped, images shown as their alt text,
   only `llacer:` and http(s) links.
 - `translate()` puts a paragraph break between text blocks of a turn.
-- Not done here: confirming a save by 3 s of silence (say "yes"), and the orb's long-press into
-  voice mode (a Voice mode button instead; the orb's hold is push-to-talk). Voice on a phone
-  needs Phase 3's HTTPS.
+- Not done here: voice on a phone needs Phase 3's HTTPS.
+- **Into voice mode, and the orb over Explore** (issue #33): holding the composer's orb for 500 ms
+  opens voice mode (it opens while still held; a tap still starts and stops listening, and there's
+  no push-to-talk). The "◉ Voice mode" pill and the rail's entry stay, as the keyboard and
+  screen-reader way in. On a wide screen (≥ 1100 px) voice mode is a card floating at the bottom
+  left over Explore (a "Voice mode" region, not a modal; no pocket mode), and starting a call goes
+  to Explore. Explore selects the newest chip of each llacer reply as it streams in (each once per
+  reply, in the current lens; the first follow pushes history, later ones replace it), and chips
+  clicked during the call select there too, without ending it. On a phone or narrow window voice
+  mode is full screen as before.
+- **Hands-free voice mode** (issue #25):
+  - **Silence confirms a save.** On a spoken turn Claude reads back in one sentence what it will
+    save, adds "Saving it in a few seconds." and ends the reply with `<!-- llacer:confirm-save -->`
+    on its own line (never shown or spoken; only for the journal read-back, never for merges,
+    deletes or other questions). If that read-back was spoken to the end (not cut, not stopped,
+    nothing withheld as private), voice mode counts down 3 s ("Saving in 3 s · say no to change",
+    and a ring drains around the orb). Silence sends "save" as a spoken turn. Words from the user,
+    or an answer word (no, yes, wait, change…, even in llacer's echo tail), cancel it and go to
+    Claude as an ordinary turn: "yes" saves, "no" or a correction changes the draft. Sound that may
+    be speech pauses the countdown (it resumes with at least 1 s); a tap, mute or ending cancels it.
+    Without the marker nothing auto-saves, and "yes" saves as before.
+  - **A 1.2 s pause ends the user's turn,** not the browser recognizer's own end of speech: on the
+    user's turn recognition runs continuously and `Listener`'s `endAfterMs` timer ends it 1.2 s
+    after the last result. On llacer's turn the barge-in watch stays non-continuous (its echo would
+    pile up); a cut-in it catches is held (`EndOfTurn`) while a timed listener hears whether the
+    user carries on, and goes after 1.2 s without words.
+  - **Private read-aloud guard.** The server adds `private_read` to a turn when a tool result held
+    decrypted private data (`readsPrivate` in tool-events.ts: an item marked `private: true`, an
+    in-place private part with its text, a topic's private notes or ID numbers, a search hit of
+    kind private or contact, a journal hit on an entry with private parts, or any item whose id is
+    a private entry, as in connections; `prepare_entry` and writes don't count), and when a private conversation's earlier turns go to Claude decrypted
+    (`tool: "history"`). Nothing after it is read aloud, and once a conversation has had one, every
+    later reply in it is guarded from the start. llacer says "Part of this is private, so it's on
+    screen." instead, and voice mode turns captions on with a hint. Allowing it: the voice-mode
+    pill "Private: on screen" / "Private: read aloud" (kept in `localStorage`
+    `llacer.voice.readPrivate`, and obeyed by Converse's read-aloud too), or saying "read it aloud"
+    during a call, which reads what was withheld and allows it for the rest of that call. The
+    prompt no longer holds private details back from spoken replies; it only puts a public answer
+    first, and the app decides what's read aloud.
 - **Talking over llacer:** a message typed or spoken while a turn is in flight shows as a queued
   bubble (dashed; "Take back" removes it) and goes as the next turn when the answer is done,
   several together as one message (`useChat`'s queue, client side only: a reload drops it).
@@ -400,7 +440,7 @@ Built. Notes from building it:
 ### Phase 4: Explore
 Built. Notes from building it:
 - **Endpoints** (`src/server/explore.ts`, types in `src/shared/api.ts`), all `GET`, behind the
-  same sign-in as the rest of `/api`: `/api/explore/river` (per-year counts by stream),
+  same sign-in as the rest of `/api`: `/api/explore/river` (per-year counts by stream, with milestones, rough-date spans and open gap to-dos since #27),
   `/api/explore/river/<year>` (per-month counts, items dated only to the year as "undated", and the
   year's items), `/api/explore/date?d=`, `/api/explore/graph` (nodes and edges, the 500
   best-connected topics by default, `?limit=` up to 1000), `/api/explore/path?from=&to=`
@@ -431,8 +471,29 @@ Built. Notes from building it:
 - **Libraries:** `d3-shape` 3.2.0 (stack, silhouette offset, monotone areas) and `d3-force` 3.0.0.
   Scales and zoom are a few lines each, so `d3-scale`/`d3-zoom` (and their transitive modules)
   aren't needed.
-- Not done here: gap to-dos from the hatched gaps, and Converse's orb floating over Explore in
-  voice mode. (The fuzzy bars and the day-level zoom came later, in the zoomable timeline below.)
+- **The river's pins, rough dates and gaps** (issue #27). `GET /api/explore/river` also returns
+  `milestones`, `spans` and `gap_todos`; the year counts don't change (an item still counts once,
+  in its start year).
+  - **Milestone pins** under the axis: dated births, deaths, marriages, divorces, adoptions,
+    graduations, moves and new jobs (`new-job` is a job) of the owner (the `relationship: self`
+    record) and immediate family (parents, children, spouse or partner, siblings), from entry
+    events and contact records' dates. An entry event naming nobody is the owner's. Each span of
+    the owner's `home` role starts a move ("Moved to …") and each `work` role a new job ("Started
+    at …"); an event of the same kind in the same month wins over the role start. At most 200, by
+    rank (life events, then moves and jobs). Labels go in lanes (2 wide, 1 narrow); the rest are
+    dots, and a rough date's pin is hollow, at the middle of its range.
+  - **Rough-date bars:** items dated to a year, a decade or "about", or across years, are blurred
+    bars over their whole interval (3 lanes wide, 2 narrow; at most 500, the narrowest first),
+    with `‹ ›` where the zoom cuts them off and "+N more rough dates in the table".
+  - **Gaps:** empty years under a decade or "about" bar are *rough gaps* (`ROUGH · a–b`, lighter
+    hatching). Tapping a gap (or Enter on the chart with the year in one) opens a menu: "Add a gap
+    to-do" (`POST /api/work/todos` with `todo_type: "gap"`, `gap_from` and `gap_to`, titled
+    "Write about a–b", with no `work` tag) and "Interview me about these years", which opens
+    Converse, as an idea does, with an outline-first question (home, work, who was around) and
+    context pointing llacer at the interview-me skill for that period. A gap with an open gap
+    to-do says `· TO-DO`.
+  - The table view adds Milestones, Gaps (with both actions) and Rough dates.
+- The fuzzy bars and the day-level zoom came later, in the zoomable timeline below.
 - **More lenses** (issue #26): River, Timeline, Constellation, Places and Tags.
   - **Timeline** (`Timeline.tsx`, `GET /api/explore/timeline?from=&to=&people=&tags=&places=&limit=`):
     one axis that zooms continuously from decades to days (buttons, keys 1–4, `+`/`-`, the scroll wheel,
@@ -489,7 +550,11 @@ Built. Notes from building it:
   Moving an entry to another project drops the old one from its topics.
 - **Drafts** (`.llacer/drafts/<ulid>.md`) are public only: they're plain text until appended.
   Append makes a journal entry from `started` to now, with the draft's project and type, and turns
-  each `- [ ]` line into a task linked to the entry and the project.
+  each `- [ ]` line into a task linked to the entry and the project. Its start can be changed
+  ("Started HH:MM" in the draft's footer opens a date and time input; Enter or leaving it saves,
+  Escape cancels), and Append uses the edited start. It needs a time, can't be more than 5 minutes
+  in the future, and isn't editable while the draft is reviewed with llacer. Append refuses an
+  explicit end before the start; with none, the end is now (or the start, if that's a little ahead).
 - **Templates:** Meeting, 1:1, Standup and Decision record are built in (no file). Changing one
   saves your copy in `templates/`; deleting your copy restores the original. `{{date}}`,
   `{{time}}`, `{{project}}` are filled in when a draft starts.
@@ -517,13 +582,26 @@ Built. Notes from building it:
   copies one in, after anything already written, filling {{date}}, {{time}} and {{project}} and
   setting the draft's type and project when it has none (Projects' side-panel drafts too).
   An entry can be deleted there (🗑, then "Delete it?"): `DELETE /api/work/entries/<id>` moves it to
-  `.llacer/trash` (`trashEntry`), so it can be recovered. Work, since renamed Projects (`/projects` opens the last project), keeps
+  `.llacer/trash` (`trashEntry`), so it can be recovered. A logged entry's project reads as a
+  label; it's picked while the entry is edited (not in View), and typing `[[Project]]` or
+  `#project` there sets it. In edit mode an entry's Start and End can be changed (date and time
+  inputs, or date inputs for a date-only entry), saving on blur or Enter; read mode has no inputs.
+  End must not be before start (`updateEntryMeta` refuses it for every caller, MCP too, comparing
+  instants at minute resolution), and a start can't be more than 5 minutes in the future from the
+  web app (MCP may still date entries ahead). A new Start moves End by as much, so the entry keeps
+  its length. Each time change keeps the earlier version in history (always, not once per burst;
+  encrypted for a private entry) and marks the entry edited. A start on another day moves the
+  entry's file to that day's `YYYY/MM/<stamp>_…` path; on Today the card stays while it's edited
+  ("Moves to … when you're done") and leaves on Done, with a "Moved to …" notice and "Go there". A
+  draft whose start was set to another day is appended there ("Appended to …", "Go there"). Work, since renamed Projects (`/projects` opens the last project), keeps
   projects, hubs and work to-dos; an entry started there is written in the side panel.
 - **API:** `/api/work/*` (`src/server/work.ts`): `today`, `projects[/<slug>[/entries|/pages…]]`,
   `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423
   and is left out of every list.
 - **MCP:** `edit_entry`, `entry_history`, `list_project_pages`, `read_project_page`,
   `write_project_page`, `delete_project_page` (confirmed first in Converse), `list_templates`,
+  `save_template`, `delete_template` (confirmed first), `list_drafts`, `create_draft`,
+  `update_draft` (with `expected_rev`), `append_draft`, `discard_draft` (confirmed first),
   `reorder_todos`, `project` on entries, P1–P3 on to-dos. The journal, todo, interview-me and tellme
   skills say when to edit rather than append.
 - **Mermaid** (`mermaid` 11.17.2, strict security) loads only when a page has a diagram, in its own
@@ -541,9 +619,23 @@ Built. Notes from building it:
   - Entry `type` (Meeting, 1:1, …) and one `project` per work entry.
   - Templates as Markdown files (`templates/`).
   - Project pages: a project topic owns ordered pages (`topics/projects/<slug>/<page>.md`).
+    They follow the topic: `merge_topics` moves them (and their history) to the project kept, a
+    clashing page name getting `-2` (reported in `pages` and `warnings`), and refuses to merge a
+    topic with pages into a non-project. `delete_topic` counts them as references (`pages`), so a
+    project with pages needs `force`, which moves them and their history to the trash
+    (`.llacer/trash/pages/<slug>/`, `.llacer/trash/page-history/`). Dry runs report both.
   - To-dos gain `priority`, `due` and a manual `order`.
 - UI: Today log (inline editing, drafts, side panel, templates), project hub (Overview, History,
   To-dos, pages with Mermaid), and the reminders and to-dos panel.
+  - The hub's sparkline is a row of week buttons: one opens History for that week
+    (`/projects/<slug>/history?week=<Monday>`, the API's `week` on `…/entries`), with a
+    "Week of … · Show all" chip that clears it. Search and type still apply.
+  - Overview starts with the project's Goal: its `goal` field, else the opening section of its
+    Goals page (an untouched template is no goal; capped at about 600 characters, with Open Goals or
+    Read the rest). Its To-dos section lists the first 5 open to-dos in the user's order, with their
+    priorities, and links to the full list.
+  - Page tabs can be dragged into order, or moved with Alt+←/→ on a focused tab; the page editor's
+    ← → buttons stay (the way on a phone).
 
 ### Phase 6: packaging
 Built. Notes from building it:
