@@ -10,12 +10,14 @@
 import { VaultSet, type Vault } from "../core/vaults.ts";
 import { compareTodos, TODO_SORTS, type TodoSort } from "../core/todos.ts";
 import { byMoment, byWhen, handleWork, type WorkReply, type WorkRequest } from "./work.ts";
-import type { TemplateInfo, TodayResponse, WorkDraft, WorkEntry, WorkProject, WorkTodo } from "../shared/api.ts";
+import type { Reminder, TemplateInfo, TodayResponse, WorkDraft, WorkEntry, WorkProject, WorkTodo } from "../shared/api.ts";
+import { addDays } from "../core/time.ts";
+import type { Calendar } from "./calendar.ts";
 
 const ok = (data: unknown): WorkReply => ({ status: 200, data });
 const fail = (status: number, error: string): WorkReply => ({ status, data: { error } });
 
-export async function handleWorkAcross(vaults: VaultSet, selection: string[] | undefined, req: WorkRequest): Promise<WorkReply> {
+export async function handleWorkAcross(vaults: VaultSet, selection: string[] | undefined, req: WorkRequest, calendar?: Calendar): Promise<WorkReply> {
   const picked = vaults.select(selection).filter((b) => vaults.isOpen(b.def.id))
     .sort((a, b) => Number(b.def.id === vaults.defaultId) - Number(a.def.id === vaults.defaultId));
   if (!picked.length) picked.push(vaults.default());
@@ -23,7 +25,28 @@ export async function handleWorkAcross(vaults: VaultSet, selection: string[] | u
   let body: Promise<any> | null = null;
   const readBody = () => (body ??= req.body());
   const one = picked.length === 1;
-  return new Across(vaults, picked, { ...req, body: readBody }, one).route();
+  const r = await new Across(vaults, picked, { ...req, body: readBody }, one).route();
+  // Calendar events belong to this server, not a vault: added once, after the vaults' answers are
+  // merged (a vault on another computer never adds its server's).
+  const p = req.path.split("/").filter(Boolean);
+  if (calendar?.enabled && req.method === "GET" && p[0] === "today" && p.length === 1 && r.status === 200) {
+    await withEvents(r.data as TodayResponse, calendar, req.query.get("scope") === "all" ? "all" : "work");
+  }
+  return r;
+}
+
+/**
+ * Adds the calendar's events to a day's reminders, with the same days as to-do reminders: Work,
+ * that day; Today (scope=all), that day through two days ahead. A calendar that can't be read
+ * leaves the reminders as they were.
+ */
+async function withEvents(day: TodayResponse, calendar: Calendar, scope: "work" | "all"): Promise<void> {
+  const to = scope === "all" ? addDays(day.date, 2) : day.date;
+  const events = await calendar.events(day.date, to).catch(() => []);
+  day.reminders.push(...events.map((e): Reminder => ({
+    kind: "event", id: `event:${e.uid}:${e.start}:${e.day}`, title: e.title, due: e.day, time: e.time, end: e.end, location: e.location,
+  })));
+  day.reminders.sort(byWhen);
 }
 
 /** Tags an item with its vault (only when several are read). */

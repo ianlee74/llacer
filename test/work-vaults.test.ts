@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { writeRegistry } from "../src/core/app-config.ts";
@@ -71,6 +71,24 @@ async function setup(opts: { remote?: boolean } = {}) {
 
 for (const remote of [false, true]) {
   const where = remote ? "a vault on another computer" : "two folders";
+  test(`Work across vaults (${where}): calendar events show once, not once per vault (#28)`, async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-ics-"));
+    const file = path.join(dir, "cal.ics");
+    await writeFile(file, ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:sync@example.com", "SUMMARY:Team sync", `DTSTART:${today.replace(/-/g, "")}T110000`, "END:VEVENT", "END:VCALENDAR"].join("\r\n"));
+    process.env.LLACER_CALENDAR_ICS = file; // both servers have it; the other computer's never adds its own here
+    let s: Awaited<ReturnType<typeof setup>> | undefined;
+    try {
+      s = await setup({ remote });
+      const merged = (await s.api("/today")).data.reminders.filter((r: any) => r.kind === "event");
+      assert.deepEqual(merged.map((r: any) => [r.title, r.time, r.vault]), [["Team sync", "11:00", undefined]]);
+      const solo = (await s.api("/today", "GET", undefined, "work")).data.reminders.filter((r: any) => r.kind === "event");
+      assert.equal(solo.length, 1, "one vault read: still once");
+    } finally {
+      delete process.env.LLACER_CALENDAR_ICS;
+      await s?.close();
+    }
+  });
+
   test(`Work across vaults (${where}): one log, projects and to-dos from both, changes where they belong`, async () => {
     const { api, vaults, workVault, close } = await setup({ remote });
     try {

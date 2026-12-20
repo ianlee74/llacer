@@ -491,6 +491,47 @@ test("Work API: an entry's start and end, and a draft's start, can be edited (#3
   }
 });
 
+test("Work API: calendar events among the reminders (#28), and none without a calendar", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-ics-"));
+  const file = path.join(dir, "work.ics");
+  const d = (day: string) => day.replace(/-/g, "");
+  const tomorrow = addDays(today, 1);
+  await writeFile(file, [
+    "BEGIN:VCALENDAR", "VERSION:2.0",
+    "BEGIN:VEVENT", "UID:review@example.com", "SUMMARY:Design review", "LOCATION:Room 4", `DTSTART:${d(today)}T150000`, `DTEND:${d(today)}T153000`, "END:VEVENT",
+    "BEGIN:VEVENT", "UID:bday@example.com", "SUMMARY:Maya's birthday", `DTSTART;VALUE=DATE:${d(tomorrow)}`, "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n"));
+  process.env.LLACER_CALENDAR_ICS = file;
+  let s: Awaited<ReturnType<typeof setup>> | undefined;
+  try {
+    s = await setup();
+    await s.v.todos.add({ todo_type: "task", title: "Send the deck", due: `${today}T15:00`, about_topics: ["q4-offsite"] });
+    const work = (await s.api("/today")).data.reminders;
+    assert.deepEqual(work.map((r: any) => [r.kind, r.title, r.due, r.time, r.end ?? null, r.location ?? null]), [
+      ["todo", "Send the deck", today, "15:00", null, null],
+      ["event", "Design review", today, "15:00", "15:30", "Room 4"],
+    ], "that day only; a to-do before an event at the same time");
+    assert.match(work[1].id, /^event:review@example\.com:/);
+    assert.equal(work[1].todo, undefined);
+    const all = (await s.api("/today?scope=all")).data.reminders;
+    assert.deepEqual(all.map((r: any) => [r.title, r.due]), [["Send the deck", today], ["Design review", today], ["Maya's birthday", tomorrow]]);
+    // Events aren't vault data: they show while locked too.
+    assert.equal((await s.api("/today")).data.locked, true);
+  } finally {
+    delete process.env.LLACER_CALENDAR_ICS;
+    await s?.close();
+  }
+  // No calendar set: no event rows.
+  const plain = await setup();
+  try {
+    assert.equal(plain.server.calendar.enabled, false);
+    assert.ok(!(await plain.api("/today?scope=all")).data.reminders.some((r: any) => r.kind === "event"));
+  } finally {
+    await plain.close();
+  }
+});
+
 test("Work API: autosave captures nothing; Done (capture) makes the to-dos and reminders (#28)", async () => {
   const { v, api, unlock, close } = await setup();
   try {

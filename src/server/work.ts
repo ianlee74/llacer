@@ -88,8 +88,9 @@ function workFilter(vault: LocalVault): (m: Pick<TodoMeta, "about_topics" | "abo
 
 const lockedNow = (vault: LocalVault) => !!vault.config.recipient && !vault.session.unlocked;
 
-/** Reminders by day, then time (all day first). */
-export const byWhen = (a: Reminder, b: Reminder) => a.due.localeCompare(b.due) || (a.time ?? "").localeCompare(b.time ?? "");
+/** Reminders by day, then time (all day first); at the same day and time, to-dos before calendar events. */
+export const byWhen = (a: Reminder, b: Reminder) => a.due.localeCompare(b.due) || (a.time ?? "").localeCompare(b.time ?? "")
+  || Number(a.kind === "event") - Number(b.kind === "event");
 
 /** Monday of the week a date falls in (YYYY-MM-DD). */
 function weekOf(date: string): string {
