@@ -1128,6 +1128,13 @@ export interface ProjectHub {
   /** Entries of type decision, newest first. */
   decisions: WorkEntry[];
   open_todos: number;
+  /** The first five open to-dos about it, in the user's order (the To-dos tab's first rows). Absent from an older llacer. */
+  todos?: WorkTodo[];
+  /**
+   * Its goal: the record's `goal` field, else the opening section of its Goals page (capped at
+   * about 600 characters; `truncated` when cut). Absent when there's neither.
+   */
+  goal?: { text: string; source: "field" | "page"; page?: string; truncated?: boolean };
   people: { slug: string; title: string; count: number }[];
   related: { slug: string; title: string; type: string; count: number }[];
   pages: PageInfo[];

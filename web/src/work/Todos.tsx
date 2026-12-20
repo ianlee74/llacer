@@ -17,7 +17,7 @@ const PRIO_CHOICES: { p: Priority | "none"; label: string }[] = [
 ];
 /** How a priority reads: P0 is "!!!" (do today). */
 export const prioLabel = (p?: Priority) => (p === "P0" ? "!!!" : p ?? "–");
-const dueLabel = (due?: string) => {
+export const dueLabel = (due?: string) => {
   if (!due) return "";
   const d = due.slice(0, 10), today = new Date().toISOString().slice(0, 10);
   const t = due.length > 10 ? ` ${due.slice(11, 16)}` : "";

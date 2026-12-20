@@ -5,7 +5,7 @@ import { momentKey, type LocalVault } from "../core/vault.ts";
 import type { EntryRef } from "../core/store.ts";
 import type { Entry, EntryMeta } from "../core/types.ts";
 import { ConflictError } from "../core/work.ts";
-import { addDays, endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
+import { addDays, aheadOfNow, endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
 import { TODO_SORTS, TODO_STATUSES, type TodoMeta } from "../core/todos.ts";
 import { slugify } from "../core/util.ts";
 import { plainParts } from "../shared/private-parts.ts";
@@ -238,26 +238,83 @@ async function hub(vault: LocalVault, slug: string): Promise<ProjectHub> {
   }).sort((a, b) => b.count - a.count).slice(0, 12);
   const brief = (e: EntryRef) => workEntry(vault, e);
   const started = typeof t.meta.start === "string" ? t.meta.start : list.at(-1)?.meta.occurred;
+  const pages = await vault.pages.list(slug);
+  // The To-dos tab's first five rows: open, about the project, in the user's order.
+  const todos = await vault.todos.list({ about: slug, sort: "order", limit: 5 });
+  const goal = await projectGoal(vault, slug, (t.meta as Record<string, unknown>).goal, pages);
   return {
     slug, title: t.meta.title, status: typeof t.meta.status === "string" ? t.meta.status : undefined, summary: t.body,
     started, last: list[0]?.meta.occurred, entries: list.length, weeks,
     recent: list.slice(0, 8).map(brief),
     decisions: list.filter((e) => e.meta.type === "decision").slice(0, 8).map(brief),
-    open_todos: (await vault.todos.list({ about: slug, limit: 1 })).total,
+    open_todos: todos.total,
+    todos: todos.items.map((x) => workTodo(vault, x as any)),
+    ...(goal ? { goal } : {}),
     people: named(people).filter((p) => p.type === "people").map(({ type, ...p }) => p),
     related: named(related).filter((r) => r.type !== "people"),
-    pages: await vault.pages.list(slug),
+    pages,
     locked: lockedNow(vault),
   };
+}
+
+const GOAL_MAX = 600;
+
+/**
+ * A project's goal: its `goal` field when set, else the opening section of its Goals page (slug
+ * goals, or the first page titled Goals), capped. An untouched template counts as no goal.
+ */
+async function projectGoal(vault: LocalVault, slug: string, field: unknown, pages: { slug: string; title: string }[]): Promise<ProjectHub["goal"]> {
+  if (typeof field === "string" && field.trim()) return { text: field.trim(), source: "field" };
+  const page = pages.find((p) => p.slug === "goals") ?? pages.find((p) => p.title.trim().toLowerCase() === "goals");
+  if (!page) return undefined;
+  const doc = await vault.pages.get(slug, page.slug).catch(() => null);
+  if (!doc) return undefined;
+  const section = goalSection(doc.body);
+  if (!section) return undefined;
+  const { text, truncated } = capText(section, GOAL_MAX);
+  return { text, source: "page", page: page.slug, ...(truncated ? { truncated: true } : {}) };
+}
+
+/**
+ * The goal part of a Goals page: the lines under its opening heading up to the next heading of the
+ * same or a higher level (or, with no opening heading, the lines before the first heading).
+ * Undefined when only blank lines and empty list items are left.
+ */
+export function goalSection(body: string): string | undefined {
+  const lines = body.replace(/\r\n/g, "\n").split("\n");
+  let i = 0;
+  while (i < lines.length && !lines[i].trim()) i++;
+  const heading = (l: string) => /^(#{1,6})\s/.exec(l)?.[1].length;
+  const level = heading(lines[i] ?? "");
+  const taken: string[] = [];
+  for (let j = level ? i + 1 : i; j < lines.length; j++) {
+    const h = heading(lines[j]);
+    if (h && (!level || h <= level)) break;
+    taken.push(lines[j]);
+  }
+  const empty = (l: string) => !l.trim() || /^\s*(?:[-*+]|\d+[.)])(?:\s+\[[ xX]?\])?\s*$/.test(l);
+  if (taken.every(empty)) return undefined;
+  return taken.join("\n").replace(/^\s*\n/, "").trim();
+}
+
+/** Text cut to `max` characters, at the last line break before it (else at a word). */
+function capText(text: string, max: number): { text: string; truncated: boolean } {
+  if (text.length <= max) return { text, truncated: false };
+  let cut = text.slice(0, max);
+  const nl = cut.lastIndexOf("\n");
+  cut = nl > 0 ? cut.slice(0, nl) : cut.replace(/\s+\S*$/, "");
+  return { text: cut.trimEnd(), truncated: true };
 }
 
 async function history(vault: LocalVault, slug: string, q: URLSearchParams) {
   project(vault, slug);
   const words = (q.get("q") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   const type = q.get("type") || undefined;
+  const week = weekParam(q.get("week"));
   const all = projectEntries(vault, slug);
+  // The type chips come from every entry, so they stay while a week is chosen.
   const types = [...new Set(all.map((e) => e.meta.type).filter(Boolean))].sort() as string[];
-  let list = all.filter((e) => !type || e.meta.type === type);
+  let list = all.filter((e) => (!type || e.meta.type === type) && (!week || weekOf(e.meta.occurred) === week));
   if (words.length) {
     // Titles, tags and the text: an entry matches when every word appears somewhere in it.
     const hits: EntryRef[] = [];
@@ -274,12 +331,36 @@ async function history(vault: LocalVault, slug: string, q: URLSearchParams) {
     const full = "body" in e ? (e as Entry) : await vault.loadEntry(e.meta.id);
     items.push({ ...workEntry(vault, full), excerpt: excerpt(plainParts(full.body)) });
   }
-  return { items, total: list.length, types, locked: lockedNow(vault) };
+  return { items, total: list.length, types, ...(week ? { week } : {}), locked: lockedNow(vault) };
+}
+
+/** History's `week`: any day, as the Monday of its week; empty means every week. */
+function weekParam(raw: string | null): string | undefined {
+  const v = (raw ?? "").trim();
+  if (!v) return undefined;
+  let day = "";
+  try {
+    day = normalizeDate(v).slice(0, 10);
+  } catch { /* not a date */ }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(Date.parse(`${day}T12:00:00Z`))) throw new WorkError(400, "week must be a date (YYYY-MM-DD).");
+  return weekOf(day);
+}
+
+/** The work API refuses a start more than a few minutes ahead (agents may still plan ahead via MCP). */
+function notFuture(start: unknown): void {
+  if (start !== undefined && start !== null && start !== "" && aheadOfNow(String(start))) throw new WorkError(400, "The start can't be in the future.");
 }
 
 async function editEntry(vault: LocalVault, id: string, b: any): Promise<WorkEntry> {
-  if (b.body !== undefined || b.title !== undefined) {
+  const times = (b.occurred !== undefined && b.occurred !== null) || (b.end !== undefined && b.end !== null);
+  if (times) notFuture(b.occurred);
+  const text = b.body !== undefined || b.title !== undefined;
+  if (text) {
     await vault.editEntry(id, { body: str(b.body), title: str(b.title), expected_rev: str(b.expected_rev) });
+  }
+  if (times) {
+    // After a text edit in the same request the rev has just changed, and the check already passed.
+    await vault.updateEntryMeta(id, { occurred: str(b.occurred), end: str(b.end), expected_rev: text ? undefined : str(b.expected_rev) });
   }
   if (b.project !== undefined || b.type !== undefined) {
     await vault.updateEntryMeta(id, { ...(b.project !== undefined ? { project: String(b.project ?? "") } : {}), ...(b.type !== undefined ? { type: String(b.type ?? "") || undefined } : {}) });
@@ -419,7 +500,11 @@ async function route(vault: LocalVault, req: WorkRequest): Promise<unknown> {
     if (GET && !b) return { items: (await vault.drafts.list()).map(draftView) };
     if (POST && !b) return draftView(await vault.drafts.create(await req.body()));
     if (GET && b && !c) return draftView(await vault.drafts.get(b));
-    if (PUT && b && !c) return draftView(await vault.drafts.save(b, await req.body()));
+    if (PUT && b && !c) {
+      const body = await req.body();
+      notFuture(body.started);
+      return draftView(await vault.drafts.save(b, body));
+    }
     if (DELETE && b && !c) {
       await vault.drafts.discard(b);
       return { discarded: b };

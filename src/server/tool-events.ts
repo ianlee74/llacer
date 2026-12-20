@@ -33,6 +33,8 @@ export function toolResultEvent(vault: LocalVault, tool: string, args: any, outc
     case "create_entry":
       // While locked, a new private entry isn't readable: the title comes from the call.
       return { ...event, change: "created", ref: entry(r.id, { title: args.title, private: vault.getEntry(r.id) ? undefined : true }) };
+    case "append_draft":
+      return { ...event, change: "created", ref: entry(r.id) };
     case "append_to_entry":
     case "edit_entry":
     case "update_entry_meta":

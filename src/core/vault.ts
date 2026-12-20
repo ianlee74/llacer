@@ -6,7 +6,7 @@ import { parseDoc, stringifyDoc, wikilinks } from "./frontmatter.ts";
 import { TagRegistry, type TagWarning } from "./tags.ts";
 import { resolveRole, roleConflicts, setRole, type RoleResolution } from "./roles.ts";
 import {
-  PRECISIONS, interval, localIso, normalizeDate, overlaps, pathStamp, startKey, type Precision,
+  PRECISIONS, endBeforeStart, interval, localIso, normalizeDate, overlaps, pathStamp, startKey, whenText, type Precision,
 } from "./time.ts";
 import {
   atomicWrite, distanceKm, normName, oneLine, page, safeSlug, similarity, slugify, toPosix, ulid, uniq, walk, type Coords, type Page,
@@ -216,6 +216,8 @@ export interface TopicMergeResult extends TopicReferences {
   trashed?: string;
   /** What happened to the merged contact's ID numbers and private notes. */
   private?: "merged" | "moved" | "pending" | "queued";
+  /** A project's pages (topics/projects/<merged>/) and where each went in `into` (renamed when the name was taken). */
+  pages?: { from: string; to: string; renamed: boolean }[];
   advice?: string;
 }
 
@@ -223,6 +225,10 @@ export interface TopicDeleteResult extends TopicReferences {
   deleted: boolean;
   slug: string;
   trashed?: string;
+  /** A project's pages (their slugs): they need force, which trashes them too. */
+  pages?: string[];
+  /** Where its pages and their history went in the trash. */
+  pages_trashed?: string[];
   advice?: string;
 }
 
@@ -705,6 +711,19 @@ export class LocalVault {
   }
 
   /**
+   * Writes an entry whose start changed to the path its new start gives (journal|private/YYYY/MM/
+   * <stamp>_<name>), then removes the old file: the locked private tier reads days from file names.
+   * The new file is written first, so a failure leaves a duplicate, never a loss.
+   */
+  private async moveEntry(entry: Entry): Promise<void> {
+    const old = entry.path;
+    entry.meta.updated = localIso();
+    entry.path = entry.meta.private ? await this.writePrivate(entry.meta, entry.body) : await this.writeEntry(entry.meta, entry.body);
+    await unlink(this.p(old));
+    if (!entry.meta.private) this.store.removePath(old);
+  }
+
+  /**
    * Rewrites an entry's text (and optionally its title). The text before the edit is kept in
    * .llacer/history/entries/<id>/ (encrypted for a private entry), once per burst of edits, so
    * autosave while typing keeps the version from before the burst. With `expected_rev` (from
@@ -850,11 +869,28 @@ export class LocalVault {
     return entry;
   }
 
-  /** Metadata-only update (the body is append-only; use appendToEntry). */
-  async updateEntryMeta(id: string, patch: Partial<EntryInput> & { add_tags?: string[]; remove_tags?: string[]; add_intake?: IntakeInput[]; add_activity?: ActivityInput[] }): Promise<WriteResult> {
+  /**
+   * Metadata-only update (the body is append-only; use appendToEntry). A change to the start
+   * (`occurred`) or end keeps the version before it in history, marks the entry edited and is
+   * refused when the end would come before the start; `end: ""` clears the end. A new start moves
+   * the file to its new date-stamped path. With `expected_rev`, refuses if the entry changed since.
+   */
+  async updateEntryMeta(id: string, patch: Partial<EntryInput> & { add_tags?: string[]; remove_tags?: string[]; add_intake?: IntakeInput[]; add_activity?: ActivityInput[]; expected_rev?: string }): Promise<WriteResult> {
     await this.refresh();
     const entry = await this.loadEntry(id);
     const m = entry.meta;
+    if (patch.expected_rev && patch.expected_rev !== this.entryRev(entry)) {
+      throw new ConflictError(`"${m.title}" was changed somewhere else (at ${m.updated}). Reload it before editing.`, this.entryRev(entry));
+    }
+    // The times first, checked before anything changes.
+    const oldOccurred = m.occurred;
+    const occurred = patch.occurred ? normalizeDate(patch.occurred) : m.occurred;
+    const end = patch.end === undefined || patch.end === null ? m.end : patch.end === "" ? undefined : normalizeDate(patch.end);
+    if ((patch.occurred || (patch.end !== undefined && patch.end !== null)) && end && endBeforeStart(occurred, end)) {
+      throw new Error(`The end (${whenText(end)}) is before the start (${whenText(occurred)}).`);
+    }
+    const timesChanged = occurred !== m.occurred || end !== m.end;
+    const before = timesChanged ? stringifyDoc(structuredClone(m), entry.body) : undefined;
     const warnings: string[] = [];
     let created: string[] = [];
     let tagWarnings: TagWarning[] = [];
@@ -867,8 +903,11 @@ export class LocalVault {
       if (oldProject && oldProject !== m.project && !wikilinks(entry.body).includes(oldProject)) m.topics = m.topics.filter((t) => t !== oldProject);
     }
     if (patch.flags !== undefined) m.flags = cleanFlags(patch.flags);
-    if (patch.occurred) m.occurred = normalizeDate(patch.occurred);
-    if (patch.end) m.end = normalizeDate(patch.end);
+    if (timesChanged) {
+      m.occurred = occurred;
+      if (end) m.end = end;
+      else delete m.end;
+    }
     if (patch.tags || patch.add_tags || patch.remove_tags) {
       const res = this.tags.ensure([...(patch.tags ?? m.tags), ...(patch.add_tags ?? [])]);
       const remove = new Set((patch.remove_tags ?? []).map((t) => this.tags.lookup(t) ?? t));
@@ -885,7 +924,12 @@ export class LocalVault {
     this.resolvePlaceRefs(m, warnings);
     m.topics = this.linkedTopics(m, entry.body, uniq([...(patch.topics ?? []), ...m.topics]), warnings);
     if (m.private && patch.follow_ups !== undefined) m.follow_ups = patch.follow_ups;
-    await this.saveEntry(entry);
+    if (before !== undefined) {
+      await this.history.keep(`entries/${id}`, before, { encrypt: !!m.private, always: true });
+      m.edited = localIso();
+    }
+    if (pathStamp(m.occurred) !== pathStamp(oldOccurred)) await this.moveEntry(entry);
+    else await this.saveEntry(entry);
     const todos = await this.followUpTodos(m, patch.follow_ups ?? []);
     return { id, path: entry.path, tags_created: created, warnings, tag_warnings: tagWarnings, todos_created: todos.length ? todos : undefined, day_so_far: await this.healthLine(m, patch) };
   }
@@ -1307,6 +1351,14 @@ export class LocalVault {
     const warnings: string[] = [];
     if (src.meta.type !== dst.meta.type) warnings.push(`"${from}" is a ${src.meta.type} topic and "${into}" is a ${dst.meta.type} topic; the merged topic stays ${dst.meta.type}.`);
     const srcPrivate = existsSync(this.p(sidecarPath(src.path))) || this.pendingPrivateFiles(from).length > 0;
+    // A project's pages follow it, so only into another project.
+    const srcPages = await this.pages.pagesIn(from);
+    if (srcPages.length && dst.meta.type !== "projects") {
+      throw new Error(`"${from}" has project pages (topics/projects/${from}/); merge it into a project, or move or delete the pages first.`);
+    }
+    const pagePlan = await this.pages.adopt(from, into, { dry_run: true });
+    for (const p of pagePlan.pages) if (p.renamed) warnings.push(`Page "${p.from}" was renamed "${p.to}" (the name was taken in ${into}).`);
+    warnings.push(...pagePlan.warnings);
 
     const meta = structuredClone(dst.meta);
     const conflicts = mergeTopicMeta(meta, src.meta);
@@ -1318,6 +1370,7 @@ export class LocalVault {
     const result = {
       merged: from, into, title: meta.title, aliases: meta.aliases, conflicts, warnings,
       ...briefReferences({ ...refs, topics }),
+      ...(pagePlan.pages.length ? { pages: pagePlan.pages } : {}),
     };
     if (opts.dry_run) return { dry_run: true, ...result };
     requireReadable(`Can't merge "${from}" into "${into}"`, refs.unreadable);
@@ -1343,6 +1396,8 @@ export class LocalVault {
       for (const s of refs.tags) this.tags.tags[s].topic = this.tags.tags[s].topic!.slice(0, -from.length) + into;
       await this.saveTags();
     }
+    // Its pages move before its file goes, so a failure here leaves `from` in place to merge again.
+    await this.pages.adopt(from, into);
     const privateData = srcPrivate ? await this.mergeContactPrivate(src, dst) : undefined;
     const trashed = await this.trashFile(src.path, "topics");
     this.store.removePath(src.path);
@@ -1362,21 +1417,24 @@ export class LocalVault {
     const t = this.getTopic(slug);
     if (!t) throw new Error(`Topic "${slug}" not found.`);
     const refs = briefReferences(await this.collectReferences(slug));
-    const referenced = refs.entries.length + refs.topics.length + refs.todos.length + refs.tags.length > 0;
+    const pages = (await this.pages.pagesIn(slug)).map((p) => p.slug);
+    const withPages = pages.length ? { pages } : {};
+    const referenced = refs.entries.length + refs.topics.length + refs.todos.length + refs.tags.length + pages.length > 0;
     if (opts.dry_run || (referenced && !opts.force)) {
-      return {
-        deleted: false, slug, ...refs,
-        advice: referenced && !opts.dry_run ? `"${slug}" is still referenced. If it is another name for an existing topic, use merge_topics instead; to delete it anyway (leaving those references pointing at nothing), pass force.` : undefined,
-      };
+      const advice = referenced && !opts.dry_run
+        ? `"${slug}" is still referenced. If it is another name for an existing topic, use merge_topics instead; to delete it anyway (leaving those references pointing at nothing), pass force.${pages.length ? ` It has ${pages.length} project page(s); force moves them to the trash too.` : ""}`
+        : undefined;
+      return { deleted: false, slug, ...refs, ...withPages, advice };
     }
     requireReadable(`Can't delete "${slug}"`, refs.unreadable);
+    const pagesTrashed = pages.length || existsSync(this.p("topics", "projects", slug)) ? await this.pages.trashAll(slug) : [];
     const trashed = await this.trashFile(t.path, "topics");
     if (existsSync(this.p(sidecarPath(t.path)))) await this.trashFile(sidecarPath(t.path), "topics");
     for (const name of this.pendingPrivateFiles(slug)) await this.trashFile(`${PENDING_PRIVATE_DIR}/${name}`, "pending-private");
     this.store.removePath(t.path);
     this.contactPrivate.delete(slug);
     this.store.removePrivate(`contact:${slug}`);
-    return { deleted: true, slug, trashed, ...refs };
+    return { deleted: true, slug, trashed, ...refs, ...withPages, ...(pagesTrashed.length ? { pages_trashed: pagesTrashed } : {}) };
   }
 
   /**

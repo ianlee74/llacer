@@ -113,6 +113,7 @@ for (const remote of [false, true]) {
       assert.equal(moved.vault, "work");
       assert.equal(moved.moved_from, d.id);
       assert.notEqual(moved.id, d.id);
+      assert.equal(moved.started, d.started, "it keeps when it started (#30)");
       assert.equal((await api("/drafts")).data.items.length, 1, "the old one is gone");
       const appended = (await api(`/drafts/${moved.id}/append`, "POST", {})).data;
       assert.equal(appended.vault, "work");

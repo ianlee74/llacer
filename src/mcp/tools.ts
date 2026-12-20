@@ -30,6 +30,7 @@ import { MEALS } from "../core/types.ts";
 import { NUTRIENT_IDS } from "../shared/nutrients.ts";
 import { PHOTO_ID } from "../core/photos.ts";
 import { importWorkouts, workoutFiles } from "../core/workouts.ts";
+import { ConflictError, type Draft } from "../core/work.ts";
 
 /** A tool result that isn't JSON: an image (photo_view) with a line of text. */
 class ToolContent {
@@ -146,6 +147,30 @@ export class McpContext {
   }
 
   /**
+   * The vault a draft is in (the open vaults are searched; then the rest). Only vaults on this
+   * computer are searched: a remote vault's catalogue holds no drafts (name `vault` for those).
+   * Falls back to the default vault, forwarded if it's remote, whose own "not found" says the rest.
+   */
+  async vaultOfDraft(id: string): Promise<Vault> {
+    await this.vaults.open();
+    for (const pass of [this.vaults.openVaults(), this.vaults.defs.map((d) => this.vaults.get(d.id))]) {
+      for (const b of pass) {
+        if (this.vaults.isRemote(b.def.id)) continue;
+        await this.vaults.open([b]);
+        if (!this.vaults.isOpen(b.def.id)) continue;
+        if (await b.local.drafts.get(id).then(() => true, () => false)) {
+          await b.local.refresh();
+          return b;
+        }
+      }
+    }
+    const d = this.vaults.default();
+    if (this.vaults.isRemote(d.def.id)) throw new RemoteCall(d.def.id);
+    await d.local.refresh();
+    return d;
+  }
+
+  /**
    * Runs a tool on the server of a vault another computer serves (its single-vault tools there, so
    * without `vault`/`vaults`); its catalogue here is brought up to date before the answer returns.
    */
@@ -175,7 +200,7 @@ function instructions(root: string, vaults?: { list: string; default: string; re
   return `llacer is the user's second brain: a chronological markdown vault (Obsidian-compatible) at ${root}.${vaults ? `
 - Vaults: the user keeps separate vaults — ${vaults.list}. Reads span the enabled ones unless \`vaults\` names some; results say which vault each item is from. Writes go to ${vaults.default} (the default vault) unless \`vault\` names another; changes to an existing entry, to-do or topic stay in its own vault, and a research run's entries go to the vault the run started in. A topic with the same slug in several vaults is one topic when read together (each vault keeps its own record: read_topic \`records\`); to change it, say which \`vault\`. Keep work and personal matters in their own vaults.${vaults.remote ? ` ${vaults.remote} ${vaults.remote.includes(",") ? "are vaults" : "is a vault"} on another computer: lists come from its catalogue here, texts and searches from that computer, and changes go to its llacer (reads of texts and changes fail while it's off; say so rather than writing them elsewhere).` : ""}` : ""}
 - Journal entries: one file per entry, dated by \`occurred\` (when it happened). Add to the text with append_to_entry; rewrite it with edit_entry only when the user asks for a change (the previous text is kept in history: entry_history). A work entry has one \`project\` (a projects topic).
-- Projects: a projects topic can own ordered pages (Goals, a Mermaid diagram, a decision log…): list_project_pages / read_project_page / write_project_page. Templates (list_templates) give meeting notes and other repeated entries their shape.
+- Projects: a projects topic can own ordered pages (Goals, a Mermaid diagram, a decision log…): list_project_pages / read_project_page / write_project_page. Drafts (list_drafts / create_draft / update_draft / append_draft / discard_draft) are entries still being written in the web app's Today and Projects views: append_draft makes the entry, and its \`- [ ]\` items become to-dos. Drafts are plain text, so never put private material in one. Templates (list_templates / save_template / delete_template) give meeting notes and other repeated entries their shape.
 - Dated facts mentioned inside an entry ("grandma died 2009-11-02") go in \`events\`, each with its own date/precision, so they land in the right place on the timeline. Resolve relative dates ("last week") against the entry's occurred date.
 - People, places, projects, orgs, pets, hobbies, media, ideas are topic notes (slugs are unique). Link them via people/topics/[[wikilinks]].
 - Places: a place topic is a physical location. Names like "home"/"mom's" are time-bound roles resolved at the entry's date (resolve_place / set_role).
@@ -197,7 +222,7 @@ function instructions(root: string, vaults?: { list: string; default: string; re
 const READ_ONLY = new Set([
   "get_context", "prepare_entry", "read_guide", "read_entry", "entry_history", "list_entries", "timeline", "search", "find_by_source",
   "list_topics", "read_topic", "find_topic", "resolve_place", "list_places", "list_tags", "resolve_tags", "current_location",
-  "unlock_status", "list_todos", "read_todo", "list_project_pages", "read_project_page", "list_templates", "food_find", "food_lookup",
+  "unlock_status", "list_todos", "read_todo", "list_project_pages", "read_project_page", "list_templates", "list_drafts", "food_find", "food_lookup",
   "food_read", "food_queue", "health_summary", "goal_list", "goal_progress", "plan_list", "connections", "family", "photo_view",
 ]);
 
@@ -476,7 +501,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
 
   tool(
     "update_entry_meta",
-    "Change an entry's metadata (tags, review status, itinerary, events, people...). Does not change the body.",
+    "Change an entry's metadata (tags, review status, itinerary, events, people...). Does not change the body. A new occurred/end is refused if the end comes before the start (send both to move an entry); end \"\" clears the end. A time change keeps the earlier version in the entry's history.",
     { id: z.string(), ...Object.fromEntries(Object.entries(entryFields).filter(([k]) => k !== "body").map(([k, s]) => [k, (s as any).optional()])), add_tags: z.array(z.string()).optional(), remove_tags: z.array(z.string()).optional(), add_intake: z.array(intakeItem).optional().describe("Foods to add to the entry's intake"), add_activity: z.array(activityItem).optional(), add_photos: z.array(photoItem).optional().describe("Meal photos to add") },
     async ({ id, ...patch }: any) => (await targetOf({ entryId: id })).local.updateEntryMeta(id, patch),
   );
@@ -569,7 +594,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
 
   tool(
     "merge_topics",
-    "Merge topic `from` into `into` when they are the same thing under different names (e.g. \"acme-corp\" and \"acme\", or a nickname topic for a person). `from`'s fields, notes and names (as aliases) fold into `into`; where both have a different value `into`'s is kept and reported in `conflicts`. Every entry (metadata and [[wikilinks]] in the body), topic relation, to-do and tag that pointed at `from` is re-pointed to `into`, their private notes and ID numbers are combined, and `from` moves to .llacer/trash. While locked, private entries and private data are re-pointed at the next unlock. If an entry file can't be read, nothing is merged and the error names it (dry_run lists them in `unreadable`). Run with dry_run first to see what would change.",
+    "Merge topic `from` into `into` when they are the same thing under different names (e.g. \"acme-corp\" and \"acme\", or a nickname topic for a person). `from`'s fields, notes and names (as aliases) fold into `into`; where both have a different value `into`'s is kept and reported in `conflicts`. Every entry (metadata and [[wikilinks]] in the body), topic relation, to-do and tag that pointed at `from` is re-pointed to `into`, their private notes and ID numbers are combined, and `from` moves to .llacer/trash. A project's pages (topics/projects/<from>/) move to `into` with their history. A clashing page name gets -2, reported in `pages` and `warnings`. A topic with pages can only be merged into a project. While locked, private entries and private data are re-pointed at the next unlock. If an entry file can't be read, nothing is merged and the error names it (dry_run lists them in `unreadable`). Run with dry_run first to see what would change.",
     { from: z.string().describe("Slug of the duplicate topic, removed after the merge"), into: z.string().describe("Slug of the topic to keep"), dry_run: z.boolean().optional(), ...writeVault },
     async ({ from, into, dry_run, vault }) => {
       const b = await targetOf({ vault, slug: into }); // both topics must be in this vault
@@ -589,7 +614,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
 
   tool(
     "delete_topic",
-    "Delete a topic that should not exist (a mistake, or not worth tracking), moving it and any private sidecar to .llacer/trash. If anything still refers to it, nothing is deleted and the references are returned: use merge_topics when it is another name for an existing topic, or pass force to delete it anyway (leaving those references pointing at nothing). If an entry file can't be read, nothing is deleted, even with force, and the error names it. dry_run lists the references, and unreadable entry files in `unreadable`.",
+    "Delete a topic that should not exist (a mistake, or not worth tracking), moving it and any private sidecar to .llacer/trash. If anything still refers to it, nothing is deleted and the references are returned: use merge_topics when it is another name for an existing topic, or pass force to delete it anyway (leaving those references pointing at nothing). A project's pages count as references (listed in `pages`). With force they go to the trash too. If an entry file can't be read, nothing is deleted, even with force, and the error names it. dry_run lists the references, and unreadable entry files in `unreadable`.",
     { slug: z.string(), force: z.boolean().optional(), dry_run: z.boolean().optional(), ...writeVault },
     async ({ slug, vault, ...o }) => {
       const b = await targetOf({ vault, slug });
@@ -791,7 +816,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
 
   tool(
     "interview_agenda",
-    "Everything worth asking the user about, for an interview: due tasks, open questions, gaps and tasks from the To Do list, plus months with no journal entries, frequently mentioned people with no relationship, low-confidence entries, pending drafts and role conflicts. Each section is {items, total}.",
+    "Everything worth asking the user about, for an interview: due tasks, open questions, gaps and tasks from the To Do list, plus months with no journal entries, frequently mentioned people with no relationship, low-confidence entries, research entries waiting for review and role conflicts. Each section is {items, total}.",
     { limit: z.number().int().optional().describe("Items per section (default 10)"), min_gap_months: z.number().int().optional().describe("Shortest run of empty months to report (default 2)"), ...writeVault },
     async ({ vault, ...o }) => {
       const b = await targetOf({ vault });
@@ -824,6 +849,117 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
   tool("delete_project_page", "Move a project page to .llacer/trash (recoverable).", { project: z.string(), page: z.string(), ...writeVault }, async ({ project, page, vault }) => (await targetOf({ vault, slug: project })).local.pages.remove(project, page));
 
   tool("list_templates", "Entry templates (Meeting, 1:1, Standup, Decision record and the user's own): name, entry type, default project and Markdown body with {{date}}, {{time}}, {{project}}.", { ...writeVault }, async ({ vault }) => ({ templates: await (await targetOf({ vault })).local.templates.list() }));
+
+  tool(
+    "save_template",
+    "Create or change an entry template (Markdown body; {{date}}, {{time}} and {{project}} are filled in when a draft starts from it). An existing template with the same slug is replaced. To change a built-in (meeting, one-on-one, standup, decision-record), save with its slug: that saves the user's own copy.",
+    {
+      slug: z.string().optional().describe("Template slug; default: from the name"),
+      name: z.string().describe("Its name, shown in the web app's template menu"),
+      type: z.string().optional().describe("Entry type it sets (meeting, 1:1…)"),
+      project: z.string().optional().describe("Default project topic slug"),
+      panel: z.boolean().optional().describe("Open drafts from it in the Projects view's side panel"),
+      body: z.string().describe("The whole Markdown text"),
+      ...writeVault,
+    },
+    async ({ vault, ...input }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, await b.local.templates.save(input));
+    },
+  );
+
+  tool(
+    "delete_template",
+    "Delete one of the user's templates (it goes to .llacer/trash). Deleting the user's copy of a built-in brings the built-in back (builtin_restored); an unchanged built-in can't be deleted. Confirm with the user first.",
+    { slug: z.string(), ...writeVault },
+    async ({ slug, vault }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, await b.local.templates.remove(slug));
+    },
+  );
+
+  // Drafts: entries still being written in the web app's Today and Projects views. Plain text, so public only.
+  const draftView = (d: Draft) => {
+    const { kind: _kind, ...meta } = d.meta;
+    return { ...meta, body: d.body, rev: d.rev };
+  };
+  const findHint = multi ? " Name `vault` for a draft in a vault on another computer." : "";
+  const draftVault = (id: string, vault?: string) => (vault ? targetOf({ vault }) : ctx.vaultOfDraft(id));
+  const publicOnly = "Drafts are plain text and public: never put private material in one (<private> parts, ID numbers, anything the user wants kept private); that goes through create_entry with `private: true` or <private> parts.";
+  const viewArg = z.enum(["inline", "panel", "full"]).optional().describe("Where the Projects view shows it: in the log, the side panel, or full width");
+
+  tool(
+    "list_drafts",
+    "Drafts being written in the web app's Today and Projects views (autosaved; they become journal entries on append_draft): title, type, project, the whole text and `rev`. A draft with `conversation` is being reviewed in Today.",
+    { ...writeVault },
+    async ({ vault }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, { drafts: (await b.local.drafts.list()).map(draftView) });
+    },
+  );
+
+  tool(
+    "create_draft",
+    `Start a draft: an entry still being written, which the user (or you) adds to and later appends to the journal with append_draft. Blank, or from a template (its body with {{date}}, {{time}} and {{project}} filled; its type, project and name apply where you leave them out). ${publicOnly}`,
+    {
+      title: z.string().optional(),
+      type: z.string().optional().describe("Entry type (meeting, 1:1…)"),
+      project: z.string().optional().describe("Project topic slug"),
+      template: z.string().optional().describe("Template slug from list_templates"),
+      body: z.string().optional().describe("Markdown text (instead of the template's)"),
+      view: viewArg,
+      ...writeVault,
+    },
+    async ({ vault, ...input }) => {
+      const b = await targetOf({ vault });
+      return tagged(b, draftView(await b.local.drafts.create(input)));
+    },
+  );
+
+  tool(
+    "update_draft",
+    `Change a draft: its title, type, project, view and/or whole text (\`body\` replaces it). Fields left out stay; "" clears title, type or project. Pass the \`rev\` you last read as \`expected_rev\` whenever the user might be typing in the web app at the same time: a draft changed since is then left alone. ${publicOnly}${findHint}`,
+    {
+      id: z.string(),
+      title: z.string().optional(),
+      type: z.string().optional(),
+      project: z.string().optional().describe("Project topic slug"),
+      view: viewArg,
+      body: z.string().optional().describe("The whole new Markdown text"),
+      expected_rev: z.string().optional().describe("The draft's `rev` when you read it"),
+      ...writeVault,
+    },
+    async ({ id, vault, ...patch }) => {
+      const b = await draftVault(id, vault);
+      try {
+        return tagged(b, draftView(await b.local.drafts.save(id, patch)));
+      } catch (err) {
+        if (err instanceof ConflictError) throw new Error(`${err.message} Its rev is now ${err.current}; read it again with list_drafts before changing it.`);
+        throw err;
+      }
+    },
+  );
+
+  tool(
+    "append_draft",
+    `Append a draft to the journal: it becomes an entry (from when the draft was started to \`end\` or now) and is removed. Its unchecked \`- [ ]\` items become to-dos linked to the entry, so don't also add them with add_todo; remove empty \`- [ ]\` lines first.${findHint}`,
+    { id: z.string(), end: z.string().optional().describe("When it ended (local ISO); default now"), ...writeVault },
+    async ({ id, end, vault }) => {
+      const b = await draftVault(id, vault);
+      return tagged(b, await b.local.drafts.append(id, { end }));
+    },
+  );
+
+  tool(
+    "discard_draft",
+    `Throw a draft away. It is deleted, not moved to the trash, so confirm with the user first.${findHint}`,
+    { id: z.string(), ...writeVault },
+    async ({ id, vault }) => {
+      const b = await draftVault(id, vault);
+      await b.local.drafts.discard(id);
+      return tagged(b, { discarded: id });
+    },
+  );
 
   // --- Food and health ---------------------------------------------------------------------
   const lookup = opts.foodLookup ?? new FoodLookup();

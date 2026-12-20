@@ -22,6 +22,7 @@
 //   /today/<date>              another day
 //   /projects                  Projects: the last project's hub (or a start, with none); /work too
 //   /projects/<project>[/<tab>]  a project hub: overview (default), history, todos, or p/<page>
+//                              (history?week=<Monday>: one week's entries, from the sparkline)
 //   /health                    Health: today's food, exercise and weight
 //   /health/day/<date>         another day
 //   /health/trends[?range=N]   trends over the last N days (7, 30, 90 or 365)
@@ -51,7 +52,7 @@ export const HEALTH_RANGES = [7, 30, 90, 365] as const;
 export type Route =
   | { view: "converse" }
   | { view: "today"; date?: string }
-  | { view: "projects"; project?: string; tab?: WorkTab }
+  | { view: "projects"; project?: string; tab?: WorkTab; week?: string }
   | { view: "health"; tab?: HealthTab; date?: string; food?: string; range?: number }
   | { view: "explore"; lens?: Lens; year?: number; sel?: Selection; path?: [string, string]; zoom?: Zoom; at?: string; filter?: TimelineFilter;
       mode?: PeopleMode; span?: number; days?: number };
@@ -71,7 +72,9 @@ export function parseRoute(pathname: string, search = ""): Route {
     const [, project, tab, page] = parts;
     if (!project) return { view: "projects" };
     const t: WorkTab | undefined = tab === "history" || tab === "todos" ? tab : tab === "p" && page ? { page } : undefined;
-    return { view: "projects", project, tab: t };
+    // History's week (its Monday), from the sparkline: kept only on the History tab.
+    const week = t === "history" ? new URLSearchParams(search).get("week") ?? "" : "";
+    return { view: "projects", project, tab: t, ...(/^\d{4}-\d{2}-\d{2}$/.test(week) ? { week } : {}) };
   }
   if (parts[0] === "health") {
     const [, tab, x] = parts;
@@ -139,7 +142,8 @@ export function formatRoute(r: Route): string {
   if (r.view === "projects") {
     if (!r.project) return "/projects";
     const t = r.tab;
-    return `/projects/${encodeURIComponent(r.project)}${!t || t === "overview" ? "" : typeof t === "string" ? `/${t}` : `/p/${encodeURIComponent(t.page)}`}`;
+    const week = t === "history" && r.week ? `?week=${r.week}` : "";
+    return `/projects/${encodeURIComponent(r.project)}${!t || t === "overview" ? "" : typeof t === "string" ? `/${t}` : `/p/${encodeURIComponent(t.page)}`}${week}`;
   }
   if (r.view === "health") {
     if (r.tab === "trends") return `/health/trends${r.range ? `?range=${r.range}` : ""}`;

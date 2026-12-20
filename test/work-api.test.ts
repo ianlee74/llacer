@@ -162,6 +162,73 @@ test("Work API: projects, hubs, history, pages, templates and to-dos", async () 
   }
 });
 
+test("Work API: History by week, the hub's goal and top to-dos, page order", async () => {
+  const { v, api, close } = await setup();
+  try {
+    // Two weeks: Monday 2026-11-30 and Monday 2026-12-07.
+    await v.createEntry({ title: "Venue shortlist", occurred: "2026-12-01T10:00:00", body: "Three lodges.", project: "q4-offsite", type: "note" });
+    await v.createEntry({ title: "Picked the lodge", occurred: "2026-12-08T09:00:00", body: "Pine Lake.", project: "q4-offsite", type: "decision" });
+    await v.createEntry({ title: "Budget call", occurred: "2026-12-10T15:00:00", body: "Within budget.", project: "q4-offsite", type: "note" });
+
+    const wk = (await api("/projects/q4-offsite/entries?week=2026-12-07")).data;
+    assert.deepEqual(wk.items.map((e: any) => e.title), ["Budget call", "Picked the lodge"]);
+    assert.equal(wk.total, 2);
+    assert.equal(wk.week, "2026-12-07");
+    assert.deepEqual(wk.types, ["decision", "note"], "the type chips come from every entry");
+    const wed = (await api("/projects/q4-offsite/entries?week=2026-12-09")).data;
+    assert.equal(wed.week, "2026-12-07", "any day means its week's Monday");
+    assert.deepEqual(wed.items.map((e: any) => e.title), ["Budget call", "Picked the lodge"]);
+    assert.deepEqual((await api("/projects/q4-offsite/entries?week=2026-12-07&type=note")).data.items.map((e: any) => e.title), ["Budget call"]);
+    assert.deepEqual((await api("/projects/q4-offsite/entries?week=2026-12-07&q=pine")).data.items.map((e: any) => e.title), ["Picked the lodge"]);
+    assert.equal((await api("/projects/q4-offsite/entries?week=2026-11-30&q=pine")).data.total, 0);
+    const bad = await api("/projects/q4-offsite/entries?week=nonsense");
+    assert.equal(bad.status, 400);
+    assert.equal(bad.data.error, "week must be a date (YYYY-MM-DD).");
+    const all = (await api("/projects/q4-offsite/entries?week=")).data;
+    assert.equal(all.total, 3);
+    assert.equal(all.week, undefined);
+
+    // Goal: none, then a template Goals page (still none), then a filled-in one, then the field.
+    assert.equal((await api("/projects/q4-offsite")).data.goal, undefined);
+    const goals = (await api("/projects/q4-offsite/pages", "POST", { title: "Goals", body: "## Goals\n\n- \n\n## Not doing\n\n- \n" })).data;
+    assert.equal((await api("/projects/q4-offsite")).data.goal, undefined, "an untouched template is no goal");
+    await api(`/projects/q4-offsite/pages/${goals.slug}`, "PUT", { body: "## Goals\n\n- Ship v1\n\n## Not doing\n\n- X" });
+    let hub = (await api("/projects/q4-offsite")).data;
+    assert.equal(hub.goal.source, "page");
+    assert.equal(hub.goal.page, "goals");
+    assert.match(hub.goal.text, /Ship v1/);
+    assert.doesNotMatch(hub.goal.text, /Not doing/);
+    assert.equal(hub.goal.truncated, undefined);
+    const long = Array.from({ length: 20 }, (_, i) => `- Goal number ${i + 1}: grow the pilot to more of Northwind's teams`).join("\n");
+    await api(`/projects/q4-offsite/pages/${goals.slug}`, "PUT", { body: `## Goals\n\n${long}\n` });
+    hub = (await api("/projects/q4-offsite")).data;
+    assert.equal(hub.goal.truncated, true);
+    assert.ok(hub.goal.text.length <= 600 && hub.goal.text.endsWith("teams"), "cut at a line break");
+    await v.upsertTopic({ type: "projects", slug: "q4-offsite", title: "Q4 offsite", fields: { goal: "Forty people at Pine Lake." } });
+    assert.deepEqual((await api("/projects/q4-offsite")).data.goal, { text: "Forty people at Pine Lake.", source: "field" });
+
+    // To-dos: the first five open ones in the user's order, with their priorities.
+    const ids: string[] = [];
+    for (let i = 1; i <= 7; i++) ids.push((await api("/todos", "POST", { title: `Task ${i}`, project: "q4-offsite", priority: i === 3 ? "P0" : i === 6 ? "P2" : undefined })).data.id);
+    const done = (await api("/todos", "POST", { title: "Already done", project: "q4-offsite" })).data;
+    await api(`/todos/${done.id}`, "PATCH", { status: "done" });
+    await api("/todos/order", "POST", { ids: [ids[5], ids[2], ids[0], ids[6], ids[1], ids[3], ids[4]] });
+    hub = (await api("/projects/q4-offsite")).data;
+    assert.equal(hub.open_todos, 7);
+    assert.deepEqual(hub.todos.map((t: any) => [t.title, t.priority]), [["Task 6", "P2"], ["Task 3", "P0"], ["Task 1", undefined], ["Task 7", undefined], ["Task 2", undefined]]);
+    assert.ok(!hub.todos.some((t: any) => t.title === "Already done"));
+
+    // Page order: the last page moved to the front.
+    await api("/projects/q4-offsite/pages", "POST", { title: "Diagram", body: "" });
+    await api("/projects/q4-offsite/pages", "POST", { title: "Risks", body: "" });
+    assert.deepEqual((await api("/projects/q4-offsite")).data.pages.map((p: any) => p.slug), ["goals", "diagram", "risks"]);
+    await api("/projects/q4-offsite/pages/order", "POST", { slugs: ["risks", "goals", "diagram"] });
+    assert.deepEqual((await api("/projects/q4-offsite")).data.pages.map((p: any) => p.slug), ["risks", "goals", "diagram"]);
+  } finally {
+    await close();
+  }
+});
+
 test("Work API: today's to-dos are work only; one to-do opened, changed, completed and deleted; new projects", async () => {
   const { v, api, close } = await setup();
   try {
@@ -354,6 +421,71 @@ test("Work API: Today's to-do list pages by due day and priority, and reorders i
     const after = (await api("/todos?scope=today&sort=due&limit=50")).data.items.map((t: any) => t.id);
     assert.deepEqual(after.slice(3), [ids[4], ...ids.slice(0, 4)]);
     assert.equal(after[0], soon.id);
+  } finally {
+    await close();
+  }
+});
+
+test("Work API: an entry's start and end, and a draft's start, can be edited (#30)", async () => {
+  const { v, api, close } = await setup();
+  try {
+    const yesterday = addDays(today, -1);
+    const { id } = await v.createEntry({ title: "Venue call", occurred: `${today}T00:10:00`, end: `${today}T00:40:00`, body: "Lodge.", project: "q4-offsite" });
+    const e = (await api(`/entries/${id}`)).data;
+
+    // 12. An end before the start: 400 with the message.
+    const bad = await api(`/entries/${id}`, "PATCH", { end: `${today}T00:05`, expected_rev: e.rev });
+    assert.equal(bad.status, 400);
+    assert.match(bad.data.error, /^The end \(00:05, .+\) is before the start \(00:10, .+\)\.$/);
+    // 13. A start an hour ahead: 400.
+    const ahead = localIso(new Date(Date.now() + 60 * 60_000)).slice(0, 16);
+    const future = await api(`/entries/${id}`, "PATCH", { occurred: ahead, expected_rev: e.rev });
+    assert.equal(future.status, 400);
+    assert.equal(future.data.error, "The start can't be in the future.");
+    assert.equal((await api(`/entries/${id}`, "PATCH", { occurred: "not a date", expected_rev: e.rev })).status, 400);
+    assert.equal((await api(`/entries/${id}/history`)).data.versions.length, 0, "nothing refused was kept");
+
+    // 11. Moved to yesterday, start and end together.
+    const moved = (await api(`/entries/${id}`, "PATCH", { occurred: `${yesterday}T16:00`, end: `${yesterday}T16:30`, expected_rev: e.rev })).data;
+    assert.equal(moved.occurred.slice(0, 16), `${yesterday}T16:00`);
+    assert.equal(moved.end.slice(0, 16), `${yesterday}T16:30`);
+    assert.ok(moved.edited);
+    assert.notEqual(moved.rev, e.rev);
+    assert.ok(!(await api(`/today?date=${today}`)).data.entries.some((x: any) => x.id === id), "off the old day");
+    assert.ok((await api(`/today?date=${yesterday}`)).data.entries.some((x: any) => x.id === id), "on the new day");
+
+    // 14. A stale rev: 409.
+    const stale = await api(`/entries/${id}`, "PATCH", { end: `${yesterday}T17:00`, expected_rev: e.rev });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.data.conflict, true);
+    // Clearing the end.
+    const cleared = (await api(`/entries/${id}`, "PATCH", { end: "", expected_rev: moved.rev })).data;
+    assert.equal(cleared.end, undefined);
+
+    // 16. History lists the version from before the time edit, with the old times.
+    const versions = (await api(`/entries/${id}/history`)).data.versions;
+    assert.equal(versions.length, 2);
+    const metas = await Promise.all(versions.map(async (x: any) => (await api(`/entries/${id}/history?file=${encodeURIComponent(x.file)}`)).data.meta));
+    assert.ok(metas.some((m: any) => m.occurred.startsWith(`${today}T00:10`) && m.end.startsWith(`${today}T00:40`)));
+
+    // A text edit and a time edit in one request.
+    const both = (await api(`/entries/${id}`, "PATCH", { body: "Lodge booked.", occurred: `${yesterday}T15:00`, expected_rev: cleared.rev })).data;
+    assert.equal(both.body, "Lodge booked.");
+    assert.equal(both.occurred.slice(0, 16), `${yesterday}T15:00`);
+
+    // 15. A draft's start.
+    const draft = (await api("/drafts", "POST", { title: "Late standup" })).data;
+    const started = localIso(new Date(Date.now() - 20 * 60_000)).slice(0, 16);
+    const saved = (await api(`/drafts/${draft.id}`, "PUT", { started, expected_rev: draft.rev })).data;
+    assert.equal(saved.started.slice(0, 16), started);
+    assert.equal((await api(`/drafts/${draft.id}`, "PUT", { started: ahead })).status, 400);
+    assert.equal((await api(`/drafts/${draft.id}`, "PUT", { started: today })).data.error, "Give the start a time.");
+    const appended = (await api(`/drafts/${draft.id}/append`, "POST", {})).data;
+    assert.equal(appended.entry.occurred, saved.started);
+    const early = (await api("/drafts", "POST", { title: "x" })).data;
+    const r = await api(`/drafts/${early.id}/append`, "POST", { end: "2020-01-01T09:00" });
+    assert.equal(r.status, 400);
+    assert.match(r.data.error, /before the start/);
   } finally {
     await close();
   }

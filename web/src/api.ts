@@ -183,10 +183,12 @@ export const api = {
     /** `vault`: where it goes, when several are read (default: the default vault). */
     newProject: (title: string, vault?: string) => send<WorkProject>("POST", "/api/work/projects", { title, vault }),
     hub: (slug: string) => call<ProjectHub>(`/api/work/projects/${enc(slug)}`),
-    history: (slug: string, q: { q?: string; type?: string; offset?: number } = {}) =>
-      call<{ items: WorkEntry[]; total: number; types: string[]; locked: boolean }>(`/api/work/projects/${enc(slug)}/entries?${new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`),
+    /** `week`: any day of it; the reply's `week` is its Monday (absent from an older llacer, which ignores it). */
+    history: (slug: string, q: { q?: string; type?: string; week?: string; offset?: number } = {}) =>
+      call<{ items: WorkEntry[]; total: number; types: string[]; week?: string; locked: boolean }>(`/api/work/projects/${enc(slug)}/entries?${new URLSearchParams(Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`),
     entry: (id: string) => call<WorkEntry>(`/api/work/entries/${enc(id)}`),
-    editEntry: (id: string, patch: { body?: string; title?: string; project?: string; type?: string; expected_rev?: string }) =>
+    /** `occurred`/`end` as wall-clock "YYYY-MM-DDTHH:mm" (or a date); `end: ""` clears the end. */
+    editEntry: (id: string, patch: { body?: string; title?: string; project?: string; type?: string; occurred?: string; end?: string; expected_rev?: string }) =>
       send<WorkEntry>("PATCH", `/api/work/entries/${enc(id)}`, patch),
     /** Starts (over) llacer's background review of it (as "Review with llacer" would): links what it mentions, closes done to-dos, flags (⚑) the rest. `what: "moments"` only picks it apart into moments. */
     tag: (id: string, vault?: string, what?: "moments") => send<{ tagging: WorkEntry["tagging"] | null }>("POST", `/api/work/entries/${enc(id)}/tagging`, { ...(vault ? { vault } : {}), ...(what ? { what } : {}) }),
@@ -197,7 +199,7 @@ export const api = {
     entryHistory: (id: string) => call<{ versions: VersionInfo[] }>(`/api/work/entries/${enc(id)}/history`),
     drafts: () => call<{ items: WorkDraft[] }>("/api/work/drafts"),
     newDraft: (d: { template?: string; project?: string; type?: string; title?: string; view?: WorkDraft["view"] }) => send<WorkDraft>("POST", "/api/work/drafts", d),
-    saveDraft: (id: string, patch: Partial<Pick<WorkDraft, "title" | "type" | "project" | "view" | "body" | "conversation">> & { expected_rev?: string }) => send<WorkDraft>("PUT", `/api/work/drafts/${enc(id)}`, patch),
+    saveDraft: (id: string, patch: Partial<Pick<WorkDraft, "title" | "type" | "project" | "view" | "body" | "conversation" | "started">> & { expected_rev?: string }) => send<WorkDraft>("PUT", `/api/work/drafts/${enc(id)}`, patch),
     discardDraft: (id: string) => send<{ discarded: string }>("DELETE", `/api/work/drafts/${enc(id)}`),
     appendDraft: (id: string) => send<{ entry: WorkEntry; todos_created: string[]; warnings: string[] }>("POST", `/api/work/drafts/${enc(id)}/append`, {}),
     templates: () => call<{ items: TemplateInfo[] }>("/api/work/templates"),

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { indexPathOf, tempVault } from "./helpers.ts";
+import { today } from "../src/core/time.ts";
 
 const SERVER = fileURLToPath(new URL("../src/mcp/server.ts", import.meta.url));
 
@@ -97,6 +98,87 @@ test("MCP server: work tools — project on entries, edit with history, project 
     await call("reorder_todos", { ids: [b.id, a.id] });
     assert.deepEqual((await call("list_todos", { sort: "order" })).items.map((t: any) => t.title), ["Old style", "Book the bus"]);
     assert.deepEqual((await call("list_todos", { about: "q4-offsite" })).items.map((t: any) => t.id), [a.id]);
+  } finally {
+    await client.close();
+  }
+});
+
+test("MCP server: drafts and templates", async () => {
+  const v = await tempVault();
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [SERVER], env: { ...process.env, LLACER_VAULT: v.root, LLACER_INDEX: indexPathOf(v) } as any }));
+  const call = async (name: string, args: any = {}) => {
+    const res: any = await client.callTool({ name, arguments: args });
+    if (res.isError) throw new Error(res.content[0].text);
+    return JSON.parse(res.content[0].text);
+  };
+  try {
+    const tools = (await client.listTools()).tools;
+    for (const t of ["list_drafts", "create_draft", "update_draft", "append_draft", "discard_draft", "save_template", "delete_template"]) assert.ok(tools.some((x) => x.name === t), t);
+    assert.equal(tools.find((x) => x.name === "list_drafts")!.annotations?.readOnlyHint, true);
+    assert.notEqual(tools.find((x) => x.name === "create_draft")!.annotations?.readOnlyHint, true);
+    const guide = client.getInstructions() ?? "";
+    assert.match(guide, /append_draft/);
+    assert.match(guide, /save_template/);
+
+    // Create from a template: its name, type and body, with the placeholders filled.
+    await call("upsert_topic", { type: "projects", slug: "q4-offsite", title: "Q4 offsite" });
+    const d = await call("create_draft", { template: "meeting", project: "q4-offsite" });
+    assert.equal(d.title, "Meeting");
+    assert.equal(d.type, "meeting");
+    assert.equal(d.project, "q4-offsite");
+    assert.equal(d.kind, undefined);
+    assert.ok(d.body.includes(today()), d.body);
+    assert.match(d.body, /Q4 offsite/);
+    assert.doesNotMatch(d.body, /\{\{/);
+    assert.equal((await call("list_drafts")).drafts.length, 1);
+
+    // Update with expected_rev; a stale rev is refused.
+    const body = "Lodge confirmed.\n- [ ] Book the bus\n- [x] Done already";
+    const u = await call("update_draft", { id: d.id, body, expected_rev: d.rev });
+    assert.notEqual(u.rev, d.rev);
+    assert.equal(u.body, body);
+    await assert.rejects(call("update_draft", { id: d.id, body: "lost", expected_rev: d.rev }), (err: Error) => /changed somewhere else/.test(err.message) && /rev is now/.test(err.message));
+    await call("upsert_topic", { type: "people", slug: "sam-lee", title: "Sam Lee" });
+    await assert.rejects(call("update_draft", { id: d.id, project: "sam-lee" }), /not a project/);
+
+    // Append: an entry, and the open item becomes a to-do linked to it.
+    const r = await call("append_draft", { id: d.id });
+    assert.ok(r.id);
+    const todos = await Promise.all(r.todos_created.map((id: string) => call("read_todo", { id })));
+    const bus = todos.find((t: any) => t.meta.title === "Book the bus");
+    assert.ok(bus, "the open item became a to-do");
+    assert.ok(bus.meta.about_entries.includes(r.id));
+    assert.ok(!todos.some((t: any) => t.meta.title === "Done already"));
+    const entry = await call("read_entry", { id: r.id });
+    assert.equal(entry.meta.type, "meeting");
+    assert.equal(entry.meta.project, "q4-offsite");
+    assert.deepEqual((await call("list_drafts")).drafts, []);
+
+    // An empty draft can't be appended; discard removes it.
+    const blank = await call("create_draft", {});
+    await assert.rejects(call("append_draft", { id: blank.id }), /empty/);
+    assert.deepEqual(await call("discard_draft", { id: blank.id }), { discarded: blank.id });
+    assert.deepEqual((await call("list_drafts")).drafts, []);
+    await assert.rejects(call("discard_draft", { id: blank.id }), /not found/);
+
+    // Templates: the user's own, and a copy of a built-in.
+    const retro = await call("save_template", { name: "Retro", body: "## Went well\n" });
+    assert.equal(retro.slug, "retro");
+    assert.ok((await call("list_templates")).templates.some((t: any) => t.slug === "retro"));
+    assert.deepEqual(await call("delete_template", { slug: "retro" }), { removed: true, builtin_restored: false });
+    assert.ok(!(await call("list_templates")).templates.some((t: any) => t.slug === "retro"));
+
+    await call("save_template", { slug: "meeting", name: "Meeting", body: "My own" });
+    let meeting = (await call("list_templates")).templates.find((t: any) => t.slug === "meeting");
+    assert.match(meeting.body, /^My own\s*$/);
+    assert.equal(meeting.builtin, undefined);
+    assert.equal((await call("delete_template", { slug: "meeting" })).builtin_restored, true);
+    meeting = (await call("list_templates")).templates.find((t: any) => t.slug === "meeting");
+    assert.equal(meeting.builtin, true);
+    await assert.rejects(call("delete_template", { slug: "meeting" }), /built in/);
+
+    await assert.rejects(call("save_template", { name: "  ", body: "x" }), /needs a name/);
   } finally {
     await client.close();
   }

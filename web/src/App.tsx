@@ -5,7 +5,8 @@
 // once; the history (rail on a wide screen, a sheet otherwise) reopens, archives and deletes them.
 // "Journal this" starts a new one (the journal nudge's check-in opens on Today); an idea starts one with llacer's
 // question as the first bubble, and sends nothing until it's answered.
-// Voice mode takes over the screen for hands-free talk. One masthead (brand, views, lock) sits
+// Voice mode (hold the orb, or the "◉ Voice mode" pill) is for hands-free talk: it takes over a
+// narrow screen, and on a wide one floats over Explore, which follows what llacer mentions. One masthead (brand, views, lock) sits
 // over every view. On a wide screen Converse gets a panel for what the conversation touched (and
 // the records opened from it) and, wider still, a rail of ideas. The ask box is on every view (at
 // the foot of Converse's column, or the top on a phone): Enter asks, and its jump-to list opens
@@ -214,11 +215,24 @@ export function App() {
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
+  /** On a wide screen voice mode floats over Explore, so going there doesn't end the call. */
+  const floatingCall = voiceOpen && wide;
   /** Opens something in Explore (from a chip, the peek sheet or search). */
   const explore = useCallback((r: Route) => {
     setPeek(null);
-    setVoiceOpen(false);
+    if (!wide) setVoiceOpen(false);
     go(r);
+  }, [go, wide]);
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  /** Explore's following has pushed a history entry this call: later follows replace it, so Back leaves them in one step. */
+  const followedThisCall = useRef(false);
+  /** Selects what llacer mentioned in the lens on screen, during a floating call (nothing when Explore isn't showing). */
+  const followMention = useCallback((t: LinkTarget) => {
+    const r = routeRef.current;
+    if (r.view !== "explore" || (r.sel?.kind === t.kind && r.sel.id === t.id)) return;
+    go(selectIn(r, { kind: t.kind, id: t.id }), { replace: followedThisCall.current });
+    followedThisCall.current = true;
   }, [go]);
   function picked(hit: SearchHit) {
     const from = search?.pathFrom;
@@ -240,9 +254,16 @@ export function App() {
   /** A chip in Converse on a wide screen opens in the context panel, beside the conversation. */
   const sideBySide = wide && route.view === "converse";
   const openChip = useCallback((target: LinkTarget, label: string) => {
-    if (sideBySide) setAside(target);
+    if (floatingCall) {
+      // A chip clicked during a floating call: selected in Explore (a history entry of its own), and the call goes on.
+      setPeek(null);
+      const r = routeRef.current;
+      const sel: Selection = { kind: target.kind, id: target.id };
+      go(r.view === "explore" ? selectIn(r, sel) : { view: "explore", sel });
+      followedThisCall.current = false; // the next follow pushes, so Back still reaches this pick
+    } else if (sideBySide) setAside(target);
     else peekChip(target, label);
-  }, [sideBySide, peekChip]);
+  }, [floatingCall, sideBySide, peekChip, go]);
 
   // Keep the newest message in view.
   useLayoutEffect(() => {
@@ -427,8 +448,8 @@ export function App() {
   const uploading = attachments.some((a) => !a.id && !a.error);
   const canSend = !!draft.trim() || attachments.some((a) => a.id);
 
-  // --- Talking in Converse: tap the orb to talk, or hold it ---------------------------------
-  function listen(hold = false) {
+  // --- Talking in Converse: tap the orb to talk, or hold it for voice mode ------------------
+  function listen() {
     const problem = listenProblem();
     if (problem) { setVoiceError(problem); return; }
     reading.stop();
@@ -444,7 +465,27 @@ export function App() {
       },
       onEmpty: () => { setListening(false); setHeard(""); },
       onError: (m) => { setListening(false); setVoiceError(m); },
-    }, { hold });
+    });
+  }
+  /**
+   * Voice mode, from the orb's long-press, the "◉ Voice mode" pill or the rail. A tap's
+   * listening is dropped (nothing heard is sent) and reading aloud stops. On a wide screen the
+   * call floats over Explore, so it goes there.
+   */
+  function openVoice() {
+    const problem = listenProblem();
+    if (problem) { setVoiceError(problem); return; }
+    if (listener.current.active) listener.current.abort();
+    setListening(false);
+    setHeard("");
+    setVoiceError("");
+    reading.stop();
+    followedThisCall.current = false;
+    setVoiceOpen(true);
+    if (wide) {
+      setPeek(null);
+      if (route.view !== "explore") go({ view: "explore" });
+    }
   }
   const orbState: OrbState = listening ? "listening" : reading.speaking ? "speaking" : busy ? "thinking" : canListen ? "idle" : "muted";
   function tapOrb() {
@@ -534,7 +575,7 @@ export function App() {
         <div className="transcript-row">
           <div className={`transcript${listening ? " live" : ""}`} aria-live="polite">{transcript}</div>
           {canListen && route.view === "converse" && (
-            <button type="button" className="pill-btn" onClick={() => { reading.stop(); setVoiceOpen(true); }}>
+            <button type="button" className="pill-btn" title="Talk hands-free (or hold the orb)" onClick={openVoice}>
               ◉ Voice mode
             </button>
           )}
@@ -587,7 +628,7 @@ export function App() {
         {canSend || uploading
           ? <button className="send" disabled={uploading} aria-label={uploading ? "Uploading the photo" : busy ? "Send when llacer is done" : "Send"} title={uploading ? "Uploading the photo…" : busy ? "Goes as soon as llacer finishes this answer" : undefined}>Send</button>
           : <Orb state={orbState} title={canListen ? undefined : listenProblem() ?? undefined}
-              onTap={tapOrb} onHoldStart={() => listen(true)} onHoldEnd={() => listener.current.stop()} />}
+              onTap={tapOrb} onLongPress={openVoice} />}
       </Omnibox>
       )}
     </div>
@@ -664,7 +705,7 @@ export function App() {
         <ConverseRail ctx={ctx} suggestions={suggestions} showIdeas={items.length > 0} busy={busy}
           history={convList} onNew={newConversation}
           onSuggestion={startIdea} onSearch={() => input.current?.focus()}
-          onVoice={canListen ? () => { reading.stop(); setVoiceOpen(true); } : undefined} />
+          onVoice={canListen ? openVoice : undefined} />
         <div className="conv-main">
         <div className="conv-bar">
           <button type="button" className="pill-btn conv-history-btn" onClick={() => { loadConversations(); setHistoryOpen(true); }} title="Conversations">
@@ -745,11 +786,6 @@ export function App() {
         )}
 
         {!phone && route.view === "converse" && dock}
-
-        {voiceOpen && (
-          <VoiceMode items={items} send={chat.send}
-            onClose={() => setVoiceOpen(false)} onOpen={peekChip} />
-        )}
         </div>
         {sideBySide && (
           <ConverseContext items={items} open={aside} reloadKey={reloadKey} actions={recordActions}
@@ -764,7 +800,7 @@ export function App() {
           onUnlock={() => setUnlockAsk({ reason: "Today leaves private entries out while they're locked." })} />
       )}
       {route.view === "projects" && (
-        <Work project={route.project} tab={route.tab} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} />
+        <Work project={route.project} tab={route.tab} week={route.week} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} />
       )}
       {route.view === "health" && (
         <Health tab={route.tab} date={route.date} food={route.food} range={route.range} go={go} reloadKey={reloadKey}
@@ -779,6 +815,12 @@ export function App() {
       </div>
       {!phone && route.view !== "converse" && route.view !== "today" && route.view !== "explore" && dock}
       </div>
+      {/* Outside the views, so it shows on every one; one instance, so a layout change never restarts the call. */}
+      {voiceOpen && (
+        <VoiceMode items={items} send={chat.send} layout={wide ? "float" : "full"}
+          onClose={() => setVoiceOpen(false)} onOpen={wide ? openChip : peekChip}
+          onMention={followMention} />
+      )}
       {peek && (
         <PeekSheet key={peek.n ?? 0} target={peek.target} label={peek.label} onClose={() => setPeek(null)}
           onUnlock={() => setUnlockAsk({ then: () => setPeek((p) => (p ? { ...p, n: (p.n ?? 0) + 1 } : p)) })}
