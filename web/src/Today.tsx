@@ -23,13 +23,13 @@
 // stands in whole (and with its events dated that day) until llacer picks it apart, on request.
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Markdown } from "./Markdown.tsx";
-import { api, type DayMoment, type Opening, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo } from "./api.ts";
+import { api, type DayMoment, type Opening, type Reminder, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo } from "./api.ts";
 import type { Route } from "./router.ts";
 import { PlanToday } from "./PlanToday.tsx";
 import { CheckIn, type OpenCheckIn } from "./work/CheckIn.tsx";
 import { DraftCard, EntryCard, capturedNotice, dayLabel, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager } from "./work/Templates.tsx";
-import { NextReminder, PRIORITY_RANK, sameDayAndPriority, TodoItems } from "./work/Todos.tsx";
+import { NextReminder, PRIORITY_RANK, isEvent, reminderKey, sameDayAndPriority, TodoItems } from "./work/Todos.tsx";
 
 /** The heading a to-do goes under in Today's list: "!!!", overdue, today, this week, next week
  *  (weeks start on Monday), then everything later or undated. */
@@ -288,6 +288,10 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const dueToday = useMemo(() => day?.reminders.filter((r) => r.due === date) ?? [], [day, date]);
   const nextReminder = dueToday.find((r) => r.time && r.time > now);
 
+  /** A reminder that has fired, or a calendar event that has started: a dashed marker in the log. */
+  const firedMarker = (r: Reminder) => (
+    <div key={`rem-${reminderKey(r)}`} className={`blk rem${isEvent(r) ? " event" : ""}`}><time>{r.time}</time><div className="body">{isEvent(r) ? "📅" : "⏰"} {r.title}</div></div>
+  );
   // The journal: entries, drafts written inline, and reminders that have fired (dashed markers).
   const log = useMemo(() => {
     if (!day) return [];
@@ -302,7 +306,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     }
     if (isToday) {
       for (const r of dueToday.filter((r) => r.time && r.time <= now)) {
-        items.push({ at: r.time!, node: <div key={`rem-${r.todo}`} className="blk rem"><time>{r.time}</time><div className="body">⏰ {r.title}</div></div> });
+        items.push({ at: r.time!, node: firedMarker(r) });
       }
     }
     items.sort((a, b) => a.at.localeCompare(b.at));
@@ -326,7 +330,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     }));
     if (isToday) {
       for (const r of dueToday.filter((r) => r.time && r.time <= now)) {
-        items.push({ at: `${date}T${r.time}`, node: <div key={`rem-${r.todo}`} className="blk rem"><time>{r.time}</time><div className="body">⏰ {r.title}</div></div> });
+        items.push({ at: `${date}T${r.time}`, node: firedMarker(r) });
       }
     }
     return items.sort((a, b) => a.at.localeCompare(b.at)); // stable: moments at one time keep their order
@@ -375,7 +379,8 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     }
   }
 
-  const remindersLeft = dueToday.filter((r) => !r.time || r.time > now).length;
+  // To-do reminders not past yet, and timed events still ahead.
+  const remindersLeft = dueToday.filter((r) => (isEvent(r) ? !!r.time && r.time > now : !r.time || r.time > now)).length;
   return (
     <div className="work-view today-view">
       <header className="whead">
