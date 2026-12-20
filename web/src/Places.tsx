@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { api, type PlaceInfo, type PlacesResponse, type RoleHistory } from "./api.ts";
 import { useWidth } from "./River.tsx";
 import { inside, layersFor, pathIn, SHOW, type Level } from "./borders.ts";
+import { localPoint } from "./zoom.ts";
 
 const TILE = 256;
 const TYPED = new Set(["people", "places", "orgs", "projects", "pets"]);
@@ -121,18 +122,15 @@ function PlaceMap({ places, tiles, selected, homeNow, onSelect }: {
       if (!view) return;
       e.preventDefault();
       moved.current = true;
-      const r = el.getBoundingClientRect();
-      setView((v) => v && zoomAt(e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.002), v));
+      const p = localPoint(e, el); // layout pixels, also when the app is zoomed (#142)
+      setView((v) => v && zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.002), v));
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
   });
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const g = useRef<{ view: View; mid: { x: number; y: number }; dist: number; moved: number } | null>(null);
-  const local = (e: { clientX: number; clientY: number }) => {
-    const r = box.current!.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
-  };
+  const local = (e: { clientX: number; clientY: number }) => localPoint(e, box.current!);
   const start = () => {
     const ps = [...pointers.current.values()];
     g.current = {
