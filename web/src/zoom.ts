@@ -152,6 +152,9 @@ export function onZoomWheel(e: WheelEvent): void {
  */
 export function localPoint(e: { clientX: number; clientY: number }, el: Element): { x: number; y: number } {
   const r = el.getBoundingClientRect();
-  const z = (el as Element & { currentCSSZoom?: number }).currentCSSZoom ?? level() / 100;
+  // Only <html> is zoomed, so the level is the fallback where currentCSSZoom is missing; a browser
+  // without CSS zoom (Firefox before 126) ignores the level, so there it's 1.
+  const supported = typeof CSS !== "undefined" && CSS.supports("zoom", "1");
+  const z = (el as Element & { currentCSSZoom?: number }).currentCSSZoom ?? (supported ? level() / 100 : 1);
   return { x: (e.clientX - r.left) / z, y: (e.clientY - r.top) / z };
 }
