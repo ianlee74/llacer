@@ -250,7 +250,8 @@ export class Drafts {
     const cap = await captureEntry(this.vault, res.id, { fromDraft: true });
     return {
       ...res, todos_created: [...(res.todos_created ?? []), ...cap.todos_created], reminders_created: cap.reminders_created,
-      warnings: [...res.warnings, ...cap.warnings],
+      // An unreadable /remind (the line was left as typed); the view shows these after appending.
+      capture_warnings: cap.warnings,
     };
   }
 

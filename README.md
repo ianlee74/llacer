@@ -75,6 +75,18 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   questions are in the to-do's notes: open it, fix what you can and Save, and the ⚑ goes.
   Nothing reviews it again after that.
 
+  Write `- [ ] Send the deck` in a draft or an entry and it becomes a task linked to the entry:
+  when you append the draft, or when you press Done after editing the entry. Only new lines count.
+  A task you've already done, dismissed or deleted isn't added again. Nothing is taken from private
+  entries or `<private>` parts. Ticking the line doesn't close the task; tick the task itself.
+
+  `/remind tomorrow 9am call Maya` (or `15:00`, `3pm`, `fri 10:00`, `2027-01-04`, `in 2h`) makes
+  a timed reminder and leaves `⏰ 2026-12-20 09:00 — call Maya` in the text. To change it later,
+  change the task's due date. Editing the note doesn't move it.
+
+  Calendar events can show among the reminders: see Calendar in
+  [docs/configuration.md](docs/configuration.md#calendar).
+
   Items are plain markdown, so you can also tick them off in Obsidian (`status: done`).
   Older `follow_ups` fields and research question lists are imported automatically.
 - **Interviews.** Say "interview me" (`interview-me`) and llacer works through its

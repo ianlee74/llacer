@@ -151,9 +151,24 @@ function PartsNote({ text, onChange, onUnlock }: { text: string; onChange(t: str
   );
 }
 
+/**
+ * What Done or Append made: "Saved. 2 to-dos added from its checklist, 1 reminder.", "Appended. 1
+ * reminder added.", or "" when nothing.
+ */
+export function capturedNotice(verb: "Saved" | "Appended", todos: number, reminders: number): string {
+  const t = `${todos} to-do${todos === 1 ? "" : "s"} added from its checklist`;
+  const r = `${reminders} reminder${reminders === 1 ? "" : "s"}`;
+  if (todos && reminders) return `${verb}. ${t}, ${r}.`;
+  if (todos) return `${verb}. ${t}.`;
+  if (reminders) return `${verb}. ${r} added.`;
+  return "";
+}
+
 /** A logged entry: read it, or edit it in place. */
-export function EntryCard({ entry, projects, onChanged, onClosed, onDeleted, onDiscuss, tagging, onFocus, focused, dim, startEditing, onUnlock }: {
+export function EntryCard({ entry, projects, onChanged, onCaptured, onClosed, onDeleted, onDiscuss, tagging, onFocus, focused, dim, startEditing, onUnlock }: {
   entry: WorkEntry; projects: WorkProject[]; onChanged(e: WorkEntry): void;
+  /** Done made to-dos from new `- [ ]` items or /remind lines: the view says so and reloads its lists. */
+  onCaptured?: (todos: number, reminders: number) => void;
   /**
    * The editor closed (Done). Today drops an entry whose start moved to another day here, not
    * while it's open; with it, the times row says where the entry will go.
@@ -281,6 +296,22 @@ export function EntryCard({ entry, projects, onChanged, onClosed, onDeleted, onD
     const s = mentioned();
     if (s) await meta({ project: s });
     if (!(await auto.flush())) return;
+    // Done, not autosave, turns new "- [ ]" items and /remind lines into to-dos (a /remind line
+    // comes back rewritten into its note, so the entry is taken back from the server).
+    if (entry.body !== undefined) {
+      try {
+        const r = await api.work.captureEntry(entry.id);
+        if (r) {
+          const next = { ...r.entry, vault: r.entry.vault ?? r.vault ?? entry.vault, tagging: entry.tagging };
+          rev.current = next.rev;
+          onChanged(next);
+          if (r.warnings.length) setNotice(r.warnings.join(" "));
+          if (r.todos_created.length || r.reminders_created.length) onCaptured?.(r.todos_created.length, r.reminders_created.length);
+        }
+      } catch (err) {
+        setNotice((err as Error).message);
+      }
+    }
     setEditing(false);
     setMode("edit");
     if (changed.current && tagging) {
@@ -379,7 +410,9 @@ export interface ReviewOptions {
 }
 
 export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded, onFocus, panel, fresh, review, templates, onManageTemplates, children }: {
-  draft: WorkDraft; projects: WorkProject[]; onChanged(d: WorkDraft): void; onAppended(e: WorkEntry, todos: number): void; onDiscarded(): void;
+  draft: WorkDraft; projects: WorkProject[]; onChanged(d: WorkDraft): void; onDiscarded(): void;
+  /** Appended: the new entry, the to-dos and reminders made from it, and why a /remind line wasn't read. */
+  onAppended(e: WorkEntry, todos: number, reminders: number, warnings: string[]): void;
   /** Just started: put the cursor in it. */ fresh?: boolean;
   onFocus?: (mode: "panel" | "full" | "inline") => void; panel?: "panel" | "full";
   /** "Review with llacer" becomes the way to save it ("Append as written" stays, and is tagged in the background). */
@@ -453,7 +486,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
       await startSaved();
       if (!(await auto.flush())) throw new Error("Save the draft first.");
       const r = await api.work.appendDraft(draft.id);
-      onAppended(r.entry, r.todos_created.length);
+      onAppended(r.entry, r.todos_created.length, r.reminders_created?.length ?? 0, r.capture_warnings ?? []);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);

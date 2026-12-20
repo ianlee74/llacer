@@ -517,7 +517,7 @@ async function route(vault: LocalVault, req: WorkRequest): Promise<unknown> {
     if (POST && b && c === "append") {
       const r = await vault.drafts.append(b, { end: str((await req.body()).end) });
       const e = await vault.loadEntry(r.id);
-      return { entry: await shownEntry(vault, e), todos_created: r.todos_created ?? [], reminders_created: r.reminders_created ?? [], warnings: r.warnings };
+      return { entry: await shownEntry(vault, e), todos_created: r.todos_created ?? [], reminders_created: r.reminders_created ?? [], warnings: r.warnings, capture_warnings: r.capture_warnings ?? [] };
     }
   }
 
