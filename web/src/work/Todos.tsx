@@ -423,6 +423,11 @@ export function TodoList({ project, projects, reloadKey }: { project: string; pr
   );
 }
 
+/** A calendar event, not a to-do (kind absent: a to-do, from an older llacer). */
+export const isEvent = (r: Reminder) => r.kind === "event";
+/** A reminder's React key: its id, or (from an older llacer) its to-do's. */
+export const reminderKey = (r: Reminder) => r.id ?? `todo:${r.todo}`;
+
 /** Reminders today, with a NOW line between what's past and what's coming. */
 const shortDay = (d: string, opts: Intl.DateTimeFormatOptions) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, opts);
 
@@ -435,7 +440,10 @@ export function Reminders({ items, now, date }: { items: Reminder[]; now: string
   const overdue = items.filter((r) => r.due < date), on = items.filter((r) => r.due === date), later = items.filter((r) => r.due > date);
   const timed = on.filter((r) => r.time), allDay = on.filter((r) => !r.time);
   const past = timed.filter((r) => r.time! <= now), next = timed.filter((r) => r.time! > now);
-  const row = (r: Reminder, when: string, cls = "") => <div key={r.todo} className={`rem ${cls}`}><time>{when}</time><span><VaultDot id={r.vault} />{r.title}</span></div>;
+  // A calendar event: 📅, its time span and location; no vault (it's the server's calendar's).
+  const row = (r: Reminder, when: string, cls = "") => isEvent(r)
+    ? <div key={reminderKey(r)} className={`rem event ${cls}`}><time>{r.end && r.due === date && when === r.time ? `${r.time}–${r.end}` : when}</time><span>📅 {r.title}{r.location && <small className="muted"> · {r.location}</small>}</span></div>
+    : <div key={reminderKey(r)} className={`rem ${cls}`}><time>{when}</time><span><VaultDot id={r.vault} />{r.title}</span></div>;
   return (
     <div>
       {overdue.length > 0 && <div className="rem-h overdue">Overdue</div>}
@@ -451,20 +459,22 @@ export function Reminders({ items, now, date }: { items: Reminder[]; now: string
 }
 
 /**
- * Today's one reminder: the next to-do coming up (later today, then today's all-day ones, then the
- * days ahead). The to-do list below has the rest. Clicking it starts a journal entry about it.
+ * Today's one reminder: the next to-do or calendar event coming up (later today, then today's
+ * all-day ones, then the days ahead). The to-do list below has the rest. Clicking it starts a
+ * journal entry about it (an event's too, titled after it).
  */
 export function NextReminder({ items, now, date, onJournal }: { items: Reminder[]; now: string; date: string; onJournal?(r: Reminder): void }) {
   const on = items.filter((r) => r.due === date);
   const next = on.find((r) => r.time && r.time > now) ?? on.find((r) => !r.time) ?? items.find((r) => r.due > date);
   if (!next) return <p className="muted small">Nothing coming up.</p>;
   const when = next.due === date ? next.time ?? "today" : `${shortDay(next.due, { weekday: "short" })}${next.time ? ` ${next.time}` : ""}`;
+  const label = isEvent(next) ? <>📅 {next.title}</> : <><VaultDot id={next.vault} />{next.title}</>;
   return (
-    <div className="rem next">
+    <div className={`rem next${isEvent(next) ? " event" : ""}`}>
       <time>{when}</time>
       {onJournal
-        ? <button type="button" className="todo-main" title="Write a journal entry about this" onClick={() => onJournal(next)}><span><VaultDot id={next.vault} />{next.title}</span></button>
-        : <span><VaultDot id={next.vault} />{next.title}</span>}
+        ? <button type="button" className="todo-main" title="Write a journal entry about this" onClick={() => onJournal(next)}><span>{label}</span></button>
+        : <span>{label}</span>}
     </div>
   );
 }

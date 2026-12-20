@@ -18,8 +18,9 @@ export type {
 export { EXPLORE_STREAMS, PEOPLE_CIRCLES, PRIORITIES } from "../../src/shared/api.ts";
 export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthPhoto, HealthPlan, HealthPlansResponse, HealthTarget, HealthTrendsResponse, HealthWater, PhotoUploaded, PlanCheckBody, PlanDueItem, PlanDueResponse, PlanInputBody, PlanKind, PlanWeekday } from "../../src/shared/api.ts";
 import type { HealthPlan, HealthPlansResponse, HealthWater, PlanCheckBody, PlanDueResponse, PlanInputBody } from "../../src/shared/api.ts";
+import type { CaptureResponse } from "../../src/shared/api.ts";
 export type {
-  DayMoment, Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
+  CaptureResponse, DayMoment, Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../../src/shared/api.ts";
 
 export { FIX_CLAUDE_CODE };
@@ -201,7 +202,16 @@ export const api = {
     newDraft: (d: { template?: string; project?: string; type?: string; title?: string; view?: WorkDraft["view"] }) => send<WorkDraft>("POST", "/api/work/drafts", d),
     saveDraft: (id: string, patch: Partial<Pick<WorkDraft, "title" | "type" | "project" | "view" | "body" | "conversation" | "started">> & { expected_rev?: string }) => send<WorkDraft>("PUT", `/api/work/drafts/${enc(id)}`, patch),
     discardDraft: (id: string) => send<{ discarded: string }>("DELETE", `/api/work/drafts/${enc(id)}`),
-    appendDraft: (id: string) => send<{ entry: WorkEntry; todos_created: string[]; warnings: string[] }>("POST", `/api/work/drafts/${enc(id)}/append`, {}),
+    /** `reminders_created` and `capture_warnings` (an unreadable /remind) are absent from an older llacer. */
+    appendDraft: (id: string) => send<{ entry: WorkEntry; todos_created: string[]; reminders_created?: string[]; warnings: string[]; capture_warnings?: string[] }>("POST", `/api/work/drafts/${enc(id)}/append`, {}),
+    /**
+     * The editor's Done: new `- [ ]` items and /remind lines become to-dos. Null when the entry's
+     * server is an older llacer without it (404: nothing is captured, as before).
+     */
+    captureEntry: (id: string) => send<CaptureResponse>("POST", `/api/work/entries/${enc(id)}/capture`, {}).catch((err) => {
+      if (err instanceof NotFound) return null;
+      throw err;
+    }),
     templates: () => call<{ items: TemplateInfo[] }>("/api/work/templates"),
     saveTemplate: (t: Omit<TemplateInfo, "builtin" | "slug"> & { slug?: string }) => (t.slug ? send<TemplateInfo>("PUT", `/api/work/templates/${enc(t.slug)}`, t) : send<TemplateInfo>("POST", "/api/work/templates", t)),
     deleteTemplate: (slug: string) => send<{ removed: boolean; builtin_restored: boolean }>("DELETE", `/api/work/templates/${enc(slug)}`),

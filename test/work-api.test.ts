@@ -9,10 +9,11 @@ import { addDays, localIso } from "../src/core/time.ts";
 import { UnlockPrompt } from "../src/core/unlock.ts";
 import { McpContext } from "../src/mcp/tools.ts";
 import { LlacerServer } from "../src/server/server.ts";
+import { Calendar } from "../src/server/calendar.ts";
 
 const PASSPHRASE = "correct horse battery";
 
-async function setup() {
+async function setup(opts: { calendar?: Calendar } = {}) {
   process.env.LLACER_DATA = await mkdtemp(path.join(os.tmpdir(), "llacer-data-"));
   const { identity, recipient } = await generateKeypair();
   const v = await tempVault({ recipient });
@@ -22,7 +23,7 @@ async function setup() {
   await v.upsertTopic({ type: "people", slug: "priya-raman", title: "Priya Raman" });
   await v.upsertTopic({ type: "places", slug: "pine-lake-lodge", title: "Pine Lake lodge" });
   const context = new McpContext(v, { opened: true, unlock: new UnlockPrompt(v, { open: () => {} }) });
-  const server = new LlacerServer(v, { context, webRoot: path.join(process.env.LLACER_DATA, "no-web"), log: () => {} });
+  const server = new LlacerServer(v, { context, webRoot: path.join(process.env.LLACER_DATA, "no-web"), log: () => {}, calendar: opts.calendar });
   await server.start(0);
   const cookie = (await fetch(server.launchUrl, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
   const api = async (p: string, method = "GET", body?: unknown, csrf = true) => {
@@ -486,6 +487,82 @@ test("Work API: an entry's start and end, and a draft's start, can be edited (#3
     const r = await api(`/drafts/${early.id}/append`, "POST", { end: "2020-01-01T09:00" });
     assert.equal(r.status, 400);
     assert.match(r.data.error, /before the start/);
+  } finally {
+    await close();
+  }
+});
+
+test("Work API: calendar events among the reminders (#28), and none without a calendar", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-ics-"));
+  const file = path.join(dir, "work.ics");
+  const d = (day: string) => day.replace(/-/g, "");
+  const tomorrow = addDays(today, 1);
+  await writeFile(file, [
+    "BEGIN:VCALENDAR", "VERSION:2.0",
+    "BEGIN:VEVENT", "UID:review@example.com", "SUMMARY:Design review", "LOCATION:Room 4", `DTSTART:${d(today)}T150000`, `DTEND:${d(today)}T153000`, "END:VEVENT",
+    "BEGIN:VEVENT", "UID:bday@example.com", "SUMMARY:Maya's birthday", `DTSTART;VALUE=DATE:${d(tomorrow)}`, "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n"));
+  let s: Awaited<ReturnType<typeof setup>> | undefined;
+  try {
+    s = await setup({ calendar: new Calendar([{ kind: "file", value: file }]) });
+    await s.v.todos.add({ todo_type: "task", title: "Send the deck", due: `${today}T15:00`, about_topics: ["q4-offsite"] });
+    const work = (await s.api("/today")).data.reminders;
+    assert.deepEqual(work.map((r: any) => [r.kind, r.title, r.due, r.time, r.end ?? null, r.location ?? null]), [
+      ["todo", "Send the deck", today, "15:00", null, null],
+      ["event", "Design review", today, "15:00", "15:30", "Room 4"],
+    ], "that day only; a to-do before an event at the same time");
+    assert.match(work[1].id, /^event:review@example\.com:/);
+    assert.equal(work[1].todo, undefined);
+    const all = (await s.api("/today?scope=all")).data.reminders;
+    assert.deepEqual(all.map((r: any) => [r.title, r.due]), [["Send the deck", today], ["Design review", today], ["Maya's birthday", tomorrow]]);
+    // Events aren't vault data: they show while locked too.
+    assert.equal((await s.api("/today")).data.locked, true);
+  } finally {
+    await s?.close();
+  }
+  // No calendar set: no event rows.
+  const plain = await setup();
+  try {
+    assert.equal(plain.server.calendar.enabled, false);
+    assert.ok(!(await plain.api("/today?scope=all")).data.reminders.some((r: any) => r.kind === "event"));
+  } finally {
+    await plain.close();
+  }
+});
+
+test("Work API: autosave captures nothing; Done (capture) makes the to-dos and reminders (#28)", async () => {
+  const { v, api, unlock, close } = await setup();
+  try {
+    const { id } = await v.createEntry({ title: "Venue call", occurred: `${today}T08:00:00`, body: "Talked venues.", project: "q4-offsite" });
+    const e = (await api(`/entries/${id}`)).data;
+    const saved = (await api(`/entries/${id}`, "PATCH", { body: "Talked venues.\n- [ ] Book the bus\n- /remind tomorrow 9am call Maya", expected_rev: e.rev })).data;
+    assert.equal((await v.todos.all()).length, 0, "PATCH (autosave) alone makes no to-do");
+
+    const cap = await api(`/entries/${id}/capture`, "POST", {});
+    assert.equal(cap.status, 200, JSON.stringify(cap.data));
+    assert.equal(cap.data.todos_created.length, 1);
+    assert.equal(cap.data.reminders_created.length, 1);
+    assert.deepEqual(cap.data.warnings, []);
+    assert.match(cap.data.entry.body, /^- ⏰ \d{4}-\d{2}-\d{2} 09:00 — call Maya$/m, "the entry comes back rewritten");
+    assert.notEqual(cap.data.entry.rev, saved.rev, "with its new rev");
+    assert.equal((await api(`/entries/${id}`, "PATCH", { body: "stale", expected_rev: saved.rev })).status, 409);
+    assert.equal((await api(`/entries/${id}/capture`, "POST", {})).data.todos_created.length, 0, "again: nothing new");
+
+    // The reminder shows on its day, with its time; Today (scope=all) lists it as coming up.
+    const tomorrow = addDays(today, 1);
+    const rem = (await api(`/today?date=${tomorrow}`)).data.reminders;
+    assert.deepEqual(rem.map((r: any) => [r.title, r.due, r.time, r.kind]), [["call Maya", tomorrow, "09:00", "todo"]]);
+    assert.equal(rem[0].id, `todo:${rem[0].todo}`);
+    assert.ok((await api("/today?scope=all")).data.reminders.some((r: any) => r.title === "call Maya"));
+
+    // A private entry (unlocked): nothing, and the warning.
+    await unlock();
+    const priv = await v.createEntry({ title: "Private", occurred: `${today}T07:00:00`, body: "- [ ] Quillfeather errand" }, { private: true });
+    const pc = await api(`/entries/${priv.id}/capture`, "POST", {});
+    assert.deepEqual(pc.data.warnings, ["To-dos and reminders aren't made from private entries."]);
+    assert.equal(pc.data.todos_created.length, 0);
+    assert.equal((await api(`/entries/${id}/capture`, "POST", {}, false)).status, 403, "needs the x-llacer header");
   } finally {
     await close();
   }

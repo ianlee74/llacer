@@ -6,7 +6,7 @@ import path from "node:path";
 import { tempVault } from "./helpers.ts";
 import { parseDoc, stringifyDoc } from "../src/core/frontmatter.ts";
 import { generateKeypair, protectIdentity, openIdentity } from "../src/core/crypto.ts";
-import { ConflictError, openTasks } from "../src/core/work.ts";
+import { captureEntry, ConflictError, openTasks } from "../src/core/work.ts";
 import { normalizePriority, type Priority } from "../src/core/todos.ts";
 import { aheadOfNow, endBeforeStart, whenText } from "../src/core/time.ts";
 
@@ -395,6 +395,178 @@ test("drafts: the start can be edited and Append uses it; an end before the star
   const s2 = await v.drafts.save(ahead.meta.id, { started: wall });
   const r2 = await v.drafts.append(ahead.meta.id);
   assert.equal(v.getEntry(r2.id)!.meta.end, s2.meta.started);
+});
+
+/** A vault with a private tier, unlocked, and a project. */
+async function withKey() {
+  const { identity, recipient } = await generateKeypair();
+  const v = await tempVault({ recipient });
+  await writeFile(v.identityPath, await protectIdentity(identity, "pw"));
+  v.session.unlock(await openIdentity(new Uint8Array(await readFile(v.identityPath)), "pw"), 5);
+  await v.upsertTopic({ type: "projects", slug: "q4-offsite", title: "Q4 offsite" });
+  return v;
+}
+
+/** Every to-do file's text, as on disk. */
+async function todoFiles(v: Awaited<ReturnType<typeof tempVault>>): Promise<string> {
+  const out: string[] = [];
+  const walk = async (dir: string) => {
+    for (const d of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (d.isDirectory()) await walk(path.join(dir, d.name));
+      else out.push(await readFile(path.join(dir, d.name), "utf8"));
+    }
+  };
+  await walk(v.p("todos"));
+  return out.join("\n");
+}
+
+const linkedTo = async (v: Awaited<ReturnType<typeof tempVault>>, id: string) => (await v.todos.all()).filter((t) => t.meta.about_entries?.includes(id));
+
+test("capture on edit: new - [ ] items become tasks once; done, dismissed and deleted ones don't come back", async () => {
+  const v = await withProject();
+  const { id } = await v.createEntry({ title: "Venue call", occurred: "2026-10-07T09:00:00-05:00", body: "Talked venues.", project: "q4-offsite" });
+  await v.editEntry(id, { body: "Talked venues.\n\n- [ ] Call Ana\n- [x] Send invite" });
+  assert.equal((await linkedTo(v, id)).length, 0, "an edit alone (autosave) captures nothing");
+
+  const r1 = await captureEntry(v, id);
+  assert.equal(r1.todos_created.length, 1);
+  const [t] = await linkedTo(v, id);
+  assert.equal(t.meta.title, "Call Ana");
+  assert.equal(t.meta.todo_type, "task");
+  assert.deepEqual(t.meta.about_topics, ["q4-offsite"]);
+  assert.deepEqual(v.getEntry(id)!.meta.captured, ["call ana"]);
+  assert.deepEqual((await captureEntry(v, id)).todos_created, [], "a second capture makes nothing");
+
+  // Three more items, then each is closed a different way.
+  await v.editEntry(id, { body: "Talked venues.\n\n- [ ] Call Ana\n- [ ] Book the bus\n- [ ] Ask Priya\n- [ ] Print badges" });
+  const r2 = await captureEntry(v, id);
+  assert.equal(r2.todos_created.length, 3);
+  const by = async (title: string) => (await linkedTo(v, id)).find((x) => x.meta.title === title)!.meta.id;
+  await v.todos.resolve(await by("Book the bus"), { status: "done" });
+  await v.todos.resolve(await by("Ask Priya"), { status: "dismissed" });
+  await v.todos.remove(await by("Print badges"));
+  await v.todos.resolve(await by("Call Ana"), { status: "done" });
+  await v.editEntry(id, { body: "Talked venues. More notes.\n\n- [ ] Call Ana\n- [ ] Book the bus\n- [ ] Ask Priya\n- [ ] Print badges" });
+  assert.deepEqual((await captureEntry(v, id)).todos_created, [], "none comes back");
+  assert.equal((await v.todos.all()).filter((x) => x.meta.status === "open").length, 0);
+  const e = v.getEntry(id)!.meta;
+  assert.deepEqual([...e.captured!].sort(), ["ask priya", "book the bus", "call ana", "print badges"]);
+
+  // Reworded: a new key, so a new task.
+  await v.editEntry(id, { body: "- [ ] Book the coach" });
+  assert.equal((await captureEntry(v, id)).todos_created.length, 1);
+});
+
+test("capture on edit: setCaptured merges keys without a version or an edit mark", async () => {
+  const v = await withProject();
+  const { id } = await v.createEntry({ title: "Notes", body: "Plain." });
+  await v.setCaptured(id, ["a", "b"]);
+  await v.setCaptured(id, ["b", "c"]);
+  const m = v.getEntry(id)!.meta;
+  assert.deepEqual(m.captured, ["a", "b", "c"]);
+  assert.equal(m.edited, undefined);
+  assert.equal((await v.entryHistory(id)).length, 0);
+  const rev = v.entryRev(await v.loadEntry(id));
+  await v.setCaptured(id, ["a"]);
+  assert.equal(v.entryRev(await v.loadEntry(id)), rev, "nothing new: nothing written");
+});
+
+test("capture on edit: older entries, fenced code, private entries and private parts", async () => {
+  const v = await withKey();
+  // Written before capture existed: two unchecked lines, one already with a linked to-do (from a draft).
+  const { id: old } = await v.createEntry({ title: "Old meeting", body: "- [ ] Send the deck\n- [ ] Book the room" });
+  await v.todos.add({ todo_type: "task", title: "Send the deck", origin: "journal", about_entries: [old] });
+  const r = await captureEntry(v, old);
+  assert.equal(r.todos_created.length, 1);
+  assert.deepEqual((await linkedTo(v, old)).map((t) => t.meta.title).sort(), ["Book the room", "Send the deck"]);
+  assert.deepEqual([...v.getEntry(old)!.meta.captured!].sort(), ["book the room", "send the deck"]);
+
+  // Fenced code is ignored.
+  const { id: code } = await v.createEntry({ title: "Snippet", body: "```md\n- [ ] not a task\n/remind 3pm not a reminder\n```\n~~~\n- [ ] nor this\n~~~\n- [ ] Real one" });
+  const rc = await captureEntry(v, code);
+  assert.deepEqual((await linkedTo(v, code)).map((t) => t.meta.title), ["Real one"]);
+  assert.equal(rc.body_changed, false);
+
+  // A private entry: nothing, and a warning.
+  const { id: priv } = await v.createEntry({ title: "Aldo Ferretti's news", body: "- [ ] Quillfeather errand\n/remind 3pm Quillfeather call" }, { private: true });
+  const rp = await captureEntry(v, priv);
+  assert.deepEqual(rp, { todos_created: [], reminders_created: [], warnings: ["To-dos and reminders aren't made from private entries."], body_changed: false });
+  assert.equal((await linkedTo(v, priv)).length, 0);
+
+  // A public entry with a private part holding an item, and a /remind next to it.
+  const { id: mixed } = await v.createEntry({ title: "Mixed", body: "Public.\n\n<private>\n- [ ] secret thing\n</private>\n\n- [ ] public thing\n/remind tomorrow 9am call Maya" });
+  const rm = await captureEntry(v, mixed);
+  assert.equal(rm.todos_created.length, 1);
+  assert.equal(rm.reminders_created.length, 1);
+  assert.deepEqual((await linkedTo(v, mixed)).map((t) => t.meta.title).sort(), ["call Maya", "public thing"]);
+  assert.doesNotMatch(await todoFiles(v), /secret thing|Quillfeather/, "no to-do file holds private text");
+  const shown = (await v.revealBody(await v.loadEntry(mixed))).body;
+  assert.match(shown, /secret thing/, "the private part still opens after the /remind rewrite");
+  assert.match(shown, /⏰ \d{4}-\d{2}-\d{2} 09:00 — call Maya/);
+});
+
+test("capture: /remind becomes a note and a task due then; unreadable ones stay with a warning", async () => {
+  const v = await withProject();
+  v.history.burstMs = 60 * 60_000; // everything below is one editing burst
+  const { id } = await v.createEntry({ title: "Planning", body: "Plans.", project: "q4-offsite" });
+  await v.editEntry(id, { body: "Plans.\n\n- /remind tomorrow 9am call Maya\n/remind tomorow 3pm call Theo" });
+  const versions = (await v.entryHistory(id)).length;
+  const now = new Date();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const day = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
+
+  const r = await captureEntry(v, id);
+  assert.equal(r.reminders_created.length, 1);
+  assert.equal(r.body_changed, true);
+  assert.deepEqual(r.warnings, [`Couldn't read the time in "/remind tomorow 3pm …". Try 15:00, 3pm, tomorrow 9am, fri, 2027-01-04 or in 2h.`]);
+  const e = await v.loadEntry(id);
+  assert.match(e.body, new RegExp(`^- ⏰ ${day} 09:00 — call Maya$`, "m"));
+  assert.match(e.body, /^\/remind tomorow 3pm call Theo$/m, "left as typed");
+  assert.ok(e.meta.edited, "an edit from the editor marks it edited");
+  assert.equal((await v.entryHistory(id)).length, versions + 1, "the typed /remind line is kept, even within a burst");
+  const [t] = await linkedTo(v, id);
+  assert.equal(t.meta.title, "call Maya");
+  assert.equal(t.meta.due!.slice(0, 16), `${day}T09:00`);
+  assert.deepEqual(t.meta.about_topics, ["q4-offsite"]);
+
+  const again = await captureEntry(v, id);
+  assert.deepEqual([again.reminders_created, again.body_changed], [[], false], "a second capture does nothing");
+  assert.equal((await linkedTo(v, id)).length, 1);
+
+  // A past ISO date is kept (overdue), with a warning. Inline /remind isn't a command.
+  await v.editEntry(id, { body: `${e.body}\n/remind 2020-01-02 renew the lease\nCall /remind 3pm not this` });
+  const past = await captureEntry(v, id);
+  assert.equal(past.reminders_created.length, 1);
+  assert.match(past.warnings.join(" "), /2020-01-02, which has passed/);
+  assert.match((await v.loadEntry(id)).body, /Call \/remind 3pm not this/);
+});
+
+test("editEntry: keep always and mark_edited false", async () => {
+  const v = await withProject();
+  v.history.burstMs = 60 * 60_000;
+  const { id } = await v.createEntry({ title: "Notes", body: "One." });
+  await v.editEntry(id, { body: "Two." }, { mark_edited: false });
+  assert.equal(v.getEntry(id)!.meta.edited, undefined);
+  await v.editEntry(id, { body: "Three." }, { keep: "always", mark_edited: false });
+  assert.equal((await v.entryHistory(id)).length, 2, "kept within the burst");
+  await v.editEntry(id, { body: "Four." });
+  assert.equal((await v.entryHistory(id)).length, 2, "the default still keeps one per burst");
+  assert.ok(v.getEntry(id)!.meta.edited);
+});
+
+test("drafts: /remind and - [ ] at append; nothing from a <private> part of the draft", async () => {
+  const v = await withKey();
+  const d = await v.drafts.create({ project: "q4-offsite" });
+  await v.drafts.save(d.meta.id, { title: "Call notes", body: "Notes.\n- [ ] Send the deck\n<private>- [ ] secret thing</private>\n/remind in 2h call Maya" });
+  const res = await v.drafts.append(d.meta.id);
+  assert.equal(res.todos_created.length, 1);
+  assert.equal(res.reminders_created.length, 1);
+  const e = await v.loadEntry(res.id);
+  assert.match(e.body, /^⏰ \d{4}-\d{2}-\d{2} \d{2}:\d{2} — call Maya$/m);
+  assert.equal(e.meta.edited, undefined, "just appended: not shown as edited");
+  assert.deepEqual((await linkedTo(v, res.id)).map((t) => t.meta.title).sort(), ["Send the deck", "call Maya"]);
+  assert.ok((await linkedTo(v, res.id)).find((t) => t.meta.title === "call Maya")!.meta.due);
+  assert.doesNotMatch(await todoFiles(v), /secret thing/);
 });
 
 test("time helpers: endBeforeStart, aheadOfNow, whenText", () => {

@@ -53,6 +53,36 @@ export interface AppConfig {
   link_listen?: string;
   /** The Android app's signing certificates' SHA-256 fingerprints (src/server/android.ts). */
   android_app_fingerprints?: string | string[];
+  /** Calendar events among the reminders: https/webcal URLs or local .ics paths (calendarSettings). Off unless set. */
+  calendar_ics?: string | string[];
+  /** How often the calendar is read again, at most (minutes; default 15, at least 5). */
+  calendar_refresh_minutes?: number;
+}
+
+/** A calendar to read: a feed's address (https) or a local .ics file. */
+export interface CalendarSource { kind: "url" | "file"; value: string }
+
+/**
+ * The calendar sources (LLACER_CALENDAR_ICS, whitespace-separated, else `calendar_ics`) and how
+ * often to read them (LLACER_CALENDAR_REFRESH_MINUTES, else `calendar_refresh_minutes`). `webcal://`
+ * reads as `https://`; plain `http://` and anything else is refused with a warning (which never
+ * shows the address: a calendar's secret link is a password).
+ */
+export function calendarSettings(env: NodeJS.ProcessEnv = process.env, config: AppConfig = readAppConfig()): { sources: CalendarSource[]; refreshMinutes: number; warnings: string[] } {
+  const raw = env.LLACER_CALENDAR_ICS?.trim()
+    ? env.LLACER_CALENDAR_ICS.trim().split(/\s+/)
+    : (Array.isArray(config.calendar_ics) ? config.calendar_ics : config.calendar_ics ? [config.calendar_ics] : []).map((s) => String(s).trim());
+  const sources: CalendarSource[] = [];
+  const warnings: string[] = [];
+  raw.filter(Boolean).forEach((v, i) => {
+    if (/^webcal:\/\//i.test(v)) sources.push({ kind: "url", value: `https://${v.slice("webcal://".length)}` });
+    else if (/^https:\/\//i.test(v)) sources.push({ kind: "url", value: v });
+    else if (/^http:\/\//i.test(v)) warnings.push(`calendar: source ${i + 1} is plain http://, which would send its secret link unencrypted; use its https:// (or webcal://) address.`);
+    else if (path.isAbsolute(v) && /\.ics$/i.test(v)) sources.push({ kind: "file", value: v });
+    else warnings.push(`calendar: source ${i + 1} isn't an https:// or webcal:// address or the absolute path of a .ics file; skipped.`);
+  });
+  const minutes = Number(env.LLACER_CALENDAR_REFRESH_MINUTES?.trim() || config.calendar_refresh_minutes || 15);
+  return { sources, refreshMinutes: Number.isFinite(minutes) ? Math.max(5, minutes) : 15, warnings };
 }
 
 /**

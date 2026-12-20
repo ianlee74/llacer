@@ -41,7 +41,11 @@ Start with `get_context`. Its `todos` field shows open counts and how many are d
 6. If the result says `created: false`, the item already existed. Say so.
 
 A draft's unchecked `- [ ]` items (`list_drafts`) become to-dos when it's appended
-(`append_draft`), so don't add them again with `add_todo`. "Start notes on this task" opens a
+(`append_draft`), so don't add them again with `add_todo`. So do new `- [ ]` items added to an
+entry by `edit_entry` or `append_to_entry` (and by the web editor's Done), and `/remind <when>
+<text>` lines become tasks due then. One already made isn't made again, even once it's done,
+dismissed or deleted, and nothing is taken from private entries or `<private>` parts. Ticking a
+line doesn't close its to-do: resolve the to-do itself. "Start notes on this task" opens a
 draft (`create_draft`) titled after the to-do, with its project, as the web app's ✎ does.
 
 For a longer session that also explores empty stretches of the timeline and people with

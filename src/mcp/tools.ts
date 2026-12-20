@@ -30,7 +30,7 @@ import { MEALS } from "../core/types.ts";
 import { NUTRIENT_IDS } from "../shared/nutrients.ts";
 import { PHOTO_ID } from "../core/photos.ts";
 import { importWorkouts, workoutFiles } from "../core/workouts.ts";
-import { ConflictError, type Draft } from "../core/work.ts";
+import { captureEntry, ConflictError, type Draft } from "../core/work.ts";
 
 /** A tool result that isn't JSON: an image (photo_view) with a line of text. */
 class ToolContent {
@@ -478,9 +478,15 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
 
   tool(
     "edit_entry",
-    "Rewrite an entry's text (and/or title) when the user asks to change or correct it. The previous text is kept (entry_history), encrypted for a private entry. Prefer append_to_entry for new information.",
+    "Rewrite an entry's text (and/or title) when the user asks to change or correct it. The previous text is kept (entry_history), encrypted for a private entry. Prefer append_to_entry for new information. Afterwards, new unchecked `- [ ] …` items in a public entry become To Do tasks linked to it (not ones it already made, whatever their status), and a line starting `/remind <when> <text>` (when: 15:00, 3pm, tomorrow 9am, fri 10:00, 2027-01-04, in 2h) becomes a task due then, the line rewritten to `⏰ <date> <time> — <text>`. Returned as todos_created, reminders_created and warnings. Nothing is taken from private entries or <private> parts.",
     { id: z.string(), body: z.string().optional().describe("The whole new Markdown text. Keep <private> parts and <private id=\"…\"/> placeholders as read_entry returned them unless asked to change them; wrap new private parts in <private>…</private>; unwrap one to make it public."), title: z.string().optional() },
-    async ({ id, ...patch }) => (await targetOf({ entryId: id })).local.editEntry(id, patch),
+    async ({ id, ...patch }) => {
+      const v = (await targetOf({ entryId: id })).local;
+      const res = await v.editEntry(id, patch);
+      const cap = await captureEntry(v, id);
+      const rev = cap.body_changed ? v.entryRev(await v.loadEntry(id)) : res.rev;
+      return { ...res, rev, todos_created: cap.todos_created, reminders_created: cap.reminders_created, warnings: [...res.warnings, ...cap.warnings] };
+    },
   );
 
   tool(
@@ -493,10 +499,12 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     },
   );
 
-  tool("append_to_entry", "Append a timestamped addendum to an entry.", { id: z.string(), text: z.string() }, async ({ id, text }) => {
+  tool("append_to_entry", "Append a timestamped addendum to an entry. New unchecked `- [ ] …` items in it become To Do tasks linked to the entry, and `/remind <when> <text>` lines become tasks due then (the line rewritten to a `⏰` note), as with edit_entry: returned as todos_created, reminders_created and warnings. Not for private entries or <private> parts.", { id: z.string(), text: z.string() }, async ({ id, text }) => {
     const v = (await targetOf({ entryId: id })).local;
-    const e = await v.appendToEntry(id, text);
-    return { id, path: e.path, topics: e.meta.topics };
+    await v.appendToEntry(id, text);
+    const cap = await captureEntry(v, id);
+    const e = await v.loadEntry(id);
+    return { id, path: e.path, topics: e.meta.topics, todos_created: cap.todos_created, reminders_created: cap.reminders_created, warnings: cap.warnings };
   });
 
   tool(

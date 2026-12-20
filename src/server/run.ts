@@ -9,6 +9,7 @@ import { EngineRouter } from "../agent/router.ts";
 import { Worker, type WorkerOptions } from "../agent/worker.ts";
 import { LlacerServer, browserToken, type ServerInfo } from "./server.ts";
 import { linkListen, mapTiles, remoteSettings } from "./settings.ts";
+import { Calendar } from "./calendar.ts";
 import { JournalNudge, journalNudgeHours, windowsToasts, type Notifier } from "./nudges.ts";
 import { PushService, allNotifiers } from "./push.ts";
 import { listPasskeys } from "./auth.ts";
@@ -66,7 +67,9 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
   const push = new PushService({ subject: remote?.origin, livePasskeys: () => new Set(listPasskeys().map((p) => p.id)), log });
   const notifier = allNotifiers(local, push.notifier(() => "/?journal"));
   const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier, log }) : null;
-  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push, androidFingerprints: androidFingerprints() });
+  // Calendar events among the reminders: off unless calendar_ics / LLACER_CALENDAR_ICS is set.
+  const calendar = Calendar.fromConfig({ log: (msg) => log(msg, { level: "warn" }) });
+  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push, androidFingerprints: androidFingerprints(), calendar });
   try {
     await server.start(opts.port ?? (Number(process.env.PORT) || 4823));
   } catch (err) {

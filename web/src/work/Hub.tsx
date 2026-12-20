@@ -6,7 +6,7 @@ import { api, type ProjectHub, type ProjectPageDoc, type WorkEntry, type WorkPro
 import { Chip, Markdown } from "../Markdown.tsx";
 import type { WorkTab } from "../router.ts";
 import { MdEditor, SaveBadge, useAutosave, type EditMode } from "./Editor.tsx";
-import { EntryCard } from "./Entries.tsx";
+import { EntryCard, capturedNotice } from "./Entries.tsx";
 import { TodoList, dueLabel, prioLabel } from "./Todos.tsx";
 import { VaultNames, useVaults } from "../Vaults.tsx";
 
@@ -179,7 +179,7 @@ export function Hub({ slug, tab, week, projects, reloadKey, go, onChanged }: {
       <div className="hub-body">
         {notice && <p className="error hub-notice" role="alert">{notice}</p>}
         {current === "overview" && <Overview hub={hub} go={go} />}
-        {current === "history" && <History slug={slug} week={week} projects={projects} onChanged={onChanged} onClearWeek={() => go("history")} />}
+        {current === "history" && <History slug={slug} week={week} projects={projects} onChanged={onChanged} onNotice={setNotice} onClearWeek={() => go("history")} />}
         {current === "todos" && <div className="hubsec"><TodoList project={slug} projects={projects} reloadKey={reloadKey} /></div>}
         {pageSlug && <PageView key={pageSlug} project={slug} page={pageSlug} pages={hub.pages.map((p) => p.slug)}
           onChanged={() => void load()} onDeleted={() => { void load(); go("overview"); }} />}
@@ -252,8 +252,9 @@ function Overview({ hub, go }: { hub: ProjectHub; go(tab: WorkTab): void }) {
   );
 }
 
-function History({ slug, week, projects, onChanged, onClearWeek }: {
+function History({ slug, week, projects, onChanged, onNotice, onClearWeek }: {
   slug: string; week?: string; projects: WorkProject[]; onChanged(): void; onClearWeek(): void;
+  /** Done on an entry made to-dos: the hub's notice says so. */ onNotice(text: string): void;
 }) {
   const [q, setQ] = useState("");
   const [type, setType] = useState("");
@@ -293,7 +294,8 @@ function History({ slug, week, projects, onChanged, onClearWeek }: {
             <time>{day(e.occurred)}</time>{e.type ? <span className="btype ro">{e.type}</span> : <span />}
             <span className="htitle">{e.title}</span><span className="fine hex">{e.excerpt}</span>
           </button>
-          {open?.id === e.id && <div className="log nested"><EntryCard entry={open} projects={projects} onChanged={(n) => { setOpen(n); onChanged(); }} /></div>}
+          {open?.id === e.id && <div className="log nested"><EntryCard entry={open} projects={projects} onChanged={(n) => { setOpen(n); onChanged(); }}
+            onCaptured={(todos, reminders) => { onNotice(capturedNotice("Saved", todos, reminders)); onChanged(); }} /></div>}
         </div>
       ))}
     </div>
