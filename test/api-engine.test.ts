@@ -243,36 +243,34 @@ test("history after a refusal fallback drops the declined model's thinking and t
   assert.deepEqual(echo(plain), plain, "without a fallback, the turn goes back unchanged");
 });
 
-test("food lookups on the web: LLACER_FOOD_WEB per engine", async () => {
-  const { foodWebFor, foodWebSetting } = await import("../src/agent/prompts.ts");
+test("the web tools each engine offers: LLACER_WEB, and food only with the older LLACER_FOOD_WEB", async () => {
+  const { webFor } = await import("../src/agent/prompts.ts");
   const { cliToolFlags, WEB_TOOLS } = await import("../src/agent/claude-code.ts");
   const { webTools } = await import("../src/agent/api.ts");
-  assert.equal(foodWebSetting({}), "auto");
-  assert.throws(() => foodWebSetting({ LLACER_FOOD_WEB: "maybe" }), /LLACER_FOOD_WEB must be one of auto, on, off/);
-  assert.equal(foodWebFor("claude-code", {}), true, "the subscription: searches cost nothing extra");
-  assert.equal(foodWebFor("api", {}), false, "API searches are billed: queued for research instead");
-  assert.equal(foodWebFor("api", { LLACER_FOOD_WEB: "on" }), true);
-  assert.equal(foodWebFor("claude-code", { LLACER_FOOD_WEB: "off" }), false);
+  assert.equal(webFor("claude-code", {}), "any", "the subscription: searches cost nothing extra");
+  assert.equal(webFor("api", {}), "none", "API searches are billed: only with an opt-in");
   assert.deepEqual(cliToolFlags({ web: true }).allowed, ["mcp__llacer", ...WEB_TOOLS]);
   assert.deepEqual(cliToolFlags().allowed, ["mcp__llacer"]);
-  assert.match(systemPrompt({ web: true }), /Web search \(web_search, web_fetch\) is for one thing only/);
-  assert.match(systemPrompt(), /You can't browse the web\. .*pending: "web-lookup"/);
   assert.deepEqual(webTools("claude-sonnet-5-5").map((t: any) => t.type), ["web_search_20260209", "web_fetch_20260209"]);
   assert.deepEqual(webTools("claude-haiku-4-5").map((t: any) => t.type), ["web_search_20250305", "web_fetch_20250910"]);
 
   // With it on, the API engine offers the server's web tools ahead of llacer's (whose last one carries the cache mark).
-  process.env.LLACER_FOOD_WEB = "on";
   const fake = new FakeAnthropic();
   const { chat, close } = await setup({ fake });
   try {
-    const conv = (await chat("hi")).job.conversation;
-    await chat("hi", conv, { approve_api: true });
-    const req = fake.calls[0] as any;
-    assert.deepEqual(req.tools.slice(0, 2).map((t: any) => t.name), ["web_search", "web_fetch"]);
-    assert.equal(req.tools[0].max_uses, 5);
-    assert.deepEqual(req.tools.at(-1).cache_control, { type: "ephemeral" });
-    assert.deepEqual(req.system, [{ type: "text", text: systemPrompt({ web: true }), cache_control: { type: "ephemeral" } }]);
+    for (const [name, scope] of [["LLACER_WEB", "any"], ["LLACER_FOOD_WEB", "food"]] as const) {
+      process.env[name] = "on";
+      const conv = (await chat("hi")).job.conversation;
+      await chat("hi", conv, { approve_api: true });
+      delete process.env[name];
+      const req = fake.calls.at(-1) as any;
+      assert.deepEqual(req.tools.slice(0, 2).map((t: any) => t.name), ["web_search", "web_fetch"]);
+      assert.equal(req.tools[0].max_uses, 5);
+      assert.deepEqual(req.tools.at(-1).cache_control, { type: "ephemeral" });
+      assert.deepEqual(req.system, [{ type: "text", text: systemPrompt({ web: scope }), cache_control: { type: "ephemeral" } }]);
+    }
   } finally {
+    delete process.env.LLACER_WEB;
     delete process.env.LLACER_FOOD_WEB;
     await close();
   }

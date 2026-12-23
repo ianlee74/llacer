@@ -4,7 +4,7 @@
 import { VaultSet } from "../core/vaults.ts";
 import { ClaudeCodeEngine, claudeSettings } from "../agent/claude-code.ts";
 import { ApiEngine, apiSettings } from "../agent/api.ts";
-import { foodWebSetting } from "../agent/prompts.ts";
+import { webSettings } from "../agent/prompts.ts";
 import { EngineRouter } from "../agent/router.ts";
 import { Worker, type WorkerOptions } from "../agent/worker.ts";
 import { LlacerServer, browserToken, type ServerInfo } from "./server.ts";
@@ -48,7 +48,7 @@ export interface Serving {
 /** Starts what `llacer serve` runs. Bad settings throw before anything starts. */
 export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
   const format = logFormat(); // a bad LLACER_LOG_FORMAT stops here, before anything starts
-  if (!opts.noWorker) { apiSettings(); claudeSettings({ model: opts.model }); foodWebSetting(); } // and so does a bad LLACER_API_EFFORT or LLACER_FOOD_WEB
+  if (!opts.noWorker) { apiSettings(); claudeSettings({ model: opts.model }); webSettings(); } // and so does a bad LLACER_API_EFFORT, LLACER_WEB or LLACER_FOOD_WEB
   const remote = remoteSettings(); // and a half-done remote access setup
   const tiles = mapTiles(); // and a bad LLACER_MAP_TILES
   const nudgeHours = journalNudgeHours(); // and a bad LLACER_JOURNAL_NUDGE_HOURS

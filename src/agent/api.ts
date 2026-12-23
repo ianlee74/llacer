@@ -18,7 +18,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Availability, JobEvent } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
-import { foodWebFor, systemPrompt, userContent } from "./prompts.ts";
+import { systemPrompt, userContent, webFor, type WebScope } from "./prompts.ts";
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 import { UsageTally } from "./usage.ts";
@@ -65,10 +65,22 @@ interface Conversation {
   mcp: Client;
   /** The chat's tools, as the API takes them (fixed for the conversation, so the cache holds). */
   tools: BetaToolUnion[];
-  /** Whether the server's web search is among them (food lookups only). */
-  web: boolean;
+  /** What the chat may use the web for. Unless "none", the server's web tools are among `tools`. */
+  web: WebScope;
   history: BetaMessageParam[];
   idle?: NodeJS.Timeout;
+}
+
+type WebTool = "web_search" | "web_fetch";
+
+/** What a turn remembers across its model requests. */
+interface Turn {
+  /** Some text has been shown. */
+  text?: boolean;
+  /** Something other than text came since: the next words start a new paragraph. */
+  newBlock?: boolean;
+  /** Web calls waiting for their result, by id. After `pause_turn` it comes in the next request. */
+  web: Map<string, WebTool>;
 }
 
 /** The model and effort from the options or the environment, checked. */
@@ -126,7 +138,7 @@ export class ApiEngine implements Engine {
     const tally = new UsageTally(this.model);
     try {
       history.push({ role: "user", content: userContent(job) });
-      const turn: { text?: boolean; newBlock?: boolean } = {};
+      const turn: Turn = { web: new Map() };
       for (let requests = 1; ; requests++) {
         if (requests > this.opts.maxRequests) throw new Error(`Stopped after ${this.opts.maxRequests} model requests in one turn.`);
         const message = await this.request(conv, emit, signal, turn);
@@ -163,8 +175,8 @@ export class ApiEngine implements Engine {
     }
   }
 
-  /** One streamed model request; text deltas go to the UI as they arrive. */
-  private async request(conv: Conversation, emit: (e: JobEvent) => void, signal: AbortSignal, turn: { text?: boolean; newBlock?: boolean }): Promise<BetaMessage> {
+  /** One streamed model request; text deltas and web calls go to the UI as they arrive. */
+  private async request(conv: Conversation, emit: (e: JobEvent) => void, signal: AbortSignal, turn: Turn): Promise<BetaMessage> {
     // Haiku has no server-side fallback (the parameter is pointless there).
     const fallbacks = /^claude-haiku-/.test(this.model) ? {} : { fallbacks: "default" as const, betas: [FALLBACK_BETA] };
     const system: BetaTextBlockParam[] = [{ type: "text", text: systemPrompt({ web: conv.web }), cache_control: { type: "ephemeral" } }];
@@ -180,16 +192,37 @@ export class ApiEngine implements Engine {
       cache_control: { type: "ephemeral" },
       ...fallbacks,
     }, { signal });
+    // An answer with citations comes as many text blocks, often several to a sentence, so text
+    // right after text runs on. A new request, or anything between, starts a paragraph.
+    if (turn.text) turn.newBlock = true;
+    /** Web calls still streaming, by block: their input arrives as pieces of JSON. */
+    const writing = new Map<number, { id: string; name: WebTool; input: unknown; json: string }>();
     for await (const event of stream) {
       if (event.type === "content_block_start") {
         const block = event.content_block;
-        if (block.type === "text" && turn.text) turn.newBlock = true;
-        else if (block.type === "thinking") emit({ t: "status", text: "Thinking…" });
+        if (block.type !== "text" && turn.text) turn.newBlock = true;
+        if (block.type === "server_tool_use") {
+          // Other server tools (the code that filters search results) aren't shown.
+          if (block.name === "web_search" || block.name === "web_fetch") writing.set(event.index, { id: block.id, name: block.name, input: block.input, json: "" });
+        } else if (block.type === "web_search_tool_result" || block.type === "web_fetch_tool_result") {
+          const name = turn.web.get(block.tool_use_id);
+          turn.web.delete(block.tool_use_id);
+          if (name) emit({ t: "tool_result", name, ok: Array.isArray(block.content) || !block.content.type.endsWith("_error") });
+        } else if (block.type === "thinking") emit({ t: "status", text: "Thinking…" });
         else if (block.type === "fallback") emit({ t: "status", text: `Continuing with ${block.to.model}.` });
       } else if (event.type === "content_block_delta" && event.delta.type === "text_delta" && event.delta.text) {
         emit({ t: "text", text: (turn.newBlock ? "\n\n" : "") + event.delta.text });
         turn.text = true;
         turn.newBlock = false;
+      } else if (event.type === "content_block_delta" && event.delta.type === "input_json_delta") {
+        const call = writing.get(event.index);
+        if (call) call.json += event.delta.partial_json;
+      } else if (event.type === "content_block_stop") {
+        const call = writing.get(event.index);
+        if (!call) continue;
+        writing.delete(event.index);
+        turn.web.set(call.id, call.name);
+        emit({ t: "tool", name: call.name, summary: lookedUp(call) });
       }
     }
     return stream.finalMessage();
@@ -226,10 +259,10 @@ export class ApiEngine implements Engine {
       return existing;
     }
     const { tools } = await mcp.listTools(undefined, { signal });
-    const web = foodWebFor("api");
+    const web = webFor("api");
     const conv: Conversation = {
       token: job.mcp.token, mcp, history: [], web,
-      tools: [...(web ? webTools(this.model) : []), ...tools.map((t, i): BetaTool => ({
+      tools: [...(web !== "none" ? webTools(this.model) : []), ...tools.map((t, i): BetaTool => ({
         name: t.name,
         description: t.description ?? "",
         input_schema: t.inputSchema as BetaTool["input_schema"],
@@ -257,22 +290,35 @@ export class ApiEngine implements Engine {
 
 /**
  * An assistant turn as it goes back into the history. After a mid-reply refusal fallback, the
- * declined model's thinking and tool calls before the last `fallback` marker are left out (its
- * text stays, as the fallback model saw it). Otherwise the content goes back unchanged, so
- * thinking blocks stay valid.
+ * declined model's thinking and tool calls before the last `fallback` marker are left out, and so
+ * are those calls' results (its text stays, as the fallback model saw it). Otherwise the content
+ * goes back unchanged, so thinking blocks stay valid.
  */
 export function echo(content: BetaContentBlock[]): BetaContentBlockParam[] {
   const boundary = content.findLastIndex((b) => b.type === "fallback");
+  if (boundary < 0) return content as BetaContentBlockParam[];
   const internal = new Set(["thinking", "redacted_thinking", "tool_use", "server_tool_use"]);
-  return (boundary < 0 ? content : content.filter((b, i) => i >= boundary || !internal.has(b.type))) as BetaContentBlockParam[];
+  const dropped = new Set(content.slice(0, boundary).filter((b) => b.type === "tool_use" || b.type === "server_tool_use").map((b) => b.id));
+  return content.filter((b, i) => i >= boundary
+    || !(internal.has(b.type) || ("tool_use_id" in b && dropped.has(b.tool_use_id)))) as BetaContentBlockParam[];
 }
 
-/** Searches a turn may make (each is billed). A food lookup needs one or two. */
+/** What a web call looked up: its query or URL, plain. */
+function lookedUp(call: { name: WebTool; input: unknown; json: string }): string {
+  let input = call.input as Record<string, unknown> | null | undefined;
+  try { if (call.json) input = JSON.parse(call.json); } catch { /* cut off: the line shows without it */ }
+  return String(input?.[call.name === "web_search" ? "query" : "url"] ?? "").slice(0, 160);
+}
+
+/**
+ * Searches, and page reads, that one model request may make (each search is billed). A turn can
+ * take several requests; the prompt asks for at most five searches in all.
+ */
 const WEB_MAX_USES = 5;
 
 /**
- * The server's web search and fetch, for food lookups (LLACER_FOOD_WEB). Models that have them use
- * the dynamic-filtering versions; older ones the basic ones.
+ * The server's web search and fetch (LLACER_WEB). Models that have them use the dynamic-filtering
+ * versions; older ones the basic ones.
  */
 export function webTools(model: string): BetaToolUnion[] {
   const dynamic = /^claude-(fable|mythos|opus-5|opus-4-[6-9]|sonnet-5|sonnet-4-6)/.test(model);

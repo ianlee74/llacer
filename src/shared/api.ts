@@ -13,9 +13,10 @@ export interface VaultRef {
 
 /**
  * What happens while Claude works; the browser renders these. The engine reports text, tool
- * calls, status and the result. The server's /mcp endpoint adds what the tools did
+ * calls, status and the result. The server's /mcp endpoint adds what llacer's tools did
  * (`tool_result`), when private data was left out or an unlock was asked for (`unlock_needed`), and
- * when a result held private data (`private_read`).
+ * when a result held private data (`private_read`). Web calls (`web_search`, `web_fetch`) don't go
+ * through /mcp, so the engine reports their `tool_result` too; their `summary` is the plain query or URL.
  */
 export type JobEvent =
   | { t: "text"; text: string }
@@ -74,6 +75,8 @@ export interface TurnUsage {
   output_tokens: number;
   cache_read_tokens: number;
   cache_write_tokens: number;
+  /** Web searches, each with a fee on top of the tokens. Absent when there were none. */
+  web_searches?: number;
   /** Estimated US dollars at list prices; absent for a model without a known price. */
   cost_usd?: number;
 }

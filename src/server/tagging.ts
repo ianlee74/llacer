@@ -19,6 +19,7 @@ export function tagMessage(entryId: string): string {
     + "\n\n[From the Today page, in the background (I chose \"Append as written\" instead of \"Review with llacer\"). Do everything you'd do reviewing it with me before saving:"
     + " the journal skill's \"Structure it\" (people, places, events, moments, tags, topics, importance, food, exercise and weight, to-dos), applied to this saved entry."
     + " Nobody is reading this conversation, so don't ask anything and don't show a draft: where you'd ask, flag it instead (step 6). Don't change its title, date, type or project."
+    + " Don't use the web, except to look up a food's nutrition facts."
     + "\n1. People: find_topic (type people) for everyone it names; most are already in the vault. A clear match is them."
     + " Someone named in full who isn't there: add them with upsert_topic (type people, title = the name, no guessed fields). A first name alone with no clear match: flag it, don't add anyone."
     + "\n2. Places: every place it mentions, visited or only talked about (\"cleaning up mom's house\"), with resolve_place at the entry's date; roles resolve there (\"mom's house\" is the role \"mom's\", \"my house\" is \"home\")."
@@ -38,7 +39,7 @@ export function tagMessage(entryId: string): string {
 /** What a breakdown is told: pick a saved entry apart into its moments, and change nothing else. */
 export function momentsMessage(entryId: string): string {
   return `Pick journal entry ${entryId} apart into its moments: read it with read_entry.`
-    + "\n\n[From the Today page, in the background, for its \"By when it happened\" view. Nobody is reading this conversation, so don't ask anything."
+    + "\n\n[From the Today page, in the background, for its \"By when it happened\" view. Nobody is reading this conversation, so don't ask anything. Don't use the web."
     + " Follow the journal skill's \"moments\": one short past-tense line per thing the entry says happened, each at its own time, resolved against the entry's occurred date and each other (\"last night\", \"then\", \"about an hour later\"), approx when worked out or \"about\"."
     + " Use the people and places the entry already links. Never put a private part's content in a moment."
     + " Then update_entry_meta with id and moments only (moments: [] when there's nothing to pick apart). Change nothing else: not the text, title, date, tags, events or anything else."
@@ -48,7 +49,7 @@ export function momentsMessage(entryId: string): string {
 /** What a new to-do's one review is told: turn what it says into its fields, tidy the title, flag the rest. */
 export function todoMessage(todoId: string): string {
   return `Look over to-do ${todoId}: I just added it in the web app, as I typed it. Read it with read_todo.`
-    + "\n\n[In the background, and only this once: nothing reviews it again, so do it all now. Nobody is reading this conversation, so don't ask anything: where you'd ask, flag it instead (step 6)."
+    + "\n\n[In the background, and only this once: nothing reviews it again, so do it all now. Nobody is reading this conversation, so don't ask anything: where you'd ask, flag it instead (step 6). Don't use the web."
     + " Resolve dates against when I added it (its `created`)."
     + "\n1. Project: list_topics (type projects). When it's clearly part of one (it names it, or it's plainly that project's work: read_topic when unsure), link it in about_topics."
     + " A project it already has is the one I added it to: it stays, unless its words clearly name another. Two could fit, or one only might: flag it (which project?)."

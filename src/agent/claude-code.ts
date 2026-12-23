@@ -11,7 +11,7 @@ import { appDataDir } from "../core/app-config.ts";
 import type { Availability, JobEvent } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
 import { TurnTimer } from "./timing.ts";
-import { foodWebFor, systemPrompt, toolPolicy, userContent } from "./prompts.ts";
+import { systemPrompt, toolPolicy, userContent, webFor } from "./prompts.ts";
 
 export interface ClaudeCodeOptions {
   /** The Claude Code command; a list adds leading arguments (tests use a fake). */
@@ -177,8 +177,9 @@ export class ClaudeCodeEngine implements Engine {
     }, null, 2), { mode: 0o600 });
     // The system prompt goes in a file too: it's too long for a Windows command line (32,767 characters).
     const promptFile = path.join(this.opts.workDir, `prompt-${job.conversation}.md`);
-    const web = foodWebFor("claude-code");
-    writeFileSync(promptFile, systemPrompt({ web }), { mode: 0o600 });
+    const scope = webFor("claude-code");
+    const web = scope !== "none";
+    writeFileSync(promptFile, systemPrompt({ web: scope }), { mode: 0o600 });
 
     const flags = cliToolFlags({ web });
     const { model, effort } = claudeSettings(this.opts);
@@ -186,7 +187,7 @@ export class ClaudeCodeEngine implements Engine {
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
       "--no-session-persistence", "--permission-mode", "dontAsk",
       "--strict-mcp-config", "--mcp-config", configFile,
-      "--tools", web ? WEB_TOOLS.join(",") : "", // no built-in tools (files, shell), and web search only for food lookups
+      "--tools", web ? WEB_TOOLS.join(",") : "", // no built-in tools (files, shell), except the web's
       "--allowedTools", flags.allowed.join(","),
       ...(flags.denied.length ? ["--disallowedTools", flags.denied.join(",")] : []),
       // The user's own Claude Code settings (model, effort, plugins, skills, output style) don't apply here.
@@ -250,10 +251,16 @@ function notFound(cmd: string): string {
   return `Claude Code (${cmd}) not found. Install it, or pass --claude <path>.`;
 }
 
-/** The chat's tool policy as Claude Code flags (the /mcp endpoint enforces it as well). */
-/** Claude Code's built-in web tools, for food lookups only (LLACER_FOOD_WEB). */
+/** Claude Code's built-in web tools (LLACER_WEB); the prompt says what they may be used for. */
 export const WEB_TOOLS = ["WebSearch", "WebFetch"];
 
+/** Their names in the chat's events (the same as the API engine's), and the input that says what was looked up. */
+const WEB_EVENTS = new Map([
+  ["WebSearch", { name: "web_search", input: "query" }],
+  ["WebFetch", { name: "web_fetch", input: "url" }],
+]);
+
+/** The chat's tool policy as Claude Code flags (the /mcp endpoint enforces it as well). */
 export function cliToolFlags(opts: { web?: boolean } = {}): { allowed: string[]; denied: string[] } {
   const policy = toolPolicy();
   const prefix = (t: string) => `mcp__llacer__${t}`;
@@ -302,6 +309,8 @@ export interface TurnState {
   text?: boolean;
   /** A text block started after earlier text: its first words start a new paragraph. */
   newBlock?: boolean;
+  /** Web calls waiting for their result: id → the name shown. (The server reports llacer's own tools.) */
+  web?: Map<string, string>;
 }
 
 /**
@@ -323,11 +332,26 @@ export function translate(msg: any, turn: TurnState = {}): JobEvent[] {
     return [{ t: "text", text: lead + text }];
   }
   if (msg.type === "assistant") {
-    return (msg.message?.content ?? []).filter((c: any) => c.type === "tool_use").map((c: any) => ({
-      t: "tool" as const,
-      name: String(c.name).replace(/^mcp__llacer__/, ""),
-      summary: JSON.stringify(c.input ?? {}).slice(0, 160),
-    }));
+    return (msg.message?.content ?? []).filter((c: any) => c.type === "tool_use").map((c: any) => {
+      const web = WEB_EVENTS.get(c.name);
+      if (web) {
+        (turn.web ??= new Map()).set(c.id, web.name);
+        return { t: "tool" as const, name: web.name, summary: String(c.input?.[web.input] ?? "").slice(0, 160) };
+      }
+      return {
+        t: "tool" as const,
+        name: String(c.name).replace(/^mcp__llacer__/, ""),
+        summary: JSON.stringify(c.input ?? {}).slice(0, 160),
+      };
+    });
+  }
+  if (msg.type === "user" && Array.isArray(msg.message?.content)) {
+    return msg.message.content.flatMap((c: any): JobEvent[] => {
+      const name = c.type === "tool_result" ? turn.web?.get(c.tool_use_id) : undefined;
+      if (!name) return [];
+      turn.web!.delete(c.tool_use_id);
+      return [{ t: "tool_result", name, ok: !c.is_error }];
+    });
   }
   if (msg.type === "system" && msg.subtype === "api_retry") {
     const auth = msg.error_status === 401 ? ` ${signInHelp()}` : "";

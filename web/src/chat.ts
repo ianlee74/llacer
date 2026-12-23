@@ -566,6 +566,16 @@ const TOOL_WORDS: Record<string, string> = {
   list_places: "Listing places", list_tags: "Listing tags", resolve_tags: "Resolving tags", current_location: "Checking location",
 };
 
-export function toolWords(name: string): string {
+/** `summary`: for a web call, the query or URL, shown so the user can see what went out to the web. */
+export function toolWords(name: string, summary = ""): string {
+  if (name === "web_search") {
+    const query = summary.trim();
+    return query ? `Searching the web: "${query.length > 60 ? `${query.slice(0, 60)}…` : query}"` : "Searching the web";
+  }
+  if (name === "web_fetch") {
+    let host = "";
+    try { host = new URL(summary).hostname.replace(/^www\./, ""); } catch { /* not a URL: no site to name */ }
+    return `Reading ${host || "a web page"}`;
+  }
   return TOOL_WORDS[name] ?? name.replace(/_/g, " ");
 }

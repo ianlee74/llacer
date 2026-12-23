@@ -23,7 +23,7 @@ import { stopRequested } from "../core/shutdown.ts";
 import { appConfigPath, readAppConfig, readRegistry, remoteIndexPath, samePath } from "../core/app-config.ts";
 import { serverInfoPath, type ServerInfo } from "../server/server.ts";
 import { apiSettings } from "../agent/api.ts";
-import { foodWebSetting } from "../agent/prompts.ts";
+import { webSettings } from "../agent/prompts.ts";
 import { linkListen, remoteSettings } from "../server/settings.ts";
 import { startServing, startWorker } from "../server/run.ts";
 import { createLink, linkAddresses, listLinks, removeLinks } from "../server/links.ts";
@@ -567,7 +567,7 @@ async function serve() {
 
 async function worker() {
   apiSettings();
-  foodWebSetting();
+  webSettings();
   const read = async () => JSON.parse(await readFile(serverInfoPath(), "utf8")) as ServerInfo;
   let info: ServerInfo;
   try {

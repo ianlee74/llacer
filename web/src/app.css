@@ -96,6 +96,7 @@ span.lockchip { cursor: default; }
 .who { display: flex; align-items: center; gap: 7px; font: 500 11px/1 var(--f-mono); color: var(--fg-3); letter-spacing: .06em; text-transform: uppercase; }
 .who i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .tools { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font: 400 11.5px/1.4 var(--f-mono); color: var(--fg-3); }
+.tools li { min-width: 0; overflow-wrap: anywhere; }
 .tools li::before { content: "⟲ "; color: var(--live); }
 .tools li.failed { color: var(--danger); }
 .status { font: 400 11.5px/1.4 var(--f-mono); color: var(--fg-3); overflow-wrap: anywhere; }
