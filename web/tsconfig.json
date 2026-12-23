@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "vite.config.ts", "../src/shared"]
+  "include": ["src", "test", "vite.config.ts", "vitest.config.ts", "../src/shared"]
 }

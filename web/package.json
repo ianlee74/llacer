@@ -9,6 +9,7 @@
     "dev": "vite",
     "build": "tsc -p . && vite build",
     "typecheck": "tsc -p .",
+    "test": "vitest run",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -28,6 +29,8 @@
     "world-atlas": "2.0.2"
   },
   "devDependencies": {
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
     "@types/d3-force": "3.0.10",
     "@types/d3-shape": "3.1.7",
     "@types/node": "26.6.4",
@@ -36,7 +39,9 @@
     "@types/topojson-client": "3.1.5",
     "@types/topojson-specification": "1.0.5",
     "@vitejs/plugin-react": "6.1.2",
+    "jsdom": "31.0.1",
     "typescript": "7.0.2",
-    "vite": "8.3.3"
+    "vite": "8.3.3",
+    "vitest": "5.1.2"
   }
 }
