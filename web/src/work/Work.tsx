@@ -12,7 +12,7 @@ import { api, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEn
 import { VaultDot, useVaults } from "../Vaults.tsx";
 import type { Route, WorkTab } from "../router.ts";
 import { localNow as local } from "../Today.tsx";
-import { DraftCard } from "./Entries.tsx";
+import { DraftCard, capturedNotice } from "./Entries.tsx";
 import { Hub } from "./Hub.tsx";
 import { TemplateManager } from "./Templates.tsx";
 import { Reminders, TodoItems } from "./Todos.tsx";
@@ -87,9 +87,10 @@ export function Work({ project, tab, week, go, reloadKey }: {
   // A draft given a project in another vault moved there, with a new id (`moved_from`: its old one).
   const setDraft = (d: WorkDraft) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.map((x) => (x.id === d.id || x.id === d.moved_from ? d : x)) });
   const dropDraft = (id: string) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.filter((x) => x.id !== id) });
-  const appended = (draftId: string) => (_e: WorkEntry, todos: number) => {
+  const appended = (draftId: string) => (_e: WorkEntry, todos: number, reminders: number, warnings: string[]) => {
     dropDraft(draftId);
-    setNotice(todos ? `Appended. ${todos} to-do${todos === 1 ? "" : "s"} added from its checklist.` : "");
+    const made = capturedNotice("Appended", todos, reminders);
+    setNotice([made || (warnings.length ? "Appended." : ""), ...warnings].filter(Boolean).join(" "));
     void loadDay();
     void loadProjects();
   };

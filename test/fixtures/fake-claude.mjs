@@ -4,6 +4,7 @@
 //   "tools"              lists the MCP tools it can see
 //   "call <tool> <json>" calls a tool and replies with the result (or the error)
 //   "blocks"             two text blocks around a tool call, like a real "I'll look that up." turn
+//   "websearch <query>"  a web search and its (made-up) result, then an answer that links its source
 //   "private demo"       a journal draft with private parts (one asked for, two suggested)
 //   "demo"               a Markdown reply with llacer: links to the vault's topics and entries,
 //                        unsafe HTML and links that must not render, and a journal draft block
@@ -89,6 +90,11 @@ async function turn(message) {
       block(0, "I'll look that up.");
       await call("get_context", {});
       block(0, "**Pine Lake** it is.");
+    } else if (text.startsWith("websearch ")) {
+      block(0, "Let me check.");
+      out({ type: "assistant", message: { content: [{ type: "tool_use", id: "toolu_web", name: "WebSearch", input: { query: text.slice("websearch ".length) } }] } });
+      out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_web", content: "Ferries: https://example.com/notice" }] } });
+      block(0, "They're running, says [the operator's notice](https://example.com/notice).");
     } else if (text === "demo") {
       const topics = JSON.parse(await call("list_topics", {})).items;
       const entries = JSON.parse(await call("list_entries", { limit: 2 })).entries;

@@ -157,9 +157,12 @@ test("links: changes go to the vault's own server and read back at once", async 
     assert.ok(s.vaults.reader("work").getEntry(made.id), "and already in this computer's catalogue");
 
     // By id: the change goes where the entry is.
-    await tools.get("append_to_entry")!({ id: s.kickoff.id, text: "Follow-up booked." });
+    const appended = await tools.get("append_to_entry")!({ id: s.kickoff.id, text: "Follow-up booked.\n- [ ] Send the board deck" });
     await s.work.refresh();
     assert.match((await s.work.loadEntry(s.kickoff.id)).body, /Follow-up booked/);
+    // Its - [ ] item became a to-do on the work PC, linked to the entry (#28).
+    assert.equal(appended.todos_created?.length, 1);
+    assert.ok((await s.work.todos.all()).some((t) => t.meta.title === "Send the board deck" && t.meta.about_entries?.includes(s.kickoff.id)));
     // Reading by id fetches the text from the work PC.
     const read = await tools.get("read_entry")!({ id: s.kickoff.id });
     assert.match(read.body, /Follow-up booked/);

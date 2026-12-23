@@ -84,7 +84,6 @@ test("MCP server: work tools — project on entries, edit with history, project 
     const hist = await call("entry_history", { id: e.id });
     assert.equal(hist.versions.length, 1);
     assert.match((await call("entry_history", { id: e.id, file: hist.versions[0].file })).body, /has room\./);
-
     const page = await call("write_project_page", { project: "q4-offsite", title: "Goals", body: "- Book the lodge" });
     await call("write_project_page", { project: "q4-offsite", page: page.slug, body: "- Book the lodge\n- Plan the bus" });
     assert.deepEqual((await call("list_project_pages", { project: "q4-offsite" })).pages.map((p: any) => p.title), ["Goals"]);
@@ -98,6 +97,15 @@ test("MCP server: work tools — project on entries, edit with history, project 
     await call("reorder_todos", { ids: [b.id, a.id] });
     assert.deepEqual((await call("list_todos", { sort: "order" })).items.map((t: any) => t.title), ["Old style", "Book the bus"]);
     assert.deepEqual((await call("list_todos", { about: "q4-offsite" })).items.map((t: any) => t.id), [a.id]);
+
+    // edit_entry and append_to_entry turn new - [ ] items and /remind lines into to-dos (#28).
+    const ed = await call("edit_entry", { id: e.id, body: "Pine Lake lodge has room for 40.\n- [ ] Hire the coach\n/remind tomorrow 9am confirm the lodge" });
+    assert.equal(ed.todos_created.length, 1);
+    assert.equal(ed.reminders_created.length, 1);
+    assert.match((await call("read_entry", { id: e.id })).body, /^⏰ \d{4}-\d{2}-\d{2} 09:00 — confirm the lodge$/m);
+    const ap = await call("append_to_entry", { id: e.id, text: "- [ ] Ask about parking\n- [ ] Hire the coach" });
+    assert.equal(ap.todos_created.length, 1, "only the new item");
+    assert.deepEqual((await call("list_todos", { about: e.id })).items.map((t: any) => t.title).sort(), ["Ask about parking", "Hire the coach", "confirm the lodge"]);
   } finally {
     await client.close();
   }

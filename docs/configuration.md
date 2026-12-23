@@ -31,8 +31,11 @@ in the app folder. Nothing here lives in the vault.
 | `LLACER_MAP_TILES` | `llacer serve` | not set (off) | A map tile server for Explore's Places lens, like `https://tile.openstreetmap.org/{z}/{x}/{y}.png` (`https://` with `{z}`, `{x}` and `{y}`). **A privacy choice:** each browser that shows the map then fetches images from that server, which sees the device's address and which area it's looking at. Unset, the lens draws the places' coordinates on a plain latitude/longitude grid and fetches nothing from elsewhere. Each device can still turn tiles off (the map's **Map tiles** button). Follow the tile server's usage policy. `off` turns it off when `config.json` sets it. |
 | `LLACER_MAP_TILES_ATTRIBUTION` | `llacer serve` | `Map tiles: <host>` | The credit shown on the map, like `© OpenStreetMap contributors`. |
 | `LLACER_JOURNAL_NUDGE_HOURS` | `llacer serve` | `4` | The journal nudge: after this many hours without a journal entry you wrote (research's don't count), the web app shows a ✎ indicator and Windows shows a toast. Only the latest is kept: a new one replaces the last, and writing an entry, or adding to one (the daily check-in appends to one entry all day), clears both and restarts the clock. Still nothing hours later, it's raised again. The toast comes at most once every this many hours, however often the server restarts and however many servers run (they share the app folder's `nudges.json`), so its **Later** holds it off for that long. Its **Journal now** opens the app and starts the daily check-in (the `journal-today` skill). `off` (or `0`) turns it off. No toasts in a container or off Windows; the indicator still shows. |
+| `LLACER_CALENDAR_ICS` | `llacer serve` | not set (off) | Calendar events among the reminders: one or more `https://` or `webcal://` calendar links, or absolute paths to local `.ics` files, separated by spaces. Plain `http://` is refused. See [Calendar](#calendar). |
+| `LLACER_CALENDAR_REFRESH_MINUTES` | `llacer serve` | `15` | How often the calendar is read again, at most (minutes; at least 5). |
 | `LLACER_USDA_API_KEY` | the `food_lookup` tool | `DEMO_KEY` | Your free [api.data.gov](https://api.data.gov/signup/) key for USDA FoodData Central, where food lookups find nutrition. `DEMO_KEY` works, but only for a few lookups an hour per IP address. |
-| `LLACER_FOOD_WEB` | `llacer serve`, `llacer worker` | `auto` | Whether the web app's chat may search the web, and only to find a food's nutrition facts. `auto`: in Claude Code mode (your subscription), not with the API key, where each search is billed; there a food that needs the web is saved as an estimate and the research routine looks it up later (see [research-task.md](research-task.md)). `on`: with the API key too (Anthropic's server-side web search and fetch, up to 5 each per turn). `off`: never. |
+| `LLACER_WEB` | `llacer serve`, `llacer worker` | `auto` | Whether the web app's chat may search the web and read pages, for anything you discuss and for foods' nutrition facts. `auto`: in Claude Code mode (your subscription), not with the API key, where each search is billed. `on`: with the API key too (Anthropic's server-side web search and fetch: up to 5 searches and 5 page reads per model request, and a reply can take several requests; the estimated cost under the reply includes the search fees). `off`: never. Without the web, llacer says it can't look things up, and a food that needs it is saved as an estimate for the research routine to look up later (see [research-task.md](research-task.md)). Restart llacer to apply a change. What a search gives away: [SECURITY.md](../SECURITY.md#others-who-can-see-things). |
+| `LLACER_FOOD_WEB` | `llacer serve`, `llacer worker` | not set | The older name, used only when `LLACER_WEB` isn't set. `off` turns all web use off. `on` allows only food look-ups with the API key (Claude Code may look up anything). `auto` is the same as not set. |
 | `LLACER_HEALTH_UNITS` | the food and health tools, the Health view | `us` | `us` shows weights in lb and amounts in US units; `metric` shows kg. Stored values are metric either way. Also the unit of a bare number given as a weight ("182.4" means lb with `us`). |
 | `LLACER_DENYLIST` | `npm run check:private`, the pre-commit hook | `<app folder>/denylist.txt` | Personal terms that must not be committed (contributors only). |
 
@@ -184,8 +187,8 @@ Written by `llacer setup` and `llacer vaults`, which save the registered vaults 
 `{id, name, path, enabled, color?}`, or `{id, name, url, token, enabled, color?}` for a vault on
 another computer) and the `default_vault`. A file from before multiple vaults has a single
 `vault` instead: it reads as one vault, `personal`, and is rewritten in the new form on the first
-change. You can add the remote access and map tile settings here instead of environment variables
-(handy for the background task); an environment variable wins over its key:
+change. You can add the remote access, map tile and calendar settings here instead of environment
+variables (handy for the background task); an environment variable wins over its key:
 
 | Key | Variable |
 |---|---|
@@ -201,6 +204,8 @@ change. You can add the remote access and map tile settings here instead of envi
 | `map_tiles_attribution` | `LLACER_MAP_TILES_ATTRIBUTION` |
 | `journal_nudge_hours` | `LLACER_JOURNAL_NUDGE_HOURS` |
 | `link_listen` | `LLACER_LINK_LISTEN` |
+| `calendar_ics` (a string or a list) | `LLACER_CALENDAR_ICS` (space-separated) |
+| `calendar_refresh_minutes` | `LLACER_CALENDAR_REFRESH_MINUTES` |
 
 ```json
 {
@@ -216,6 +221,50 @@ change. You can add the remote access and map tile settings here instead of envi
   "tls_key": "C:\\ProgramData\\llacer-tls\\llacer.example.com-key.pem"
 }
 ```
+
+## Calendar
+
+Calendar events can show among the reminders: around the NOW line in the Projects view's
+Reminders panel (`📅 Design review`, with its time span and location), as Today's single
+"Reminder" when an event is the next thing coming up, and as dashed `📅` markers in Today's log
+once they've started. It's **off** unless you set `calendar_ics` (or `LLACER_CALENDAR_ICS`):
+
+```json
+{
+  "calendar_ics": [
+    "https://calendar.example.com/calendar/ical/maya/private-3f9a…/basic.ics",
+    "C:\\Users\\maya\\Documents\\work-calendar.ics"
+  ],
+  "calendar_refresh_minutes": 15
+}
+```
+
+- **Sources.** A calendar's "secret address in iCal format" (Google, Outlook and iCloud all offer
+  one), as `https://` or `webcal://` (read as `https://`), or the absolute path of an exported
+  `.ics` file. Plain `http://` is refused (the server says so when it starts), since the link
+  would travel unencrypted.
+- **The link is a secret.** Anyone with it can read the calendar, so it lives only in the app
+  folder's `config.json` (or the variable), never in a vault: it isn't synced or exported. It is
+  never logged, shown or returned by any API; a failed read is logged as `calendar: source 1
+  failed (calendar.example.com: HTTP 403)`, the host only.
+- **Read-only, and in memory only.** The server (`llacer serve`) reads each source when the
+  reminders are asked for and it's older than `calendar_refresh_minutes` (15 by default, at least
+  5), never more often, with a 10-second time limit and a 5 MB cap. A local file is read again
+  only when it changed. Nothing is ever sent to the calendar, and the events are never written to
+  disk. A read that fails keeps the last events it got.
+- **Visible while locked.** Events aren't vault data, so their titles and places show to any
+  signed-in session (remote ones too) while the private tier is locked. Don't add a calendar whose
+  titles you'd keep private.
+- **One server, every vault.** The events belong to this computer's server. With several vaults
+  they show once; a vault on another computer doesn't bring its server's calendar.
+- **What's read.** Events (`VEVENT`) with their title, place, start and end (or duration). Start
+  times as a date (all day), UTC, local, or in a named time zone (an IANA name like
+  `Europe/Rome`; one llacer doesn't know, such as Outlook's `Eastern Standard Time`, reads as this
+  computer's time, with a note in the log). Repeats: daily, weekly (on given weekdays), monthly
+  and yearly, with an interval, a count or an end date; excluded dates; moved or cancelled single
+  times; cancelled events are left out. Any other repeat rule (the second Tuesday, the last
+  weekday…) shows only its first time, with a note in the log. An event that runs past midnight
+  shows on each day it covers, timed on its first.
 
 ## Remote access files in the app folder
 
@@ -293,9 +342,13 @@ asking.
 
 Both engines send the conversation to Anthropic: your messages, llacer's system prompt (built
 from the skills), and the results of the tools Claude calls, which can include vault content
-(private entries only while the private tier is unlocked). With Claude Code that's under your
+(private entries only while the private tier is unlocked). With `LLACER_WEB` on, that includes web
+search queries and the addresses of pages to read. With Claude Code that's under your
 Claude subscription's terms; with the API key, under the API's. llacer keeps each conversation's
 turns in the app folder so it can be reopened from the history (encrypted once it has touched
 private data; see [SECURITY.md](../SECURITY.md)). When Claude no longer holds a conversation (15
 minutes without a message, or a restart), carrying it on sends the transcript so far (the most
 recent 40,000 characters) with the next message.
+
+The calendar (above) sends nothing to Anthropic: its feed is fetched only from the calendar's own
+host, by the server.

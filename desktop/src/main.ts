@@ -143,7 +143,12 @@ function show(url?: string): void {
       if (process.platform !== "darwin") win.setTitleBarOverlay(overlay());
       win.setBackgroundColor(theme().bg);
     });
-    win.webContents.on("did-finish-load", () => say(`Loaded ${new URL(win!.webContents.getURL()).pathname}`));
+    win.webContents.on("did-finish-load", () => {
+      // The page has its own zoom (Settings, Ctrl + wheel, Ctrl + / − / 0; see web/src/zoom.ts) and
+      // takes those keys, so a native zoom set earlier (Electron remembers it) would be stuck: reset it.
+      win!.webContents.setZoomFactor(1);
+      say(`Loaded ${new URL(win!.webContents.getURL()).pathname}`);
+    });
     win.webContents.on("did-fail-load", (_e, code, why, failed) => say(`Couldn't load ${failed}: ${why} (${code})`));
     win.webContents.setWindowOpenHandler(({ url: target }) => {
       if (!ours(target)) void shell.openExternal(target); // Google Photos, maps, websites

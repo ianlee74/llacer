@@ -37,6 +37,7 @@ import { selectIn, useRoute, type Route, type Selection } from "./router.ts";
 import { ConverseContext, ConverseRail } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
 import { nextChoice, setChoice, useThemeChoice, type ThemeChoice } from "./theme.ts";
+import { canStep, DEFAULT as DEFAULT_ZOOM, keyAction, onZoomWheel, setZoom, useZoom, zoomBy } from "./zoom.ts";
 
 const THEME_UI: Record<ThemeChoice, { title: string; label: string; icon: ReactNode }> = {
   system: {
@@ -61,6 +62,54 @@ function ThemeButton() {
     <button type="button" className="iconbtn theme-btn" onClick={() => setChoice(nextChoice(choice))} title={ui.title} aria-label={ui.label}>
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">{ui.icon}</svg>
     </button>
+  );
+}
+
+const IS_MAC = typeof navigator !== "undefined" && /mac/i.test((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || "");
+const pct = (level: number) => `${level} %`;
+
+/** The masthead's Settings (gear): a popover with the per-device zoom level (#142). Room for more per-device settings later. */
+function SettingsButton() {
+  const zoom = useZoom();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const gear = useRef<HTMLButtonElement>(null);
+  const zoomOut = useRef<HTMLButtonElement>(null);
+  const zoomIn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    (canStep(zoom, -1) ? zoomOut : zoomIn).current?.focus();
+    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); gear.current?.focus(); } };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="settings" ref={box}>
+      <button type="button" ref={gear} className="iconbtn" onClick={() => setOpen(!open)} aria-label="Settings" aria-haspopup="true" aria-expanded={open}
+        title={zoom === DEFAULT_ZOOM ? "Settings: zoom" : `Settings: zoom ${pct(zoom)}`}>
+        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="8" cy="8" r="2.2" />
+          <path d="M6.9 1.5h2.2l.4 1.8 1.2.7 1.8-.6 1.1 1.9-1.4 1.2v1.4l1.4 1.2-1.1 1.9-1.8-.6-1.2.7-.4 1.8H6.9l-.4-1.8-1.2-.7-1.8.6-1.1-1.9 1.4-1.2V7.3L2.4 6.1l1.1-1.9 1.8.6 1.2-.7z" />
+        </svg>
+      </button>
+      {open && (
+        <div className="settings-menu" role="dialog" aria-label="Settings">
+          <p className="section-label">Settings</p>
+          <div className="settings-row">
+            <span className="settings-name">Zoom</span>
+            <button type="button" ref={zoomOut} className="iconbtn" onClick={() => zoomBy(-1)} disabled={!canStep(zoom, -1)} aria-label="Zoom out" title={`Zoom out (${IS_MAC ? "⌘" : "Ctrl"} −)`}>−</button>
+            <span className="settings-value" aria-live="polite">{pct(zoom)}</span>
+            <button type="button" ref={zoomIn} className="iconbtn" onClick={() => zoomBy(1)} disabled={!canStep(zoom, 1)} aria-label="Zoom in" title={`Zoom in (${IS_MAC ? "⌘" : "Ctrl"} +)`}>+</button>
+          </div>
+          <div className="settings-reset">
+            <button type="button" className="pill-btn" onClick={() => setZoom(DEFAULT_ZOOM)} disabled={zoom === DEFAULT_ZOOM} title={`Back to ${pct(DEFAULT_ZOOM)}`}>Reset</button>
+          </div>
+          <p className="settings-hint">{IS_MAC ? "Pinch or Ctrl + scroll, or ⌘ + / − / 0" : "Ctrl + scroll, or Ctrl + / − / 0"}</p>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -202,8 +251,15 @@ export function App() {
   }, [isLocal]);
 
   // Ctrl K (⌘K on a Mac), or / when not typing, goes to the ask box, from any view.
+  // Ctrl (⌘) + = / + / − / 0 zooms the app, also while typing, as browser zoom does (#142).
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
+      const zoom = keyAction(e);
+      if (zoom) {
+        e.preventDefault(); // also at a limit, so the browser doesn't take over
+        zoomBy(zoom === "in" ? 1 : zoom === "out" ? -1 : 0);
+        return;
+      }
       const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
       if (((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") || (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
         e.preventDefault();
@@ -213,6 +269,11 @@ export function App() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
+  }, []);
+  // Ctrl + wheel (and a trackpad pinch) zooms the app, except over a drawing, which takes it first (see zoom.ts).
+  useEffect(() => {
+    window.addEventListener("wheel", onZoomWheel, { passive: false });
+    return () => window.removeEventListener("wheel", onZoomWheel);
   }, []);
 
   /** On a wide screen voice mode floats over Explore, so going there doesn't end the call. */
@@ -682,6 +743,7 @@ export function App() {
           {nudgeUi}
           {lockUi}
           <ThemeButton />
+          <SettingsButton />
           {notifications.available && (
             <button type="button" className={`iconbtn${notifications.on ? " on" : ""}`} onClick={() => void notifications.toggle()} disabled={notifications.busy}
               title={notifications.on ? "Notifications are on for this device (journal reminders). Turn them off" : "Get journal reminders on this device, even with llacer closed"}

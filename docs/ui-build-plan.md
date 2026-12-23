@@ -251,6 +251,8 @@ Built. Notes from building it:
 - Scaffold `web/` (Vite, React, TS), using the design doc's theme tokens and fonts as CSS variables.
 - The masthead theme button cycles system → dark → light. It sets `data-theme` on `<html>` (none
   for system), is remembered per device (`llacer.theme`), and the desktop window buttons follow it.
+- The masthead's Settings (gear) sets the zoom (80–150 %; Ctrl + scroll, Ctrl + / − / 0),
+  remembered per device (`llacer.zoom`); over a drawing, Ctrl + scroll zooms the drawing.
 - Add `llacer serve`, which serves `web/dist` and the API. Use `vite dev` with a proxy during development.
 - **Verify:** an Ask round trip with the fake `claude` and with the real CLI. The UI's Unlock now also
   unlocks the chat's tools (the same `Vault`).
@@ -567,8 +569,22 @@ Built. Notes from building it:
   `order` (set by dragging) and `sort: order | priority | due` join the default urgency sort.
 - **Today's panel** shows P1s, items due within two days, questions and anything added today, with
   "+N more" per project. Reminders are to-dos due today (with a time when the due date has one);
-  ones that have fired also show in the log as dashed markers. Calendar events and `/remind` aren't
-  wired up.
+  ones that have fired also show in the log as dashed markers. (#28 later wired up the rest; see
+  below.)
+- **Capture, `/remind` and calendar events** (#28). `- [ ]` items become tasks on a draft's
+  append and, for an existing entry, at an explicit finish: the editor's Done
+  (`POST /api/work/entries/<id>/capture`) and MCP `edit_entry` / `append_to_entry`, never on
+  autosave (`PATCH`), where half-typed lines would count. `captureEntry` (`src/core/work.ts`)
+  reads the stored, sealed text (never a private entry or a `<private>` part), skips fenced code,
+  and records each item in the entry's `captured` list, so a task done, dismissed or deleted isn't
+  made again. `/remind <when> <text>` (`src/core/remind.ts`) makes a task due then and rewrites the
+  line to `⏰ <date> <time> — <text>` (the typed line stays in history). Done's notice says what was
+  added ("Saved. 2 to-dos added from its checklist, 1 reminder."). Calendar events come from an
+  opt-in ICS source (`calendar_ics`, docs/configuration.md#calendar), parsed by our own code
+  (`src/core/ics.ts`) and fetched by the server (`src/server/calendar.ts`), in memory only. They
+  are `Reminder` rows of kind `event`, added once per server after the vaults are merged: among
+  the reminders around Projects' NOW line (`📅`, with the time span and location, no checkbox), as
+  Today's single "Reminder" when one is next, and as dashed `📅` markers in Today's log once past.
 - **Today** (`Today.tsx`, `/today[/<date>]`) later moved the day's log out of Work into its own
   view, for tasks and journaling: every entry that day (work or not), drafts written inline,
   reminders, and every to-do that matters today (`/api/work/today?scope=all`: personal ones too,

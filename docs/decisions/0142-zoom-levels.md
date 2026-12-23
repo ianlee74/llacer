@@ -1,0 +1,17 @@
+# 0142: Zoom levels (80–150 %, per device)
+
+Issue #142. **Built:** `web/src/zoom.ts` owns an app-wide zoom: `LEVELS` 80/90/100/110/125/150 % (default 100), stored per device as `llacer.zoom` (100 deletes the key; junk reads as 100, other numbers in 50–300 snap to the nearest level, ties go lower; every access in try/catch). `applyZoom` sets CSS `zoom` and `--zoom` on `<html>` and removes both at 100. The boot script in `web/index.html` applies exact levels before first paint (SignIn/Enroll included); `main.tsx` then snaps anything else. Comments in both say to keep them in step. A masthead gear after `ThemeButton` opens a Settings popover (−, level in `aria-live`, +, Reset, each disabled at its limit, plus a shortcut hint hidden on touch-only devices). Ctrl/⌘ + = + − 0 go in the existing global keydown handler (works while typing, always `preventDefault`). A window `wheel` listener (`passive: false`) gathers Ctrl + wheel deltas into one step per ±60 px (reset after 250 ms idle or a direction change). Cross-tab sync uses the `storage` event. Tests: `test/zoom.test.ts`.
+
+**Decisions and why**
+- **Whole UI through CSS `zoom`**, not text only and not a rem conversion: `app.css` uses about 127 fixed px font sizes, and rem still wouldn't scale padding, icons or fixed widths.
+- **In-app level, not native browser zoom:** it works the same in the browser, the Electron shell and the TWA, and it can be set from a control. The page takes the keys and the wheel and calls `preventDefault`, so the browser doesn't zoom as well.
+- **Settings is a popover in the masthead**, not a page (0024 turned a page down). Built to take other per-device settings later. The theme button stays put.
+- **Over a drawing, the drawing wins:** Timeline, River, Places, Graph and Family already `preventDefault` their Ctrl + wheel, and the window listener skips `defaultPrevented` events, so no view changed for this. `zoom.ts` says any future wheel-zooming view must do the same.
+- **Ctrl only on the wheel, not ⌘:** a trackpad pinch arrives as `ctrlKey`; Cmd + wheel isn't a zoom gesture on a Mac.
+- **`localPoint` for drawing coordinates:** with zoom on `<html>`, client rects are screen-sized while layouts are zoomed, so `panzoom.ts`, Places, Timeline and River's wheel divide by `currentCSSZoom` (or level/100). It skips the correction where `CSS.supports("zoom")` is false (Firefox < 126). River hover/click, People, Hub and Todos use ratios and were left alone.
+- **Viewport units divided by `var(--zoom, 1)`** (`.shell`, `.side.sheet-full`, `.desktop .masthead` padding), since they zoom with the page. Without a check to run, the builder also applied it to `.vault-menu`/`.menu` max-width, `.sheet` and palette max-height and the floating voice card; all unchanged at 100 %.
+- **Desktop resets native zoom** (`setZoomFactor(1)` on `did-finish-load`), so a native zoom set earlier can't get stuck once the page takes the keys.
+
+**Turned down:** a settings page; syncing across devices or the server; breakpoints that follow the zoom (a bigger separate change; capped at 150 % instead); taking over touch pinch on phones; a replacement Electron menu without zoom roles (only if a double zoom shows up; unverified); automated browser tests (not wired up until #32).
+
+**Not verified:** none of the manual checks (Chrome/Edge, Firefox, the desktop app, a phone, the 150 % layout pass at 1100/1280/1440/380 px) were run. Whether CSS zoom scales viewport units and how it reports rects is still assumed. `npm test`, typechecks and the web build passed.

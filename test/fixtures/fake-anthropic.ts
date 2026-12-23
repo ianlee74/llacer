@@ -66,6 +66,13 @@ export class FakeAnthropic {
       if (block.type === "text") {
         events.push({ type: "content_block_start", index, content_block: { type: "text", text: "" } });
         events.push({ type: "content_block_delta", index, delta: { type: "text_delta", text: block.text } });
+      } else if (block.type === "server_tool_use") {
+        // The block starts without its input, which follows as pieces of JSON.
+        const json = JSON.stringify(block.input);
+        events.push({ type: "content_block_start", index, content_block: { ...block, input: {} } });
+        for (const partial_json of ["", json.slice(0, 7), json.slice(7)]) {
+          events.push({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json } });
+        }
       } else {
         events.push({ type: "content_block_start", index, content_block: block });
       }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { writeRegistry } from "../src/core/app-config.ts";
@@ -8,6 +8,7 @@ import { VaultSet, addRemoteVault } from "../src/core/vaults.ts";
 import { formatCode } from "../src/core/link.ts";
 import { localIso } from "../src/core/time.ts";
 import { LlacerServer } from "../src/server/server.ts";
+import { Calendar } from "../src/server/calendar.ts";
 import { createLink } from "../src/server/links.ts";
 import { tempVault } from "./helpers.ts";
 
@@ -17,7 +18,7 @@ const today = localIso().slice(0, 10);
  * Personal (default) and Work vaults behind one server. With `remote`, Work is served by another
  * llacer ("the work laptop") and reached through a connection code.
  */
-async function setup(opts: { remote?: boolean } = {}) {
+async function setup(opts: { remote?: boolean; calendar?: () => Calendar } = {}) {
   process.env.LLACER_DATA = await mkdtemp(path.join(os.tmpdir(), "llacer-data-"));
   delete process.env.LLACER_VAULT;
   const personal = await tempVault();
@@ -31,7 +32,7 @@ async function setup(opts: { remote?: boolean } = {}) {
   let laptop: LlacerServer | null = null;
   if (opts.remote) {
     const laptopData = await mkdtemp(path.join(os.tmpdir(), "llacer-laptop-"));
-    laptop = new LlacerServer(VaultSet.fromVault(work, { id: "work", name: "Work" }), { authDir: laptopData, webRoot: path.join(laptopData, "no-web"), log: () => {} });
+    laptop = new LlacerServer(VaultSet.fromVault(work, { id: "work", name: "Work" }), { authDir: laptopData, webRoot: path.join(laptopData, "no-web"), log: () => {}, calendar: opts.calendar?.() });
     await laptop.start(0);
     const { token } = await createLink({ name: "Home", vault: "work", dir: laptopData });
     await writeRegistry({ vaults: [{ id: "personal", name: "Personal", path: personal.root, enabled: true }], default_vault: "personal" });
@@ -48,7 +49,7 @@ async function setup(opts: { remote?: boolean } = {}) {
   }
   const vaults = VaultSet.resolve({ indexPath: (d) => path.join(process.env.LLACER_DATA!, `${d.id}-work.sqlite`) });
   await vaults.open();
-  const server = new LlacerServer(vaults, { webRoot: path.join(process.env.LLACER_DATA, "no-web"), log: () => {} });
+  const server = new LlacerServer(vaults, { webRoot: path.join(process.env.LLACER_DATA, "no-web"), log: () => {}, calendar: opts.calendar?.() });
   await server.start(0);
   const cookie = (await fetch(server.launchUrl, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
   const api = async (p: string, method = "GET", body?: unknown, sel?: string) => {
@@ -71,6 +72,23 @@ async function setup(opts: { remote?: boolean } = {}) {
 
 for (const remote of [false, true]) {
   const where = remote ? "a vault on another computer" : "two folders";
+  test(`Work across vaults (${where}): calendar events show once, not once per vault (#28)`, async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-ics-"));
+    const file = path.join(dir, "cal.ics");
+    await writeFile(file, ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:sync@example.com", "SUMMARY:Team sync", `DTSTART:${today.replace(/-/g, "")}T110000`, "END:VEVENT", "END:VCALENDAR"].join("\r\n"));
+    let s: Awaited<ReturnType<typeof setup>> | undefined;
+    try {
+      // Both servers have it; the other computer's never adds its own here.
+      s = await setup({ remote, calendar: () => new Calendar([{ kind: "file", value: file }]) });
+      const merged = (await s.api("/today")).data.reminders.filter((r: any) => r.kind === "event");
+      assert.deepEqual(merged.map((r: any) => [r.title, r.time, r.vault]), [["Team sync", "11:00", undefined]]);
+      const solo = (await s.api("/today", "GET", undefined, "work")).data.reminders.filter((r: any) => r.kind === "event");
+      assert.equal(solo.length, 1, "one vault read: still once");
+    } finally {
+      await s?.close();
+    }
+  });
+
   test(`Work across vaults (${where}): one log, projects and to-dos from both, changes where they belong`, async () => {
     const { api, vaults, workVault, close } = await setup({ remote });
     try {
@@ -126,6 +144,15 @@ for (const remote of [false, true]) {
       assert.equal(edited.status, 200, JSON.stringify(edited.data));
       await workVault().refresh();
       assert.match((await workVault().loadEntry(standup.id)).body, /legend/);
+      // Done (capture) runs in the entry's own vault.
+      await api(`/entries/${standup.id}`, "PATCH", { body: "Maps, and the legend.\n- [ ] Print the legend", expected_rev: (await api(`/entries/${standup.id}`)).data.rev });
+      const cap = await api(`/entries/${standup.id}/capture`, "POST", {});
+      assert.equal(cap.status, 200, JSON.stringify(cap.data));
+      assert.equal(cap.data.todos_created.length, 1);
+      assert.equal(cap.data.vault, "work");
+      await workVault().refresh();
+      assert.ok((await workVault().todos.all()).some((t) => t.meta.title === "Print the legend" && t.meta.about_entries?.includes(standup.id)));
+      assert.ok(!(await vaults.vault("personal").todos.all()).some((t) => t.meta.title === "Print the legend"));
 
       // A new project in the vault named.
       const p = (await api("/projects", "POST", { title: "Billing", vault: "work" })).data;

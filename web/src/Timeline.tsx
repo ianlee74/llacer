@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import { api, type TimelineFacet, type TimelineLensItem, type TimelineResponse } from "./api.ts";
 import { useWidth } from "./River.tsx";
 import { VaultDot } from "./Vaults.tsx";
+import { localPoint } from "./zoom.ts";
 import { ZOOMS, type Selection, type TimelineFilter, type Zoom } from "./router.ts";
 
 const DAY_MS = 86_400_000;
@@ -225,7 +226,7 @@ export function Timeline({ reloadKey, zoom, at, filter, sel, onView, onFilter, o
       } else {
         cancelAnimationFrame(anim.current);
         // A pinch sends small deltas, so it gets more zoom per pixel than a wheel notch (~100 px).
-        zoomTo((k) => k * Math.exp(-dy * (e.ctrlKey || e.metaKey ? 0.004 : 0.0025)), e.clientX - el.getBoundingClientRect().left, false);
+        zoomTo((k) => k * Math.exp(-dy * (e.ctrlKey || e.metaKey ? 0.004 : 0.0025)), localPoint(e, el).x, false);
       }
     };
     el.addEventListener("wheel", wheel, { passive: false });
@@ -235,7 +236,8 @@ export function Timeline({ reloadKey, zoom, at, filter, sel, onView, onFilter, o
   // Drag pans; two fingers pinch.
   const pointers = useRef(new Map<number, number>());
   const gesture = useRef<{ view: View; x: number; dist: number; moved: number } | null>(null);
-  const localX = (e: { clientX: number }) => e.clientX - (box.current?.getBoundingClientRect().left ?? 0);
+  /** In the box's own layout pixels, also when the app is zoomed (#142). */
+  const localX = (e: { clientX: number }) => (box.current ? localPoint({ clientX: e.clientX, clientY: 0 }, box.current).x : e.clientX);
   const startGesture = () => {
     const xs = [...pointers.current.values()];
     gesture.current = { view: view!, x: xs.length > 1 ? (xs[0] + xs[1]) / 2 : xs[0], dist: xs.length > 1 ? Math.abs(xs[0] - xs[1]) : 0, moved: gesture.current?.moved ?? 0 };

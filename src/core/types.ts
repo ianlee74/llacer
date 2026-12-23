@@ -78,6 +78,11 @@ export interface EntryMeta {
   edited?: string;
   /** When text was last added to the end (appendToEntry). */
   appended?: string;
+  /**
+   * The `- [ ]` items already turned into to-dos (normalised text, see captureEntry in work.ts), so
+   * an item whose to-do was done, dismissed or deleted isn't added again. Public entries only.
+   */
+  captured?: string[];
   tags: string[];
   topics: string[];
   people?: string[];

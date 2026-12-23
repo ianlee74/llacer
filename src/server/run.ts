@@ -4,11 +4,12 @@
 import { VaultSet } from "../core/vaults.ts";
 import { ClaudeCodeEngine, claudeSettings } from "../agent/claude-code.ts";
 import { ApiEngine, apiSettings } from "../agent/api.ts";
-import { foodWebSetting } from "../agent/prompts.ts";
+import { webSettings } from "../agent/prompts.ts";
 import { EngineRouter } from "../agent/router.ts";
 import { Worker, type WorkerOptions } from "../agent/worker.ts";
 import { LlacerServer, browserToken, type ServerInfo } from "./server.ts";
 import { linkListen, mapTiles, remoteSettings } from "./settings.ts";
+import { Calendar } from "./calendar.ts";
 import { JournalNudge, journalNudgeHours, windowsToasts, type Notifier } from "./nudges.ts";
 import { PushService, allNotifiers } from "./push.ts";
 import { listPasskeys } from "./auth.ts";
@@ -47,7 +48,7 @@ export interface Serving {
 /** Starts what `llacer serve` runs. Bad settings throw before anything starts. */
 export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
   const format = logFormat(); // a bad LLACER_LOG_FORMAT stops here, before anything starts
-  if (!opts.noWorker) { apiSettings(); claudeSettings({ model: opts.model }); foodWebSetting(); } // and so does a bad LLACER_API_EFFORT or LLACER_FOOD_WEB
+  if (!opts.noWorker) { apiSettings(); claudeSettings({ model: opts.model }); webSettings(); } // and so does a bad LLACER_API_EFFORT, LLACER_WEB or LLACER_FOOD_WEB
   const remote = remoteSettings(); // and a half-done remote access setup
   const tiles = mapTiles(); // and a bad LLACER_MAP_TILES
   const nudgeHours = journalNudgeHours(); // and a bad LLACER_JOURNAL_NUDGE_HOURS
@@ -66,7 +67,9 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
   const push = new PushService({ subject: remote?.origin, livePasskeys: () => new Set(listPasskeys().map((p) => p.id)), log });
   const notifier = allNotifiers(local, push.notifier(() => "/?journal"));
   const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier, log }) : null;
-  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push, androidFingerprints: androidFingerprints() });
+  // Calendar events among the reminders: off unless calendar_ics / LLACER_CALENDAR_ICS is set.
+  const calendar = Calendar.fromConfig({ log: (msg) => log(msg, { level: "warn" }) });
+  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push, androidFingerprints: androidFingerprints(), calendar });
   try {
     await server.start(opts.port ?? (Number(process.env.PORT) || 4823));
   } catch (err) {

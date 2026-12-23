@@ -75,6 +75,18 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   questions are in the to-do's notes: open it, fix what you can and Save, and the ⚑ goes.
   Nothing reviews it again after that.
 
+  Write `- [ ] Send the deck` in a draft or an entry and it becomes a task linked to the entry:
+  when you append the draft, or when you press Done after editing the entry. Only new lines count.
+  A task you've already done, dismissed or deleted isn't added again. Nothing is taken from private
+  entries or `<private>` parts. Ticking the line doesn't close the task; tick the task itself.
+
+  `/remind tomorrow 9am call Maya` (or `15:00`, `3pm`, `fri 10:00`, `2027-01-04`, `in 2h`) makes
+  a timed reminder and leaves `⏰ 2026-12-20 09:00 — call Maya` in the text. To change it later,
+  change the task's due date. Editing the note doesn't move it.
+
+  Calendar events can show among the reminders: see Calendar in
+  [docs/configuration.md](docs/configuration.md#calendar).
+
   Items are plain markdown, so you can also tick them off in Obsidian (`status: done`).
   Older `follow_ups` fields and research question lists are imported automatically.
 - **Interviews.** Say "interview me" (`interview-me`) and llacer works through its
@@ -116,6 +128,12 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   applied without your yes. The Health view's **Goals** tab shows them, the "day so far" line
   counts toward them, and the evening check-in adds a tip when you're short. See
   [docs/health-tracking.md](docs/health-tracking.md).
+- **Web look-ups.** Ask in the web app's chat ("is the ferry strike over?") and llacer searches the
+  web, links its sources, and says what came from the web and what from your vault. It also looks
+  things up on its own when an answer needs current facts. Nothing it finds is saved unless you say
+  so (a food you log keeps its nutrition facts, as above). Each search shows in the chat. It's on
+  with Claude Code and off with an API key, where searches are billed: `LLACER_WEB` in
+  [docs/configuration.md](docs/configuration.md).
 - **Contact and company look-ups.** When research creates a person or an organization,
   `research-contact` looks the person up on the public web for their profiles (LinkedIn,
   GitHub, X, Mastodon, Bluesky, a personal site) and a published email, and

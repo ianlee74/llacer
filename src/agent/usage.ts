@@ -26,6 +26,9 @@ const PRICES: [string, Price][] = ([
 /** Writing the 5-minute cache costs 1.25× the input price. */
 const CACHE_WRITE = 1.25;
 
+/** Each web search, whatever the model: $10 per 1,000. Page reads cost only their tokens. */
+const WEB_SEARCH_USD = 0.01;
+
 export function priceOf(model: string): Price | undefined {
   return PRICES.find(([id]) => model === id || model.startsWith(`${id}-`))?.[1];
 }
@@ -38,7 +41,9 @@ export interface RequestUsage {
   cache_creation_input_tokens?: number | null;
   /** On `usage.iterations` entries: the model that ran that attempt. */
   model?: string | null;
-  iterations?: (Omit<RequestUsage, "iterations"> & { type?: string })[] | null;
+  iterations?: (Omit<RequestUsage, "iterations" | "server_tool_use"> & { type?: string })[] | null;
+  /** Server tool calls: only at the top level, since `iterations` entries don't count them. */
+  server_tool_use?: { web_search_requests: number } | null;
 }
 
 /** Adds up a turn's model requests. */
@@ -57,6 +62,11 @@ export class UsageTally {
   add(model: string, usage: RequestUsage): void {
     this.total.model = model;
     this.total.requests++;
+    const searches = usage.server_tool_use?.web_search_requests ?? 0;
+    if (searches > 0) {
+      this.total.web_searches = (this.total.web_searches ?? 0) + searches;
+      this.total.cost_usd! += searches * WEB_SEARCH_USD;
+    }
     const parts = usage.iterations?.length ? usage.iterations : [usage];
     for (const part of parts) {
       const read = part.cache_read_input_tokens ?? 0, write = part.cache_creation_input_tokens ?? 0;

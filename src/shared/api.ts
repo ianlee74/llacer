@@ -13,9 +13,10 @@ export interface VaultRef {
 
 /**
  * What happens while Claude works; the browser renders these. The engine reports text, tool
- * calls, status and the result. The server's /mcp endpoint adds what the tools did
+ * calls, status and the result. The server's /mcp endpoint adds what llacer's tools did
  * (`tool_result`), when private data was left out or an unlock was asked for (`unlock_needed`), and
- * when a result held private data (`private_read`).
+ * when a result held private data (`private_read`). Web calls (`web_search`, `web_fetch`) don't go
+ * through /mcp, so the engine reports their `tool_result` too; their `summary` is the plain query or URL.
  */
 export type JobEvent =
   | { t: "text"; text: string }
@@ -74,6 +75,8 @@ export interface TurnUsage {
   output_tokens: number;
   cache_read_tokens: number;
   cache_write_tokens: number;
+  /** Web searches, each with a fee on top of the tokens. Absent when there were none. */
+  web_searches?: number;
   /** Estimated US dollars at list prices; absent for a model without a known price. */
   cost_usd?: number;
 }
@@ -1034,16 +1037,36 @@ export interface WorkTodo {
 
 /**
  * A to-do with a due date: on Work, due that day; on Today (scope=all), a task overdue, due that
- * day or within two days.
+ * day or within two days. Or (kind "event") a calendar event from the server's opt-in calendar
+ * (`calendar_ics`, docs/configuration.md) on the same days.
  */
 export interface Reminder {
-  todo: string;
+  /** Absent (from an older server) means "todo". */
+  kind?: "todo" | "event";
+  /** A stable key: `todo:<id>`, or `event:<uid>:<start>:<day>` (absent from an older server). */
+  id?: string;
+  /** The to-do's id (kind "todo" only). */
+  todo?: string;
   title: string;
-  /** Its due day (YYYY-MM-DD). */
+  /** Its due day, or the day the event shows on (YYYY-MM-DD). */
   due: string;
   /** "HH:mm", or absent for all day. */
   time?: string;
+  /** A timed event's end ("HH:mm"), on the same day. */
+  end?: string;
+  /** An event's location. */
+  location?: string;
   project?: string;
+  vault?: string;
+}
+
+/** POST /api/work/entries/<id>/capture: the editor's Done turns new `- [ ]` items and /remind lines into to-dos. */
+export interface CaptureResponse {
+  /** The entry as now stored (a /remind line rewritten into its note), with its new rev. */
+  entry: WorkEntry;
+  todos_created: string[];
+  reminders_created: string[];
+  warnings: string[];
   vault?: string;
 }
 

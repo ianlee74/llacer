@@ -23,13 +23,13 @@
 // stands in whole (and with its events dated that day) until llacer picks it apart, on request.
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Markdown } from "./Markdown.tsx";
-import { api, type DayMoment, type Opening, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo } from "./api.ts";
+import { api, type DayMoment, type Opening, type Reminder, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo } from "./api.ts";
 import type { Route } from "./router.ts";
 import { PlanToday } from "./PlanToday.tsx";
 import { CheckIn, type OpenCheckIn } from "./work/CheckIn.tsx";
-import { DraftCard, EntryCard, dayLabel, type ReviewOptions } from "./work/Entries.tsx";
+import { DraftCard, EntryCard, capturedNotice, dayLabel, type ReviewOptions } from "./work/Entries.tsx";
 import { TemplateManager } from "./work/Templates.tsx";
-import { NextReminder, PRIORITY_RANK, sameDayAndPriority, TodoItems } from "./work/Todos.tsx";
+import { NextReminder, PRIORITY_RANK, isEvent, reminderKey, sameDayAndPriority, TodoItems } from "./work/Todos.tsx";
 
 /** The heading a to-do goes under in Today's list: "!!!", overdue, today, this week, next week
  *  (weeks start on Monday), then everything later or undated. */
@@ -210,6 +210,11 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   }, [newDraft]);
 
   const setEntry = (e: WorkEntry) => setDay((cur) => cur && { ...cur, entries: cur.entries.map((x) => (x.id === e.id ? e : x)) });
+  // Done on an entry made to-dos from its checklist or /remind lines: say so, and show them.
+  const captured = (todos: number, reminders: number) => {
+    setNotice(capturedNotice("Saved", todos, reminders));
+    void loadDay();
+  };
   // Done on an entry whose start is now on another day: it leaves this day (and the side panel).
   const closedEntry = (e: WorkEntry) => {
     const to = e.occurred.slice(0, 10);
@@ -226,16 +231,17 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const setDraft = (d: WorkDraft) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.map((x) => (x.id === d.id || x.id === d.moved_from ? d : x)) });
   const dropDraft = (id: string) => setDay((cur) => cur && { ...cur, drafts: cur.drafts.filter((x) => x.id !== id) });
   // "Append as written": the entry is saved as it is, then llacer links what it mentions in the background.
-  const appended = (draftId: string) => (e: WorkEntry, todos: number) => {
+  const appended = (draftId: string) => (e: WorkEntry, todos: number, reminders: number, warnings: string[]) => {
     dropDraft(draftId);
-    const added = todos ? ` ${todos} to-do${todos === 1 ? "" : "s"} added from its checklist.` : "";
+    const made = capturedNotice("Appended", todos, reminders);
+    const warn = warnings.join(" ");
     const elsewhere = e.occurred.slice(0, 10) !== date; // its start was set to another day
     if (elsewhere) {
       setMovedTo({ date: e.occurred.slice(0, 10), text: `Appended to ${dayLabel(e.occurred)}.` });
-      setNotice(added.trim());
+      setNotice([made.replace(/^Appended\. /, ""), warn].filter(Boolean).join(" "));
     } else {
       setDay((cur) => cur && { ...cur, entries: [...cur.entries, e].sort((a, b) => a.occurred.localeCompare(b.occurred)) });
-      setNotice(todos ? `Appended.${added}` : "");
+      setNotice([made || (warn ? "Appended." : ""), warn].filter(Boolean).join(" "));
     }
     void tagging(e).start().catch((err) => setNotice(`“${e.title}” is saved, but llacer couldn't review it: ${(err as Error).message}`)).finally(() => void loadDay());
   };
@@ -282,6 +288,10 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const dueToday = useMemo(() => day?.reminders.filter((r) => r.due === date) ?? [], [day, date]);
   const nextReminder = dueToday.find((r) => r.time && r.time > now);
 
+  /** A reminder that has fired, or a calendar event that has started: a dashed marker in the log. */
+  const firedMarker = (r: Reminder) => (
+    <div key={`rem-${reminderKey(r)}`} className={`blk rem${isEvent(r) ? " event" : ""}`}><time>{r.time}</time><div className="body">{isEvent(r) ? "📅" : "⏰"} {r.title}</div></div>
+  );
   // The journal: entries, drafts written inline, and reminders that have fired (dashed markers).
   const log = useMemo(() => {
     if (!day) return [];
@@ -289,14 +299,14 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     for (const e of day.entries) {
       items.push({
         at: e.occurred.slice(11, 16), node: (
-          <EntryCard key={e.id} entry={e} projects={projects} onChanged={setEntry} onClosed={closedEntry} onDeleted={() => dropEntry(e.id)}
+          <EntryCard key={e.id} entry={e} projects={projects} onChanged={setEntry} onCaptured={captured} onClosed={closedEntry} onDeleted={() => dropEntry(e.id)}
             onDiscuss={() => onDiscuss(discussOpening(e), `About “${e.title}”`)} tagging={tagging(e)} focused={panelEntry?.id === e.id} onFocus={(mode) => setFocusEntry({ id: e.id, mode })} onUnlock={onUnlock} />
         ),
       });
     }
     if (isToday) {
       for (const r of dueToday.filter((r) => r.time && r.time <= now)) {
-        items.push({ at: r.time!, node: <div key={`rem-${r.todo}`} className="blk rem"><time>{r.time}</time><div className="body">⏰ {r.title}</div></div> });
+        items.push({ at: r.time!, node: firedMarker(r) });
       }
     }
     items.sort((a, b) => a.at.localeCompare(b.at));
@@ -320,7 +330,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     }));
     if (isToday) {
       for (const r of dueToday.filter((r) => r.time && r.time <= now)) {
-        items.push({ at: `${date}T${r.time}`, node: <div key={`rem-${r.todo}`} className="blk rem"><time>{r.time}</time><div className="body">⏰ {r.title}</div></div> });
+        items.push({ at: `${date}T${r.time}`, node: firedMarker(r) });
       }
     }
     return items.sort((a, b) => a.at.localeCompare(b.at)); // stable: moments at one time keep their order
@@ -369,7 +379,8 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     }
   }
 
-  const remindersLeft = dueToday.filter((r) => !r.time || r.time > now).length;
+  // To-do reminders not past yet, and timed events still ahead.
+  const remindersLeft = dueToday.filter((r) => (isEvent(r) ? !!r.time && r.time > now : !r.time || r.time > now)).length;
   return (
     <div className="work-view today-view">
       <header className="whead">
@@ -471,7 +482,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
                   <button type="button" className="bicon" aria-label={focusEntry!.mode === "full" ? "Side panel" : "Full width"} onClick={() => setFocusEntry({ id: panelEntry.id, mode: focusEntry!.mode === "full" ? "panel" : "full" })}>{focusEntry!.mode === "full" ? "⇥" : "⇤"}</button>
                   <button type="button" className="bicon" aria-label="Close the side panel" onClick={() => setFocusEntry(null)}>✕</button>
                 </div>
-                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} onClosed={closedEntry} onDeleted={() => dropEntry(panelEntry.id)} tagging={tagging(panelEntry)} startEditing focused onUnlock={onUnlock} /></div>
+                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} onCaptured={captured} onClosed={closedEntry} onDeleted={() => dropEntry(panelEntry.id)} tagging={tagging(panelEntry)} startEditing focused onUnlock={onUnlock} /></div>
               </div>
             )}
             {focusMode === "full" && dock}

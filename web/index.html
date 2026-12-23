@@ -22,6 +22,16 @@
           document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) { m.content = bg; });
         }
       } catch (e) { /* private window: follow the system */ }
+      // The device's zoom level (#142), likewise. Keep in step with web/src/zoom.ts: the key and
+      // the levels. Only exact levels apply here; main.tsx snaps anything else.
+      try {
+        var z = localStorage.getItem("llacer.zoom");
+        if (z === "80" || z === "90" || z === "110" || z === "125" || z === "150") {
+          var s = document.documentElement.style;
+          s.setProperty("zoom", String(z / 100));
+          s.setProperty("--zoom", String(z / 100));
+        }
+      } catch (e) { /* private window: 100 % */ }
     </script>
   </head>
   <body>

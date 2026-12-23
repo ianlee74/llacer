@@ -39,6 +39,7 @@ import { hidesPrivate, readsPrivate, toolResultEvent } from "./tool-events.ts";
 import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
 import { handleWorkAcross } from "./work-vaults.ts";
+import { Calendar } from "./calendar.ts";
 import { handleHealth } from "./health.ts";
 import { FamilyError, addFamilyLink, familyTree, removeFamilyLink, selfSlug, setGender } from "./family.ts";
 import { ContactError, updateContact } from "./contact.ts";
@@ -191,6 +192,8 @@ export interface LlacerServerOptions {
   push?: PushService | null;
   /** The Android app's certificate fingerprints, for /.well-known/assetlinks.json (src/server/android.ts). */
   androidFingerprints?: string[];
+  /** Calendar events among the reminders (`llacer serve` reads them from the app folder's config; default: none). */
+  calendar?: Calendar;
 }
 
 export class LlacerServer {
@@ -204,6 +207,8 @@ export class LlacerServer {
   readonly auth: RemoteAuth | null;
   readonly audit: AuditLog;
   readonly conversations: ConversationStore;
+  /** Calendar events for the reminders (calendar.ts): this server's own, not a vault's. */
+  readonly calendar: Calendar;
   /** Conversations whose engine state (Claude's process or history) is alive in the worker. */
   private live = new Set<string>();
   /**
@@ -275,6 +280,7 @@ export class LlacerServer {
     this.links = new LinkServer(this.vaults, { dir: opts.authDir, audit: this.audit, log: (msg) => this.log(msg), unlockMinutes: this.remote?.unlockMinutes });
     // Conversations are kept with the default vault (a folder on this computer).
     this.conversations = new ConversationStore(this.vault, opts.conversationsDir);
+    this.calendar = opts.calendar ?? new Calendar([]);
     // Today's background review of an entry appended as written (tagging.ts).
     this.tagging = new BackgroundTagging(this.jobs, {
       opened: async (c, title) => { await this.conversations.begin(c, title); await this.conversations.setArchived(c, true); },
@@ -841,7 +847,7 @@ export class LlacerServer {
       // nothing starts it again.
       if ((m = /^\/api\/work\/todos\/([0-9A-Z]{26})\/review$/.exec(p)) && req.method === "DELETE") return send(res, 200, { stopped: this.tagging.stop(m[1]) });
       if ((m = /^\/api\/work\/todos\/([0-9A-Z]{26})$/.exec(p)) && (req.method === "PATCH" || req.method === "DELETE")) this.tagging.stop(m[1]);
-      const r = await handleWorkAcross(this.vaults, selection, { method: req.method ?? "GET", path: p.slice("/api/work".length), query: url.searchParams, body: () => body(req) });
+      const r = await handleWorkAcross(this.vaults, selection, { method: req.method ?? "GET", path: p.slice("/api/work".length), query: url.searchParams, body: () => body(req) }, this.calendar);
       // A to-do just added: llacer looks it over, once, in the background (todoMessage, tagging.ts).
       const added = POST && p === "/api/work/todos" && r.status === 200 ? (r.data as WorkTodo) : undefined;
       if (added?.added) {

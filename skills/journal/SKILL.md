@@ -127,8 +127,8 @@ Build the `create_entry` arguments:
   2. Add to it with `update_draft`, passing the `rev` you last read as `expected_rev` (the
      user may be typing in the web app too; on a conflict, read it again with `list_drafts`).
   3. When they say it's done, remove empty `- [ ]` lines, then call `append_draft`. Don't
-     also call `create_entry`, and don't add its `- [ ]` items with `add_todo`: they become
-     to-dos on append.
+     also call `create_entry`, and don't add its `- [ ]` items or `/remind` lines with
+     `add_todo`: they become to-dos (reminders with a due time) on append.
   - Never put private material in a draft (drafts are plain text): it goes through
     `create_entry` with `private: true` or `<private>` parts.
   - Don't append or discard a draft that has a `conversation` (it's being reviewed in
@@ -292,6 +292,13 @@ part rather than a private entry when only part of it is sensitive.
 
 ## 6. Changing an entry later
 - New information about the same moment → `append_to_entry`.
+- After `edit_entry` or `append_to_entry`, new unchecked `- [ ] …` items in a public entry
+  become linked tasks (ones it already made, done or not, aren't made again), and a line that
+  starts `/remind <when> <text>` (15:00, 3pm, tomorrow 9am, fri 10:00, 2027-01-04, in 2h)
+  becomes a task due then, the line rewritten to `⏰ <date> <time> — <text>`. Don't also
+  `add_todo` them; mention `todos_created`, `reminders_created` and any `warnings` (an
+  unreadable `/remind` is left as typed). Nothing is made from private entries or `<private>`
+  parts.
 - A correction the user asks for ("that was Tuesday, not Monday", "rewrite the second
   paragraph") → metadata with `update_entry_meta`, text with `edit_entry` (send the whole new
   text). The previous text is kept automatically (`entry_history`), so say what changed.
