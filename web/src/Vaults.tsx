@@ -219,7 +219,7 @@ export function ManageVaults({ onChanged }: { onChanged(): void }) {
   const canRemember = !!list?.some((b) => b.default && !b.remote && b.private_tier !== "not set up");
 
   if (!list) return error ? <p className="error">{error}</p> : <p className="fine">Loading…</p>;
-  if (pinned) return <p>llacer was started with <code>--vault</code>, so it uses that one folder. Start it without to manage vaults.</p>;
+  if (pinned) return <p>llacer was started for one folder only: with <code>--vault</code>, or a <code>LLACER_VAULT</code> environment variable naming a folder that isn't a registered vault. Restart it without to manage vaults.</p>;
   return (
     <div className="manage-vaults">
       {recovery && (

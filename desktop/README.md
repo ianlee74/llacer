@@ -48,6 +48,18 @@ production dependencies into `desktop/build/app` (the repository's layout, so ev
 path still holds), and packages it with electron-builder. It installs per user (no
 administrator), unsigned for now, so Windows SmartScreen asks before the first run.
 
+## Updates
+
+The installed Windows app asks GitHub for the latest release a minute after it starts and then once
+a day (the checkbox in **Settings → About** turns that off). A newer one puts a dot on the gear.
+Nothing is installed until you press **Update and restart**: llacer downloads the installer, checks
+it against the SHA-256 GitHub lists, closes the vaults, installs silently and opens again.
+
+While the repository is private, GitHub shows its releases only to people with access, so llacer
+asks through the [GitHub CLI](https://cli.github.com)'s sign-in (`gh auth login`); it never sees or
+keeps a token. With a public repository no sign-in is needed. Versions before this was added have to
+be updated by hand once, with the installer from the Releases page.
+
 ## Releases (GitHub Actions)
 
 - **Every pull request** is checked on Linux, where Actions minutes cost half what Windows ones do:
@@ -77,6 +89,6 @@ microphone button won't transcribe in the app's window. Use the tray's *Open in
 browser* (Chrome or Edge) to talk to llacer; replies are still read aloud in the app.
 
 `Start llacer.cmd` follows `origin/main`: it pulls merged pull requests every minute and
-restarts. The installed app runs the code it was built from, so a merged change reaches it only
-when you build and install a new version. To keep following main, run the desktop app from the
+restarts. The installed app runs the code it was built from, so a merged change reaches it with the
+next release (see *Updates*). To keep following main, run the desktop app from the
 checkout (above), or keep using `Start llacer.cmd`.

@@ -18,6 +18,7 @@ import { Message, when } from "./Message.tsx";
 import { AddDeviceDialog, ManageVaultsDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { VaultPicker, VaultsProvider } from "./Vaults.tsx";
 import { ConversationsSheet, type ConversationListProps } from "./Conversations.tsx";
+import { SettingsDialog, type SettingsTab } from "./Settings.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { RefsProvider, type LinkTarget } from "./Markdown.tsx";
 import { Orb, type OrbState } from "./Orb.tsx";
@@ -68,8 +69,8 @@ function ThemeButton() {
 const IS_MAC = typeof navigator !== "undefined" && /mac/i.test((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || "");
 const pct = (level: number) => `${level} %`;
 
-/** The masthead's Settings (gear): a popover with the per-device zoom level (#142). Room for more per-device settings later. */
-function SettingsButton() {
+/** The masthead's Settings (gear): a popover with the per-device zoom level (#142), and the way to AI settings and About. A dot: a new version is out. */
+function SettingsButton({ update, onOpen }: { update?: string; onOpen(tab: SettingsTab): void }) {
   const zoom = useZoom();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -87,8 +88,9 @@ function SettingsButton() {
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="settings" ref={box}>
-      <button type="button" ref={gear} className="iconbtn" onClick={() => setOpen(!open)} aria-label="Settings" aria-haspopup="true" aria-expanded={open}
-        title={zoom === DEFAULT_ZOOM ? "Settings: zoom" : `Settings: zoom ${pct(zoom)}`}>
+      <button type="button" ref={gear} className="iconbtn" onClick={() => setOpen(!open)} aria-label={update ? `Settings (llacer ${update} is available)` : "Settings"} aria-haspopup="true" aria-expanded={open}
+        title={update ? `Settings: llacer ${update} is available` : zoom === DEFAULT_ZOOM ? "Settings" : `Settings: zoom ${pct(zoom)}`}>
+        {update && <span className="settings-dot" aria-hidden="true" />}
         <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
           <circle cx="8" cy="8" r="2.2" />
           <path d="M6.9 1.5h2.2l.4 1.8 1.2.7 1.8-.6 1.1 1.9-1.4 1.2v1.4l1.4 1.2-1.1 1.9-1.8-.6-1.2.7-.4 1.8H6.9l-.4-1.8-1.2-.7-1.8.6-1.1-1.9 1.4-1.2V7.3L2.4 6.1l1.1-1.9 1.8.6 1.2-.7z" />
@@ -107,6 +109,10 @@ function SettingsButton() {
             <button type="button" className="pill-btn" onClick={() => setZoom(DEFAULT_ZOOM)} disabled={zoom === DEFAULT_ZOOM} title={`Back to ${pct(DEFAULT_ZOOM)}`}>Reset</button>
           </div>
           <p className="settings-hint">{IS_MAC ? "Pinch or Ctrl + scroll, or ⌘ + / − / 0" : "Ctrl + scroll, or Ctrl + / − / 0"}</p>
+          <div className="settings-links">
+            <button type="button" className="btn-ghost" onClick={() => { setOpen(false); onOpen("ai"); }}>AI settings…</button>
+            <button type="button" className="btn-ghost" onClick={() => { setOpen(false); onOpen("about"); }}>{update ? `Update to ${update}…` : "About llacer…"}</button>
+          </div>
         </div>
       )}
     </div>
@@ -435,6 +441,14 @@ export function App() {
     history.replaceState(history.state, "", location.pathname);
     if (ctx.private_tier !== "unlocked") setUnlockAsk({});
   }, [ctx]);
+  // Its "About and updates…" opens /?settings=about.
+  const [settings, setSettings] = useState<SettingsTab | null>(() => {
+    const tab = new URLSearchParams(location.search).get("settings");
+    return tab === "ai" || tab === "about" ? tab : null;
+  });
+  useEffect(() => {
+    if (new URLSearchParams(location.search).has("settings")) history.replaceState(history.state, "", location.pathname);
+  }, []);
   // Its "Add a phone…" opens /?adddevice: the passkey QR code, or why there isn't one yet.
   const addFromTray = useRef(new URLSearchParams(location.search).has("adddevice"));
   useEffect(() => {
@@ -743,7 +757,7 @@ export function App() {
           {nudgeUi}
           {lockUi}
           <ThemeButton />
-          <SettingsButton />
+          <SettingsButton update={ctx?.update} onOpen={setSettings} />
           {notifications.available && (
             <button type="button" className={`iconbtn${notifications.on ? " on" : ""}`} onClick={() => void notifications.toggle()} disabled={notifications.busy}
               title={notifications.on ? "Notifications are on for this device (journal reminders). Turn them off" : "Get journal reminders on this device, even with llacer closed"}
@@ -895,6 +909,7 @@ export function App() {
       {historyOpen && <ConversationsSheet {...convList} onNew={newConversation} onClose={() => setHistoryOpen(false)} />}
       {addDevice && remoteOrigin && <AddDeviceDialog origin={remoteOrigin} onClose={() => setAddDevice(false)} />}
       {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} vaults={ctx?.vaults} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} onProgress={() => void refresh()} />}
+      {settings && <SettingsDialog tab={settings} onTab={setSettings} engine={engine} onClose={() => { setSettings(null); void refresh(); }} />}
       {manageVaults && <ManageVaultsDialog onClose={() => setManageVaults(false)} onChanged={vaultsChanged} />}
     </RefsProvider>
     </VaultsProvider>

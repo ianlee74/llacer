@@ -16,6 +16,8 @@ import type {
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { readAppConfig, type AppConfig } from "../core/app-config.ts";
+import { readApiKey } from "../core/api-key.ts";
 import type { Availability, JobEvent } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
 import { systemPrompt, userContent, webFor, type WebScope } from "./prompts.ts";
@@ -44,7 +46,7 @@ export interface MessagesClient {
 }
 
 export interface ApiEngineOptions {
-  /** Default: $ANTHROPIC_API_KEY. Without one the engine reports itself unavailable. */
+  /** Default: $ANTHROPIC_API_KEY, else the key saved in Settings → AI. Without one the engine reports itself unavailable. */
   apiKey?: string;
   /** Default: $LLACER_API_MODEL, else claude-sonnet-5-5. */
   model?: string;
@@ -62,6 +64,9 @@ export interface ApiEngineOptions {
 
 interface Conversation {
   token: string;
+  /** Fixed for the conversation: a change in Settings applies to the next one. */
+  model: string;
+  effort: ApiEffort;
   mcp: Client;
   /** The chat's tools, as the API takes them (fixed for the conversation, so the cache holds). */
   tools: BetaToolUnion[];
@@ -83,10 +88,10 @@ interface Turn {
   web: Map<string, WebTool>;
 }
 
-/** The model and effort from the options or the environment, checked. */
-export function apiSettings(opts: { model?: string; effort?: string } = {}, env: NodeJS.ProcessEnv = process.env): { model: string; effort: ApiEffort } {
-  const model = (opts.model ?? env.LLACER_API_MODEL ?? "").trim() || DEFAULT_API_MODEL;
-  const effort = (opts.effort ?? env.LLACER_API_EFFORT ?? "").trim().toLowerCase() || DEFAULT_API_EFFORT;
+/** The model and effort from the options, the environment or Settings → AI (config.json), checked. */
+export function apiSettings(opts: { model?: string; effort?: string } = {}, env: NodeJS.ProcessEnv = process.env, config: AppConfig = env === process.env ? readAppConfig() : {}): { model: string; effort: ApiEffort } {
+  const model = (opts.model ?? env.LLACER_API_MODEL ?? "").trim() || config.api_model || DEFAULT_API_MODEL;
+  const effort = (opts.effort ?? env.LLACER_API_EFFORT ?? "").trim().toLowerCase() || API_EFFORTS.find((e) => e === config.api_effort) || DEFAULT_API_EFFORT;
   if (!(API_EFFORTS as readonly string[]).includes(effort)) {
     throw new Error(`LLACER_API_EFFORT must be one of ${API_EFFORTS.join(", ")} (got "${effort}").`);
   }
@@ -95,8 +100,8 @@ export function apiSettings(opts: { model?: string; effort?: string } = {}, env:
 
 export class ApiEngine implements Engine {
   readonly id = "api" as const;
-  readonly model: string;
-  readonly effort: ApiEffort;
+  model: string;
+  effort: ApiEffort;
   private apiKey: string | undefined;
   private client: MessagesClient | undefined;
   private opts: ApiEngineOptions & { idleMs: number; maxRequests: number };
@@ -106,9 +111,20 @@ export class ApiEngine implements Engine {
     const { model, effort } = apiSettings(opts);
     this.model = model;
     this.effort = effort;
-    this.apiKey = (opts.apiKey ?? process.env.ANTHROPIC_API_KEY)?.trim() || undefined;
+    this.apiKey = opts.apiKey !== undefined ? opts.apiKey.trim() || undefined : readApiKey();
     this.client = opts.client;
     this.opts = { ...opts, idleMs: opts.idleMs ?? 15 * 60_000, maxRequests: opts.maxRequests ?? 25 };
+  }
+
+  /** Settings → AI changed: the model and effort for new conversations, and the key for all of them. */
+  reload(): void {
+    Object.assign(this, apiSettings(this.opts));
+    if (this.opts.apiKey !== undefined || this.opts.client) return;
+    const key = readApiKey();
+    if (key === this.apiKey) return;
+    this.apiKey = key;
+    this.client = undefined;
+    this.stop(); // nothing goes on with the old key; the server resends what was said
   }
 
   /** Whether a key is configured. Never a model call (that would spend credits). */
@@ -135,7 +151,7 @@ export class ApiEngine implements Engine {
     const history = conv.history;
     /** Where history goes back to if the turn fails: never half a tool round. */
     let safe = history.length;
-    const tally = new UsageTally(this.model);
+    const tally = new UsageTally(conv.model);
     try {
       history.push({ role: "user", content: userContent(job) });
       const turn: Turn = { web: new Map() };
@@ -178,13 +194,13 @@ export class ApiEngine implements Engine {
   /** One streamed model request; text deltas and web calls go to the UI as they arrive. */
   private async request(conv: Conversation, emit: (e: JobEvent) => void, signal: AbortSignal, turn: Turn): Promise<BetaMessage> {
     // Haiku has no server-side fallback (the parameter is pointless there).
-    const fallbacks = /^claude-haiku-/.test(this.model) ? {} : { fallbacks: "default" as const, betas: [FALLBACK_BETA] };
+    const fallbacks = /^claude-haiku-/.test(conv.model) ? {} : { fallbacks: "default" as const, betas: [FALLBACK_BETA] };
     const system: BetaTextBlockParam[] = [{ type: "text", text: systemPrompt({ web: conv.web }), cache_control: { type: "ephemeral" } }];
     const stream = this.sdk().beta.messages.stream({
-      model: this.model,
+      model: conv.model,
       max_tokens: MAX_TOKENS,
       thinking: { type: "adaptive" },
-      output_config: { effort: this.effort },
+      output_config: { effort: conv.effort },
       system,
       tools: conv.tools,
       messages: conv.history,
@@ -261,7 +277,7 @@ export class ApiEngine implements Engine {
     const { tools } = await mcp.listTools(undefined, { signal });
     const web = webFor("api");
     const conv: Conversation = {
-      token: job.mcp.token, mcp, history: [], web,
+      token: job.mcp.token, model: this.model, effort: this.effort, mcp, history: [], web,
       tools: [...(web !== "none" ? webTools(this.model) : []), ...tools.map((t, i): BetaTool => ({
         name: t.name,
         description: t.description ?? "",
@@ -329,9 +345,9 @@ export function webTools(model: string): BetaToolUnion[] {
 
 /** The SDK's errors, said plainly. */
 function describe(err: any): string {
-  if (err instanceof Anthropic.AuthenticationError) return "The Claude API rejected ANTHROPIC_API_KEY (401). Check the key, then restart `llacer serve`.";
+  if (err instanceof Anthropic.AuthenticationError) return "The Claude API rejected ANTHROPIC_API_KEY (401). Check the key in Settings → AI, or restart llacer after changing the variable.";
   if (err instanceof Anthropic.PermissionDeniedError) return `The API key can't use this model (403): ${err.message}`;
-  if (err instanceof Anthropic.NotFoundError) return `The Claude API doesn't know this model (404). Check LLACER_API_MODEL. ${err.message}`;
+  if (err instanceof Anthropic.NotFoundError) return `The Claude API doesn't know this model (404). Check it in Settings → AI (or LLACER_API_MODEL). ${err.message}`;
   if (err instanceof Anthropic.RateLimitError) return "The Claude API is rate limiting this key (429). Wait a minute and try again.";
   if (err instanceof Anthropic.APIConnectionError) return `Can't reach the Claude API: ${err.message}`;
   if (err instanceof Anthropic.APIError) return `Claude API error${err.status ? ` (${err.status})` : ""}: ${err.message}`;
