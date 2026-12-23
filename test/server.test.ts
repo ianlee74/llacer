@@ -497,6 +497,24 @@ test("unlock_needed: when a result hides private data, and when Claude asks to u
   }
 });
 
+test("unlock_needed reaches its own turn even when checking for private entries is slow", async () => {
+  const { v, chat, close } = await setup();
+  try {
+    await v.createEntry({ title: "Aldo Ferretti's news", body: "A private detail." }, { private: true });
+    const list = v.listPrivateStubs.bind(v);
+    v.listPrivateStubs = async (...range) => {
+      await new Promise((r) => setTimeout(r, 300)); // a busy disk: longer than the rest of the turn takes
+      return list(...range);
+    };
+    const searched = await chat(`call search {"query":"Aldo"}`);
+    assert.deepEqual(searched.events.filter((e) => e.t === "unlock_needed"), [{ t: "unlock_needed", tool: "search" }]);
+    const context = await chat(`call get_context {}`, searched.job.conversation);
+    assert.ok(!context.events.some((e) => e.t === "unlock_needed"), "not left over for the next turn");
+  } finally {
+    await close();
+  }
+});
+
 test("private_read: when a result held decrypted private data (read-aloud stops there)", async () => {
   const { v, api, chat, stored, server, close } = await setup();
   const reads = (events: any[]) => events.filter((e) => e.t === "private_read");

@@ -238,8 +238,11 @@ export interface McpServerOptions {
    * app's conversations show their own unlock dialog instead.
    */
   unlock?: UnlockRequester;
-  /** Told about every tool call once it has finished (the web app reports what tools did). */
-  onResult?: (tool: string, args: any, outcome: { ok: true; result: unknown } | { ok: false; error: string }, ms: number) => void;
+  /**
+   * Told about every tool call once it has finished (the web app reports what tools did). The
+   * result waits for it, so what it reports comes before anything Claude does with the result.
+   */
+  onResult?: (tool: string, args: any, outcome: { ok: true; result: unknown } | { ok: false; error: string }, ms: number) => unknown;
   /** Longer instructions the chat reads only when it needs them (read_guide), by name. */
   guides?: Record<string, () => string>;
   /** The vaults reads span when a tool call doesn't name any (the web app's selection); default: the enabled ones. */
@@ -318,10 +321,10 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
       try {
         result = await run(args);
       } catch (err: any) {
-        opts.onResult?.(name, args, { ok: false, error: err.message }, ms());
+        await opts.onResult?.(name, args, { ok: false, error: err.message }, ms());
         return { isError: true, content: [{ type: "text" as const, text: `Error: ${err.message}` }] };
       }
-      opts.onResult?.(name, args, { ok: true, result }, ms());
+      await opts.onResult?.(name, args, { ok: true, result }, ms());
       return result instanceof ToolContent ? { content: result.content } : json(result);
     }) as any);
   }
