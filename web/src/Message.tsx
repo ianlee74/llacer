@@ -53,7 +53,7 @@ export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onCh
         <ul className="tools" aria-label="What llacer did">
           {r.tools.map((t, j) => (
             <li key={j} title={t.summary} className={t.ok === false ? "failed" : ""}>
-              {toolWords(t.name)}{t.ok === undefined ? (r.done ? "" : "…") : t.ok ? " ✓" : " ✗"}
+              {toolWords(t.name, t.summary)}{t.ok === undefined ? (r.done ? "" : "…") : t.ok ? " ✓" : " ✗"}
             </li>
           ))}
         </ul>
@@ -120,10 +120,11 @@ function UsageLine({ usage: u }: { usage: TurnUsage }) {
   const input = u.input_tokens + u.cache_read_tokens + u.cache_write_tokens;
   const cost = u.cost_usd === undefined ? "cost unknown" : u.cost_usd < 0.01 ? "≈ <$0.01" : `≈ $${u.cost_usd.toFixed(2)}`;
   const title = `${u.requests} request${u.requests === 1 ? "" : "s"} · ${u.input_tokens} uncached input, ${u.cache_read_tokens} cache read, `
-    + `${u.cache_write_tokens} cache write, ${u.output_tokens} output tokens. Estimated from list prices.`;
+    + `${u.cache_write_tokens} cache write, ${u.output_tokens} output tokens. Estimated from list prices${u.web_searches ? ", search fees included" : ""}.`;
+  const searches = u.web_searches ? ` · ${u.web_searches} web search${u.web_searches === 1 ? "" : "es"}` : "";
   return (
     <div className="usage" title={title}>
-      API credits · {u.model} · {tokens(input)} in{u.cache_read_tokens ? ` (${tokens(u.cache_read_tokens)} cached)` : ""} · {tokens(u.output_tokens)} out · {cost}
+      API credits · {u.model} · {tokens(input)} in{u.cache_read_tokens ? ` (${tokens(u.cache_read_tokens)} cached)` : ""} · {tokens(u.output_tokens)} out{searches} · {cost}
     </div>
   );
 }

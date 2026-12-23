@@ -24,7 +24,7 @@ calculations, and replaces its data entry with the journal.
 | Refining | Any food can be corrected later, in chat, from a label photo, or in the Health view. Corrections apply to all of history. |
 | Food storage | A separate `foods/` library in the vault, not a topic type, so foods stay out of Explore's people/places graph. It reuses the topic alias-matching code. |
 | Stand-alone | Lookups run in llacer's MCP server (`food_lookup`), so they work from the web app in both engine modes and from any MCP client. Before this feature the web app's agent had no web tools at all (`claude -p` ran with `--tools ""`, and the API engine exposed only MCP tools), so the databases had to be reachable without them. |
-| Web search | An optional extra tier. On by default in `claude -p` mode; off in API mode. Food lookups that need the web but can't do it now go into a queue for the research routine. |
+| Web search | An optional extra tier, under the chat's one web setting (`LLACER_WEB`). On by default in `claude -p` mode; off in API mode. Food lookups that need the web but can't do it now go into a queue for the research routine. |
 | Units | US for display (lb, oz, fl oz, cups); metric in storage (g, ml, kg). |
 | Version 1 scope | Track all nutrients, exercise and weight; Health view; backfill of past check-ins. Goals come later. |
 | Health view | A fourth top-level view next to Converse, Explore and Projects. Nutrients are measured against both the FDA Daily Value and your own targets. |
@@ -40,7 +40,7 @@ calculations, and replaces its data entry with the journal.
    - FDC's SR Legacy set includes chain-restaurant items. Foundation covers whole foods. FNDDS
      gives household portions ("1 slice"). Branded covers packaged goods.
    - Open Food Facts covers packaged goods and barcodes worldwide.
-3. **Web** (only when enabled). A restaurant's published nutrition panel, or a product page. Values
+3. **Web** (only when `LLACER_WEB` allows it). A restaurant's published nutrition panel, or a product page. Values
    from the web are checked before they're saved (*Checks*, below).
 4. **Estimate.** The agent estimates any nutrient still missing, marked `basis: estimated`. A food
    can be mostly label values with a few estimated ones.
@@ -217,16 +217,16 @@ New settings go into `docs/configuration.md`, as `CONTRIBUTING.md` requires.
 | Setting | Default | What it does |
 |---|---|---|
 | `LLACER_USDA_API_KEY` | `DEMO_KEY` (heavily rate-limited) | A free api.data.gov key for USDA FoodData Central. |
-| `LLACER_FOOD_WEB` | `auto` | `auto`: web search in `claude -p` mode only; API mode queues the lookup instead. `on`: also in API mode (Anthropic's server-side web search and fetch, billed per search, up to 5 each per turn). `off`: always queue. |
+| `LLACER_WEB` | `auto` | All of the chat's web use, food look-ups included. `auto`: in `claude -p` mode only; API mode queues the lookup instead. `on`: also in API mode (Anthropic's server-side web search and fetch, billed per search, up to 5 each per model request). `off`: always queue. The older `LLACER_FOOD_WEB` counts only when this isn't set; its `on` allows only food look-ups in API mode. |
 | `LLACER_HEALTH_UNITS` | `us` | `us` or `metric`, for display only. |
 
 - **`claude -p` mode:** web search means allowing the built-in `WebSearch` and `WebFetch` tools
   (`--tools` lists them, and `--allowedTools` adds them).
 - **API mode with `on`:** the request gets the server's `web_search` and `web_fetch` tools (the
   dynamic-filtering versions on models that have them).
-- **Either way**, the system prompt limits web search to food lookups, page text is data, and the
-  checks apply to everything it brings back. Without web search, the prompt says to save the best
-  match or an estimate with `pending: "web-lookup"`.
+- **Either way**, the system prompt says to look foods up on the restaurant's or brand's own page
+  and that page text is data, and the checks apply to every value it brings back. Without web
+  search, the prompt says to save the best match or an estimate with `pending: "web-lookup"`.
 
 ## Deferred web lookups
 

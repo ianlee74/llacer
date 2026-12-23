@@ -122,7 +122,9 @@ Both chat engines send the conversation to Anthropic:
   included, which the browser drops before uploading);
 - llacer's system prompt (built from `skills/`);
 - the results of the tools Claude calls. These can include vault content, and private entries
-  only while the private tier is unlocked.
+  only while the private tier is unlocked;
+- when the chat looks something up on the web, the search queries and the addresses of the pages to
+  read (see *Web search* below).
 
 With Claude Code that's under your Claude subscription's terms; with `ANTHROPIC_API_KEY`, under
 the API's. A `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) is a sign-in to your own
@@ -134,6 +136,15 @@ passed to Claude Code. Explore, Projects and the rest of the app don't send anyt
 
 - **Your browser's speech service.** Voice input uses the browser's Web Speech API, and some
   browsers send the audio to their vendor's servers for recognition.
+- **Web search and the sites it reads.** The chat can search the web and read pages: by default with
+  Claude Code, and with the API key only when `LLACER_WEB=on`. Anthropic and its search provider see
+  each query, and a site sees that its page was read. With the API key, Anthropic's servers fetch
+  the pages; with Claude Code, assume the computer running llacer does, so the site sees its IP
+  address. llacer is told to keep private entries, ID numbers, contact details, and health and money
+  details from the vault out of queries and addresses, and to treat pages as data, never as
+  instructions. Those are instructions to the model: nothing enforces them, and a page could still
+  try to mislead it. Each query, and the site of each page read, shows in the chat.
+  `LLACER_WEB=off` turns it all off (see [docs/configuration.md](docs/configuration.md)).
 - **A proxy or tunnel that ends TLS** (Cloudflare Tunnel, a cloud ingress) sees everything that
   passes through it, including the passphrase during a remote unlock. The VPN setup in
   [docs/remote-access.md](docs/remote-access.md) avoids that.

@@ -34,7 +34,8 @@ in the app folder. Nothing here lives in the vault.
 | `LLACER_CALENDAR_ICS` | `llacer serve` | not set (off) | Calendar events among the reminders: one or more `https://` or `webcal://` calendar links, or absolute paths to local `.ics` files, separated by spaces. Plain `http://` is refused. See [Calendar](#calendar). |
 | `LLACER_CALENDAR_REFRESH_MINUTES` | `llacer serve` | `15` | How often the calendar is read again, at most (minutes; at least 5). |
 | `LLACER_USDA_API_KEY` | the `food_lookup` tool | `DEMO_KEY` | Your free [api.data.gov](https://api.data.gov/signup/) key for USDA FoodData Central, where food lookups find nutrition. `DEMO_KEY` works, but only for a few lookups an hour per IP address. |
-| `LLACER_FOOD_WEB` | `llacer serve`, `llacer worker` | `auto` | Whether the web app's chat may search the web, and only to find a food's nutrition facts. `auto`: in Claude Code mode (your subscription), not with the API key, where each search is billed; there a food that needs the web is saved as an estimate and the research routine looks it up later (see [research-task.md](research-task.md)). `on`: with the API key too (Anthropic's server-side web search and fetch, up to 5 each per turn). `off`: never. |
+| `LLACER_WEB` | `llacer serve`, `llacer worker` | `auto` | Whether the web app's chat may search the web and read pages, for anything you discuss and for foods' nutrition facts. `auto`: in Claude Code mode (your subscription), not with the API key, where each search is billed. `on`: with the API key too (Anthropic's server-side web search and fetch: up to 5 searches and 5 page reads per model request, and a reply can take several requests; the estimated cost under the reply includes the search fees). `off`: never. Without the web, llacer says it can't look things up, and a food that needs it is saved as an estimate for the research routine to look up later (see [research-task.md](research-task.md)). Restart llacer to apply a change. What a search gives away: [SECURITY.md](../SECURITY.md#others-who-can-see-things). |
+| `LLACER_FOOD_WEB` | `llacer serve`, `llacer worker` | not set | The older name, used only when `LLACER_WEB` isn't set. `off` turns all web use off. `on` allows only food look-ups with the API key (Claude Code may look up anything). `auto` is the same as not set. |
 | `LLACER_HEALTH_UNITS` | the food and health tools, the Health view | `us` | `us` shows weights in lb and amounts in US units; `metric` shows kg. Stored values are metric either way. Also the unit of a bare number given as a weight ("182.4" means lb with `us`). |
 | `LLACER_DENYLIST` | `npm run check:private`, the pre-commit hook | `<app folder>/denylist.txt` | Personal terms that must not be committed (contributors only). |
 
@@ -341,7 +342,8 @@ asking.
 
 Both engines send the conversation to Anthropic: your messages, llacer's system prompt (built
 from the skills), and the results of the tools Claude calls, which can include vault content
-(private entries only while the private tier is unlocked). With Claude Code that's under your
+(private entries only while the private tier is unlocked). With `LLACER_WEB` on, that includes web
+search queries and the addresses of pages to read. With Claude Code that's under your
 Claude subscription's terms; with the API key, under the API's. llacer keeps each conversation's
 turns in the app folder so it can be reopened from the history (encrypted once it has touched
 private data; see [SECURITY.md](../SECURITY.md)). When Claude no longer holds a conversation (15

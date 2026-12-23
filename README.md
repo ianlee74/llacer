@@ -128,6 +128,12 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   applied without your yes. The Health view's **Goals** tab shows them, the "day so far" line
   counts toward them, and the evening check-in adds a tip when you're short. See
   [docs/health-tracking.md](docs/health-tracking.md).
+- **Web look-ups.** Ask in the web app's chat ("is the ferry strike over?") and llacer searches the
+  web, links its sources, and says what came from the web and what from your vault. It also looks
+  things up on its own when an answer needs current facts. Nothing it finds is saved unless you say
+  so (a food you log keeps its nutrition facts, as above). Each search shows in the chat. It's on
+  with Claude Code and off with an API key, where searches are billed: `LLACER_WEB` in
+  [docs/configuration.md](docs/configuration.md).
 - **Contact and company look-ups.** When research creates a person or an organization,
   `research-contact` looks the person up on the public web for their profiles (LinkedIn,
   GitHub, X, Mastodon, Bluesky, a personal site) and a published email, and
