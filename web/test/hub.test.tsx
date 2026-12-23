@@ -24,7 +24,7 @@ function renderHub(tab?: WorkTab) {
 }
 
 const tabs = async () => within(await screen.findByRole("tablist", { name: "Project sections" })).getAllByRole("tab");
-const sparkline = () => screen.queryByRole("img", { name: /^Entries per week/ });
+const sparkline = () => screen.queryByRole("group", { name: /^Entries per week/ });
 
 describe("Hub tabs", () => {
   beforeEach(() => {

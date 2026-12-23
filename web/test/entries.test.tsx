@@ -8,7 +8,7 @@ const { api } = vi.hoisted(() => ({
   api: {
     activity: vi.fn(),
     refs: vi.fn(),
-    work: { editEntry: vi.fn(), entry: vi.fn(), saveDraft: vi.fn(), appendDraft: vi.fn() },
+    work: { editEntry: vi.fn(), captureEntry: vi.fn(), entry: vi.fn(), saveDraft: vi.fn(), appendDraft: vi.fn() },
   },
 }));
 vi.mock("../src/api.ts", async () => ({ ...(await vi.importActual<typeof import("../src/api.ts")>("../src/api.ts")), api }));
@@ -24,6 +24,9 @@ describe("EntryCard", () => {
     api.activity.mockResolvedValue({ ok: true });
     api.refs.mockResolvedValue({ topics: {}, entries: {} });
     api.work.editEntry.mockImplementation(async (id: string, patch: { body?: string }) => entry({ id, body: patch.body, rev: "rev-2" }));
+    api.work.captureEntry.mockImplementation(async (id: string) => ({
+      entry: entry({ id, body: "Rewritten before the autosave.", rev: "rev-3" }), todos_created: [], reminders_created: [], warnings: [],
+    }));
     api.work.entry.mockResolvedValue(entry({ body: "Their version.", rev: "rev-9" }));
   });
 
@@ -64,6 +67,22 @@ describe("EntryCard", () => {
     expect(api.work.editEntry).toHaveBeenCalledTimes(1);
     expect(api.work.editEntry).toHaveBeenCalledWith(e.id, { body: "Rewritten before the autosave.", expected_rev: "rev-1" });
     expect(screen.getByRole("button", { name: `Edit ${e.title}` })).toBeTruthy();
+    // Once saved, Done asks for its checklist items and /remind lines to be captured.
+    expect(api.work.captureEntry).toHaveBeenCalledTimes(1);
+    expect(api.work.captureEntry).toHaveBeenCalledWith(e.id);
+    expect(api.work.editEntry.mock.invocationCallOrder[0]).toBeLessThan(api.work.captureEntry.mock.invocationCallOrder[0]);
+  });
+
+  it("Done reports the to-dos and reminders it made", async () => {
+    const e = entry();
+    api.work.captureEntry.mockResolvedValue({ entry: e, todos_created: ["todo-7", "todo-8"], reminders_created: ["todo-9"], warnings: [] });
+    const onCaptured = vi.fn();
+    render(<EntryCard entry={e} projects={projects()} onChanged={() => {}} onCaptured={onCaptured} />);
+    fireEvent.click(screen.getByRole("button", { name: `Edit ${e.title}` }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(onCaptured).toHaveBeenCalledWith(2, 1));
+    // Nothing was typed, so nothing is saved.
+    expect(api.work.editEntry).not.toHaveBeenCalled();
   });
 
   it("says when the entry changed somewhere else", async () => {
@@ -84,7 +103,10 @@ describe("DraftCard", () => {
     api.activity.mockResolvedValue({ ok: true });
     api.refs.mockResolvedValue({ topics: {}, entries: {} });
     api.work.saveDraft.mockImplementation(async (id: string, patch: { body?: string; title?: string }) => draft({ id, ...patch, rev: "draft-rev-2" }));
-    api.work.appendDraft.mockResolvedValue({ entry: entry({ id: "2026-03-05-standup", title: "Standup notes" }), todos_created: ["todo-7", "todo-8"], warnings: [] });
+    api.work.appendDraft.mockResolvedValue({
+      entry: entry({ id: "2026-03-05-standup", title: "Standup notes" }),
+      todos_created: ["todo-7", "todo-8"], reminders_created: ["todo-9"], warnings: [], capture_warnings: ["No time in that /remind line."],
+    });
   });
 
   it("appends a draft as written, without saving it again when nothing changed", async () => {
@@ -94,7 +116,7 @@ describe("DraftCard", () => {
     await waitFor(() => expect(onAppended).toHaveBeenCalledTimes(1));
     expect(api.work.saveDraft).not.toHaveBeenCalled();
     expect(api.work.appendDraft).toHaveBeenCalledWith("draft-1");
-    expect(onAppended).toHaveBeenCalledWith(expect.objectContaining({ id: "2026-03-05-standup" }), 2);
+    expect(onAppended).toHaveBeenCalledWith(expect.objectContaining({ id: "2026-03-05-standup" }), 2, 1, ["No time in that /remind line."]);
   });
 
   it("saves what was just typed before appending", async () => {
