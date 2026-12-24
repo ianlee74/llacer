@@ -8,7 +8,7 @@
 // pane, or over the whole screen (always on a phone). Explore beside it follows what llacer mentions.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, noteActivity, NotSignedIn, type ContextResponse, type ConversationInfo, type Opening, type SearchHit, type Suggestion } from "./api.ts";
+import { api, NotSignedIn, type ContextResponse, type ConversationInfo, type Opening, type SearchHit, type Suggestion } from "./api.ts";
 import { newId, useChat, type Reply } from "./chat.ts";
 import { Assistant, AssistantStrip, PaneIcon } from "./Assistant.tsx";
 import { AskBox } from "./AskBox.tsx";
@@ -16,10 +16,10 @@ import { useDrafts } from "./drafts.ts";
 import { JournalContext, useJournalState, type Card, type Journal } from "./journal.ts";
 import { JournalEditor } from "./JournalEditor.tsx";
 import { usePane } from "./pane.ts";
-import { AddDeviceDialog, ManageVaultsDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
+import { PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { VaultPicker, VaultsProvider } from "./Vaults.tsx";
 import type { ConversationListProps } from "./Conversations.tsx";
-import { SettingsDialog, type SettingsTab } from "./Settings.tsx";
+import { Settings } from "./Settings.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { RefsProvider, type LinkTarget } from "./Markdown.tsx";
 import type { OrbState } from "./Orb.tsx";
@@ -39,25 +39,14 @@ import type { RecordActions } from "./Record.tsx";
 import { Shell } from "./Shell.tsx";
 import { LockButton, MOD, SettingsMenu, TopBar } from "./TopBar.tsx";
 import { Spine } from "./Spine.tsx";
-import { usePageCommands } from "./desktop.ts";
-import { keyAction, onZoomWheel, zoomBy } from "./zoom.ts";
+import { inDesktopApp, openSettingsWindow, usePageCommands } from "./desktop.ts";
+import { PHONE, useKeepUnlocked, useMedia } from "./hooks.ts";
+import { timeStrip } from "./prefs.ts";
+import { tellOthers, useOthers } from "./sync.ts";
+import { useZoomInput, zoomBy } from "./zoom.ts";
 
-/** Whether a media query matches, following changes. */
-function useMedia(query: string): boolean {
-  const [on, setOn] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const m = matchMedia(query);
-    const change = () => setOn(m.matches);
-    change();
-    m.addEventListener("change", change);
-    return () => m.removeEventListener("change", change);
-  }, [query]);
-  return on;
-}
 /** From this width a maximized Assistant shows what it touched beside the chat (shell.css). */
 const WIDE = "(min-width: 1100px)";
-/** A phone: no room for a pane, so the Assistant is a view (keep in step with shell.css). */
-const PHONE = "(max-width: 767px)";
 /** The time spine shows from this size; a phone, or a very low window, needs the room for the view. */
 const SPINE = "(min-width: 768px) and (min-height: 600px)";
 /** A pause this long ends dictation (longer than voice mode's: nobody's waiting to answer). */
@@ -96,10 +85,6 @@ export function App() {
   const [route, go] = useRoute();
   /** Picking the other end of a path from this topic. */
   const [search, setSearch] = useState<{ pathFrom: string } | null>(null);
-  /** On the PC with remote access set up: the public origin, for "Add a device". */
-  const [remoteOrigin, setRemoteOrigin] = useState<string | null>(null);
-  const [addDevice, setAddDevice] = useState(false);
-  const [manageVaults, setManageVaults] = useState(false);
   /** A maximized Assistant: what's opened beside the chat. */
   const [aside, setAside] = useState<LinkTarget | null>(null);
   /** The history (null until loaded). */
@@ -111,9 +96,11 @@ export function App() {
   const wide = useMedia(WIDE);
   const phone = useMedia(PHONE);
   const roomForSpine = useMedia(SPINE);
+  const hovers = useMedia("(hover: hover)");
+  const stripOnHover = timeStrip.use() === "hover" && hovers;
   const [pane, setPane] = usePane();
   /** The Assistant is on screen. */
-  const assistantShown = phone ? route.view === "assistant" : pane.open;
+  const assistantShown = phone ? route.view === "assistant" : pane.open && route.view !== "settings";
 
   const refresh = useCallback(async () => {
     try {
@@ -158,13 +145,14 @@ export function App() {
     setPane({ open: true });
     go({ view: "today" }, { replace: true });
   }, [phone, route.view, go, setPane]);
-  // Going somewhere uncovers it.
+  // Going somewhere uncovers it (but not to Settings and back).
   const covered = !phone && pane.open && pane.maximized;
   const lastRoute = useRef(route);
   useEffect(() => {
-    if (lastRoute.current === route) return;
+    const was = lastRoute.current;
+    if (was === route) return;
     lastRoute.current = route;
-    if (covered) setPane({ maximized: false });
+    if (covered && route.view !== "settings" && was.view !== "settings") setPane({ maximized: false });
   }, [route, covered, setPane]);
 
   // Locking or unlocking changes what the history can show: private titles, a private conversation's turns.
@@ -193,12 +181,7 @@ export function App() {
 
   // While unlocked, using the app keeps the unlock from running out (the server extends it a few minutes at a time).
   const unlockedNow = tier === "unlocked";
-  useEffect(() => {
-    if (!unlockedNow) return;
-    const events = ["keydown", "pointerdown", "wheel", "touchstart"] as const;
-    for (const e of events) window.addEventListener(e, noteActivity, { passive: true, capture: true });
-    return () => { for (const e of events) window.removeEventListener(e, noteActivity, { capture: true }); };
-  }, [unlockedNow]);
+  useKeepUnlocked(unlockedNow);
   useEffect(() => {
     loadConversations();
   }, [tier, loadConversations]);
@@ -214,20 +197,22 @@ export function App() {
   }, [refresh, loadSuggestions]);
 
   const isLocal = ctx?.access.where === "local";
-  useEffect(() => {
-    if (isLocal) api.auth().then((a) => setRemoteOrigin(a.remote_origin ?? null), () => {});
-  }, [isLocal]);
+  /** The vaults read changed (picker, default vault, registry): reload what depends on them. */
+  const vaultsChanged = useCallback(() => { void refresh(); loadSuggestions(); }, [refresh, loadSuggestions]);
+  // The Settings window (the desktop app's), or another tab, changed something.
+  useOthers((what) => { if (what === "context") vaultsChanged(); });
 
+  useZoomInput();
   // Ctrl K (⌘K on a Mac), or / when not typing, goes to "Jump or ask", from any view. Ctrl J hides
   // the Assistant or brings it back, Ctrl T starts a chat, and Ctrl Tab goes to the next one (a
   // browser keeps those two for its own tabs; the desktop app's menu has Ctrl T).
-  // Ctrl (⌘) + = / + / − / 0 zooms the app, also while typing, as browser zoom does (#142).
+  // Ctrl , opens Settings (in the desktop app its menu does), which has no use for the others.
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      const zoom = keyAction(e);
-      if (zoom) {
-        e.preventDefault(); // also at a limit, so the browser doesn't take over
-        zoomBy(zoom === "in" ? 1 : zoom === "out" ? -1 : 0);
+      if (routeRef.current.view === "settings") return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === "," && !inDesktopApp()) {
+        e.preventDefault();
+        if (!document.querySelector('[aria-modal="true"]')) keys.current.settings();
         return;
       }
       const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
@@ -246,11 +231,6 @@ export function App() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, []);
-  // Ctrl + wheel (and a trackpad pinch) zooms the app, except over a drawing, which takes it first (see zoom.ts).
-  useEffect(() => {
-    window.addEventListener("wheel", onZoomWheel, { passive: false });
-    return () => window.removeEventListener("wheel", onZoomWheel);
   }, []);
 
   /** Opens something in Explore (from a chip, the peek sheet or search). Voice mode gives up the whole screen for it. */
@@ -394,20 +374,17 @@ export function App() {
     history.replaceState(history.state, "", location.pathname);
     if (ctx.private_tier !== "unlocked") setUnlockAsk({});
   }, [ctx]);
-  // Its "About and updates…" opens /?settings=about.
-  const [settings, setSettings] = useState<SettingsTab | null>(() => {
-    const tab = new URLSearchParams(location.search).get("settings");
-    return tab === "ai" || tab === "voice" || tab === "about" ? tab : null;
-  });
-  useEffect(() => {
-    if (new URLSearchParams(location.search).has("settings")) history.replaceState(history.state, "", location.pathname);
-  }, []);
-  // The desktop app's menu (desktop/src/menus.ts). With no page open yet it opens /?new, or the ones above.
+  /** Settings: a window of its own in the desktop app; in a browser it takes the view's place, and goes back to it. */
+  const beforeSettings = useRef<Route>({ view: "today" });
+  const openSettings = (category?: string) => {
+    if (inDesktopApp()) { openSettingsWindow(category); return; }
+    if (route.view !== "settings") beforeSettings.current = route;
+    go({ view: "settings", category });
+  };
+  // The desktop app's menu (desktop/src/menus.ts). With no page open yet it opens /?new.
   usePageCommands((c) => {
     if (c === "new-chat") newChat();
-    else if (c === "settings") setSettings("ai");
-    else if (c === "about") setSettings("about");
-    else zoomBy(c === "zoom-in" ? 1 : c === "zoom-out" ? -1 : 0);
+    else if (!c.startsWith("settings:")) zoomBy(c === "zoom-in" ? 1 : c === "zoom-out" ? -1 : 0);
   });
   const newFromMenu = useRef(new URLSearchParams(location.search).has("new"));
   useEffect(() => {
@@ -416,19 +393,6 @@ export function App() {
     history.replaceState(history.state, "", location.pathname);
     newChat();
   }, [ctx]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Its "Add a phone…" opens /?adddevice: the passkey QR code, or why there isn't one yet.
-  const addFromTray = useRef(new URLSearchParams(location.search).has("adddevice"));
-  useEffect(() => {
-    if (!addFromTray.current || !ctx || !isLocal) return;
-    addFromTray.current = false;
-    history.replaceState(history.state, "", location.pathname);
-    api.auth().then((a) => {
-      setRemoteOrigin(a.remote_origin ?? null);
-      if (a.remote_origin) setAddDevice(true);
-      else setNotice("A phone reaches llacer through remote access (HTTPS on your own host name, over your VPN), which isn't set up on this PC yet. See docs/remote-access.md, then add the phone from here.");
-    }, (err) => setNotice((err as Error).message));
-  }, [ctx, isLocal]);
-
   /** The composer's Enter. While llacer answers, the message waits its turn (a queued bubble). */
   function submit() {
     const { text, photos } = drafts.of(chat.currentId);
@@ -445,7 +409,7 @@ export function App() {
   /** Whether it can listen; if not it says why, or opens Settings → Voice when all it takes is a download. */
   function canListen(): boolean {
     const problem = listenProblem();
-    if (problem && needsVoiceSetup()) setSettings("voice");
+    if (problem && needsVoiceSetup()) openSettings("voice");
     else setVoiceError(problem ?? "");
     return !problem;
   }
@@ -502,6 +466,7 @@ export function App() {
     if (ctx?.private_tier === "unlocked") {
       await api.lock().catch((err) => setNotice(err.message));
       await refresh();
+      tellOthers("context");
     } else {
       setUnlockAsk({});
     }
@@ -510,6 +475,7 @@ export function App() {
     const then = unlockAsk?.then;
     setUnlockAsk(null);
     void refresh();
+    tellOthers("context");
     then?.();
   }
   /** After unlocking from a reply that left private data out, ask Claude to look again. */
@@ -541,7 +507,7 @@ export function App() {
     }).catch((err) => setNotice((err as Error).message));
   }, [ctx]); // eslint-disable-line react-hooks/exhaustive-deps
   /** What the shortcuts do, as of this render. */
-  const keys = useRef({ toggle() {}, newChat() {}, cycle(_dir: 1 | -1) {} });
+  const keys = useRef({ toggle() {}, newChat() {}, cycle(_dir: 1 | -1) {}, settings() {} });
   keys.current = {
     toggle: () => {
       if (phone) { if (!assistantShown) showAssistant(true); }
@@ -549,6 +515,7 @@ export function App() {
       else showAssistant(true);
     },
     newChat,
+    settings: () => openSettings(),
     cycle: (dir) => { setAside(null); chat.cycle(dir); showAssistant(true); },
   };
   if (!signedIn) return <SignIn />;
@@ -610,11 +577,15 @@ export function App() {
     unlock: () => setUnlockAsk({ reason: "The record leaves private entries out while they're locked." }),
   };
   const reloadKey = ctx ? `${ctx.private_tier}:${ctx.counts.entries}:${ctx.counts.topics}:${ctx.selection?.join(",") ?? ""}` : "";
-  /** The vaults read changed (picker, default vault, registry): reload what depends on them. */
-  const vaultsChanged = () => { void refresh(); loadSuggestions(); };
 
   const askBox = (
     <AskBox inputRef={askInput} hint={phone ? undefined : `${MOD} K`} onAsk={(text) => askThere(text)} onJump={jumped} onUnlock={() => setUnlockAsk({})} />
+  );
+  const banners = (
+    <>
+      {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is the PC on and <code>llacer serve</code> running? Away from home, check the VPN is connected.</div>}
+      {notice && <div className="banner err" role="alert">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
+    </>
   );
   const chatId = chat.currentId;
   const assistant = (
@@ -648,15 +619,19 @@ export function App() {
     <VaultsProvider ctx={ctx}>
     <JournalContext.Provider value={journal}>
     <RefsProvider onOpen={openChip}>
+      {route.view === "settings" ? (
+        <Settings ctx={ctx} category={route.category} onCategory={(category, replace) => go({ view: "settings", category }, { replace })}
+          onClose={() => go(beforeSettings.current, { replace: true })} onChanged={vaultsChanged}
+          notifications={notifications} paneWidth={pane.width} setPaneWidth={(width) => setPane({ width })} signOut={() => void signOut()} banner={banners} />
+      ) : (
       <Shell view={route.view}
         top={(
           <TopBar route={route} go={go} covered={covered} onUncover={() => setPane({ maximized: false })}
             assistant={phone ? { unseen: chat.unseenIds.length > 0 } : undefined} ask={!phone && askBox}>
-            <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={isLocal && (ctx?.vaults?.length ?? 0) > 0 ? () => setManageVaults(true) : undefined} />
+            <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={isLocal && (ctx?.vaults?.length ?? 0) > 0 ? () => openSettings("vaults") : undefined} />
             {nudgeUi}
             <LockButton ctx={ctx} onToggle={() => void toggleLock()} />
-            <SettingsMenu update={ctx?.update} onOpen={setSettings} notifications={notifications}
-              onAddDevice={isLocal && remoteOrigin ? () => setAddDevice(true) : undefined}
+            <SettingsMenu update={ctx?.update} ctx={ctx} onLock={() => void toggleLock()} onOpen={openSettings}
               onSignOut={ctx?.access.where === "remote" ? () => void signOut() : undefined} passkey={ctx?.access.where === "remote" ? ctx.access.passkey : undefined} />
             {!phone && (
               <button type="button" className="bar-btn pane-toggle" onClick={keys.current.toggle} aria-pressed={pane.open} aria-label="Assistant pane"
@@ -666,14 +641,13 @@ export function App() {
         )}
         above={(
           <>
-            {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is the PC on and <code>llacer serve</code> running? Away from home, check the VPN is connected.</div>}
-            {notice && <div className="banner err" role="alert">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
+            {banners}
             {phone && route.view !== "assistant" && askBox}
           </>
         )}
         pane={!phone && pane.open && assistant} paneWidth={pane.width} maximized={pane.maximized} onPaneWidth={(width) => setPane({ width })}
         strip={!phone && <AssistantStrip chats={chat.tabs.length} unseen={chat.unseenIds.length > 0} busy={chat.busyIds.length > 0} onShow={() => showAssistant(true)} />}
-        spine={roomForSpine && <Spine reloadKey={reloadKey} route={route} go={go} />}>
+        spine={roomForSpine && <Spine reloadKey={reloadKey} route={route} go={go} />} spineOnHover={stripOnHover}>
       {phone && route.view === "assistant" && assistant}
       {route.view === "today" && (
         <Today date={route.date} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} onCheckIn={journalToday} onDiscuss={discuss}
@@ -696,6 +670,7 @@ export function App() {
           onUnlock={() => setUnlockAsk({ reason: "Explore leaves private entries out while they're locked." })} />
       )}
       </Shell>
+      )}
       <div ref={setVoiceOver} />
       {/* One instance, wherever it shows, so a layout change never restarts the call. */}
       {voiceOpen && createPortal(
@@ -712,10 +687,7 @@ export function App() {
         <SearchPalette title="Path to… (a person, place or other topic)" topicsOnly
           onPick={picked} onClose={() => setSearch(null)} onUnlock={() => { setSearch(null); setUnlockAsk({}); }} />
       )}
-      {addDevice && remoteOrigin && <AddDeviceDialog origin={remoteOrigin} onClose={() => setAddDevice(false)} />}
       {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} vaults={ctx?.vaults} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} onProgress={() => void refresh()} />}
-      {settings && <SettingsDialog tab={settings} onTab={setSettings} engine={engine} onClose={() => { setSettings(null); void refresh(); }} />}
-      {manageVaults && <ManageVaultsDialog onClose={() => setManageVaults(false)} onChanged={vaultsChanged} />}
       {editing && !(unlockAsk && editing.n) && (
         <JournalEditor key={editing.n} id={editing.card.id} title={editing.card.title} onClose={() => { setEditing(null); journal.noted({ tool: "edit_entry", change: "updated", ref: { kind: "entry", id: editing.card.id } }); }}
           onUnlock={() => setUnlockAsk({ reason: "This entry is private.", then: () => setEditing((e) => e && { ...e, n: e.n + 1 }) })} />

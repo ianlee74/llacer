@@ -399,7 +399,7 @@ async function linkCmd() {
     const addresses = linkAddresses({ publicOrigin: remote?.origin, linkPort: lan?.port, linkHost: lan?.host, localPort });
     const { link, token } = await createLink({ name: values.name ?? "", vault });
     console.log(`A connection code for "${def.name}" (link ${link.id}, "${link.name}"). On the other computer run`);
-    console.log(`llacer vaults connect <code>, or paste the code into Manage vaults → Connect.\n`);
+    console.log(`llacer vaults connect <code>, or paste the code into Settings → Vaults → Add a vault.\n`);
     for (const a of addresses) console.log(`  ${a.label}:\n    ${formatCode(a.url, token)}\n`);
     if (!remote && !lan) console.log("Only another llacer on this computer can use it: set LLACER_LINK_LISTEN (a port, like 4824) or remote access for other computers, then restart llacer serve.");
     console.log("Keep it like a password: it reads and changes this vault. `llacer link remove " + link.id + "` cuts it off.");

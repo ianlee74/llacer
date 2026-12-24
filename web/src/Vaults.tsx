@@ -165,7 +165,7 @@ export function ManageVaults({ onChanged }: { onChanged(): void }) {
   const recoveryBox = useRef<HTMLDivElement>(null);
   // Shown above the list: bring it into view (the form that made it is further down).
   useEffect(() => { if (recovery) recoveryBox.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [recovery]);
-  /** The vault whose passphrase is being typed to remember (Manage vaults → Remember). */
+  /** The vault whose passphrase is being typed to remember (Settings → Vaults → Remember it). */
   const [asking, setAsking] = useState<string | null>(null);
 
   const load = () => api.vaults.list().then((r) => { setList(r.vaults); setPinned(r.pinned); }, (err) => setError(err.message));
@@ -373,7 +373,7 @@ function ShareVaults({ vaults }: { vaults: VaultStatus[] }) {
       </form>
       {made && (
         <div className="codes" role="status">
-          <p className="fine">Paste one of these into Manage vaults → <b>On another computer</b> there. It's shown only now.</p>
+          <p className="fine">Paste one of these into Settings → Vaults → <b>On another computer</b> there. It's shown only now.</p>
           {made.codes.map((c) => (
             <div key={c.code} className="code-row">
               <small className="fine">{c.label}</small>

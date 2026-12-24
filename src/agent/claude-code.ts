@@ -46,7 +46,7 @@ export const DEFAULT_CLAUDE_EFFORT = "medium";
 export const CLAUDE_EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"];
 
 /**
- * The chat's model and effort, checked: the options, else the environment, else Settings → AI
+ * The chat's model and effort, checked: the options, else the environment, else Settings → Assistant
  * (config.json). They don't follow the user's own Claude Code settings.
  */
 export function claudeSettings(opts: { model?: string; effort?: string } = {}, env: NodeJS.ProcessEnv = process.env, config: AppConfig = env === process.env ? readAppConfig() : {}): { model: string; effort: string } {

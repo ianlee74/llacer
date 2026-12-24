@@ -1,12 +1,24 @@
-// The Settings dialog: AI settings that save, ones fixed by the environment, the API key, and About's update.
+// Settings: its list (keyboard, summaries, what a phone or another device gets), leaving it, and its
+// pages: AI settings that save or are fixed by the environment, the API key, reminders, the update.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { AboutResponse, AiSetting, AiSettings, VoiceSettings } from "../src/api.ts";
+import { useState } from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { AboutResponse, AiSetting, AiSettings, ContextResponse, VoiceSettings } from "../src/api.ts";
 
-const { api } = vi.hoisted(() => ({ api: { ai: { get: vi.fn(), save: vi.fn() }, about: { get: vi.fn(), check: vi.fn(), install: vi.fn(), autoCheck: vi.fn() }, voice: { get: vi.fn(), download: vi.fn(), cancel: vi.fn(), use: vi.fn(), remove: vi.fn(), warm: vi.fn(), transcribe: vi.fn() } } }));
-vi.mock("../src/api.ts", async () => ({ ...(await vi.importActual<typeof import("../src/api.ts")>("../src/api.ts")), api }));
+const { api, passkeyUnlock } = vi.hoisted(() => ({
+  api: {
+    ai: { get: vi.fn(), save: vi.fn() }, about: { get: vi.fn(), check: vi.fn(), install: vi.fn(), autoCheck: vi.fn() },
+    voice: { get: vi.fn(), download: vi.fn(), cancel: vi.fn(), use: vi.fn(), remove: vi.fn(), warm: vi.fn(), transcribe: vi.fn() },
+    reminders: { get: vi.fn(), save: vi.fn() }, startup: { get: vi.fn(), save: vi.fn() }, devices: vi.fn(), vaults: { list: vi.fn() }, auth: vi.fn(), lock: vi.fn(),
+  },
+  passkeyUnlock: { state: vi.fn() },
+}));
+vi.mock("../src/api.ts", async () => ({ ...(await vi.importActual<typeof import("../src/api.ts")>("../src/api.ts")), api, passkeyUnlock }));
 
-import { SettingsDialog, type SettingsTab } from "../src/Settings.tsx";
+import { PHONE } from "../src/hooks.ts";
+import { DEFAULT_WIDTH } from "../src/pane.ts";
+import { startView, timeStrip } from "../src/prefs.ts";
+import { Settings, type SettingsProps } from "../src/Settings.tsx";
 
 const s = (value: string, variable: string, over: Partial<AiSetting> = {}): AiSetting => ({ value, source: "default", default: value, variable, ...over });
 const ai = (over: Partial<AiSettings> = {}): AiSettings => ({
@@ -22,18 +34,228 @@ const voice = (over: Partial<VoiceSettings> = {}): VoiceSettings => ({
     { id: "two", name: "Any language", note: "Slower", bytes: 190_000_000, english: false, installed: false, recommended: false, source: "https://models.example" },
   ], ...over,
 });
-const open = (tab: SettingsTab) => render(<SettingsDialog tab={tab} onTab={vi.fn()} onClose={vi.fn()} />);
+const LOCAL = { access: { where: "local" }, private_tier: "locked", unlock_seconds_left: 0, vaults: [{}, {}] } as unknown as ContextResponse;
+const REMOTE = { ...LOCAL, access: { where: "remote", passkey: "Maya's phone" } } as unknown as ContextResponse;
+const onClose = vi.fn(), onCategory = vi.fn(), onChanged = vi.fn(), signOut = vi.fn(), setPaneWidth = vi.fn();
+function Host({ start, ...props }: Partial<SettingsProps> & { start?: string; inWindow?: boolean }) {
+  const [category, setCategory] = useState(start);
+  return (
+    <Settings ctx={LOCAL} notifications={{ available: false, on: false, busy: false, toggle: vi.fn() }} paneWidth={DEFAULT_WIDTH} setPaneWidth={setPaneWidth}
+      onChanged={onChanged} signOut={signOut} onClose={onClose} category={category} onCategory={(id, replace) => { onCategory(id, replace); setCategory(id); }} {...props} />
+  );
+}
+const open = (start?: string, props: Partial<SettingsProps> = {}) => render(<Host start={start} {...props} />);
+const items = () => within(screen.getByRole("navigation", { name: "Settings" })).getAllByRole("button");
+const item = (name: string) => items().find((b) => b.firstChild!.textContent === name)!;
+const names = () => items().map((b) => b.firstChild!.textContent);
+const title = () => screen.getByRole("heading", { level: 1 }).textContent;
+/** Media queries that match, for one test. */
+const media = (...on: string[]) => vi.spyOn(window, "matchMedia").mockImplementation((q) => ({ matches: on.includes(q), addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
 
-describe("SettingsDialog", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    api.ai.get.mockResolvedValue(ai());
-    api.ai.save.mockResolvedValue(ai());
-    api.about.get.mockResolvedValue(about());
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+  api.ai.get.mockResolvedValue(ai());
+  api.ai.save.mockResolvedValue(ai());
+  api.about.get.mockResolvedValue(about());
+  api.voice.get.mockResolvedValue(voice());
+  api.reminders.get.mockResolvedValue({ hours: 4, source: "default", variable: "LLACER_JOURNAL_NUDGE_HOURS", editable: true });
+  api.startup.get.mockResolvedValue({ available: false, on: false });
+  api.devices.mockResolvedValue({ devices: [] });
+  api.vaults.list.mockResolvedValue({ vaults: [] });
+  api.auth.mockResolvedValue({ where: "local", signed_in: true, passkeys: 0 });
+  passkeyUnlock.state.mockResolvedValue({ available: false, passkeys: [] });
+});
+
+describe("Settings", () => {
+  it("lists every category on the PC, with how each stands, and opens on the first", async () => {
+    open();
+    expect(names()).toEqual(["General", "Appearance", "Notifications", "Voice", "Vaults", "Privacy and lock", "Assistant", "Devices", "About and updates"]);
+    screen.getByRole("group", { name: "This device" });
+    screen.getByRole("group", { name: "This PC" });
+    expect(title()).toBe("General");
+    expect(document.activeElement).toBe(item("General"));
+    await waitFor(() => expect(item("Assistant").textContent).toBe("AssistantSonnet 5.5"));
+    expect(item("Vaults").textContent).toBe("Vaults2");
+    expect(item("Privacy and lock").textContent).toBe("Privacy and lockLocked");
+    expect(item("Devices").textContent).toBe("Devices"); // none: nothing to say
+    expect(document.title).toBe("General · llacer settings");
+  });
+
+  it("goes through the list with the arrow keys, around its ends, as one stop for Tab", () => {
+    open("devices");
+    expect(items().filter((b) => b.tabIndex === 0)).toEqual([item("Devices")]);
+    const key = (k: string) => fireEvent.keyDown(document.activeElement!, { key: k });
+    key("ArrowDown");
+    expect([title(), document.activeElement]).toEqual(["About and updates", item("About and updates")]);
+    key("ArrowDown");
+    expect(title()).toBe("General");
+    key("End");
+    expect(title()).toBe("About and updates");
+    key("Home");
+    expect(title()).toBe("General");
+    expect(item("General").getAttribute("aria-current")).toBe("page");
+    expect(onCategory).toHaveBeenLastCalledWith("general", true); // Back doesn't walk through them
+  });
+
+  it("an address that names no category shows the first", () => {
+    open("nonsense");
+    expect(title()).toBe("General");
+  });
+
+  it("Escape closes it, but not from a field with something in it or under a dialog", async () => {
+    open("assistant");
+    const key = await screen.findByLabelText("API key");
+    fireEvent.change(key, { target: { value: "sk-ant-invented" } });
+    fireEvent.keyDown(key, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    const over = document.body.appendChild(document.createElement("div"));
+    over.setAttribute("aria-modal", "true");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    over.remove();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before leaving a recovery passphrase that's shown once", () => {
+    const { container } = open("vaults");
+    const shown = container.querySelector(".set-page")!.appendChild(document.createElement("div"));
+    shown.className = "recovery";
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    fireEvent.click(item("General"));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    fireEvent.keyDown(item("Vaults"), { key: "ArrowDown" });
+    expect(title()).toBe("Vaults");
+    expect(onClose).not.toHaveBeenCalled();
+    const unload = () => { const e = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+    expect(unload()).toBe(true); // the window's own close button too
+    confirm.mockReturnValue(true);
+    fireEvent.click(item("General"));
+    expect(title()).toBe("General");
+    shown.remove();
+    expect(unload()).toBe(false);
+  });
+
+  it("on a phone: a short list first, then a page over it, and back to where it was", () => {
+    media(PHONE);
+    open(undefined, { ctx: REMOTE });
+    expect(names()).toEqual(["Appearance", "Notifications", "Voice", "Privacy and lock", "Sign out"]);
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    fireEvent.click(item("Voice"));
+    expect(onCategory).toHaveBeenLastCalledWith("voice", false);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    expect(screen.queryByRole("navigation")).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(item("Voice"));
+    fireEvent.click(item("Sign out"));
+    expect(signOut).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "‹ Back to llacer" }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("a narrow window on the PC still has everything, and a wide one elsewhere all but the vaults", () => {
+    media(PHONE);
+    const { unmount } = open();
+    expect(names()).toHaveLength(9);
+    unmount();
+    vi.restoreAllMocks();
+    open(undefined, { ctx: REMOTE });
+    expect(names()).toEqual(["General", "Appearance", "Notifications", "Voice", "Privacy and lock", "Assistant", "Devices", "About and updates"]);
+    screen.getByRole("group", { name: "The PC llacer runs on" });
+    expect(api.devices).toHaveBeenCalledTimes(1); // the PC's only
+  });
+});
+
+describe("the pages of Settings", () => {
+  it("General: the first view, and starting at sign-in only where that works", async () => {
+    const { unmount } = open("general");
+    fireEvent.change(screen.getByLabelText("Opens on"), { target: { value: "health" } });
+    expect([startView.read(), localStorage.getItem("llacer.start")]).toEqual(["health", "health"]);
+    fireEvent.change(screen.getByLabelText("Opens on"), { target: { value: "today" } });
+    expect(localStorage.getItem("llacer.start")).toBeNull();
+    await waitFor(() => expect(api.startup.get).toHaveBeenCalled());
+    expect(screen.queryByRole("switch")).toBeNull();
+    unmount();
+    api.startup.get.mockResolvedValue({ available: true, on: false });
+    api.startup.save.mockResolvedValue({ available: true, on: true });
+    open("general");
+    fireEvent.click(await screen.findByRole("switch", { name: "Start at sign-in" }));
+    await waitFor(() => expect((screen.getByRole("switch") as HTMLInputElement).checked).toBe(true));
+    expect(api.startup.save).toHaveBeenCalledWith(true);
+  });
+
+  it("Appearance: theme, zoom, the pane's width and the time strip", () => {
+    media("(hover: hover)");
+    open("appearance", { paneWidth: 600 });
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(item("Appearance").textContent).toBe("AppearanceLight");
+    fireEvent.click(screen.getByRole("radio", { name: "System · default" }));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    screen.getByText("110 %");
+    fireEvent.click(screen.getByRole("button", { name: "Reset zoom" }));
+    screen.getByText("100 %");
+    fireEvent.click(screen.getByRole("button", { name: "Reset width" }));
+    expect(setPaneWidth).toHaveBeenCalledWith(DEFAULT_WIDTH);
+    fireEvent.click(screen.getByRole("button", { name: "On hover" }));
+    expect(timeStrip.read()).toBe("hover");
+    fireEvent.click(screen.getByRole("button", { name: "Always" }));
+    expect(localStorage.getItem("llacer.strip")).toBeNull();
+  });
+
+  it("Appearance: no time strip choice where nothing hovers", () => {
+    open("appearance");
+    expect(screen.queryByRole("group", { name: "Time strip" })).toBeNull();
+  });
+
+  it("Notifications: the hours are saved on the PC; fixed by a variable or from another device", async () => {
+    api.reminders.save.mockResolvedValue({ hours: null, source: "saved", variable: "LLACER_JOURNAL_NUDGE_HOURS", editable: true });
+    const { unmount } = open("notifications");
+    const hours = await screen.findByLabelText("Remind me to journal") as HTMLSelectElement;
+    expect(hours.value).toBe("4");
+    fireEvent.change(hours, { target: { value: "" } });
+    await waitFor(() => expect(item("Notifications").textContent).toBe("NotificationsOff"));
+    expect(api.reminders.save).toHaveBeenCalledWith(null);
+    unmount();
+    api.reminders.get.mockResolvedValue({ hours: 5, source: "env", variable: "LLACER_JOURNAL_NUDGE_HOURS", editable: true });
+    open("notifications");
+    const fixed = await screen.findByLabelText("Remind me to journal") as HTMLSelectElement;
+    expect([fixed.disabled, fixed.value]).toEqual([true, "5"]);
+    screen.getByText(/Set by LLACER_JOURNAL_NUDGE_HOURS/);
+  });
+
+  it("Privacy and lock: locks at once, and unlocking asks", async () => {
+    api.lock.mockResolvedValue({});
+    const { rerender } = render(<Host start="privacy" ctx={{ ...LOCAL, private_tier: "unlocked", unlock_seconds_left: 700 }} />);
+    screen.getByText(/in 12 min/);
+    fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    rerender(<Host start="privacy" />);
+    fireEvent.click(screen.getByRole("button", { name: "Unlock…" }));
+    await screen.findByRole("dialog");
+  });
+
+  it("Devices: the PC lists them and adds one once remote access is set up; elsewhere it signs out", async () => {
+    api.devices.mockResolvedValue({ devices: [{ name: "Maya's phone", created: "2026-01-02T10:00:00Z" }] });
+    const { unmount } = open("devices");
+    await screen.findByText("Maya's phone");
+    screen.getByText(/isn't set up on this PC yet/);
+    expect(screen.queryByRole("button", { name: "Add a device…" })).toBeNull();
+    unmount();
+    api.auth.mockResolvedValue({ where: "local", signed_in: true, passkeys: 1, remote_origin: "https://llacer.example.com" });
+    const second = open("devices");
+    await screen.findByRole("button", { name: "Add a device…" });
+    second.unmount();
+    open("devices", { ctx: REMOTE });
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(signOut).toHaveBeenCalled();
   });
 
   it("saves a model, the default as null, and one typed in", async () => {
-    open("ai");
+    open("assistant");
     const model = await screen.findByLabelText("Model");
     fireEvent.change(model, { target: { value: "claude-opus-5-6" } });
     await waitFor(() => expect(api.ai.save).toHaveBeenLastCalledWith({ claude_model: "claude-opus-5-6" }));
@@ -50,7 +272,7 @@ describe("SettingsDialog", () => {
 
   it("shows what the environment fixes, and can't change it", async () => {
     api.ai.get.mockResolvedValue(ai({ claude_model: s("claude-opus-5-6", "LLACER_CLAUDE_MODEL", { source: "env", default: "claude-sonnet-5-5" }), api_key: "env" }));
-    open("ai");
+    open("assistant");
     const model = await screen.findByLabelText("Model") as HTMLSelectElement;
     expect([model.disabled, model.value]).toEqual([true, "claude-opus-5-6"]);
     screen.getByText("Set by LLACER_CLAUDE_MODEL");
@@ -58,7 +280,7 @@ describe("SettingsDialog", () => {
   });
 
   it("saves an API key and clears what was typed", async () => {
-    open("ai");
+    open("assistant");
     const key = await screen.findByLabelText("API key") as HTMLInputElement;
     expect(key.type).toBe("password");
     fireEvent.change(key, { target: { value: "sk-ant-invented" } });

@@ -19,8 +19,8 @@ import { Updates } from "../../src/server/updates.ts";
 import type { Notifier } from "../../src/server/nudges.ts";
 import { TASK_NAME, removeService } from "../../src/cli/service.ts";
 import { CSRF_HEADER } from "../../src/shared/api.ts";
-import { appMenu, contextMenu, type PageCommand } from "./menus.ts";
-import { MIN_SIZE, nextState, placeWindow, readState, writeState, type WindowState } from "./window-state.ts";
+import { appMenu, contextMenu, settingsCategory, type PageCommand } from "./menus.ts";
+import { DEFAULT_SIZE, MIN_SIZE, SETTINGS_SIZE, nextState, placeWindow, readState, writeState, type WindowState } from "./window-state.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ICON = path.join(ROOT, "web", "public", "icon-192.png");
@@ -85,8 +85,11 @@ void main();
 
 let serving: Serving | null = null;
 let win: BrowserWindow | null = null;
+let settingsWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
+/** Saves each open window's place now: quitting exits without closing them. */
+const saveWindows = new Set<() => void>();
 
 const origin = () => serving!.server.browserOrigin;
 const ours = (url: string) => { try { return new URL(url).origin === origin(); } catch { return false; } };
@@ -97,7 +100,7 @@ async function main(): Promise<void> {
     // LLACER_VAULT, which setup used to leave set, would limit the app to that one vault.
     const pinned = await unpinRegisteredVault(process.env, { adopt: true });
     if (pinned) say(`LLACER_VAULT names ${pinned}, which isn't a registered vault, so llacer uses only that folder. Unset it to use the registered vaults.`);
-    serving = await startServing({ notifier, write, updates });
+    serving = await startServing({ notifier, write, updates, startup: app.isPackaged ? { on: () => app.getLoginItemSettings(loginArgs()).openAtLogin, set: startAtSignIn } : undefined });
   } catch (err: any) {
     const busy = err?.code === "EADDRINUSE";
     say(`Couldn't start: ${err?.stack ?? err}`);
@@ -131,57 +134,63 @@ function watchSessionEnd(): void {
   watcher.on("session-end", () => void quit());
 }
 
-// ── window ──────────────────────────────────────────────────────────────────
+// ── windows ─────────────────────────────────────────────────────────────────
+
+/** A window showing llacer's own pages, where it was last time (kept in `file`). */
+function makeWindow(file: string, title: string, usual: { width: number; height: number }): BrowserWindow {
+  const saved = readState(file);
+  const w = new BrowserWindow({
+    ...placeWindow(saved?.bounds, screen.getAllDisplays().map((d) => d.workArea), usual),
+    minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height,
+    show: false, autoHideMenuBar: true, title, icon: ICON,
+    // No title bar of its own: the page's top bar is it (draggable; see .desktop in web/src/shell.css
+    // and settings.css), with the window's buttons drawn over its right end.
+    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const } : { titleBarStyle: "hidden" as const, titleBarOverlay: overlay() }),
+    backgroundColor: theme().bg,
+    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true },
+  });
+  w.once("ready-to-show", () => {
+    if (saved?.maximized) w.maximize(); // shows it too
+    w.show();
+  });
+  rememberWindow(w, file, saved);
+  addContextMenu(w);
+  // The page's theme-color follows the theme it shows (system, or the device's choice; see
+  // web/src/theme.ts), so the window's buttons follow the page, not only the system.
+  w.webContents.on("did-change-theme-color", (_e, color) => {
+    pageBg = color;
+    paint(w);
+  });
+  w.webContents.on("did-finish-load", () => {
+    // The page has its own zoom (Settings, Ctrl + wheel, Ctrl + / − / 0; see web/src/zoom.ts) and
+    // takes those keys, so a native zoom set earlier (Electron remembers it) would be stuck: reset it.
+    w.webContents.setZoomFactor(1);
+    say(`Loaded ${new URL(w.webContents.getURL()).pathname}`);
+  });
+  w.webContents.on("did-fail-load", (_e, code, why, failed) => say(`Couldn't load ${failed}: ${why} (${code})`));
+  w.webContents.setWindowOpenHandler(({ url: target }) => {
+    const category = ours(target) ? settingsCategory(target) : null;
+    if (category !== null) openSettings(category); // how the page asks for it (web/src/desktop.ts)
+    else if (!ours(target)) void shell.openExternal(target); // Google Photos, maps, websites
+    return { action: "deny" };
+  });
+  w.webContents.on("will-navigate", (e, target) => {
+    if (ours(target)) return;
+    e.preventDefault();
+    void shell.openExternal(target);
+  });
+  return w;
+}
 
 /** Shows the window, making it first if needed; `url` (a page of llacer's) is opened in it. */
 function show(url?: string): void {
   if (!serving) return;
   if (!win || win.isDestroyed()) {
-    const saved = readState(WINDOW_FILE);
-    win = new BrowserWindow({
-      ...placeWindow(saved?.bounds, screen.getAllDisplays().map((d) => d.workArea)),
-      minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height,
-      show: false, autoHideMenuBar: true, title: "llacer", icon: ICON,
-      // No title bar of its own: the web app's top bar is it (draggable; see .desktop in
-      // web/src/shell.css), with the window's buttons drawn over its right end.
-      ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const } : { titleBarStyle: "hidden" as const, titleBarOverlay: overlay() }),
-      backgroundColor: theme().bg,
-      webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true },
-    });
-    win.once("ready-to-show", () => {
-      if (saved?.maximized) win?.maximize(); // shows it too
-      win?.show();
-    });
-    rememberWindow(win, saved);
-    addContextMenu(win);
+    win = makeWindow(WINDOW_FILE, "llacer", DEFAULT_SIZE);
     win.on("close", (e) => {
       if (quitting) return;
       e.preventDefault(); // to the tray: the server keeps running for other devices
       win?.hide();
-    });
-    // The page's theme-color follows the theme it shows (system, or the device's choice; see
-    // web/src/theme.ts), so the window's buttons follow the page, not only the system.
-    win.webContents.on("did-change-theme-color", (_e, color) => {
-      pageBg = color;
-      if (!win || win.isDestroyed()) return;
-      if (process.platform !== "darwin") win.setTitleBarOverlay(overlay());
-      win.setBackgroundColor(theme().bg);
-    });
-    win.webContents.on("did-finish-load", () => {
-      // The page has its own zoom (Settings, Ctrl + wheel, Ctrl + / − / 0; see web/src/zoom.ts) and
-      // takes those keys, so a native zoom set earlier (Electron remembers it) would be stuck: reset it.
-      win!.webContents.setZoomFactor(1);
-      say(`Loaded ${new URL(win!.webContents.getURL()).pathname}`);
-    });
-    win.webContents.on("did-fail-load", (_e, code, why, failed) => say(`Couldn't load ${failed}: ${why} (${code})`));
-    win.webContents.setWindowOpenHandler(({ url: target }) => {
-      if (!ours(target)) void shell.openExternal(target); // Google Photos, maps, websites
-      return { action: "deny" };
-    });
-    win.webContents.on("will-navigate", (e, target) => {
-      if (ours(target)) return;
-      e.preventDefault();
-      void shell.openExternal(target);
     });
     // The launch link signs this window in (a cookie kept in the profile) and goes on to `url`.
     void win.loadURL(serving.server.launchUrl).then(() => { if (url) void win?.loadURL(url); });
@@ -193,9 +202,40 @@ function show(url?: string): void {
   win.focus();
 }
 
+/**
+ * Settings, in a window of its own: one at most, and it works with the main window closed to the
+ * tray. The main window hears of changes from the page (web/src/sync.ts, and the `storage` event).
+ */
+function openSettings(category = ""): void {
+  if (!serving) return;
+  const url = `${origin()}/settings${category && `/${category}`}`;
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    if (settingsWin.webContents.isLoading()) void settingsWin.loadURL(url);
+    else if (category) tell(settingsWin, `settings:${category}`);
+    if (settingsWin.isMinimized()) settingsWin.restore();
+    settingsWin.show();
+    settingsWin.focus();
+    return;
+  }
+  const w = settingsWin = makeWindow(SETTINGS_FILE, "llacer settings", SETTINGS_SIZE);
+  w.on("closed", () => { if (settingsWin === w) settingsWin = null; });
+  // Closing it over a new vault's recovery passphrase, which shows once (web/src/Settings.tsx).
+  w.webContents.on("will-prevent-unload", (e) => {
+    const choice = dialog.showMessageBoxSync(w, {
+      type: "warning", buttons: ["Keep it open", "Close"], defaultId: 0, cancelId: 0, title: "llacer",
+      message: "The recovery passphrase won't be shown again. Have you saved it?",
+    });
+    if (choice === 1) e.preventDefault(); // lets it close
+  });
+  // Signed in by the launch link, as the main window is, which may not have opened yet.
+  void session.defaultSession.fetch(serving.server.launchUrl).catch(() => {}).then(() => { if (!w.isDestroyed()) return w.loadURL(url); })
+    .catch((err) => say(`Couldn't open Settings: ${err.message}`));
+}
+
 const WINDOW_FILE = path.join(desktopDir, "window.json");
-/** Keeps the window's size, place and whether it's maximized for the next launch, once a change settles. */
-function rememberWindow(w: BrowserWindow, state: WindowState | null): void {
+const SETTINGS_FILE = path.join(desktopDir, "settings-window.json");
+/** Keeps a window's size, place and whether it's maximized for the next launch, once a change settles. */
+function rememberWindow(w: BrowserWindow, file: string, state: WindowState | null): void {
   let timer: NodeJS.Timeout | undefined;
   const save = () => {
     clearTimeout(timer);
@@ -204,7 +244,7 @@ function rememberWindow(w: BrowserWindow, state: WindowState | null): void {
     try {
       // Normal bounds: what un-maximizing goes back to.
       state = nextState(state, { bounds: w.getNormalBounds(), maximized: w.isMaximized() });
-      writeState(WINDOW_FILE, state);
+      writeState(file, state);
     } catch (err) {
       say(`Couldn't save the window's place: ${(err as Error).message}`);
     }
@@ -215,23 +255,28 @@ function rememberWindow(w: BrowserWindow, state: WindowState | null): void {
   w.on("maximize", soon);
   w.on("unmaximize", soon);
   w.on("close", save); // to the tray, or for good
-  saveWindow = save;
+  saveWindows.add(save);
+  w.on("closed", () => saveWindows.delete(save));
 }
-/** Saves the window's place now: quitting exits without closing it. */
-let saveWindow = () => {};
 
 // ── menus ───────────────────────────────────────────────────────────────────
 
+/** Sends a window's page a command (web/src/desktop.ts). */
+function tell(w: BrowserWindow, command: PageCommand): void {
+  void w.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent("llacer:command", { detail: ${JSON.stringify(command)} })); 0`)
+    .catch((err) => say(`The menu's ${command} failed: ${err.message}`));
+}
+
 /** Asks the open page to do something, without reloading it; with no page open, opens it at an address that does. */
 function page(command: PageCommand): void {
+  // Zooming is for the window in front (the other follows: it's one setting).
+  if (command.startsWith("zoom") && settingsWin?.isFocused()) return tell(settingsWin, command);
   if (win && !win.isDestroyed() && !win.webContents.isLoading() && ours(win.webContents.getURL())) {
     show();
-    void win.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent("llacer:command", { detail: ${JSON.stringify(command)} })); 0`)
-      .catch((err) => say(`The menu's ${command} failed: ${err.message}`));
+    tell(win, command);
     return;
   }
-  const address: Partial<Record<PageCommand, string>> = { "new-chat": "/?new", settings: "/?settings=ai", about: "/?settings=about" };
-  if (address[command]) show(`${origin()}${address[command]}`);
+  if (command === "new-chat") show(`${origin()}/?new`);
 }
 
 /**
@@ -241,6 +286,7 @@ function page(command: PageCommand): void {
 function setAppMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu({
     page,
+    settings: openSettings,
     journal: () => show(`${origin()}/?journal`),
     openInBrowser: () => void shell.openExternal(serving!.server.launchUrl),
     showLog: () => shell.showItemInFolder(LOG),
@@ -289,13 +335,14 @@ function theme(): { bg: string; fg: string } {
 function overlay(): Electron.TitleBarOverlay {
   return { color: "#00000000", symbolColor: theme().fg, height: MASTHEAD_HEIGHT };
 }
-/** The system switching between light and dark: the window's buttons follow the web app. */
+function paint(w: BrowserWindow | null): void {
+  if (!w || w.isDestroyed()) return;
+  if (process.platform !== "darwin") w.setTitleBarOverlay(overlay());
+  w.setBackgroundColor(theme().bg);
+}
+/** The system switching between light and dark: the windows' buttons follow the web app. */
 function followTheme(): void {
-  nativeTheme.on("updated", () => {
-    if (!win || win.isDestroyed()) return;
-    if (process.platform !== "darwin") win.setTitleBarOverlay(overlay());
-    win.setBackgroundColor(theme().bg);
-  });
+  nativeTheme.on("updated", () => { paint(win); paint(settingsWin); });
 }
 
 /** The window may use the microphone, notifications and the clipboard, for llacer's own pages only. */
@@ -322,7 +369,7 @@ function menu(): Menu {
   return Menu.buildFromTemplate([
     { label: "Open llacer", click: () => show() },
     { label: "Journal now", click: () => show(`${origin()}/?journal`) },
-    { label: "Add a phone…", click: () => show(`${origin()}/?adddevice`) },
+    { label: "Add a phone…", click: () => openSettings("devices") },
     { type: "separator" },
     { label: "Unlock…", click: () => show(`${origin()}/?unlock`) },
     { label: "Lock", click: () => void lock() },
@@ -333,7 +380,8 @@ function menu(): Menu {
       click: (item) => void startAtSignIn(item.checked),
     },
     { label: "Open in browser", click: () => void shell.openExternal(serving!.server.launchUrl) },
-    { label: "About and updates…", click: () => show(`${origin()}/?settings=about`) },
+    { label: "Settings…", click: () => openSettings() },
+    { label: "About and updates…", click: () => openSettings("about") },
     { label: "Show log", click: () => shell.showItemInFolder(LOG) },
     { type: "separator" },
     { label: "Quit llacer", click: () => void quit() },
@@ -366,6 +414,7 @@ async function signedIn(apiPath: string, init: RequestInit): Promise<Response> {
 const loginArgs = () => ({ path: process.execPath, args: ["--hidden"] });
 
 async function startAtSignIn(on: boolean): Promise<void> {
+  if (!app.isPackaged) return; // from the checkout it would start a bare electron.exe
   if (on && WIN && taskInstalled()) {
     const { response } = await dialog.showMessageBox({
       type: "question",
@@ -412,7 +461,7 @@ let stopping: Promise<void> | undefined;
 function quit(code = 0, last?: () => Promise<void>): Promise<void> {
   return stopping ??= (async () => {
     quitting = true;
-    saveWindow();
+    for (const save of saveWindows) save();
     say("Stopping…");
     const timeout = new Promise<void>((resolve) => setTimeout(() => { say("The server didn't stop in time; exiting anyway."); resolve(); }, STOP_GRACE_MS));
     await Promise.race([serving?.stop() ?? Promise.resolve(), timeout]).catch((err) => say(`Stopping failed: ${err?.message ?? err}`));

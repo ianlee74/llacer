@@ -30,7 +30,7 @@ import { atomicWrite } from "../core/util.ts";
 import { GuideKeeper } from "../core/guides.ts";
 import { appDataDir, writeAppConfig } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { CSRF_HEADER, LANE_NAMES, type AuthState, type VaultStatus, type VaultsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse, type WorkTodo } from "../shared/api.ts";
+import { CSRF_HEADER, LANE_NAMES, type AuthState, type DevicesResponse, type ReminderSettings, type StartupSettings, type VaultStatus, type VaultsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse, type WorkTodo } from "../shared/api.ts";
 import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from "./links.ts";
 import { JobQueue, type Job } from "./jobs.ts";
 import { ConversationLocked, ConversationStore, compactEvents } from "./conversations.ts";
@@ -49,7 +49,7 @@ import { AuditLog, type AuditEvent } from "./audit.ts";
 import type { RemoteSettings } from "./settings.ts";
 import { certProblems, readTls, watchTls } from "./tls.ts";
 import { logger, type Log } from "./log.ts";
-import type { JournalNudge } from "./nudges.ts";
+import { reminderSettings, saveReminderHours, type JournalNudge } from "./nudges.ts";
 import type { PushService } from "./push.ts";
 import { AiSettingsError, aiSettings, saveAiSettings } from "./ai-settings.ts";
 import { Updates } from "./updates.ts";
@@ -69,6 +69,8 @@ export function serverInfoPath(): string {
   return path.join(appDataDir(), "server.json");
 }
 
+/** How this copy starts when the user signs in to the computer. */
+export interface Startup { on(): boolean; set(on: boolean): Promise<void> }
 export interface ServerInfo { url: string; worker_token: string; pid: number }
 
 /**
@@ -188,6 +190,8 @@ export interface LlacerServerOptions {
   log?: Log;
   /** Explore's map tiles from an external server (default: none, a plain grid). */
   mapTiles?: MapTiles | null;
+  /** Starting at sign-in to the computer (the installed desktop app's). */
+  startup?: Startup;
   /** The journal nudge (`llacer serve` starts it): shown in /api/context. */
   nudge?: JournalNudge | null;
   /** Where other computers' llacer reach this one's vaults, besides the public origin (src/server/links.ts). */
@@ -202,7 +206,7 @@ export interface LlacerServerOptions {
   updates?: Updates;
   /** Speech to text on this PC (voice.ts). */
   voice?: Voice;
-  /** `llacer serve --model`: it wins over Settings → AI, which then shows it as fixed. */
+  /** `llacer serve --model`: it wins over Settings → Assistant, which then shows it as fixed. */
   claudeModel?: string;
 }
 
@@ -221,7 +225,7 @@ export class LlacerServer {
   readonly calendar: Calendar;
   readonly updates: Updates;
   readonly voice: Voice;
-  /** Told when Settings → AI changed (the worker reads it again). */
+  /** Told when Settings → Assistant changed (the worker reads it again). */
   onAiChanged: (() => void) | null = null;
   /** Conversations whose engine state (Claude's process or history) is alive in the worker. */
   private live = new Set<string>();
@@ -694,6 +698,12 @@ export class LlacerServer {
       const { token, expires } = await createEnrollment({ name: typeof name === "string" && name.trim() ? name.trim().slice(0, 60) : undefined, dir: this.opts.authDir, now: this.opts.clock?.() });
       return send(res, 200, { url: `${this.remote.origin}/enroll#${token}`, expires: new Date(expires).toISOString(), minutes: ENROLL_MINUTES });
     }
+    // Settings → Devices, as `llacer passkey list`. Removing one stays with the command line.
+    if (GET && p === "/api/passkeys") {
+      if (who.where !== "local") throw new HttpError(404, "Not found.");
+      const out: DevicesResponse = { devices: listPasskeys(this.opts.authDir).map(({ name, created, last_used }) => ({ name, created, last_used })) };
+      return send(res, 200, out);
+    }
     if (GET && p === "/api/context") {
       const u = await view();
       await v.refresh();
@@ -723,7 +733,7 @@ export class LlacerServer {
       };
       return send(res, 200, ctx);
     }
-    // Settings → AI and About: any signed-in browser reads them, this PC changes them.
+    // Settings → Assistant and About: any signed-in browser reads them, this PC changes them.
     if (p === "/api/settings/ai") {
       const local = who.where === "local";
       if (req.method === "PATCH" && local) {
@@ -735,6 +745,29 @@ export class LlacerServer {
         this.onAiChanged?.();
       } else if (!GET) throw new HttpError(404, "Not found.");
       return send(res, 200, { ...aiSettings(this.opts.claudeModel), editable: local });
+    }
+    // Settings → Notifications: likewise.
+    if (p === "/api/settings/reminders") {
+      const local = who.where === "local";
+      if (req.method === "PATCH" && local) {
+        const { hours } = await body(req);
+        if (hours !== null && !(typeof hours === "number" && hours > 0 && hours <= 168)) throw new HttpError(400, "hours must be a number from 1 to 168, or null for never.");
+        if (reminderSettings().source === "env") throw new HttpError(400, "LLACER_JOURNAL_NUDGE_HOURS sets this, and wins over Settings. Unset it and restart llacer to change it here.");
+        await saveReminderHours(hours);
+        await this.opts.nudge?.setHours(hours);
+      } else if (!GET) throw new HttpError(404, "Not found.");
+      return send(res, 200, { ...reminderSettings(), editable: local } satisfies ReminderSettings);
+    }
+    // Settings → General: this PC only.
+    if (p === "/api/startup") {
+      if (who.where !== "local") throw new HttpError(404, "Not found.");
+      const { startup } = this.opts;
+      if (req.method === "PATCH" && startup) {
+        const { on } = await body(req);
+        if (typeof on !== "boolean") throw new HttpError(400, "on must be true or false.");
+        await startup.set(on);
+      } else if (!GET) throw new HttpError(404, "Not found.");
+      return send(res, 200, { available: !!startup, on: startup?.on() ?? false } satisfies StartupSettings);
     }
     if (p === "/api/about" || p.startsWith("/api/about/")) {
       const local = who.where === "local";

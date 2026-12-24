@@ -5,11 +5,11 @@
 //
 // Keep in step with the boot script in web/index.html: the key and the levels.
 //
-// Ctrl + wheel: App installs `onZoomWheel` on window. A view with its own wheel zoom (Timeline,
+// Ctrl + wheel: useZoomInput installs `onZoomWheel` on window. A view with its own wheel zoom (Timeline,
 // River, Places, and Graph and Family through panzoom.ts) must call preventDefault() in a wheel
 // listener on its own element: that runs first, so over a drawing the drawing zooms and the app
 // zoom is left alone.
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 
 export const KEY = "llacer.zoom";
 /** Per cent. */
@@ -145,6 +145,24 @@ export function onZoomWheel(e: WheelEvent): void {
   if (dir) zoomBy(dir);
 }
 
+/** Ctrl (⌘) + = / + / − / 0 and Ctrl + wheel zoom the page, also while typing, as browser zoom does (#142). */
+export function useZoomInput(): void {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const zoom = keyAction(e);
+      if (!zoom) return;
+      e.preventDefault(); // also at a limit, so the browser doesn't take over
+      zoomBy(zoom === "in" ? 1 : zoom === "out" ? -1 : 0);
+    };
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("wheel", onZoomWheel, { passive: false });
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("wheel", onZoomWheel);
+    };
+  }, []);
+}
+
 /**
  * A pointer position in the element's own layout pixels. With CSS zoom on <html>, clientX and
  * getBoundingClientRect() are in screen-sized CSS pixels, while a drawing's layout (clientWidth,
@@ -158,3 +176,5 @@ export function localPoint(e: { clientX: number; clientY: number }, el: Element)
   const z = (el as Element & { currentCSSZoom?: number }).currentCSSZoom ?? (supported ? level() / 100 : 1);
   return { x: (e.clientX - r.left) / z, y: (e.clientY - r.top) / z };
 }
+
+export const IS_MAC = typeof navigator !== "undefined" && /mac/i.test((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || "");

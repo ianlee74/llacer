@@ -11,8 +11,8 @@ import { barsOf, monthsPerBar, periodOf, Spine, spineJump } from "../src/Spine.t
 import { LockButton, SettingsMenu, TopBar } from "../src/TopBar.tsx";
 import { Shell } from "../src/Shell.tsx";
 import { Timeline } from "../src/Timeline.tsx";
-import { DEFAULT_WIDTH, MIN_WIDTH } from "../src/pane.ts";
-import { parseRoute, type Route } from "../src/router.ts";
+import { DEFAULT_WIDTH, KEY as PANE_KEY, MIN_WIDTH, usePane } from "../src/pane.ts";
+import { formatRoute, parseRoute, type Route } from "../src/router.ts";
 import { KEY, setChoice } from "../src/theme.ts";
 
 const WIDTH = 960;
@@ -74,7 +74,7 @@ describe("TopBar", () => {
 
 describe("SettingsMenu", () => {
   const menu = (props: Partial<Parameters<typeof SettingsMenu>[0]> = {}) => {
-    render(<SettingsMenu notifications={{ available: false, on: false, busy: false, toggle: vi.fn() }} onOpen={vi.fn()} {...props} />);
+    render(<SettingsMenu ctx={null} onLock={vi.fn()} onOpen={vi.fn()} {...props} />);
     fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
   };
 
@@ -92,16 +92,22 @@ describe("SettingsMenu", () => {
     setChoice("system");
   });
 
-  it("leads to AI settings, About and what this device can do", () => {
-    const onOpen = vi.fn(), onAddDevice = vi.fn();
-    menu({ onOpen, onAddDevice });
-    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Add a device…" }));
-    expect(onAddDevice).toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-    fireEvent.click(screen.getByRole("button", { name: "About llacer…" }));
-    expect(onOpen).toHaveBeenCalledWith("about");
+  it("has the lock, signing out and an update at hand, and Settings for the rest", () => {
+    const onOpen = vi.fn(), onLock = vi.fn(), onSignOut = vi.fn();
+    menu({ onOpen, onLock, onSignOut, update: "0.2.0", ctx: { private_tier: "unlocked", unlock_seconds_left: 700 } as ContextResponse });
+    const again = (name: string) => {
+      if (!screen.queryByRole("dialog")) fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+    };
+    again("Settings…");
+    expect(onOpen).toHaveBeenLastCalledWith();
+    again("Update to 0.2.0…");
+    expect(onOpen).toHaveBeenLastCalledWith("about");
+    again("Lock private data");
+    expect(onLock).toHaveBeenCalled();
+    again("Sign out");
+    expect(onSignOut).toHaveBeenCalled();
   });
 });
 
@@ -174,6 +180,27 @@ describe("the time spine", () => {
   });
 });
 
+describe("what a device keeps", () => {
+  it("Settings has an address for each category", () => {
+    expect(parseRoute("/settings/about")).toEqual({ view: "settings", category: "about" });
+    expect(formatRoute({ view: "settings", category: "about" })).toBe("/settings/about");
+    expect(formatRoute({ view: "settings" })).toBe("/settings");
+  });
+
+  it("the pane follows a width reset in another window, and doesn't undo it", () => {
+    let pane!: ReturnType<typeof usePane>;
+    const Probe = () => { pane = usePane(); return null; };
+    render(<Probe />);
+    act(() => pane[1]({ width: 600, open: true }));
+    const other = { open: false, width: DEFAULT_WIDTH, maximized: false };
+    localStorage.setItem(PANE_KEY, JSON.stringify(other)); // the Settings window
+    act(() => { window.dispatchEvent(new StorageEvent("storage", { key: PANE_KEY })); });
+    expect([pane[0].width, pane[0].open]).toEqual([DEFAULT_WIDTH, true]);
+    act(() => pane[1]({ maximized: true }));
+    expect(JSON.parse(localStorage.getItem(PANE_KEY)!)).toEqual({ ...other, maximized: true });
+  });
+});
+
 describe("Shell", () => {
   it("gives the pane a column beside the view, and none when there's no pane", () => {
     const { container, rerender } = render(<Shell view="today" top={<header />} pane={<p>Assistant</p>}><p>View</p></Shell>);
@@ -181,6 +208,13 @@ describe("Shell", () => {
     expect(container.querySelector(".shell-body > .shell-main")!.textContent).toBe("View");
     rerender(<Shell view="today" top={<header />}><p>View</p></Shell>);
     expect(container.querySelector(".shell-pane")).toBeNull();
+  });
+
+  it("keeps a time strip that shows on hover in a place of its own", () => {
+    const { container, rerender } = render(<Shell view="today" top={<header />} spine={<footer>Years</footer>}><p>View</p></Shell>);
+    expect(container.querySelector(".spine-peek")).toBeNull();
+    rerender(<Shell view="today" top={<header />} spine={<footer>Years</footer>} spineOnHover><p>View</p></Shell>);
+    expect(container.querySelector(".spine-peek")!.textContent).toBe("Years");
   });
 
   it("puts the strip in a hidden pane's place, and keeps the view under a maximized one", () => {

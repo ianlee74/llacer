@@ -1,9 +1,7 @@
 // The unlock dialog (passkey + PIN, or the vault passphrase after a passkey check when away), the
-// peek sheet a chip opens, (on the PC) the QR code that adds a passkey on another device, and the
-// vaults manager.
+// peek sheet a chip opens, and (on the PC) the QR code that adds a passkey on another device.
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, passkeys, passkeyUnlock, PasskeyNeeded, type Access, type VaultStatus, type PasskeyUnlockState, type Peek, type UnlockResponse } from "./api.ts";
-import { ManageVaults } from "./Vaults.tsx";
 import { encodeQr, qrToSvgPath } from "../../src/shared/qr.ts";
 import type { LinkTarget } from "./Markdown.tsx";
 
@@ -30,8 +28,10 @@ export function Modal({ label, onClose, children, className = "" }: { label: str
  * first (it counts for a minute), and the unlock lasts the shorter remote window. Setting up a
  * passkey happens here too: it needs the vault passphrase once.
  */
-export function UnlockDialog({ reason, access, vaults = [], onClose, onUnlocked, onProgress }: {
-  reason?: string; access?: Access;
+export function UnlockDialog({ reason, start, access, vaults = [], onClose, onUnlocked, onProgress }: {
+  reason?: string;
+  /** Open on the passkeys: setting one up, and their PINs (Settings → Privacy and lock). */
+  start?: "setup"; access?: Access;
   /** Every vault: a passphrase opens all that share it, then the dialog asks for the rest one by one. */
   vaults?: VaultStatus[];
   onClose(): void; onUnlocked(): void;
@@ -70,7 +70,7 @@ export function UnlockDialog({ reason, access, vaults = [], onClose, onUnlocked,
 
   const loadPk = (then?: (s: PasskeyUnlockState | null) => void) =>
     passkeyUnlock.state().then((s) => { setPk(s); then?.(s); }, () => { setPk(null); then?.(null); });
-  useEffect(() => { loadPk((s) => setMode(usable(s) ? "passkey" : "passphrase")); }, []);
+  useEffect(() => { loadPk((s) => setMode(start && s?.available ? start : usable(s) ? "passkey" : "passphrase")); }, []);
   useEffect(() => {
     if (!remote) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -355,7 +355,7 @@ export function UnlockDialog({ reason, access, vaults = [], onClose, onUnlocked,
             {error && <p className="error" role="alert">{error}</p>}
             {withPin && <p className="fine">Five wrong PINs in a row and the passkey stops unlocking; the passphrase sets it up again.</p>}
             <div className="row">
-              <button type="button" className="btn-ghost" onClick={() => switchTo(usable(pk) ? "passkey" : "passphrase")}>Back</button>
+              <button type="button" className="btn-ghost" onClick={() => (start ? onClose() : switchTo(usable(pk) ? "passkey" : "passphrase"))}>{start ? "Close" : "Back"}</button>
               <button className="btn-primary" disabled={busy || (withPin && (!pin || !pin2)) || !passphrase}>{busy ? "Setting up…" : "Set up with passkey"}</button>
             </div>
           </form>
@@ -408,18 +408,6 @@ export function UnlockDialog({ reason, access, vaults = [], onClose, onUnlocked,
           <p className="fine"><button type="button" className="linkbtn" onClick={() => switchTo("setup")}>Manage passkeys</button></p>
         )}
       </div>
-    </Modal>
-  );
-}
-
-/** Register, rename, enable and unregister vaults (this PC only). */
-export function ManageVaultsDialog({ onClose, onChanged }: { onClose(): void; onChanged(): void }) {
-  return (
-    <Modal label="Vaults" onClose={onClose} className="wide">
-      <h2>Vaults</h2>
-      <p className="fine">Separate vaults (personal, work, demo…). Enabled vaults are read together unless a tab picks others; new entries go to the default vault (★).</p>
-      <ManageVaults onChanged={onChanged} />
-      <div className="row"><button type="button" className="btn-ghost" onClick={onClose}>Done</button></div>
     </Modal>
   );
 }

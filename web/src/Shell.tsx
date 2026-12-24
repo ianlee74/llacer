@@ -9,7 +9,7 @@ import { useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from "r
 import { DEFAULT_WIDTH, MIN_WIDTH } from "./pane.ts";
 import { localPoint } from "./zoom.ts";
 
-export function Shell({ view, top, above, pane, paneWidth = DEFAULT_WIDTH, maximized, onPaneWidth, strip, spine, children }: {
+export function Shell({ view, top, above, pane, paneWidth = DEFAULT_WIDTH, maximized, onPaneWidth, strip, spine, spineOnHover, children }: {
   /** The view's name, a class the styles use. */
   view: string;
   top: ReactNode;
@@ -24,6 +24,8 @@ export function Shell({ view, top, above, pane, paneWidth = DEFAULT_WIDTH, maxim
   /** In the pane's place while it's hidden. */
   strip?: ReactNode;
   spine?: ReactNode;
+  /** The spine stays out of sight until the pointer or the keyboard goes to the foot of the window. */
+  spineOnHover?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -42,7 +44,7 @@ export function Shell({ view, top, above, pane, paneWidth = DEFAULT_WIDTH, maxim
         )}
         {!pane && strip}
       </div>
-      {spine}
+      {spine && spineOnHover ? <div className="spine-peek">{spine}</div> : spine}
     </div>
   );
 }

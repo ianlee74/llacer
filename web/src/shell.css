@@ -169,7 +169,7 @@
 }
 .desktop .masthead :is(button, a, input, select, textarea, [role="button"], .views, .seg, .lockchip) { -webkit-app-region: no-drag; app-region: no-drag; }
 .desktop .masthead :is(.settings-menu, .vault-menu, .ask-box) { -webkit-app-region: no-drag; app-region: no-drag; }
-.desktop body:not(:has(.masthead))::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 36px; -webkit-app-region: drag; app-region: drag; z-index: 1000; }
+.desktop body:not(:has(.masthead, .set-top))::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 36px; -webkit-app-region: drag; app-region: drag; z-index: 1000; }
 
 /* --- tiles ---------------------------------------------------------------------------------- */
 /* Each view's own columns are the tiles: the gap between them replaces the lines that used to. */
@@ -188,6 +188,13 @@
 }
 
 /* --- the time spine -------------------------------------------------------------------------- */
+/* On hover (Settings → Appearance): out of sight, in the gap under the tiles, until the pointer or the
+   keyboard gets there; then it comes up over the view. */
+.shell:has(> .spine-peek) .shell-body { padding-bottom: 0; }
+.spine-peek { flex: none; position: relative; z-index: 30; height: var(--tile-gap); }
+.spine-peek::before { content: ""; position: absolute; left: calc(50% - 22px); top: calc(50% - 2px); width: 44px; height: 4px; border-radius: 2px; background: var(--line-strong); }
+.spine-peek .spine { position: absolute; inset: auto 0 0; padding-top: 10px; background: var(--shell); border-top: 1px solid var(--line-strong); opacity: 0; pointer-events: none; transition: opacity .12s; }
+.spine-peek:is(:hover, :focus-within) .spine { opacity: 1; pointer-events: auto; }
 .spine { flex: none; padding: 2px 24px 8px; }
 .spine-bars { position: relative; height: 34px; cursor: pointer; }
 .spine-bars svg { display: block; overflow: visible; }

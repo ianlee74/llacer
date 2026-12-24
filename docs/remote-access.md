@@ -217,16 +217,16 @@ use `https://llacer.example.com`, never the IP address.
   tray menu, *Add a phone…*. It isn't offered from afar: a
   new passkey is always added from the PC. `llacer passkey add --no-qr` prints only the link.
   Treat the link like a password until it's used or expires.
-- `llacer passkey list` shows the passkeys; `llacer passkey remove "Maya's phone"` removes one and
+- `llacer passkey list` (or Settings → Devices on the PC) shows the passkeys; `llacer passkey remove "Maya's phone"` removes one and
   signs out the browsers that used it.
 - A sign-in lasts until it's unused for 7 days, and 30 days at most
-  (`LLACER_SESSION_IDLE_HOURS`, `LLACER_SESSION_MAX_DAYS`). The ⏻ button signs a browser out.
+  (`LLACER_SESSION_IDLE_HOURS`, `LLACER_SESSION_MAX_DAYS`). *Sign out* in the gear's menu, or Settings → Devices, signs a browser out.
 - Install the app: Safari's Share → *Add to Home Screen*, or Chrome's *Install app*. It opens
   full screen. Without a connection it opens anyway and says it can't reach llacer; nothing from
   your vault is stored on the phone.
 - On Android there's also [an app](../android/README.md) (Chrome, full screen, in the share
   sheet), built by GitHub for your host name.
-- **Journal reminders on the phone:** the bell at the top right turns them on for that device.
+- **Journal reminders on the phone:** Settings (the gear) → Notifications turns them on for that device.
   They come by Web Push through the browser's push service (Google's for Chrome), encrypted for
   the phone and signed with your llacer's own key, so no account is involved, and they say only
   how long it's been since you journaled. Your llacer sends them, so the PC has to be on.
@@ -281,7 +281,7 @@ From the phone on cellular, with the VPN on:
 1. Open `https://llacer.example.com` (or the installed app) and sign in with the passkey.
 2. Chat, and use voice (the microphone works because the page is HTTPS).
 3. Unlock private data: with your passkey (and its llacer PIN, if you gave it one), once you've
-   set that up (the Unlock dialog → *Unlock with a passkey instead*; it uses the passkey this
+   set that up (Settings → Privacy and lock, or the Unlock dialog → *Unlock with a passkey instead*; it uses the passkey this
    device signs in with, and needs the vault passphrase once). Or with the passphrase: llacer asks for the
    passkey first (it must be from the last minute), then the vault passphrase. A remote unlock lasts 5 minutes (`LLACER_REMOTE_UNLOCK_MINUTES`),
    and *Lock now* is always in the header. Every unlock and lock is written, with where it came

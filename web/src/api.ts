@@ -18,9 +18,9 @@ export type {
 export { EXPLORE_STREAMS, PEOPLE_CIRCLES, PRIORITIES } from "../../src/shared/api.ts";
 export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthPhoto, HealthPlan, HealthPlansResponse, HealthTarget, HealthTrendsResponse, HealthWater, PhotoUploaded, PlanCheckBody, PlanDueItem, PlanDueResponse, PlanInputBody, PlanKind, PlanWeekday } from "../../src/shared/api.ts";
 import type { HealthPlan, HealthPlansResponse, HealthWater, PlanCheckBody, PlanDueResponse, PlanInputBody } from "../../src/shared/api.ts";
-import type { AboutResponse, AiSettings, AiSettingsPatch, VoiceSettings } from "../../src/shared/api.ts";
+import type { AboutResponse, AiSettings, AiSettingsPatch, DevicesResponse, ReminderSettings, StartupSettings, VoiceSettings } from "../../src/shared/api.ts";
 export type { VoiceModel, VoiceSettings } from "../../src/shared/api.ts";
-export type { AboutResponse, AiField, AiSetting, AiSettings, AiSettingsPatch } from "../../src/shared/api.ts";
+export type { AboutResponse, AiField, AiSetting, AiSettings, AiSettingsPatch, DevicesResponse, ReminderSettings, StartupSettings } from "../../src/shared/api.ts";
 import type { CaptureResponse } from "../../src/shared/api.ts";
 export type {
   CaptureResponse, DayMoment, Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
@@ -281,6 +281,19 @@ export const api = {
     /** This PC only. null puts a setting back to its default. */
     save: (patch: AiSettingsPatch) => send<AiSettings>("PATCH", "/api/settings/ai", patch),
   },
+  /** When the journal nudge comes (null: never). */
+  reminders: {
+    get: () => call<ReminderSettings>("/api/settings/reminders"),
+    /** This PC only. */
+    save: (hours: number | null) => send<ReminderSettings>("PATCH", "/api/settings/reminders", { hours }),
+  },
+  /** Starting at sign-in to the computer. This PC only. */
+  startup: {
+    get: () => call<StartupSettings>("/api/startup"),
+    save: (on: boolean) => send<StartupSettings>("PATCH", "/api/startup", { on }),
+  },
+  /** The devices that can sign in. This PC only. */
+  devices: () => call<DevicesResponse>("/api/passkeys"),
   about: {
     get: () => call<AboutResponse>("/api/about"),
     check: () => send<AboutResponse>("POST", "/api/about/check", {}),

@@ -23,14 +23,20 @@ export function readPane(windowWidth = window.innerWidth): PaneState {
 /** The pane's state, and a way to change part of it (kept on this device from the first change). */
 export function usePane(): [PaneState, (patch: Partial<PaneState>) => void] {
   const [state, setState] = useState(() => readPane());
-  const [touched, setTouched] = useState(false);
+  // The width follows another window (Settings resets it from its own); open and maximized are each window's.
   useEffect(() => {
-    if (!touched) return;
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* private window: until the page reloads */ }
-  }, [state, touched]);
+    const hear = (e: StorageEvent) => {
+      if (e.key !== KEY && e.key !== null) return; // null: storage cleared
+      const { width } = readPane();
+      setState((s) => (s.width === width ? s : { ...s, width }));
+    };
+    window.addEventListener("storage", hear);
+    return () => window.removeEventListener("storage", hear);
+  }, []);
   const set = useCallback((patch: Partial<PaneState>) => {
-    setTouched(true);
     setState((s) => ({ ...s, ...patch }));
+    // Over what's stored, not this window's whole state: another window may have changed the rest.
+    try { localStorage.setItem(KEY, JSON.stringify({ ...readPane(), ...patch })); } catch { /* private window: until the page reloads */ }
   }, []);
   return [state, set];
 }

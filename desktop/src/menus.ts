@@ -11,10 +11,12 @@ export interface Item {
 }
 
 /** What a menu item asks of the page, sent as an event. Keep in step with web/src/desktop.ts. */
-export type PageCommand = "new-chat" | "settings" | "about" | "zoom-in" | "zoom-out" | "zoom-reset";
+export type PageCommand = "new-chat" | "zoom-in" | "zoom-out" | "zoom-reset" | `settings:${string}`;
 
 export interface AppMenuActions {
   page(command: PageCommand): void;
+  /** Opens the Settings window, on a category. */
+  settings(category?: string): void;
   journal(): void;
   openInBrowser(): void;
   showLog(): void;
@@ -27,8 +29,8 @@ export interface AppMenuActions {
  */
 export function appMenu(a: AppMenuActions, mac = false): Item[] {
   const shown = (accelerator: string): Item => ({ accelerator, registerAccelerator: false });
-  const about: Item = { label: "About llacer", click: () => a.page("about") };
-  const settings: Item = { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => a.page("settings") };
+  const about: Item = { label: "About llacer", click: () => a.settings("about") };
+  const settings: Item = { label: "Settings…", accelerator: "CmdOrCtrl+,", click: () => a.settings() };
   const quit: Item = { label: "Quit llacer", accelerator: "CmdOrCtrl+Q", click: () => a.quit() };
   return [
     ...(mac ? [{ label: "llacer", submenu: [about, { type: "separator" }, settings, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, quit] } satisfies Item] : []),
@@ -41,7 +43,7 @@ export function appMenu(a: AppMenuActions, mac = false): Item[] {
         ...(mac ? [] : [settings]),
         { label: "Open in browser", click: () => a.openInBrowser() },
         { type: "separator" },
-        { role: "close", label: "Close to tray" },
+        { role: "close", label: "Close window" },
         ...(mac ? [] : [quit]),
       ],
     },
@@ -69,6 +71,11 @@ export function appMenu(a: AppMenuActions, mac = false): Item[] {
     { label: "&Window", submenu: [{ role: "minimize" }, { role: "zoom", label: "Maximize", visible: mac }, ...(mac ? [{ role: "front" } satisfies Item] : [])] },
     { label: "&Help", role: "help", submenu: [{ label: "Show log", click: () => a.showLog() }, ...(mac ? [] : [about])] },
   ];
+}
+
+/** The category a Settings address names ("" for none), or null when it isn't one of Settings' addresses. */
+export function settingsCategory(url: string): string | null {
+  try { return /^\/settings(?:\/([a-z-]*))?$/.exec(new URL(url).pathname)?.slice(1).map((c) => c ?? "")[0] ?? null; } catch { return null; }
 }
 
 export interface ContextActions {

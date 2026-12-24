@@ -106,7 +106,7 @@ export class Worker {
     this.opts.engine.stop();
   }
 
-  /** Settings → AI changed: the engines read it again, and the web app hears what's ready now. */
+  /** Settings → Assistant changed: the engines read it again, and the web app hears what's ready now. */
   async reload(): Promise<void> {
     this.opts.engine.reload?.();
     await this.report();

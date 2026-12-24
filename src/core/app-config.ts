@@ -57,7 +57,7 @@ export interface AppConfig {
   calendar_ics?: string | string[];
   /** How often the calendar is read again, at most (minutes; default 15, at least 5). */
   calendar_refresh_minutes?: number;
-  /** The chat's Claude, set in Settings → AI (src/server/ai-settings.ts). A bad value reads as not set. */
+  /** The chat's Claude, set in Settings → Assistant (src/server/ai-settings.ts). A bad value reads as not set. */
   claude_model?: string;
   claude_effort?: string;
   api_model?: string;

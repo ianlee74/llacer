@@ -4,9 +4,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ContextResponse } from "./api.ts";
 import type { Route } from "./router.ts";
-import type { SettingsTab } from "./Settings.tsx";
 import { setChoice, useThemeChoice, type ThemeChoice } from "./theme.ts";
-import { canStep, DEFAULT as DEFAULT_ZOOM, setZoom, useZoom, zoomBy } from "./zoom.ts";
+import { IS_MAC } from "./zoom.ts";
 
 const VIEWS: { view: Route["view"]; label: string }[] = [
   { view: "today", label: "Today" },
@@ -71,29 +70,24 @@ export function LockButton({ ctx, onToggle }: { ctx: ContextResponse | null; onT
   );
 }
 
-const IS_MAC = typeof navigator !== "undefined" && /mac/i.test((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || "");
 export const MOD = IS_MAC ? "⌘" : "Ctrl";
-const pct = (level: number) => `${level} %`;
 const THEMES: [ThemeChoice, string][] = [["system", "System"], ["dark", "Dark"], ["light", "Light"]];
 
-/** This device's journal reminders (usePush). */
-interface Notifications { available: boolean; on: boolean; busy: boolean; toggle(): unknown }
-
 /**
- * The gear: what's kept on this device (theme, zoom, reminders), and the way to adding a phone, AI
- * settings, About and signing out. A dot: a new version is out.
+ * The gear: the theme, the lock and signing out at hand, and the way to everything else
+ * (Settings.tsx). A dot: a new version is out.
  */
-export function SettingsMenu({ update, notifications, onOpen, onAddDevice, onSignOut, passkey }: {
+export function SettingsMenu({ update, ctx, onLock, onOpen, onSignOut, passkey }: {
   update?: string;
-  notifications: Notifications;
-  onOpen(tab: SettingsTab): void;
-  /** On the PC, with remote access set up. */
-  onAddDevice?: () => void;
+  ctx: ContextResponse | null;
+  /** Locks private data, or asks to unlock it. */
+  onLock(): void;
+  /** Opens Settings (on a category). */
+  onOpen(category?: string): void;
   /** On a device signed in with a passkey. */
   onSignOut?: () => void;
   passkey?: string;
 }) {
-  const zoom = useZoom();
   const theme = useThemeChoice();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -121,34 +115,18 @@ export function SettingsMenu({ update, notifications, onOpen, onAddDevice, onSig
       </button>
       {open && (
         <div className="settings-menu" role="dialog" aria-label="Settings">
-          <p className="section-label">This device</p>
           <div className="settings-row">
             <span className="settings-name">Theme</span>
             <div className="seg" role="group" aria-label="Theme" ref={first}>
               {THEMES.map(([value, label]) => <button key={value} type="button" aria-pressed={theme === value} onClick={() => setChoice(value)}>{label}</button>)}
             </div>
           </div>
-          <div className="settings-row">
-            <span className="settings-name">Zoom</span>
-            <button type="button" className="iconbtn" onClick={() => zoomBy(-1)} disabled={!canStep(zoom, -1)} aria-label="Zoom out" title={`Zoom out (${MOD} −)`}>−</button>
-            <span className="settings-value" aria-live="polite">{pct(zoom)}</span>
-            <button type="button" className="iconbtn" onClick={() => zoomBy(1)} disabled={!canStep(zoom, 1)} aria-label="Zoom in" title={`Zoom in (${MOD} +)`}>+</button>
-            <button type="button" className="pill-btn" onClick={() => setZoom(DEFAULT_ZOOM)} disabled={zoom === DEFAULT_ZOOM} title={`Back to ${pct(DEFAULT_ZOOM)}`}>Reset</button>
-          </div>
-          <p className="settings-hint">{IS_MAC ? "Pinch or Ctrl + scroll, or ⌘ + / − / 0" : "Ctrl + scroll, or Ctrl + / − / 0"}</p>
-          {notifications.available && (
-            <div className="settings-row">
-              <span className="settings-name">Journal reminders</span>
-              <button type="button" className="pill-btn" aria-pressed={notifications.on} disabled={notifications.busy} onClick={() => void notifications.toggle()}
-                aria-label={notifications.on ? "Turn notifications off on this device" : "Turn notifications on for this device"}
-                title={notifications.on ? "This device gets journal reminders" : "Get journal reminders on this device, even with llacer closed"}>{notifications.on ? "On" : "Off"}</button>
-            </div>
-          )}
           <div className="settings-links">
-            {onAddDevice && <button type="button" className="btn-ghost" onClick={then(onAddDevice)} title="A passkey on a phone or laptop">Add a device…</button>}
-            <button type="button" className="btn-ghost" onClick={then(() => onOpen("ai"))}>AI settings…</button>
-            <button type="button" className="btn-ghost" onClick={then(() => onOpen("voice"))}>Voice…</button>
-            <button type="button" className="btn-ghost" onClick={then(() => onOpen("about"))}>{update ? `Update to ${update}…` : "About llacer…"}</button>
+            <button type="button" className="btn-ghost" onClick={then(() => onOpen())}>Settings…</button>
+            {update && <button type="button" className="btn-ghost" onClick={then(() => onOpen("about"))}>Update to {update}…</button>}
+            {ctx && ctx.private_tier !== "not set up" && (
+              <button type="button" className="btn-ghost" onClick={then(onLock)}>{ctx.private_tier === "unlocked" ? "Lock private data" : "Unlock private data…"}</button>
+            )}
             {onSignOut && <button type="button" className="btn-ghost" onClick={then(onSignOut)} title={passkey ? `Passkey: ${passkey}` : undefined}>Sign out</button>}
           </div>
         </div>

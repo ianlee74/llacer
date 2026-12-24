@@ -1,4 +1,4 @@
-// Settings → AI: the chat's models, effort, web use and API key, saved in the app folder. An
+// Settings → Assistant: the chat's models, effort, web use and API key, saved in the app folder. An
 // environment variable (or `--model`) wins over what's saved, so the web app shows it as fixed.
 // Changes apply to new conversations, without a restart.
 import { readAppConfig, writeAppConfig, type AppConfig } from "../core/app-config.ts";

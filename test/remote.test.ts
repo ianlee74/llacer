@@ -216,6 +216,12 @@ test("Settings and About: another device reads them, and changes nothing", async
     }
     assert.equal((await t.remote("/api/settings/ai", { method: "PATCH", body: { web: "off" }, cookie })).status, 404);
     assert.equal((await t.remote("/api/about", { method: "PATCH", body: { auto_check: false }, cookie })).status, 404);
+    const reminders = await t.remote("/api/settings/reminders", { cookie });
+    assert.deepEqual([reminders.status, reminders.data.editable], [200, false], "the reminder's hours: to look at");
+    assert.equal((await t.remote("/api/settings/reminders", { method: "PATCH", body: { hours: null }, cookie })).status, 404);
+    for (const [method, p] of [["GET", "/api/startup"], ["PATCH", "/api/startup"], ["GET", "/api/passkeys"]]) {
+      assert.equal((await t.remote(p, { method, cookie, body: method === "PATCH" ? { on: true } : undefined })).status, 404, `${method} ${p}`);
+    }
     for (const p of ["/api/about/check", "/api/about/install"]) assert.equal((await t.remote(p, { body: {}, cookie })).status, 404);
   } finally {
     await t.close();

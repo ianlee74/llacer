@@ -250,9 +250,10 @@ Built. Notes from building it:
 - Add `/mcp` (Streamable HTTP) to the server, with per-conversation tokens and policy enforcement.
 - Engine interface. ClaudeCodeEngine runs against `/mcp`.
 - Scaffold `web/` (Vite, React, TS), using the design doc's theme tokens and fonts as CSS variables.
-- Theme is System, Dark or Light in the top bar's Settings (gear) menu. It sets `data-theme` on `<html>` (none
+- Theme is System, Dark or Light in the top bar's gear menu and in Settings → Appearance
+  ([decision](decisions/design-d4-settings.md)). It sets `data-theme` on `<html>` (none
   for system), is remembered per device (`llacer.theme`), and the desktop window buttons follow it.
-- The same menu sets the zoom (80–150 %; Ctrl + scroll, Ctrl + / − / 0),
+- Settings → Appearance sets the zoom (80–150 %; Ctrl + scroll, Ctrl + / − / 0),
   remembered per device (`llacer.zoom`); over a drawing, Ctrl + scroll zooms the drawing.
 - Add `llacer serve`, which serves `web/dist` and the API. Use `vite dev` with a proxy during development.
 - **Verify:** an Ask round trip with the fake `claude` and with the real CLI. The UI's Unlock now also
@@ -432,7 +433,7 @@ Built. Notes from building it:
   - **Terminal:** `llacer passkey add` draws it with half blocks (two rows per line, about 45×23
     characters), black on white with ANSI 256 colors whatever the theme. Only on a terminal:
     piped output and `--no-qr` print just the link.
-  - **The PC's web app:** an "Add a device" button (on 127.0.0.1, when remote access is set up)
+  - **The PC's web app:** an "Add a device" button in Settings → Devices (on 127.0.0.1, when remote access is set up)
     calls `POST /api/passkeys/link`, which is local only like `/signin` (404 from the HTTPS name,
     even signed in), needs the launch-link cookie and the `x-llacer` header, and answers
     `no-store`. The link lives only in the dialog's state and is never logged; the service worker

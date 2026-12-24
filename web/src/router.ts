@@ -2,7 +2,7 @@
 // lands in the same place. `llacer serve` answers every path without a file extension, and
 // anything under /explore/, with index.html.
 //
-//   /                          Today
+//   /                          the view picked in Settings → General (Today, unless changed)
 //   /assistant                 the Assistant, on a phone (on a wide screen it's a pane beside every view)
 //   /explore                   Explore: the river
 //   /explore/river[/<year>]    the river, a year opened
@@ -29,8 +29,10 @@
 //   /health/trends[?range=N]   trends over the last N days (7, 30, 90 or 365)
 //   /health/foods[/<slug>]     the food library, a food opened
 //   /health/goals              goals and how they're going
+//   /settings[/<category>]     Settings (Settings.tsx); in the desktop app, a window of its own
 //   /health/plan               plans: meals, vitamins, medications and workouts on a schedule
 import { useCallback, useEffect, useState } from "react";
+import { startView } from "./prefs.ts";
 
 export type Lens = "river" | "timeline" | "graph" | "people" | "places" | "tags" | "family";
 export const LENSES: Lens[] = ["river", "timeline", "graph", "people", "places", "tags", "family"];
@@ -53,6 +55,7 @@ export const HEALTH_RANGES = [7, 30, 90, 365] as const;
 export type Route =
   | { view: "assistant" }
   | { view: "today"; date?: string }
+  | { view: "settings"; category?: string }
   | { view: "projects"; project?: string; tab?: WorkTab; week?: string }
   | { view: "health"; tab?: HealthTab; date?: string; food?: string; range?: number }
   | { view: "explore"; lens?: Lens; year?: number; sel?: Selection; path?: [string, string]; zoom?: Zoom; at?: string; filter?: TimelineFilter;
@@ -90,6 +93,7 @@ export function parseRoute(pathname: string, search = ""): Route {
     return { view: "health" };
   }
   if (parts[0] === "assistant") return { view: "assistant" };
+  if (parts[0] === "settings") return { view: "settings", category: parts[1] };
   if (parts[0] !== "explore") return { view: "today" };
   const q = new URLSearchParams(search);
   const lensQ = q.get("lens") as Lens | null;
@@ -140,6 +144,7 @@ export function selectIn(r: ExploreRoute, sel: Selection): ExploreRoute {
 
 export function formatRoute(r: Route): string {
   if (r.view === "assistant") return "/assistant";
+  if (r.view === "settings") return r.category ? `/settings/${encodeURIComponent(r.category)}` : "/settings";
   if (r.view === "today") return r.date ? `/today/${r.date}` : "/today";
   if (r.view === "projects") {
     if (!r.project) return "/projects";
@@ -179,11 +184,14 @@ export function formatRoute(r: Route): string {
   return qs ? `${p}?${qs}` : p;
 }
 
+/** The address's route; without one, the view the app opens on here. */
+const here = (): Route => (location.pathname === "/" ? { view: startView.read() } : parseRoute(location.pathname, location.search));
+
 /** The current route, and a way to go somewhere (a new history entry, so Back works). */
 export function useRoute(): [Route, (r: Route, opts?: { replace?: boolean }) => void] {
-  const [route, setRoute] = useState<Route>(() => parseRoute(location.pathname, location.search));
+  const [route, setRoute] = useState<Route>(here);
   useEffect(() => {
-    const onPop = () => setRoute(parseRoute(location.pathname, location.search));
+    const onPop = () => setRoute(here());
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
