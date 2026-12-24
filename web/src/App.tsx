@@ -1,6 +1,7 @@
 // The app: the shell around every view (Shell.tsx), and what the views share: the chats, what's
 // typed in them, the voice, the lock and the dialogs. The Assistant (Assistant.tsx) is a pane beside
-// the view, to resize, hide or maximize (pane.ts), or a view of its own on a phone. "Jump or ask" in
+// the view, to resize, hide or maximize (pane.ts), or a view of its own on a phone, which has a shell and
+// a shorter set of screens of its own (phone/; docs/decisions/design-d4-phone.md). "Jump or ask" in
 // the top bar (AskBox.tsx) opens things in Explore and asks in the chat that's open there.
 // Any chat journals by itself (journal.ts), so "new entry" anywhere just means typing in it; the
 // journal nudge's check-in opens on Today. An idea starts a chat with llacer's question as the first bubble, and sends nothing until it's answered.
@@ -10,7 +11,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import { api, NotSignedIn, type ContextResponse, type ConversationInfo, type Opening, type SearchHit, type Suggestion } from "./api.ts";
 import { newId, useChat, type Reply } from "./chat.ts";
-import { Assistant, AssistantStrip, PaneIcon } from "./Assistant.tsx";
+import { Assistant, AssistantStrip, Composer, PaneIcon } from "./Assistant.tsx";
 import { AskBox } from "./AskBox.tsx";
 import { useDrafts } from "./drafts.ts";
 import { JournalContext, useJournalState, type Card, type Journal } from "./journal.ts";
@@ -19,17 +20,14 @@ import { usePane } from "./pane.ts";
 import { PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { VaultPicker, VaultsProvider } from "./Vaults.tsx";
 import type { ConversationListProps } from "./Conversations.tsx";
-import { Settings } from "./Settings.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { RefsProvider, type LinkTarget } from "./Markdown.tsx";
 import type { OrbState } from "./Orb.tsx";
 import { canSpeak, Listener, listenProblem, needsVoiceSetup, speakLimit, useListensWith, useReadAloud, useReadPrivate } from "./speech.ts";
 import { VoiceMode, type VoiceLayout } from "./VoiceMode.tsx";
 import { useVoiceSettings } from "./voiceSetup.ts";
-import { Explore } from "./Explore.tsx";
 import { Today } from "./Today.tsx";
-import { newCheckIn, newDiscussion, storeCheckIn, storedCheckIn, type OpenCheckIn } from "./work/CheckIn.tsx";
-import { Work } from "./work/Work.tsx";
+import { CHECK_IN, newCheckIn, newDiscussion, storeCheckIn, storedCheckIn, type OpenCheckIn } from "./work/CheckIn.tsx";
 import { Health } from "./Health.tsx";
 import { SearchPalette } from "./Search.tsx";
 import { closeStaleNudges, takeShared, usePush } from "./push.ts";
@@ -38,10 +36,16 @@ import { ConversationContext } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
 import { Shell } from "./Shell.tsx";
 import { LockButton, MOD, SettingsMenu, TopBar } from "./TopBar.tsx";
-import { Research } from "./Research.tsx";
-import { Spine } from "./Spine.tsx";
 import { inDesktopApp, openSettingsWindow, usePageCommands } from "./desktop.ts";
 import { PHONE, useKeepUnlocked, useMedia } from "./hooks.ts";
+import { useDesktopViews, useSettings } from "./lazyViews.ts";
+import { LoadPart } from "./LoadPart.tsx";
+import { useBackCloses } from "./phone/back.ts";
+import { More } from "./phone/More.tsx";
+import { leftOut, OnDesktop } from "./phone/OnDesktop.tsx";
+import { PhonePeople } from "./phone/People.tsx";
+import { goBack, PhoneShell } from "./phone/PhoneShell.tsx";
+import { PhoneProjects } from "./phone/Projects.tsx";
 import { timeStrip } from "./prefs.ts";
 import { tellOthers, useOthers } from "./sync.ts";
 import { useZoomInput, zoomBy } from "./zoom.ts";
@@ -84,8 +88,8 @@ export function App() {
   const askInput = useRef<HTMLTextAreaElement>(null);
   const autoOpened = useRef(new Set<string>());
   const [route, go] = useRoute();
-  /** Picking the other end of a path from this topic. */
-  const [search, setSearch] = useState<{ pathFrom: string } | null>(null);
+  /** Search is open: a phone's "Jump to…", or picking the other end of a path from this topic. */
+  const [search, setSearch] = useState<{ pathFrom?: string } | null>(null);
   /** A maximized Assistant: what's opened beside the chat. */
   const [aside, setAside] = useState<LinkTarget | null>(null);
   /** The history (null until loaded). */
@@ -96,6 +100,9 @@ export function App() {
   const [checkIn, setCheckIn] = useState<OpenCheckIn | null>(storedCheckIn);
   const wide = useMedia(WIDE);
   const phone = useMedia(PHONE);
+  useLayoutEffect(() => { document.documentElement.classList.toggle("phone", phone); }, [phone]);
+  const desktop = useDesktopViews(!phone);
+  const settings = useSettings(!phone || route.view === "settings");
   const roomForSpine = useMedia(SPINE);
   const hovers = useMedia("(hover: hover)");
   const stripOnHover = timeStrip.use() === "hover" && hovers;
@@ -124,8 +131,8 @@ export function App() {
   // Research is this PC's: it reads folders here, and a phone has no room for it.
   const canResearch = !phone && !!ctx?.research;
   useEffect(() => {
-    if (ctx && !canResearch && route.view === "research") go({ view: "today" }, { replace: true });
-  }, [ctx, canResearch, route.view, go]);
+    if (ctx && !phone && !canResearch && route.view === "research") go({ view: "today" }, { replace: true });
+  }, [ctx, phone, canResearch, route.view, go]);
 
   const journalRef = useRef<Journal | null>(null);
   const chat = useChat({
@@ -148,8 +155,8 @@ export function App() {
   }, [phone, go, setPane]);
   // A phone's address for it, on a wide screen (a link, or the window got wider): the pane, beside Today.
   useEffect(() => {
-    if (phone || route.view !== "assistant") return;
-    setPane({ open: true });
+    if (phone || (route.view !== "assistant" && route.view !== "more")) return;
+    if (route.view === "assistant") setPane({ open: true });
     go({ view: "today" }, { replace: true });
   }, [phone, route.view, go, setPane]);
   // Going somewhere uncovers it (but not to Settings and back).
@@ -225,7 +232,9 @@ export function App() {
       const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
       if (((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") || (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
         e.preventDefault();
-        (askInput.current ?? composer.current)?.focus();
+        const box = askInput.current ?? composer.current;
+        if (box) box.focus();
+        else setSearch({});
         return;
       }
       if (e.altKey || document.querySelector('[aria-modal="true"]')) return;
@@ -302,8 +311,8 @@ export function App() {
   const reading = useReadAloud(voiceOpen || !aloud ? null : `${aloud.key}#${aloud.n}`, aloudReply?.text ?? "", aloudReply?.done ?? false,
     { limit: speakLimit(aloudReply, items, readPrivate) });
 
-  /** Sends a message: in the conversation showing, or (`fresh`) in a new one. */
-  const sendText = useCallback(async (text: string, opts: { voice?: boolean; fresh?: boolean; photos?: string[] } = {}) => {
+  /** Sends a message: in the conversation showing, or (`fresh`) in a new one (with this id). */
+  const sendText = useCallback(async (text: string, opts: { voice?: boolean; fresh?: boolean | string; photos?: string[] } = {}) => {
     drafts.setPlaceholder(chatRef.current.currentId, undefined);
     if (opts.fresh) setAside(null);
     const key = await chat.send(text, opts);
@@ -345,6 +354,19 @@ export function App() {
    * "Check in": in Today's side panel, beside the journal. One already open today just shows.
    */
   const journalToday = useCallback(() => {
+    // A phone has no room beside the journal: there it's a chat in the Assistant.
+    if (phone) {
+      const open = storedCheckIn();
+      const known = open && !open.title && (chatRef.current.threads[open.id] || !conversationsRef.current || conversationsRef.current.some((c) => c.id === open.id));
+      if (known) chatRef.current.open(open.id);
+      else {
+        const id = newId();
+        storeCheckIn({ id, date: newCheckIn(id).date });
+        void sendText(CHECK_IN, { fresh: id });
+      }
+      showAssistant();
+      return;
+    }
     go({ view: "today" });
     setCheckIn((open) => {
       if (open && !open.title && storedCheckIn()?.id === open.id) return open;
@@ -352,13 +374,16 @@ export function App() {
       storeCheckIn(next);
       return next;
     });
-  }, [go]);
-  /** A talk about a flagged entry (its ⚑ on Today), in the check-in's panel. */
+  }, [go, phone, sendText, showAssistant]);
+  const conversationsRef = useRef(conversations);
+  conversationsRef.current = conversations;
+  /** A talk about a flagged entry (its ⚑ on Today), in the check-in's panel; on a phone, a chat. */
   const discuss = useCallback((opening: Opening, title: string) => {
+    if (phone) { openWith(opening); return; }
     const next = newDiscussion(newId(), opening, title);
     storeCheckIn(next);
     setCheckIn(next);
-  }, []);
+  }, [phone, openWith]);
   // Once the check-in has sent its first message, it mustn't send it again (Today remounting),
   // and once it's shown, a remount reads it back from the server.
   useEffect(() => {
@@ -408,6 +433,13 @@ export function App() {
     if (!text.trim() && !ids.length) return;
     drafts.clear(chat.currentId);
     void sendText(text, { photos: ids });
+  }
+  /** Written in a phone's ask bar, on Today: sent, and on to the answer. */
+  function submitThere() {
+    const { text, photos } = drafts.of(chat.currentId);
+    if (photos.some((a) => !a.id && !a.error) || (!text.trim() && !photos.some((a) => a.id))) return;
+    submit();
+    showAssistant();
   }
 
   // --- Talking: tap the composer's orb to dictate, or hold it for voice mode ------------------
@@ -495,6 +527,17 @@ export function App() {
     setSignedIn(false);
   }
 
+  function closeEditing() {
+    if (editing) journal.noted({ tool: "edit_entry", change: "updated", ref: { kind: "entry", id: editing.card.id } });
+    setEditing(null);
+  }
+  // A phone's Back closes these before it leaves the view, the last one opened first.
+  useBackCloses(phone && voiceOpen, () => setVoiceOpen(false));
+  useBackCloses(phone && !!peek, () => setPeek(null));
+  useBackCloses(phone && !!search, () => setSearch(null));
+  useBackCloses(phone && !!editing, closeEditing);
+  useBackCloses(phone && !!unlockAsk, () => setUnlockAsk(null));
+
   const notifications = usePush(setNotice, !!ctx);
   // A pushed nudge that's over (journaled since) shouldn't stay in the phone's notifications.
   useEffect(() => { if (ctx) void closeStaleNudges(!!ctx.nudges?.some((n) => n.kind === "journal")).catch(() => {}); }, [ctx]);
@@ -546,6 +589,13 @@ export function App() {
     if (about && !drafts.has(chat.currentId)) drafts.setText(chat.currentId, `About “${about}”: `);
     showAssistant(true);
   }
+  /** A new entry about a project, from a phone's Projects: llacer asks, and files the answer under it. */
+  function writeAbout(p: { slug: string; title: string }) {
+    openWith({
+      ask: `What happened on ${p.title}?`,
+      context: `The user tapped "Write an entry" on the project ${p.title} (projects topic "${p.slug}"). Journal their answer as a work entry with project "${p.slug}", unless it's plainly about something else.`,
+    });
+  }
   function openChat(id: string) {
     if (id !== chat.currentId) setAside(null);
     if (checkIn?.id === id) closeCheckIn(); // it carries on here, not in both places
@@ -586,7 +636,7 @@ export function App() {
   const reloadKey = ctx ? `${ctx.private_tier}:${ctx.counts.entries}:${ctx.counts.topics}:${ctx.selection?.join(",") ?? ""}` : "";
 
   const askBox = (
-    <AskBox inputRef={askInput} hint={phone ? undefined : `${MOD} K`} onAsk={(text) => askThere(text)} onJump={jumped} onUnlock={() => setUnlockAsk({})} />
+    <AskBox inputRef={askInput} hint={`${MOD} K`} onAsk={(text) => askThere(text)} onJump={jumped} onUnlock={() => setUnlockAsk({})} />
   );
   const banners = (
     <>
@@ -595,12 +645,16 @@ export function App() {
     </>
   );
   const chatId = chat.currentId;
+  const composing = {
+    draft: drafts.of(chatId), onDraft: (text: string) => drafts.setText(chatId, text), inputRef: composer, transcript, listening, onVoice: openVoice, busy,
+    onFiles: (files: File[]) => void drafts.addPhotos(chatId, files), onDropPhoto: (key: string) => drafts.dropPhoto(chatId, key),
+    orb: { state: orbState, title: orbState === "muted" ? listenProblem() ?? undefined : undefined, onTap: tapOrb },
+  };
   const assistant = (
-    <Assistant chat={chat} history={convList} onRefreshHistory={loadConversations} madePrivate={madePrivate}
+    <Assistant chat={chat} {...composing} history={convList} onRefreshHistory={loadConversations} madePrivate={madePrivate}
       phone={phone} maximized={pane.maximized} onMaximize={(maximized) => setPane({ maximized })} onHide={() => setPane({ open: false, maximized: false })} onNew={newChat}
-      onVoice={openVoice} orb={{ state: orbState, title: orbState === "muted" ? listenProblem() ?? undefined : undefined, onTap: tapOrb }} transcript={transcript} listening={listening} voiceSlot={setVoiceSlot} inCall={voiceOpen && voiceLayout === "pane"}
-      draft={drafts.of(chatId)} onDraft={(text) => drafts.setText(chatId, text)} onSend={submit}
-      onFiles={(files) => drafts.addPhotos(chatId, files)} onDropPhoto={(key) => drafts.dropPhoto(chatId, key)} inputRef={composer}
+      onLock={ctx && ctx.private_tier !== "not set up" ? () => void toggleLock() : undefined} voiceSlot={setVoiceSlot} inCall={voiceOpen && voiceLayout === "pane"}
+      onSend={submit}
       suggestions={suggestions} onSuggestion={startIdea} unlockedNow={isUnlocked} onUnlock={(reason) => setUnlockAsk({ reason })}
       banner={engine && !engine.ok && !offline && (engine.api
         ? <div className="banner off" role="status">⚠ Claude Code isn't available: {engine.reason} llacer can use API credits instead ({engine.api.model}); it asks first, in each conversation.</div>
@@ -622,61 +676,81 @@ export function App() {
       }} />
   );
 
+  const wideViews = desktop.it;
+  const manageVaults = isLocal && (ctx?.vaults?.length ?? 0) > 0 ? () => openSettings("vaults") : undefined;
+  const today = route.view === "today" && (
+    <Today date={route.date} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} onCheckIn={journalToday} onDiscuss={discuss}
+      checkIn={checkIn} onCloseCheckIn={closeCheckIn} onTurnDone={() => { void refresh(); loadConversations(); }}
+      onAssistant={openChat}
+      unlocked={isUnlocked} onSignedOut={() => setSignedIn(false)} onWrite={write}
+      onUnlock={() => setUnlockAsk({ reason: "Today leaves private entries out while they're locked." })}
+      phone={phone ? { ask: <Composer {...composing} phone onSend={submitThere} ask="Tell me what happened…" />, show: route.show, nudge: nudgeUi } : undefined} />
+  );
+  const health = route.view === "health" && (
+    <Health tab={route.tab} date={route.date} food={route.food} range={route.range} go={go} reloadKey={reloadKey} phone={phone}
+      onAsk={(text, photos) => askThere(text, { fresh: true, photos })} />
+  );
+  /** What a phone shows at the route (phone/). */
+  function phoneView() {
+    const left = leftOut(route);
+    if (left) return <OnDesktop what={left.what} toLabel={left.toLabel} onGo={() => go(left.to, { replace: true })} narrow={isLocal} />;
+    if (route.view === "assistant") return assistant;
+    if (route.view === "projects") return <PhoneProjects project={route.project} tab={route.tab} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} onWrite={writeAbout} />;
+    if (route.view === "explore") {
+      return <PhonePeople route={route} go={go} reloadKey={reloadKey} onPathFrom={(slug) => setSearch({ pathFrom: slug })} onAsk={(text) => askThere(text)}
+        onUnlock={() => setUnlockAsk({ reason: "Private entries are left out while they're locked." })} />;
+    }
+    if (route.view === "more") {
+      return <More ctx={ctx} go={go} onLock={() => void toggleLock()} onSettings={openSettings} onSignOut={ctx?.access.where === "remote" ? () => void signOut() : undefined}
+        vaults={(ctx?.vaults?.length ?? 0) > 1 && <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={manageVaults} />} />;
+    }
+    return today || health;
+  }
+
   return (
     <VaultsProvider ctx={ctx}>
     <JournalContext.Provider value={journal}>
     <RefsProvider onOpen={openChip}>
-      {route.view === "settings" ? (
-        <Settings ctx={ctx} category={route.category} onCategory={(category, replace) => go({ view: "settings", category }, { replace })}
+      {route.view === "settings" ? (settings.it ? (
+        <settings.it.Settings ctx={ctx} category={route.category} onCategory={(category, replace) => go({ view: "settings", category }, { replace })}
           onClose={() => go(beforeSettings.current, { replace: true })} onChanged={vaultsChanged}
           notifications={notifications} paneWidth={pane.width} setPaneWidth={(width) => setPane({ width })} signOut={() => void signOut()} banner={banners} />
+      ) : <LoadPart failed={settings.failed} />) : phone ? (
+      <PhoneShell route={route} go={go} above={banners}
+        marks={{ today: journalNudge && journalNudge.title, assistant: chat.unseenIds.length > 0 ? "New reply" : undefined }}
+        bar={{ onSearch: () => setSearch({}), lock: <LockButton ctx={ctx} onToggle={() => void toggleLock()} />, back: (otherwise) => goBack(go, otherwise) }}>
+        {phoneView()}
+      </PhoneShell>
       ) : (
       <Shell view={route.view}
         top={(
-          <TopBar route={route} go={go} covered={covered} onUncover={() => setPane({ maximized: false })}
-            assistant={phone ? { unseen: chat.unseenIds.length > 0 } : undefined} research={canResearch ? ctx.research!.waiting : undefined} ask={!phone && askBox}>
-            <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={isLocal && (ctx?.vaults?.length ?? 0) > 0 ? () => openSettings("vaults") : undefined} />
+          <TopBar route={route} go={go} covered={covered} onUncover={() => setPane({ maximized: false })} research={canResearch ? ctx.research!.waiting : undefined} ask={askBox}>
+            <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={manageVaults} />
             {nudgeUi}
             <LockButton ctx={ctx} onToggle={() => void toggleLock()} />
             <SettingsMenu update={ctx?.update} ctx={ctx} onLock={() => void toggleLock()} onOpen={openSettings}
               onSignOut={ctx?.access.where === "remote" ? () => void signOut() : undefined} passkey={ctx?.access.where === "remote" ? ctx.access.passkey : undefined} />
-            {!phone && (
-              <button type="button" className="bar-btn pane-toggle" onClick={keys.current.toggle} aria-pressed={pane.open} aria-label="Assistant pane"
-                title={`${pane.open ? "Hide" : "Show"} the assistant (${MOD} J)`}><PaneIcon /></button>
-            )}
+            <button type="button" className="bar-btn pane-toggle" onClick={keys.current.toggle} aria-pressed={pane.open} aria-label="Assistant pane"
+              title={`${pane.open ? "Hide" : "Show"} the assistant (${MOD} J)`}><PaneIcon /></button>
           </TopBar>
         )}
-        above={(
-          <>
-            {banners}
-            {phone && route.view !== "assistant" && askBox}
-          </>
-        )}
-        pane={!phone && pane.open && assistant} paneWidth={pane.width} maximized={pane.maximized} onPaneWidth={(width) => setPane({ width })}
-        strip={!phone && <AssistantStrip chats={chat.tabs.length} unseen={chat.unseenIds.length > 0} busy={chat.busyIds.length > 0} onShow={() => showAssistant(true)} />}
-        spine={roomForSpine && <Spine reloadKey={reloadKey} route={route} go={go} />} spineOnHover={stripOnHover}>
-      {phone && route.view === "assistant" && assistant}
-      {route.view === "today" && (
-        <Today date={route.date} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} onCheckIn={journalToday} onDiscuss={discuss}
-          checkIn={checkIn} onCloseCheckIn={closeCheckIn} onTurnDone={() => { void refresh(); loadConversations(); }}
-          onAssistant={openChat}
-          unlocked={isUnlocked} onSignedOut={() => setSignedIn(false)} onWrite={write}
-          onUnlock={() => setUnlockAsk({ reason: "Today leaves private entries out while they're locked." })} />
+        above={banners}
+        pane={pane.open && assistant} paneWidth={pane.width} maximized={pane.maximized} onPaneWidth={(width) => setPane({ width })}
+        strip={<AssistantStrip chats={chat.tabs.length} unseen={chat.unseenIds.length > 0} busy={chat.busyIds.length > 0} onShow={() => showAssistant(true)} />}
+        spine={roomForSpine && wideViews && <wideViews.Spine reloadKey={reloadKey} route={route} go={go} />} spineOnHover={stripOnHover}>
+      {route.view === "today" && today}
+      {(route.view === "projects" || route.view === "research" || route.view === "explore") && !wideViews && <LoadPart failed={desktop.failed} />}
+      {route.view === "projects" && wideViews && (
+        <wideViews.Work project={route.project} tab={route.tab} week={route.week} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} />
       )}
-      {route.view === "projects" && (
-        <Work project={route.project} tab={route.tab} week={route.week} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} />
-      )}
-      {route.view === "research" && canResearch && (
-        <Research reloadKey={`${ctx.private_tier}:${editing ? "editing" : ""}`} onChanged={() => void refresh()} onSettings={() => openSettings("research")}
+      {route.view === "research" && canResearch && wideViews && (
+        <wideViews.Research reloadKey={`${ctx.private_tier}:${editing ? "editing" : ""}`} onChanged={() => void refresh()} onSettings={() => openSettings("research")}
           onEdit={(f) => setEditing({ card: { key: f.id, id: f.id, title: f.title, facts: f.facts, private: f.private }, n: 0 })}
           onUnlock={() => setUnlockAsk({ reason: "Research shows private finds while they're unlocked." })} />
       )}
-      {route.view === "health" && (
-        <Health tab={route.tab} date={route.date} food={route.food} range={route.range} go={go} reloadKey={reloadKey}
-          onAsk={(text, photos) => askThere(text, { fresh: true, photos })} />
-      )}
-      {route.view === "explore" && (
-        <Explore route={route} go={go} reloadKey={reloadKey}
+      {route.view === "health" && health}
+      {route.view === "explore" && wideViews && (
+        <wideViews.Explore route={route} go={go} reloadKey={reloadKey}
           onPathFrom={(slug) => setSearch({ pathFrom: slug })}
           onInterview={interviewAbout}
           onAsk={(text) => askThere(text)}
@@ -690,19 +764,19 @@ export function App() {
         <VoiceMode items={items} chatId={chat.currentId} said={() => Object.values(chatRef.current.threads).flatMap((t) => t.items.slice(t.sealed ?? 0))} send={chat.send}
           layout={voiceLayout} onLayout={phone ? undefined : setVoiceFull}
           onClose={() => setVoiceOpen(false)} onOpen={voiceLayout === "full" ? peekChip : openChip}
-          onMention={covered ? undefined : followMention} />, voiceHost)}
+          onMention={covered || phone ? undefined : followMention} />, voiceHost)}
       {peek && (
         <PeekSheet key={peek.n ?? 0} target={peek.target} label={peek.label} onClose={() => setPeek(null)}
           onUnlock={() => setUnlockAsk({ then: () => setPeek((p) => (p ? { ...p, n: (p.n ?? 0) + 1 } : p)) })}
-          onExplore={() => explore({ view: "explore", sel: { kind: peek.target.kind, id: peek.target.id } })} />
+          openLabel={phone ? "Open the record" : undefined} onExplore={() => explore({ view: "explore", sel: { kind: peek.target.kind, id: peek.target.id } })} />
       )}
       {search && (
-        <SearchPalette title="Path to… (a person, place or other topic)" topicsOnly
+        <SearchPalette title={search.pathFrom ? "Path to… (a person, place or other topic)" : "Jump to…"} topicsOnly={!!search.pathFrom}
           onPick={picked} onClose={() => setSearch(null)} onUnlock={() => { setSearch(null); setUnlockAsk({}); }} />
       )}
       {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} vaults={ctx?.vaults} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} onProgress={() => void refresh()} />}
       {editing && !(unlockAsk && editing.n) && (
-        <JournalEditor key={editing.n} id={editing.card.id} title={editing.card.title} onClose={() => { setEditing(null); journal.noted({ tool: "edit_entry", change: "updated", ref: { kind: "entry", id: editing.card.id } }); }}
+        <JournalEditor key={editing.n} id={editing.card.id} title={editing.card.title} onClose={closeEditing}
           onUnlock={() => setUnlockAsk({ reason: "This entry is private.", then: () => setEditing((e) => e && { ...e, n: e.n + 1 }) })} />
       )}
     </RefsProvider>

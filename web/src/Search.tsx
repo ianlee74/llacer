@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, type SearchHit, type SearchResponse } from "./api.ts";
 import { TYPE_NAMES } from "./Dialogs.tsx";
+import { PHONE, useMedia } from "./hooks.ts";
 import { dateLabel } from "./Record.tsx";
 import { VaultDot } from "./Vaults.tsx";
 
@@ -11,6 +12,7 @@ const TYPED = new Set(["people", "places", "orgs", "projects", "pets"]);
 export function SearchPalette({ title, topicsOnly, onPick, onClose, onUnlock }: {
   title?: string; topicsOnly?: boolean; onPick(hit: SearchHit): void; onClose(): void; onUnlock?: () => void;
 }) {
+  const phone = useMedia(PHONE);
   const [q, setQ] = useState("");
   const [res, setRes] = useState<SearchResponse | null>(null);
   const [active, setActive] = useState(0);
@@ -44,7 +46,7 @@ export function SearchPalette({ title, topicsOnly, onPick, onClose, onUnlock }: 
           <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={key} type="search" enterKeyHint="go"
             placeholder={title ?? "Jump to a person, place, entry or date…"} aria-label={title ?? "Search"} role="combobox"
             aria-expanded={hits.length > 0} aria-controls="palette-list" aria-activedescendant={hits.length ? `hit-${active}` : undefined} />
-          <button type="button" className="kbd" onClick={onClose}>Esc</button>
+          <button type="button" className="kbd" onClick={onClose}>{phone ? "Close" : "Esc"}</button>
         </div>
         <ul id="palette-list" role="listbox" className="palette-list">
           {hits.map((h, i) => (

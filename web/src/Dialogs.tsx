@@ -415,7 +415,7 @@ export function UnlockDialog({ reason, start, access, vaults = [], onClose, onUn
 export const TYPE_NAMES: Record<string, string> = { people: "Person", places: "Place", orgs: "Organization", projects: "Project", pets: "Pet" };
 
 /** A quick look at what a chip points to; "Open in Explore" shows the full record. */
-export function PeekSheet({ target, label, onClose, onUnlock, onExplore }: { target: LinkTarget; label: string; onClose(): void; onUnlock(): void; onExplore(): void }) {
+export function PeekSheet({ target, label, onClose, onUnlock, onExplore, openLabel = "Open in Explore" }: { target: LinkTarget; label: string; onClose(): void; onUnlock(): void; onExplore(): void; openLabel?: string }) {
   const [peek, setPeek] = useState<Peek | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -444,7 +444,7 @@ export function PeekSheet({ target, label, onClose, onUnlock, onExplore }: { tar
       {peek && !peek.text && !peek.locked && <p className="muted">Nothing written here yet.</p>}
       <div className="row">
         <button type="button" className="btn-ghost" onClick={onClose}>Close</button>
-        {!error && <button type="button" className="btn-primary" onClick={onExplore}>Open in Explore</button>}
+        {!error && <button type="button" className="btn-primary" onClick={onExplore}>{openLabel}</button>}
       </div>
     </Modal>
   );

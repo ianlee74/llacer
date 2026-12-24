@@ -77,7 +77,7 @@
 .theme-look i:nth-child(3) { width: 74%; height: 6px; background: var(--b); }
 .theme-look i:nth-child(4) { width: 34%; height: 14px; border-radius: 7px; margin-top: auto; background: #D84E76; }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (hover: none) and (pointer: coarse) and (max-device-height: 499px), (hover: none) and (pointer: coarse) and (max-device-width: 499px) {
   .set-top { padding: 0 20px; }
   .set-back { min-height: 44px; }
   .set-body { --tile-gap: 8px; }

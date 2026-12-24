@@ -573,10 +573,11 @@ test("service: a sign-in task that runs llacer serve as the user, with no time l
 
 test("PWA service worker: caches the shell, never the API; offline navigation gets the cached app", async () => {
   const source = readFileSync(new URL("../web/sw.js", import.meta.url), "utf8")
-    .replace("__LLACER_VERSION__", "v1").replace("__LLACER_SHELL__", JSON.stringify(["/", "/assets/index-1.js", "/manifest.webmanifest"]));
+    .replace("__LLACER_VERSION__", "v1").replace("__LLACER_SHELL__", JSON.stringify(["/", "/assets/index-1.js", "/manifest.webmanifest"])).replace("__LLACER_DESKTOP__", JSON.stringify(["/assets/desktop-1.js"]));
   const stored = new Map<string, string>();
   const cache = {
     addAll: async (urls: string[]) => { for (const u of urls) stored.set(u, `cached ${u}`); },
+    add: async (u: string) => { stored.set(u, `cached ${u}`); },
     match: async (req: any) => stored.get(typeof req === "string" ? req : new URL(req.url).pathname),
     put: async (req: any, res: any) => { stored.set(new URL(req.url).pathname, `cached ${await res.text()}`); },
   };
@@ -604,7 +605,9 @@ test("PWA service worker: caches the shell, never the API; offline navigation ge
     return responded === undefined ? undefined : await responded;
   };
   await run("install", {});
-  assert.deepEqual([...stored.keys()], ["/", "/assets/index-1.js", "/manifest.webmanifest"]);
+  assert.deepEqual([...stored.keys()], ["/", "/assets/index-1.js", "/manifest.webmanifest"], "what only a wide window loads isn't fetched");
+  await run("message", { data: { type: "keep-desktop" } });
+  assert.ok(stored.has("/assets/desktop-1.js"), "until one asks");
 
   const get = (p: string, mode = "cors") => run("fetch", { request: { url: `https://llacer.example.com${p}`, method: "GET", mode } });
   assert.equal(await get("/api/context"), undefined, "the API isn't touched");

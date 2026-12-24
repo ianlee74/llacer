@@ -5,7 +5,7 @@
 // record goes under the drawing. In a narrow window the record panel is a bottom sheet. Everything is in the address bar (router.ts), so chips, Back and reloads land
 // in the same place.
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type ExploreItem, type PathResponse, type TagNode } from "./api.ts";
+import type { ExploreItem, TagNode } from "./api.ts";
 import { RefsProvider } from "./Markdown.tsx";
 import { Graph } from "./Graph.tsx";
 import { River } from "./River.tsx";
@@ -15,6 +15,7 @@ import { Tags } from "./Tags.tsx";
 import { Family } from "./Family.tsx";
 import { People } from "./People.tsx";
 import { RecordPanel, type RecordActions } from "./Record.tsx";
+import { usePath } from "./usePath.ts";
 import { lensOf, type ExploreRoute, type Lens, type Route, type Selection, type TimelineFilter } from "./router.ts";
 
 const LENS_TABS: { lens: Lens; label: string; short?: string }[] = [
@@ -43,20 +44,14 @@ export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, onIntervie
 }) {
   const lens = lensOf(route);
   const [entryDate, setEntryDate] = useState<string | undefined>();
-  const [path, setPath] = useState<PathResponse | null>(null);
   const [sheet, setSheet] = useState<"half" | "full">("half");
   /** Bumped by the family editor, so the record panel shows the new relatives. */
   const [edits, setEdits] = useState(0);
   const sel = route.sel;
-  const [pa, pb] = route.path ?? [];
+  const pa = route.path?.[0];
+  const path = usePath(route.path, reloadKey);
 
   useEffect(() => { setEntryDate(undefined); }, [sel?.kind, sel?.id]);
-  useEffect(() => {
-    if (!pa || !pb) { setPath(null); return; }
-    let live = true;
-    api.explore.path(pa, pb).then((p) => live && setPath(p), () => live && setPath({ from: pa, to: pb, paths: [], hidden_private: 0 }));
-    return () => { live = false; };
-  }, [pa, pb, reloadKey]);
 
   const timelineOf = (filter: TimelineFilter, extra: Partial<ExploreRoute> = {}) => go({ view: "explore", lens: "timeline", filter, ...extra });
   const open = (s: Selection) => go(KEEPS.has(lens) ? { ...route, lens, path: undefined, sel: s } : { view: "explore", sel: s });

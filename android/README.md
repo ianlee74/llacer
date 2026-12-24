@@ -3,9 +3,9 @@
 An app icon for your llacer on an Android phone. It's a Trusted Web Activity: Chrome showing your
 llacer's web app full screen, with no address bar, plus:
 
-- **Journal reminders** as notifications, even with the app closed (turn them on with the bell in llacer's top bar).
-- **Share to llacer** from any app: photos and text land in the ask box.
-- **The camera** straight from the ask box, for a plate or a label.
+- **Journal reminders** as notifications, even with the app closed (turn them on with *More › Settings › Notifications* in llacer).
+- **Share to llacer** from any app: photos and text land in the Assistant's box.
+- **The camera** straight from the Assistant's box, for a plate or a label.
 
 The web app has all three on its own too (installed from Chrome's menu, *Add to home screen*). The
 app adds a real entry in the app drawer and share sheet, and notifications under its own name.

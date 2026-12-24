@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { api, type AiSettings, type ContextResponse, type DevicesResponse, type ReminderSettings, type ResearchView } from "./api.ts";
 import { inDesktopApp } from "./desktop.ts";
 import { PHONE, useMedia } from "./hooks.ts";
+import { OnDesktop } from "./phone/OnDesktop.tsx";
 import { needsVoiceSetup, useListensWith } from "./speech.ts";
 import { tellOthers } from "./sync.ts";
 import { useThemeChoice } from "./theme.ts";
@@ -161,13 +162,15 @@ export function Settings({ category, onCategory, onClose, inWindow, banner, onCh
 
   const list = CATEGORIES.filter((c) => (!phone || c.phone) && (c.shown?.(host) ?? true));
   const current = list.find((c) => c.id === category) ?? (narrow ? undefined : list[0]);
+  /** One a phone leaves out, from an old link. */
+  const elsewhere = phone && !current ? CATEGORIES.find((c) => c.id === category) : undefined;
   const nav = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
 
   /** A new vault's recovery passphrase shows once: leaving the page loses it. */
   const losing = () => !!document.querySelector(".recovery");
   const mayLeave = () => !losing() || confirm("The recovery passphrase won't be shown again. Have you saved it?");
-  const pick = (id: string | undefined) => { if (id !== current?.id && mayLeave()) onCategory(id, !narrow); };
+  const pick = (id: string | undefined) => { if ((id !== current?.id || elsewhere) && mayLeave()) onCategory(id, !narrow); };
   const leaving = useRef(false);
   const close = () => { if (mayLeave()) { leaving.current = true; onClose(); } };
   // The window's own close button, or a reload. (In the desktop app main.ts asks.)
@@ -199,7 +202,7 @@ export function Settings({ category, onCategory, onClose, inWindow, banner, onCh
   }, [narrow, current?.id]);
 
   const escape = useRef(() => {});
-  escape.current = () => (narrow && current ? pick(undefined) : close());
+  escape.current = () => (narrow && (current || elsewhere) ? pick(undefined) : close());
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
@@ -243,13 +246,14 @@ export function Settings({ category, onCategory, onClose, inWindow, banner, onCh
   return (
     <div className="set">
       <header className="set-top">
-        {narrow && current
+        {narrow && (current || elsewhere)
           ? <button type="button" className="set-back" onClick={() => pick(undefined)}>‹ Settings</button>
           : !inWindow && <button type="button" className="set-back" onClick={close}>‹ Back to llacer</button>}
-        {!(narrow && current) && <span className="set-title">Settings</span>}
+        {!(narrow && (current || elsewhere)) && <span className="set-title">Settings</span>}
       </header>
       {banner}
-      {ctx && (
+      {elsewhere && <OnDesktop what={`Settings › ${elsewhere.label}`} toLabel="All settings here" onGo={() => pick(undefined)} />}
+      {ctx && !elsewhere && (
         <div className="set-body">
           {!(narrow && current) && (
             <nav className="set-nav" aria-label="Settings" ref={nav} onKeyDown={arrows}>

@@ -6,9 +6,9 @@
 // buttons, so the keyboard gets there too. The bars are three SVG paths, however long the timeline is.
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { api, type SpineResponse, type SpineYear } from "./api.ts";
-import { useWidth } from "./River.tsx";
 import { lensOf, type ExploreRoute, type Route } from "./router.ts";
 import { localPoint } from "./zoom.ts";
+import { useWidth } from "./useWidth.ts";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const HEIGHT = 34;

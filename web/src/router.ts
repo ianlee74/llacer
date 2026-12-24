@@ -4,6 +4,7 @@
 //
 //   /                          the view picked in Settings → General (Today, unless changed)
 //   /assistant                 the Assistant, on a phone (on a wide screen it's a pane beside every view)
+//   /more                      a phone's More: search, to-dos, projects, settings (on a wide screen, Today)
 //   /explore                   Explore: the river
 //   /explore/river[/<year>]    the river, a year opened
 //   /explore/timeline          the zoomable timeline (?z=decades|years|months|days&at=<date>
@@ -20,7 +21,7 @@
 //   /explore/path/<a>/<b>      the ways from one topic to another
 // `?lens=<lens>` overrides the lens a selection would pick (the timeline's own query rides along).
 //   /today                     Today: the day's journal, reminders and to-dos
-//   /today/<date>              another day
+//   /today/<date>              another day (?show=todos: on a phone, its reminder, plan and to-dos)
 //   /projects                  Projects: the last project's hub (or a start, with none); /work too
 //   /projects/<project>[/<tab>]  a project hub: overview (default), history, todos, or p/<page>
 //                              (history?week=<Monday>: one week's entries, from the sparkline)
@@ -56,7 +57,8 @@ export const HEALTH_RANGES = [7, 30, 90, 365] as const;
 export type Route =
   | { view: "assistant" }
   | { view: "research" }
-  | { view: "today"; date?: string }
+  | { view: "more" }
+  | { view: "today"; date?: string; show?: "todos" }
   | { view: "settings"; category?: string }
   | { view: "projects"; project?: string; tab?: WorkTab; week?: string }
   | { view: "health"; tab?: HealthTab; date?: string; food?: string; range?: number }
@@ -73,7 +75,10 @@ export function parseRoute(pathname: string, search = ""): Route {
   const parts = pathname.split("/").filter(Boolean).map((p) => {
     try { return decodeURIComponent(p); } catch { return p; }
   });
-  if (parts[0] === "today") return { view: "today", date: /^\d{4}-\d{2}-\d{2}$/.test(parts[1] ?? "") ? parts[1] : undefined };
+  if (parts[0] === "today") return {
+    view: "today", date: /^\d{4}-\d{2}-\d{2}$/.test(parts[1] ?? "") ? parts[1] : undefined,
+    ...(new URLSearchParams(search).get("show") === "todos" ? { show: "todos" as const } : {}),
+  };
   if (parts[0] === "projects" || parts[0] === "work") { // /work: its old name
     const [, project, tab, page] = parts;
     if (!project) return { view: "projects" };
@@ -95,6 +100,7 @@ export function parseRoute(pathname: string, search = ""): Route {
     return { view: "health" };
   }
   if (parts[0] === "assistant") return { view: "assistant" };
+  if (parts[0] === "more") return { view: "more" };
   if (parts[0] === "research") return { view: "research" };
   if (parts[0] === "settings") return { view: "settings", category: parts[1] };
   if (parts[0] !== "explore") return { view: "today" };
@@ -147,9 +153,10 @@ export function selectIn(r: ExploreRoute, sel: Selection): ExploreRoute {
 
 export function formatRoute(r: Route): string {
   if (r.view === "assistant") return "/assistant";
+  if (r.view === "more") return "/more";
   if (r.view === "research") return "/research";
   if (r.view === "settings") return r.category ? `/settings/${encodeURIComponent(r.category)}` : "/settings";
-  if (r.view === "today") return r.date ? `/today/${r.date}` : "/today";
+  if (r.view === "today") return `/today${r.date ? `/${r.date}` : ""}${r.show ? `?show=${r.show}` : ""}`;
   if (r.view === "projects") {
     if (!r.project) return "/projects";
     const t = r.tab;
@@ -191,6 +198,13 @@ export function formatRoute(r: Route): string {
 /** The address's route; without one, the view the app opens on here. */
 const here = (): Route => (location.pathname === "/" ? { view: startView.read() } : parseRoute(location.pathname, location.search));
 
+/** What the browser keeps with each step in its history: how many steps of llacer's own are behind it,
+ *  and whether it's only there for Back to close something over the view (back.ts). */
+interface Step { depth?: number; over?: boolean }
+export const step = (): Step => (history.state as Step | null) ?? {};
+/** There's a step of llacer's own to go back to. */
+export const canGoBack = () => (step().depth ?? 0) > 0;
+
 /** The current route, and a way to go somewhere (a new history entry, so Back works). */
 export function useRoute(): [Route, (r: Route, opts?: { replace?: boolean }) => void] {
   const [route, setRoute] = useState<Route>(here);
@@ -201,7 +215,12 @@ export function useRoute(): [Route, (r: Route, opts?: { replace?: boolean }) => 
   }, []);
   const go = useCallback((r: Route, opts: { replace?: boolean } = {}) => {
     const url = formatRoute(r);
-    if (url !== location.pathname + location.search) history[opts.replace ? "replaceState" : "pushState"](null, "", url);
+    const { depth = 0, over } = step();
+    // Leaving something open over the view takes its step's place, so Back doesn't stop there.
+    if (url !== location.pathname + location.search || over) {
+      if (opts.replace || over) history.replaceState({ depth }, "", url);
+      else history.pushState({ depth: depth + 1 }, "", url);
+    }
     setRoute(parseRoute(location.pathname, location.search));
   }, []);
   return [route, go];

@@ -1,4 +1,4 @@
-// The window's layout, around every view: the top bar (TopBar.tsx), then the view's tiles on a
+// The window's layout, around every view (a phone has its own: phone/PhoneShell.tsx): the top bar (TopBar.tsx), then the view's tiles on a
 // darker backdrop with the Assistant's pane on their right, and the time spine along the foot
 // (Spine.tsx). It only places things; the styles are in shell.css.
 //
@@ -13,7 +13,7 @@ export function Shell({ view, top, above, pane, paneWidth = DEFAULT_WIDTH, maxim
   /** The view's name, a class the styles use. */
   view: string;
   top: ReactNode;
-  /** Between the top bar and the view: warnings, and the ask box on a phone. */
+  /** Between the top bar and the view: warnings. */
   above?: ReactNode;
   pane?: ReactNode;
   /** px, though never more than half the window. */

@@ -14,8 +14,14 @@ export function useMedia(query: string): boolean {
   }, [query]);
   return on;
 }
-/** A phone, or a window as narrow as one (keep in step with shell.css and settings.css). */
-export const PHONE = "(max-width: 767px)";
+/**
+ * What gets the phone app (docs/decisions/design-d4-phone.md): a window as narrow as a phone's, or a
+ * phone held sideways, which is wider than that but has no room for the desktop layout. The screen's own
+ * size tells it from a tablet, whose window gets low too when its keyboard opens (Android turns the
+ * screen's height with the phone, an iPhone doesn't, so either side counts). Keep in step with the
+ * media queries in shell.css, journal.css and settings.css.
+ */
+export const PHONE = "(max-width: 767px), (hover: none) and (pointer: coarse) and (max-device-height: 499px), (hover: none) and (pointer: coarse) and (max-device-width: 499px)";
 
 /** While unlocked, using the app keeps the unlock from running out (the server extends it a few minutes at a time). */
 export function useKeepUnlocked(unlocked: boolean): void {

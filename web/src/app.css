@@ -1716,6 +1716,7 @@ button.linkish:hover { color: var(--accent); }
 .plan-row.late .src { color: var(--t-orgs); }
 .plan-row.next { box-shadow: inset 2px 0 0 var(--live); padding-left: 6px; margin-left: -6px; }
 .plan-row .pskip { min-width: 24px; height: 22px; font-size: 13px; opacity: 0; }
+@media (hover: none) { .plan-row .pskip { opacity: 1; } }
 .plan-row:hover .pskip, .plan-row .pskip:focus-visible, .plan-row.skipped .pskip { opacity: 1; }
 
 /* Health › Plan (HealthPlan.tsx) */

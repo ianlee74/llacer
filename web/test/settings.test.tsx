@@ -156,6 +156,14 @@ describe("Settings", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("on a phone, an old link to a page it hasn't got says where it is", () => {
+    media(PHONE);
+    open("vaults", { ctx: REMOTE });
+    expect(screen.getByRole("heading").textContent).toBe("This is on the desktop app");
+    fireEvent.click(screen.getByRole("button", { name: "All settings here" }));
+    expect(names()).toContain("Voice");
+  });
+
   it("a narrow window on the PC still has everything, and a wide one elsewhere all but the vaults", () => {
     media(PHONE);
     const { unmount } = open();

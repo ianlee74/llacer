@@ -206,6 +206,8 @@ background task at Windows sign-in), see [docs/remote-access.md](docs/remote-acc
 in a container instead (a `Dockerfile`, usually behind a TLS-ending proxy), see
 [docs/container.md](docs/container.md). What's encrypted, what the server sees and what goes to
 Anthropic: [SECURITY.md](SECURITY.md).
+On a phone the web app is a shorter one of its own: Today, the Assistant, People, Health, and the rest under
+More ([what it leaves out](docs/decisions/design-d4-phone.md)).
 **Research** (its tab, on the PC itself) goes through the sources you add in Settings → Research: folders with
 repositories, photos, documents or contacts, and Gmail and Google Calendar through your Claude account.
 It adds what it's at least 80% sure of, asks about the rest, and learns from your answers

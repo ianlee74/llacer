@@ -5,10 +5,10 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { LensHead } from "./LensHead.tsx";
 import { api, type TimelineFacet, type TimelineLensItem, type TimelineResponse } from "./api.ts";
-import { useWidth } from "./River.tsx";
 import { VaultDot } from "./Vaults.tsx";
 import { localPoint } from "./zoom.ts";
 import { ZOOMS, type Selection, type TimelineFilter, type Zoom } from "./router.ts";
+import { useWidth } from "./useWidth.ts";
 
 const DAY_MS = 86_400_000;
 /** Pixels per day at each zoom level: a decade, a year, a month or a day gets about this much room. */

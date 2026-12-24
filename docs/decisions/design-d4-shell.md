@@ -15,7 +15,7 @@ No issue: the numbers here are issue numbers, and this came from the approved de
 - **An endpoint of its own**, because the river's has years only and works out milestones, family and gaps, too much to fetch on every view.
 - **Bars are three SVG paths**, a month, a quarter or a year each by the room there is; heights are a square root, so one busy month doesn't flatten the rest. Year labels are the keyboard's way in. A click opens the month or year on the river, or moves the timeline when that's showing ([phase 7](design-d4-views.md) added dragging, and Drift's window).
 - **It clears if it can't reload**, because after a lock the old bars would still count private entries.
-- **Hidden under 768 px wide or 600 px high.** The phone layout is a later phase.
+- **Hidden under 768 px wide or 600 px high.** A phone has a shell of its own ([phase 8](design-d4-phone.md)).
 - **`--fg-3` is lighter in dark and darker in light**, as the mockups have it, for contrast. `--t-other`, which followed it, keeps the old values.
 - **Menu items send the page an event** (`llacer:command`, `web/src/desktop.ts`) instead of loading an address, so what's being typed survives. With no page open they load `/?new` or `/?settings=…`.
 - **Alt or F10 opens the menu** under the top bar: a window without a frame has no menu bar on Windows and Linux.

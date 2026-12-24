@@ -368,13 +368,13 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
    * shows. Returns the reply's key. While llacer is still answering, the message waits its turn
    * (a queued bubble) and this resolves once it's sent, or with null if it's taken back.
    */
-  const send = useCallback(async (text: string, how: { voice?: boolean; fresh?: boolean; photos?: string[] } = {}): Promise<string | null> => {
+  const send = useCallback(async (text: string, how: { voice?: boolean; fresh?: boolean | string; photos?: string[] } = {}): Promise<string | null> => {
     text = text.trim();
     const photos = how.photos?.length ? how.photos : undefined;
     if (!text && !photos) return null;
     let id = currentRef.current;
-    if (how.fresh && threadsRef.current[id]?.items.length) {
-      id = newId();
+    if (how.fresh && (typeof how.fresh === "string" || threadsRef.current[id]?.items.length)) {
+      id = typeof how.fresh === "string" ? how.fresh : newId();
       show(id);
     } else if (cardRef.current) {
       text = withCardChanges(text, cardRef.current);

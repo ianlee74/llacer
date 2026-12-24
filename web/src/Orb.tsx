@@ -41,6 +41,8 @@ const IDLE_TIP = "Tap to dictate · hold for voice mode";
 export function Orb(props: {
   state: OrbState; disabled?: boolean; title?: string;
   onTap(): void; onLongPress(): void;
+  /** A plain round button with a sound wave (a phone's), not the logo. It taps and holds the same. */
+  plain?: boolean;
 }) {
   // `held`: this press became a long-press, so the click that follows it isn't a tap.
   const hold = useRef<{ timer?: number; held: boolean }>({ held: false });
@@ -58,7 +60,7 @@ export function Orb(props: {
   useEffect(() => () => clearTimeout(hold.current.timer), []);
   const label = props.title ?? LABELS[props.state];
   return (
-    <button type="button" className="orb" data-state={props.state} disabled={props.disabled}
+    <button type="button" className={props.plain ? "orb wave" : "orb"} data-state={props.state} disabled={props.disabled}
       aria-label={label} title={props.title === undefined && props.state === "idle" ? IDLE_TIP : label}
       onPointerDown={down} onPointerUp={up} onPointerLeave={up} onPointerCancel={up}
       onClick={() => {
@@ -66,13 +68,13 @@ export function Orb(props: {
         else props.onTap();
       }}
       onContextMenu={(e) => e.preventDefault()}>
-      <svg viewBox="0 0 100 100" aria-hidden="true">
+      {props.plain ? <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6.5v3M5.5 4.5v7M8 2.5v11M10.5 4.5v7M13 6.5v3" /></svg> : <svg viewBox="0 0 100 100" aria-hidden="true">
         <circle className="halo" cx="50" cy="50" r="48" />
         <g className="ring"><circle cx="50" cy="50" r="42" fill="none" strokeWidth="4" strokeLinecap="round" strokeDasharray="9 6" /></g>
         <circle className="core" cx="50" cy="50" r="26" />
         <path className="hand" d="M50 50 V36 M50 50 L41 56" strokeWidth="3.5" strokeLinecap="round" fill="none" />
         <circle className="now" cx="50" cy="50" r="3" />
-      </svg>
+      </svg>}
     </button>
   );
 }

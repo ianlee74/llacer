@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import type { ConversationInfo, Suggestion } from "./api.ts";
 import { untouched, type Item, type Reply, type Thread, type useChat } from "./chat.ts";
 import { ConversationList, type ConversationListProps } from "./Conversations.tsx";
+import { useBackCloses } from "./phone/back.ts";
 import { byDay, clock, dayLabel } from "./days.ts";
 import type { Draft } from "./drafts.ts";
 import { cardsOf, madeIn, useJournal } from "./journal.ts";
@@ -61,6 +62,8 @@ export interface AssistantProps {
   madePrivate: ReadonlySet<string>;
   /** On a phone it's a view of its own: a switcher instead of tabs, and nothing to resize or hide. */
   phone: boolean;
+  /** On a phone, whose header has no lock: locks private data, or asks to unlock it (its ⋯ menu). */
+  onLock?(): void;
   maximized: boolean;
   onMaximize(on: boolean): void;
   onHide(): void;
@@ -99,6 +102,7 @@ export function Assistant(p: AssistantProps) {
   /** A phone's menus: the chats to switch between, and what can be done with this one. */
   const [menu, setMenu] = useState<"chats" | "more" | null>(null);
   useEffect(() => { setConfirming(false); setMenu(null); setListing(false); }, [currentId]);
+  useBackCloses(phone && (listing || !!menu), () => { setMenu(null); setListing(false); });
 
   const infos = useMemo(() => new Map(history.items?.map((c) => [c.id, c])), [history.items]);
   const info = infos.get(currentId);
@@ -159,9 +163,11 @@ export function Assistant(p: AssistantProps) {
             {menu === "more" && (
               <div className="as-menu">
                 <button type="button" onClick={() => { setMenu(null); p.onVoice(); }}><VoiceIcon /> Voice mode</button>
-                {canPrivate && <button type="button" onClick={() => { setMenu(null); history.onMakePrivate!(currentId); }}><LockIcon /> Make private</button>}
+                <button type="button" onClick={toggleHistory}><HistoryIcon /> All conversations</button>
+                {canPrivate && <button type="button" onClick={() => { setMenu(null); history.onMakePrivate!(currentId); }}><LockIcon /> Make this chat private</button>}
                 <button type="button" disabled={archiveOff} onClick={() => { setMenu(null); archive(); }}><ArchiveIcon /> {archiveLabel}</button>
                 <button type="button" disabled={deleteOff} onClick={() => { setMenu(null); setConfirming(true); }}><DeleteIcon /> {deleteLabel}</button>
+                {p.onLock && <button type="button" className="as-apart" onClick={() => { setMenu(null); p.onLock!(); }}><LockIcon /> {p.unlockedNow ? "Lock private data" : "Unlock private data…"}</button>}
               </div>
             )}
             {confirm}
@@ -305,15 +311,23 @@ function Conversation(p: AssistantProps) {
           ))}
         </div>
       )}
-      {!p.inCall && <Composer {...p} />}
+      {!p.inCall && <Composer {...p} busy={busy} />}
     </>
   );
 }
 
 const PLACEHOLDER = "Ask, or tell me what happened…", SHORT = "Ask or tell me…";
 
-/** The box a message is written in: Enter sends, Shift Enter starts a line. With nothing to send, its button is the voice orb. */
-function Composer({ draft, onDraft, onSend, onFiles, onDropPhoto, inputRef, transcript, listening, orb, onVoice, chat, phone }: AssistantProps) {
+/**
+ * The box a message is written in: Enter sends, Shift Enter starts a line. With nothing to send, its button
+ * is the voice orb. A phone's Today has it too, as its ask bar (`ask`): just the words and the voice.
+ */
+export function Composer({ draft, onDraft, onSend, onFiles, onDropPhoto, inputRef, transcript, listening, orb, onVoice, busy, phone, ask }: Pick<AssistantProps,
+  "draft" | "onDraft" | "onSend" | "onFiles" | "onDropPhoto" | "inputRef" | "transcript" | "listening" | "orb" | "onVoice" | "phone"> & {
+  /** llacer is answering in this chat: what's sent waits its turn. */
+  busy: boolean;
+  ask?: string;
+}) {
   const pick = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const { photos } = draft;
@@ -362,18 +376,18 @@ function Composer({ draft, onDraft, onSend, onFiles, onDropPhoto, inputRef, tran
       <form className="as-compose" onSubmit={(e) => { e.preventDefault(); onSend(); }}
         onDragOver={(e) => { if ([...e.dataTransfer.items].some((i) => i.kind === "file")) e.preventDefault(); }}
         onDrop={(e) => { const f = imageFiles(e.dataTransfer.files); if (f.length) { e.preventDefault(); take(f); } }}>
-        <textarea ref={inputRef} rows={1} value={draft.text} onChange={(e) => onDraft(e.target.value)} aria-label="Message the assistant" placeholder={draft.placeholder ?? (phone ? SHORT : PLACEHOLDER)}
+        <textarea ref={inputRef} rows={1} value={draft.text} onChange={(e) => onDraft(e.target.value)} aria-label="Message the assistant" placeholder={draft.placeholder ?? ask ?? (phone ? SHORT : PLACEHOLDER)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onSend(); } }}
           onPaste={(e) => { const f = imageFiles(e.clipboardData.files); if (f.length) { e.preventDefault(); take(f); } }} />
         <input ref={pick} type="file" accept="image/*" multiple hidden onChange={(e) => { take(imageFiles(e.target.files)); e.target.value = ""; }} />
         {/* On a phone: straight to the camera, for a plate or a label, besides picking from the gallery. */}
         <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { take(imageFiles(e.target.files)); e.target.value = ""; }} />
-        {phone && attach(camera, "Take a photo (a label or a plate)", "Take a photo: a nutrition label or a plate of food", cameraShape)}
-        {attach(pick, "Add a photo (a label or a plate)", "Add a photo: a nutrition label or a plate of food", phone ? pictureShape : cameraShape)}
+        {phone && !ask && attach(camera, "Take a photo (a label or a plate)", "Take a photo: a nutrition label or a plate of food", cameraShape)}
+        {!ask && attach(pick, "Add a photo (a label or a plate)", "Add a photo: a nutrition label or a plate of food", phone ? pictureShape : cameraShape)}
         {(canSend || uploading) && !listening
-          ? <button className="send" disabled={uploading} aria-label={uploading ? "Uploading the photo" : chat.busy ? "Send when llacer is done" : "Send"}
-              title={uploading ? "Uploading the photo…" : chat.busy ? "Goes as soon as llacer finishes this answer" : undefined}>Send</button>
-          : <Orb state={orb.state} title={orb.title} onTap={orb.onTap} onLongPress={onVoice} />}
+          ? <button className="send" disabled={uploading} aria-label={uploading ? "Uploading the photo" : busy ? "Send when llacer is done" : "Send"}
+              title={uploading ? "Uploading the photo…" : busy ? "Goes as soon as llacer finishes this answer" : undefined}>Send</button>
+          : <Orb plain={phone} state={orb.state} title={orb.title} onTap={orb.onTap} onLongPress={onVoice} />}
       </form>
     </div>
   );

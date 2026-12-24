@@ -13,7 +13,7 @@ Status: draft, 2026-10-07. The visual design lives in the published design doc
 | Private tier | Unlockable remotely, but only right after a fresh passkey check, with a shorter unlock window. |
 | AI engine | Claude Code (`claude -p`) on the user's subscription, as in the PoC. Fallback: the Claude API with an API key, only when Claude Code is unavailable, and only after the user approves it for that conversation. |
 | Frontend | React + Vite + TypeScript. |
-| First view | Converse (chat + voice), then API fallback, remote access, Explore, Work. Since the desktop redesign the app opens on Today, and Converse is the Assistant, a pane beside every view ([decision](decisions/design-d4-assistant.md)). |
+| First view | Converse (chat + voice), then API fallback, remote access, Explore, Work. Since the desktop redesign the app opens on Today, and Converse is the Assistant, a pane beside every view ([decision](decisions/design-d4-assistant.md)). A phone has a reduced app of its own ([what it leaves out](decisions/design-d4-phone.md)). |
 | Run mode | Background task at Windows sign-in. |
 | License | MIT (already in `package.json`/`LICENSE`). |
 

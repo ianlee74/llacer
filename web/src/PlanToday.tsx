@@ -16,7 +16,8 @@ export function PlanToday({ date, now, isToday, reloadKey, go, onUnlock, onError
   now: string;
   isToday: boolean;
   reloadKey: string;
-  go(r: Route): void;
+  /** To where plans are made (Health › Plan). A phone hasn't got it. */
+  go?(r: Route): void;
   onUnlock(): void;
   onError(msg: string): void;
 }) {
@@ -43,7 +44,7 @@ export function PlanToday({ date, now, isToday, reloadKey, go, onUnlock, onError
   if (items && !items.length) {
     return (
       <section className="tsec plans">
-        <div className="tsec-h"><span className="section-label">Plan</span><button type="button" className="linkbtn fine" onClick={() => go({ view: "health", tab: "plan" })}>Plan meals, vitamins, exercise…</button></div>
+        <div className="tsec-h"><span className="section-label">Plan</span>{go ? <button type="button" className="linkbtn fine" onClick={() => go({ view: "health", tab: "plan" })}>Plan meals, vitamins, exercise…</button> : <span className="fine">nothing planned</span>}</div>
       </section>
     );
   }
@@ -54,8 +55,8 @@ export function PlanToday({ date, now, isToday, reloadKey, go, onUnlock, onError
       <div className="tsec-h">
         <span className="section-label">Plan</span>
         <span className="fine">
-          {items ? `${done} of ${items.length} done · ` : ""}
-          <button type="button" className="linkbtn" onClick={() => go({ view: "health", tab: "plan" })}>Edit</button>
+          {items ? `${done} of ${items.length} done${go ? " · " : ""}` : ""}
+          {go && <button type="button" className="linkbtn" onClick={() => go({ view: "health", tab: "plan" })}>Edit</button>}
         </span>
       </div>
       <div className="plist">

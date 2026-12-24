@@ -5,33 +5,19 @@
 // Under the axis: blurred bars for rough dates (a year, a decade, "about"), then pins for the
 // big moments (births, moves, marriages, new jobs). Tapping a hatched gap offers a gap to-do or
 // an interview about those years.
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { area, curveMonotoneX, stack, stackOffsetSilhouette, stackOrderNone } from "d3-shape";
 import {
   api, EXPLORE_STREAMS, type ExploreItem, type ExploreStream, type RiverMilestone, type RiverResponse, type RiverSpan, type RiverYearResponse, type StreamCounts,
 } from "./api.ts";
 import { LensHead } from "./LensHead.tsx";
+import { useWidth } from "./useWidth.ts";
 import { VaultDot } from "./Vaults.tsx";
 import { localPoint } from "./zoom.ts";
 
 export const STREAM_LABELS: Record<ExploreStream, string> = { people: "People", orgs: "Orgs", places: "Places", projects: "Projects", pets: "Pets", other: "Other" };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const color = (s: ExploreStream) => `var(--t-${s})`;
-
-/** The element's width, kept up to date. */
-export function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
-  const ref = useRef<T>(null);
-  const [w, setW] = useState(0);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setW(el.clientWidth));
-    ro.observe(el);
-    setW(el.clientWidth);
-    return () => ro.disconnect();
-  }, []);
-  return [ref, w];
-}
 
 const sum = (c: StreamCounts, hidden: Set<ExploreStream>) => EXPLORE_STREAMS.reduce((n, s) => n + (hidden.has(s) ? 0 : c[s] ?? 0), 0);
 

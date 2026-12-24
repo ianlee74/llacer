@@ -6,9 +6,9 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { LensHead } from "./LensHead.tsx";
 import { api, type PlaceInfo, type PlacesResponse, type RoleHistory } from "./api.ts";
-import { useWidth } from "./River.tsx";
 import { inside, layersFor, pathIn, SHOW, type Level } from "./borders.ts";
 import { localPoint } from "./zoom.ts";
+import { useWidth } from "./useWidth.ts";
 
 const TILE = 256;
 const TYPED = new Set(["people", "places", "orgs", "projects", "pets"]);

@@ -15,7 +15,7 @@
 // (under headings for overdue, today, this week, next week and eventually), then priority, and within those in your own order (drag ⋮⋮ or Alt ↑/↓;
 // a to-do only moves among the ones with its due day and priority). Click one to tell llacer about it, or ✎ to change it. The list scrolls,
 // loading more as it nears the end, while "Add a to-do" stays at the panel's foot. "Check in" (or the journal nudge) starts the daily journal conversation with llacer in the side panel,
-// beside the journal it writes into. On a phone the two columns are tabs.
+// beside the journal it writes into. In a narrow column the two are tabs; on a phone they're two pages (`phone`).
 // With several vaults read, everything comes from all of them, each item with its vault's dot.
 // The ask box sits at the foot of the journal's column, so the right panel runs the full height.
 // "By when it happened" shows the day as what happened on it instead of the entries written on it:
@@ -29,6 +29,8 @@ import { api, type DayMoment, type Opening, type Reminder, type TemplateInfo, ty
 import { useJournal } from "./journal.ts";
 import { Lock } from "./JournalCard.tsx";
 import type { Route } from "./router.ts";
+import { BackIcon, NextIcon } from "./phone/icons.tsx";
+import { PhoneTop } from "./phone/PhoneShell.tsx";
 import { PlanToday } from "./PlanToday.tsx";
 import { CheckIn, type OpenCheckIn } from "./work/CheckIn.tsx";
 import { DraftCard, EntryCard, capturedNotice, dayLabel, type ReviewOptions } from "./work/Entries.tsx";
@@ -98,12 +100,13 @@ export const localNow = (d = new Date()) => new Date(d.getTime() - d.getTimezone
 const NUMBERS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
 const daySoFar = (n: number, what: string, today: boolean, hidden: boolean) =>
   !n && hidden ? "Nothing to show" : n ? `${NUMBERS[n] ?? n} ${what}${n === 1 ? "" : "s"}${today ? " so far" : ""}` : today ? "Nothing yet" : "Nothing here";
+const phoneTitle = (date: string) => { const d = new Date(`${date}T12:00:00`); return `${d.toLocaleDateString(undefined, { weekday: "long" })} · ${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`; };
 const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 /** To-dos fetched at a time: the first page, and each one loaded as the list nears its end. */
 const PAGE = 30;
 const shift = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return localNow(d).slice(0, 10); };
 
-export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSignedOut, onCheckIn, onDiscuss, checkIn, onAssistant, onCloseCheckIn, onTurnDone, onWrite }: {
+export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSignedOut, onCheckIn, onDiscuss, checkIn, onAssistant, onCloseCheckIn, onTurnDone, onWrite, phone }: {
   date?: string; go(r: Route): void; reloadKey: string; onUnlock(): void;
   /** The private tier is unlocked (a review's private data shows). */
   unlocked: boolean; onSignedOut(): void;
@@ -120,6 +123,12 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   onTurnDone(): void;
   /** Goes to the Assistant's composer: a new entry is told to llacer, about something (a to-do's title) or not. */
   onWrite(about?: string): void;
+  /**
+   * On a phone (docs/decisions/design-d4-phone.md): the day's journal over the ask bar, and what's on your
+   * plate as a page of its own (`show`). There's no side panel: talks go to the Assistant, and what's
+   * edited is edited in place. `nudge`: the journal nudge, when there's one.
+   */
+  phone?: { ask: ReactNode; show?: "todos"; nudge?: ReactNode };
 }) {
   const todayDate = localNow().slice(0, 10);
   const date = asked && asked < todayDate ? asked : todayDate;
@@ -187,7 +196,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     const io = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) void loadMore(); }, { rootMargin: "200px" });
     io.observe(el);
     return () => io.disconnect();
-  }, [loadMore]);
+  }, [loadMore, phone?.show]);
   /** A change from the list (an edit, a drag, one done): keeps it in order ("!!!", due day, priority), then as it stands. */
   const setTodoItems = (f: (cur: WorkTodo[]) => WorkTodo[]) => setTodos((cur) => {
     if (!cur) return cur;
@@ -294,8 +303,8 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
 
   // The side panel: the check-in, a draft that asked for it, or an entry moved there.
   // The check-in is today's; a talk about a flagged entry shows on the entry's day too.
-  const showCheckIn = !!checkIn && (isToday || !!checkIn.title);
-  const panelDraft = showCheckIn ? undefined : day?.drafts.find((d) => d.view === "panel" || d.view === "full");
+  const showCheckIn = !phone && !!checkIn && (isToday || !!checkIn.title);
+  const panelDraft = phone || showCheckIn ? undefined : day?.drafts.find((d) => d.view === "panel" || d.view === "full");
   const panelEntry = !showCheckIn && !panelDraft && focusEntry ? day?.entries.find((e) => e.id === focusEntry.id) : undefined;
   const focusMode = showCheckIn ? "panel" : panelDraft ? (panelDraft.view as "panel" | "full") : panelEntry ? focusEntry!.mode : undefined;
   const about = (t: { title: string }) => onWrite(t.title);
@@ -315,7 +324,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
       items.push({
         at: (e.occurred.slice(0, 10) === date ? e.occurred : e.created ?? e.occurred).slice(11, 16), node: (
           <EntryCard key={e.id} entry={e} on={date} isNew={journal.fresh.has(e.id)} projects={projects} onChanged={setEntry} onCaptured={captured} onClosed={closedEntry} onDeleted={() => dropEntry(e.id)}
-            onDiscuss={() => onDiscuss(discussOpening(e), `About “${e.title}”`)} tagging={tagging(e)} focused={panelEntry?.id === e.id} onFocus={(mode) => setFocusEntry({ id: e.id, mode })} onUnlock={onUnlock} />
+            onDiscuss={() => onDiscuss(discussOpening(e), `About “${e.title}”`)} tagging={tagging(e)} focused={panelEntry?.id === e.id} onFocus={phone ? undefined : (mode) => setFocusEntry({ id: e.id, mode })} onUnlock={onUnlock} />
         ),
       });
     }
@@ -330,12 +339,12 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
       for (const d of day.drafts.filter((d) => d !== panelDraft)) {
         items.push({
           at: "~", node: <DraftCard key={d.id} draft={d} projects={projects} review={review(d.id)} onChanged={setDraft}
-            templates={templates} onManageTemplates={() => setManage(true)} onAppended={appended(d.id)} onDiscarded={() => dropDraft(d.id)} onFocus={(v) => void viewDraft(d, v)} />,
+            templates={phone ? undefined : templates} onManageTemplates={() => setManage(true)} onAppended={appended(d.id)} onDiscarded={() => dropDraft(d.id)} onFocus={phone ? undefined : (v) => void viewDraft(d, v)} />,
         });
       }
     }
     return items;
-  }, [day, dueToday, projects, templates, now, isToday, panelDraft, panelEntry?.id, unlocked, onUnlock, journal.fresh]);
+  }, [day, dueToday, projects, templates, now, isToday, panelDraft, panelEntry?.id, unlocked, onUnlock, journal.fresh, !phone]);
 
   // What happened that day, and the reminders that have fired, in time order.
   const happened = useMemo(() => {
@@ -402,14 +411,101 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
 
   // To-do reminders not past yet, and timed events still ahead.
   const remindersLeft = dueToday.filter((r) => (isEvent(r) ? !!r.time && r.time > now : !r.time || r.time > now)).length;
-  return (
-    <div className="work-view today-view">
-      {(notice || movedTo) && (
-        <div className="banner err w-notice" role="status">
-          {movedTo && <>{movedTo.text} <button type="button" className="linkbtn" onClick={() => { const d = movedTo.date; setMovedTo(null); setNotice(""); goDay(d); }}>Go there</button> </>}
-          {notice} <button type="button" className="linkbtn" onClick={() => { setNotice(""); setMovedTo(null); }}>Dismiss</button>
+  const phoneDay = phoneTitle(date);
+  const notices = (notice || movedTo) && (
+  <div className="banner err w-notice" role="status">
+    {movedTo && <>{movedTo.text} <button type="button" className="linkbtn" onClick={() => { const d = movedTo.date; setMovedTo(null); setNotice(""); goDay(d); }}>Go there</button> </>}
+    {notice} <button type="button" className="linkbtn" onClick={() => { setNotice(""); setMovedTo(null); }}>Dismiss</button>
+  </div>
+);
+  const ways = (
+    <div className="seg" role="group" aria-label="Show the day">
+      <button type="button" aria-pressed={by === "entry"} onClick={() => setBy("entry")} title="The entries about this day, and the ones written on it">By entry</button>
+      <button type="button" aria-pressed={by === "happened"} onClick={() => setBy("happened")} title="What happened this day, picked out of the entries that tell of it, whenever they were written">By when it happened</button>
+    </div>
+  );
+  const journalRows = (
+    <>
+      {!day && <div className="skel" />}
+      {day?.has_private && <PrivateHere onUnlock={onUnlock} />}
+      {day?.locked && hiddenIn > 0 && <div className="banner lock">◌ {entries(hiddenIn)} here {hiddenIn === 1 ? "has" : "have"} private parts hidden. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>}
+      {by === "entry" && day && !day.has_private && log.length === 0 && <p className="muted log-empty">{isToday ? "Nothing in the journal yet today." : "Nothing in the journal that day."}</p>}
+      {by === "entry" && log.map((i) => i.node)}
+      {by === "happened" && day && (splitting > 0 || toSplit.length > 0) && (
+        <div className="banner split" role="status">
+          {splitting > 0
+            ? `◔ llacer is picking apart ${entries(splitting)} into what happened when…`
+            : `${entries(toSplit.length)} that may tell of this day ${toSplit.length === 1 ? "isn't" : "aren't"} picked apart yet, so ${toSplit.length === 1 ? "it shows" : "they show"} whole.`}
+          {splitError && <span className="fine"> Last try: {splitError}.</span>}
+          {toSplit.length > 0 && <button type="button" className="linkbtn" onClick={() => void pickApart()}>{splitting > 0 ? `Pick apart ${toSplit.length} more` : "Pick apart with llacer"}</button>}
         </div>
       )}
+      {by === "happened" && day && !day.has_private && happened.length === 0 && <p className="muted log-empty">{isToday ? "Nothing's happened yet today, as far as the journal says." : "Nothing in the journal tells of that day."}</p>}
+      {by === "happened" && happened.map((i) => i.node)}
+    </>
+  );
+  const plate = (
+    <>
+      {isToday && (
+        <section className="tsec rems">
+          <div className="tsec-h"><span className="section-label">Reminder</span><span className="fine">next</span></div>
+          {day && <NextReminder items={day.reminders} now={now} date={day.date} onJournal={about} />}
+        </section>
+      )}
+      <PlanToday date={date} now={now} isToday={isToday} reloadKey={reloadKey} go={phone ? undefined : go} onUnlock={onUnlock} onError={setNotice} />
+      <section className="tsec todos">
+        <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{todos?.total ?? ""}</span></div>
+        <div className="tlist">
+          {todos && <TodoItems items={todos.items} setItems={setTodoItems} group={sameDayAndPriority} heading={(t) => dueHeading(t, todayDate)} collapseKey="llacer.today.collapsed" projects={projects} onError={setNotice} onJournal={about} onReviewed={() => void loadDay()} />}
+          {todos && todos.total === 0 && <p className="muted small">Nothing to do.</p>}
+          {todos && todos.items.length < todos.total && <div ref={moreRef} className="muted small tmore">Loading more…</div>}
+        </div>
+        <form onSubmit={addQuick}>
+          <input className="quickadd" value={quick} onChange={(e) => setQuick(e.target.value)} aria-label="Add a to-do" placeholder="Add a to-do" />
+        </form>
+      </section>
+    </>
+  );
+  const soFar = day ? daySoFar(by === "happened" ? day.moments.length : day.entries.length, by === "happened" ? "moment" : "thing", isToday, day.has_private) : "\u00a0";
+
+  if (phone?.show === "todos") {
+    return (
+      <>
+        <PhoneTop label={phoneDay} title="Plan and to-dos" back={{ view: "today", date: asked }} />
+        {notices}
+        <div className="phone-tile phone-plate">{plate}</div>
+      </>
+    );
+  }
+  if (phone) {
+    const yesterday = date === shift(todayDate, -1);
+    const next = nextReminder ?? dueToday.find((r) => !r.time);
+    return (
+      <>
+        <PhoneTop label={phoneDay} title={isToday ? "Today" : yesterday ? "Yesterday" : new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long" })}>
+          <button type="button" className="bar-btn" aria-label="Previous day" onClick={() => goDay(shift(date, -1))}><BackIcon /></button>
+          <button type="button" className="bar-btn" aria-label="Next day" onClick={() => goDay(shift(date, 1))} disabled={isToday}><NextIcon /></button>
+        </PhoneTop>
+        {notices}
+        <div className="phone-seg">{ways}</div>
+        <div className="phone-tile phone-journal">
+          <div className="pj-head">
+            <span className="fine">{soFar}{news.size > 0 && <span className="from-chat" role="status"> · {news.size} new from your chat</span>}</span>
+            {isToday && (phone.nudge || <button type="button" className="linkbtn" onClick={onCheckIn}>✎ Check in</button>)}
+          </div>
+          <div className="log" aria-live="polite">{journalRows}</div>
+        </div>
+        <button type="button" className="phone-strip" onClick={() => go({ view: "today", date: asked, show: "todos" })}>
+          <span>{isToday && next ? <><b>{next.time ?? "Today"}</b> {next.title}</> : "Plan and to-dos"}</span>
+          <span className="fine">{todos ? `${todos.total} to do` : ""}</span><NextIcon />
+        </button>
+        {phone.ask}
+      </>
+    );
+  }
+  return (
+    <div className="work-view today-view">
+      {notices}
       <div className="wgrid" data-pane={pane} data-focus={focusMode}>
         <header className="whead">
           <div className="date">
@@ -419,12 +515,9 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
               <button type="button" className="iconbtn" aria-label="Next day" onClick={() => goDay(shift(date, 1))} disabled={isToday}>›</button>
               {!isToday && <button type="button" className="pill-btn" onClick={() => goDay(todayDate)}>Today</button>}
             </div>
-            <h1>{day ? daySoFar(by === "happened" ? day.moments.length : day.entries.length, by === "happened" ? "moment" : "thing", isToday, day.has_private) : "\u00a0"}</h1>
+            <h1>{soFar}</h1>
           </div>
-          <div className="seg" role="group" aria-label="Show the day">
-            <button type="button" aria-pressed={by === "entry"} onClick={() => setBy("entry")} title="The entries about this day, and the ones written on it">By entry</button>
-            <button type="button" aria-pressed={by === "happened"} onClick={() => setBy("happened")} title="What happened this day, picked out of the entries that tell of it, whenever they were written">By when it happened</button>
-          </div>
+          {ways}
           {news.size > 0 && <p className="from-chat" role="status">{news.size} new from your chat</p>}
           {isToday && (
             <button type="button" className="pill-btn checkin" onClick={onCheckIn} disabled={showCheckIn} title="Talk through your day with llacer; it writes the entry">
@@ -440,22 +533,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
         <div className="wcenter">
           <div className="logwrap">
             <div className="log" aria-live="polite">
-              {!day && <div className="skel" />}
-              {day?.has_private && <PrivateHere onUnlock={onUnlock} />}
-              {day?.locked && hiddenIn > 0 && <div className="banner lock">◌ {entries(hiddenIn)} here {hiddenIn === 1 ? "has" : "have"} private parts hidden. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>}
-              {by === "entry" && day && !day.has_private && log.length === 0 && <p className="muted log-empty">{isToday ? "Nothing in the journal yet today." : "Nothing in the journal that day."}</p>}
-              {by === "entry" && log.map((i) => i.node)}
-              {by === "happened" && day && (splitting > 0 || toSplit.length > 0) && (
-                <div className="banner split" role="status">
-                  {splitting > 0
-                    ? `◔ llacer is picking apart ${entries(splitting)} into what happened when…`
-                    : `${entries(toSplit.length)} that may tell of this day ${toSplit.length === 1 ? "isn't" : "aren't"} picked apart yet, so ${toSplit.length === 1 ? "it shows" : "they show"} whole.`}
-                  {splitError && <span className="fine"> Last try: {splitError}.</span>}
-                  {toSplit.length > 0 && <button type="button" className="linkbtn" onClick={() => void pickApart()}>{splitting > 0 ? `Pick apart ${toSplit.length} more` : "Pick apart with llacer"}</button>}
-                </div>
-              )}
-              {by === "happened" && day && !day.has_private && happened.length === 0 && <p className="muted log-empty">{isToday ? "Nothing's happened yet today, as far as the journal says." : "Nothing in the journal tells of that day."}</p>}
-              {by === "happened" && happened.map((i) => i.node)}
+              {journalRows}
               {isToday && (
                 <button type="button" className="nowrow" onClick={() => onWrite()}><span className="now">Now</span><span>What happened, or what's on your mind?</span><span className="kbd">N</span></button>
               )}
@@ -464,24 +542,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
         </div>
 
         <aside className="wtoday" aria-label="Reminder, plan and to-dos">
-          {isToday && (
-            <section className="tsec rems">
-              <div className="tsec-h"><span className="section-label">Reminder</span><span className="fine">next</span></div>
-              {day && <NextReminder items={day.reminders} now={now} date={day.date} onJournal={about} />}
-            </section>
-          )}
-          <PlanToday date={date} now={now} isToday={isToday} reloadKey={reloadKey} go={go} onUnlock={onUnlock} onError={setNotice} />
-          <section className="tsec todos">
-            <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{todos?.total ?? ""}</span></div>
-            <div className="tlist">
-              {todos && <TodoItems items={todos.items} setItems={setTodoItems} group={sameDayAndPriority} heading={(t) => dueHeading(t, todayDate)} collapseKey="llacer.today.collapsed" projects={projects} onError={setNotice} onJournal={about} onReviewed={() => void loadDay()} />}
-              {todos && todos.total === 0 && <p className="muted small">Nothing to do.</p>}
-              {todos && todos.items.length < todos.total && <div ref={moreRef} className="muted small tmore">Loading more…</div>}
-            </div>
-            <form onSubmit={addQuick}>
-              <input className="quickadd" value={quick} onChange={(e) => setQuick(e.target.value)} aria-label="Add a to-do" placeholder="Add a to-do" />
-            </form>
-          </section>
+          {plate}
         </aside>
 
         {focusMode && (

@@ -5,20 +5,24 @@
 // corrections, merges), Goals (how each goal is going) and Plan (meals, vitamins, medications and
 // workouts on a schedule, checked off in Today; see HealthPlan.tsx). Nothing else is typed in here
 // except corrections to a food and water (a glass at a time): logging and goals happen in the conversation.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type FoodDetailResponse, type FoodListItem, type HealthDayResponse, type HealthGoal, type HealthGoalsResponse, type HealthItem, type HealthPhoto, type HealthTarget, type HealthTrendsResponse, type HealthWater } from "./api.ts";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { api, type HealthDayResponse, type HealthGoal, type HealthGoalsResponse, type HealthItem, type HealthPhoto, type HealthTarget, type HealthTrendsResponse, type HealthWater } from "./api.ts";
 import { keptPhotoUrl, uploadPhoto } from "./photos.ts";
 import { NUTRIENTS, nutrient, roundNutrient, type NutrientCategory, type NutrientDef } from "../../src/shared/nutrients.ts";
 import { kgToLb, mlToFlOz } from "../../src/shared/units.ts";
 import { HEALTH_RANGES, type HealthTab, type Route } from "./router.ts";
-import { PlansView } from "./HealthPlan.tsx";
+import { useDesktopViews } from "./lazyViews.ts";
+import { LoadPart } from "./LoadPart.tsx";
+import { BackIcon, NextIcon } from "./phone/icons.tsx";
+import { PhoneTop } from "./phone/PhoneShell.tsx";
 
 const local = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 const shift = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return local(d); };
 const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+const dayParts = (date: string) => { const d = new Date(`${date}T12:00:00`); return { weekday: d.toLocaleDateString(undefined, { weekday: "long" }), rest: d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) }; };
 const shortDay = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-const num = (n: number) => roundNutrient(n).toLocaleString();
-const kcal = (n: number) => Math.round(n).toLocaleString();
+export const num = (n: number) => roundNutrient(n).toLocaleString();
+export const kcal = (n: number) => Math.round(n).toLocaleString();
 const clock = (at: string) => (/T(\d{2}):(\d{2})/.exec(at) ? new Date(`2000-01-01T${at.slice(11, 16)}`).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "");
 
 /** A weight in the user's units. */
@@ -44,14 +48,54 @@ const CATEGORY_NAMES: Record<NutrientCategory, string> = {
   energy: "Energy", fat: "Fats", carbohydrate: "Carbohydrates", protein: "Protein", vitamin: "Vitamins", mineral: "Minerals", other: "Other",
 };
 
-export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }: {
+export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk, phone }: {
   tab?: HealthTab; date?: string; food?: string; range?: number; go(r: Route): void; reloadKey: string;
   /** Starts a conversation with this message (goals are set and changed by talking; a label photo is read there). */
   onAsk?(text: string, photos?: string[]): void;
+  /** On a phone: Day, Trends and Goals, and nothing leads to the other two. */
+  phone?: boolean;
 }) {
+  const more = useDesktopViews(!phone);
   const today = local();
   const day = date ?? today;
   const tabs: { id: HealthTab; label: string }[] = [{ id: "day", label: "Day" }, { id: "trends", label: "Trends" }, { id: "plan", label: "Plan" }, { id: "foods", label: "Foods" }, { id: "goals", label: "Goals" }];
+  const ranges = (
+    <nav className="seg" aria-label="Range">
+      {HEALTH_RANGES.map((n) => (
+        <button key={n} type="button" aria-pressed={(range ?? 30) === n} onClick={() => go({ view: "health", tab: "trends", range: n === 30 ? undefined : n })}>
+          {n === 365 ? "1 y" : `${n} d`}
+        </button>
+      ))}
+    </nav>
+  );
+  const goTab = (t: HealthTab) => go(t === "day" ? { view: "health", date } : t === "trends" ? { view: "health", tab: "trends", range } : { view: "health", tab: t });
+  if (phone) {
+    const { weekday, rest } = dayParts(day);
+    return (
+      <>
+        <PhoneTop label={tab === "day" ? `${weekday} · ${rest}` : tab === "trends" ? (range === 365 ? "The last year" : `The last ${range ?? 30} days`) : "What you're working toward"} title="Health">
+          {tab === "day" && (
+            <>
+              <button type="button" className="bar-btn" aria-label="The day before" onClick={() => go({ view: "health", date: shift(day, -1) })}><BackIcon /></button>
+              <button type="button" className="bar-btn" aria-label="The day after" disabled={day >= today} onClick={() => go({ view: "health", date: shift(day, 1) === today ? undefined : shift(day, 1) })}><NextIcon /></button>
+            </>
+          )}
+        </PhoneTop>
+        <div className="phone-seg">
+          <nav className="seg" aria-label="Health">
+            {tabs.filter((t) => t.id !== "plan" && t.id !== "foods").map((t) => <button key={t.id} type="button" aria-pressed={tab === t.id} onClick={() => goTab(t.id)}>{t.label}</button>)}
+          </nav>
+          {tab === "trends" && ranges}
+        </div>
+        <div className="phone-tile phone-health">
+          {tab === "day" && <DayView day={day} go={go} reloadKey={reloadKey} phone />}
+          {tab === "day" && <div className="h-scan"><ScanLabel ask="Read this nutrition label into my food library." onAsk={onAsk} /><span className="fine">Food, exercise and weight: tell llacer.</span></div>}
+          {tab === "trends" && <TrendsView days={range ?? 30} go={go} reloadKey={reloadKey} />}
+          {tab === "goals" && <GoalsView go={go} reloadKey={reloadKey} onAsk={onAsk} />}
+        </div>
+      </>
+    );
+  }
   return (
     <div className="health-view">
       <header className="whead">
@@ -68,28 +112,20 @@ export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }:
           )}
           <h1>{tab === "day" ? "Your day" : tabs.find((t) => t.id === tab)!.label}</h1>
         </div>
-        {tab === "trends" && (
-          <nav className="seg" aria-label="Range">
-            {HEALTH_RANGES.map((n) => (
-              <button key={n} type="button" aria-pressed={(range ?? 30) === n} onClick={() => go({ view: "health", tab: "trends", range: n === 30 ? undefined : n })}>
-                {n === 365 ? "1 y" : `${n} d`}
-              </button>
-            ))}
-          </nav>
-        )}
+        {tab === "trends" && ranges}
         <nav className="seg h-tabs" aria-label="Health">
           {tabs.map((t) => (
             <button key={t.id} type="button" aria-pressed={tab === t.id}
-              onClick={() => go(t.id === "day" ? { view: "health", date } : t.id === "trends" ? { view: "health", tab: "trends", range } : { view: "health", tab: t.id })}>{t.label}</button>
+              onClick={() => goTab(t.id)}>{t.label}</button>
           ))}
         </nav>
       </header>
       <div className="health-body">
         {tab === "day" && <DayView day={day} go={go} reloadKey={reloadKey} />}
         {tab === "trends" && <TrendsView days={range ?? 30} go={go} reloadKey={reloadKey} />}
-        {tab === "foods" && <FoodsView open={food} go={go} reloadKey={reloadKey} onAsk={onAsk} />}
+        {tab === "foods" && (more.it ? <more.it.FoodsView open={food} go={go} reloadKey={reloadKey} onAsk={onAsk} /> : <LoadPart failed={more.failed} />)}
         {tab === "goals" && <GoalsView go={go} reloadKey={reloadKey} onAsk={onAsk} />}
-        {tab === "plan" && <PlansView reloadKey={reloadKey} onAsk={onAsk} />}
+        {tab === "plan" && (more.it ? <more.it.PlansView reloadKey={reloadKey} onAsk={onAsk} /> : <LoadPart failed={more.failed} />)}
       </div>
     </div>
   );
@@ -97,7 +133,7 @@ export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }:
 
 // --- Day -----------------------------------------------------------------------------------
 
-function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; reloadKey: string }) {
+function DayView({ day, go, reloadKey, phone }: { day: string; go(r: Route): void; reloadKey: string; phone?: boolean }) {
   const [data, setData] = useState<HealthDayResponse | null>(null);
   const [error, setError] = useState("");
   const [allNutrients, setAllNutrients] = useState(false);
@@ -112,8 +148,8 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
   if (!data) return <p className="fine health-loading">Loading…</p>;
   const n = data.nutrients;
   const empty = !data.items.length && !data.activity.length && !data.weigh_ins.length && !data.water.length;
-  // A plan's check-off isn't an entry: its chip opens the plans.
-  const openEntry = (id: string) => go(id.startsWith("plan:") ? { view: "health", tab: "plan" } : { view: "explore", sel: { kind: "entry", id } });
+  // A plan's check-off isn't an entry: its chip opens the plans (on a phone, the day's plan).
+  const openEntry = (id: string) => go(id.startsWith("plan:") ? (phone ? { view: "today", date: day === local() ? undefined : day, show: "todos" } : { view: "health", tab: "plan" }) : { view: "explore", sel: { kind: "entry", id } });
   const meals = MEAL_ORDER.map((m) => ({ meal: m, items: data.items.filter((i) => (i.meal ?? "") === m) })).filter((g) => g.items.length);
   // Each photo shows with its meal; one whose meal has nothing logged shows on its own.
   const photos = data.photos ?? [];
@@ -163,7 +199,7 @@ function DayView({ day, go, reloadKey }: { day: string; go(r: Route): void; relo
               <h3>{MEAL_NAMES[g.meal]} <span className="fine">{clock(g.items[0].at)}</span>
                 <span className="fine h-meal-kcal">{kcal(g.items.reduce((s, i) => s + i.kcal, 0))} kcal</span></h3>
               <MealPhotos photos={photos.filter((p) => (p.meal ?? "") === g.meal)} onEntry={openEntry} />
-              {g.items.map((i, k) => <ItemRow key={k} item={i} onFood={() => go({ view: "health", tab: "foods", food: i.food.split("@")[0] })} onEntry={() => openEntry(i.entry)} />)}
+              {g.items.map((i, k) => <ItemRow key={k} item={i} onFood={phone ? undefined : () => go({ view: "health", tab: "foods", food: i.food.split("@")[0] })} onEntry={() => openEntry(i.entry)} />)}
             </div>
           ))}
           {loosePhotos.length > 0 && (
@@ -267,15 +303,18 @@ function Tile({ label, value, sub, tone }: { label: string; value: string; sub?:
   );
 }
 
-function ItemRow({ item, onFood, onEntry }: { item: HealthItem; onFood(): void; onEntry(): void }) {
+function ItemRow({ item, onFood, onEntry }: { item: HealthItem; onFood?(): void; onEntry(): void }) {
   const amount = `${item.qty}${item.unit ? ` ${item.unit}` : item.qty === 1 ? " serving" : " servings"}`;
+  const name = (
+    <>
+      {item.name}{item.brand && <span className="fine"> {item.brand}</span>}
+      {item.estimated && <span className="h-mark est" title="Rests on an estimate"> ~</span>}
+      {item.pending && <span className="h-mark pending" title="Waiting for a web lookup"> ⧗</span>}
+    </>
+  );
   return (
     <div className={`h-row${item.problem ? " problem" : ""}`} title={item.problem}>
-      <button type="button" className="h-name linkish" onClick={onFood}>
-        {item.name}{item.brand && <span className="fine"> {item.brand}</span>}
-        {item.estimated && <span className="h-mark est" title="Rests on an estimate"> ~</span>}
-        {item.pending && <span className="h-mark pending" title="Waiting for a web lookup"> ⧗</span>}
-      </button>
+      {onFood ? <button type="button" className="h-name linkish" onClick={onFood}>{name}</button> : <span className="h-name">{name}</span>}
       <span className="h-amt">{item.estimated && !item.unit?.startsWith("~") ? "about " : ""}{amount}</span>
       <span className="h-kcal">{item.problem ? "?" : `${item.estimated ? "~" : ""}${kcal(item.kcal)} kcal`}</span>
       <EntryChip entry={item.entry} title={item.entry_title} onClick={onEntry} />
@@ -698,9 +737,7 @@ function ExerciseGoal({ g }: { g: HealthGoal }) {
   );
 }
 
-// --- Foods ---------------------------------------------------------------------------------
-
-const FILTERS = [{ id: "", label: "All" }, { id: "composite", label: "Recipes" }, { id: "estimated", label: "Estimated" }, { id: "pending", label: "⧗ Waiting" }];
+// --- Photos ---------------------------------------------------------------------------------
 
 /** A meal's photos: thumbnails that open full size, each with a link to its entry. */
 function MealPhotos({ photos, onEntry }: { photos: HealthPhoto[]; onEntry(id: string): void }) {
@@ -721,7 +758,7 @@ function MealPhotos({ photos, onEntry }: { photos: HealthPhoto[]; onEntry(id: st
  * Scan label: the camera (on a phone) or a file, then a new conversation that reads the label into
  * the food library. Nothing is typed here: Claude reads it and says what it saved.
  */
-function ScanLabel({ ask, onAsk }: { ask: string; onAsk?(text: string, photos?: string[]): void }) {
+export function ScanLabel({ ask, onAsk }: { ask: string; onAsk?(text: string, photos?: string[]): void }) {
   const input = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<{ busy?: boolean; error?: string }>({});
   if (!onAsk) return null;
@@ -744,232 +781,4 @@ function ScanLabel({ ask, onAsk }: { ask: string; onAsk?(text: string, photos?: 
       {state.error && <span className="fine h-error">{state.error}</span>}
     </>
   );
-}
-
-function FoodsView({ open, go, reloadKey, onAsk }: { open?: string; go(r: Route): void; reloadKey: string; onAsk?(text: string, photos?: string[]): void }) {
-  const [q, setQ] = useState("");
-  const [filter, setFilter] = useState("");
-  const [items, setItems] = useState<FoodListItem[] | null>(null);
-  const [error, setError] = useState("");
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    let live = true;
-    const t = setTimeout(() => api.health.foods(q, filter).then((r) => live && setItems(r.items), (e) => live && setError(e.message)), q ? 200 : 0);
-    return () => { live = false; clearTimeout(t); };
-  }, [q, filter, reloadKey, n]);
-  const reload = useCallback(() => setN((x) => x + 1), []);
-
-  return (
-    <div className={`health-foods${open ? " has-detail" : ""}`}>
-      <div className="h-foodlist">
-        <div className="h-search">
-          <input className="fin" type="search" placeholder={`Search ${items && !q ? `${items.length} ` : ""}foods`} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search foods" />
-          <div className="h-picks">
-            {FILTERS.map((f) => <button key={f.id} type="button" className="chip" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label}</button>)}
-            <ScanLabel ask="Read this nutrition label into my food library." onAsk={onAsk} />
-          </div>
-        </div>
-        {error && <p className="fine">{error}</p>}
-        {items && !items.length && <p className="fine h-empty">{q || filter ? "No foods match." : "No foods yet. They're added as you journal what you eat."}</p>}
-        <ul className="h-foods">
-          {items?.map((f) => (
-            <li key={f.slug}>
-              <button type="button" className={`h-food${open === f.slug ? " on" : ""}`} onClick={() => go({ view: "health", tab: "foods", food: f.slug })}>
-                <span className="h-name">{f.name}{f.brand && <span className="fine"> {f.brand}</span>}{f.kind === "composite" && <span className="fine"> · recipe</span>}</span>
-                <span className={`h-badge ${f.pending ? "pending" : f.basis}`}>{f.pending ? "⧗ lookup" : f.basis === "exact" ? "exact" : "~ estimated"}</span>
-                <span className="fine h-serv">{f.serving}{f.calories !== undefined ? ` · ${kcal(f.calories)} kcal` : ""}</span>
-                <span className="fine h-uses">{f.uses ? `${f.uses}×` : "unused"}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-      {open && <FoodDetail key={open} slug={open} go={go} onChanged={reload} onAsk={onAsk} />}
-    </div>
-  );
-}
-
-function FoodDetail({ slug, go, onChanged, onAsk }: { slug: string; go(r: Route): void; onChanged(): void; onAsk?(text: string, photos?: string[]): void }) {
-  const [d, setD] = useState<FoodDetailResponse | null>(null);
-  const [error, setError] = useState("");
-  const [editing, setEditing] = useState<Record<string, string> | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [merge, setMerge] = useState<{ q: string; hits: FoodListItem[]; into?: FoodListItem; plan?: string } | null>(null);
-  useEffect(() => {
-    let live = true;
-    api.health.food(slug).then((x) => live && setD(x), (e) => live && setError(e.message));
-    return () => { live = false; };
-  }, [slug]);
-  const close = () => go({ view: "health", tab: "foods" });
-  const sources = useMemo(() => new Map((d?.food.sources ?? []).map((s) => [s.key, s])), [d]);
-  if (error) return <aside className="h-detail"><button type="button" className="iconbtn" onClick={close} aria-label="Close">×</button><p className="fine">{error}</p></aside>;
-  if (!d) return <aside className="h-detail"><p className="fine">Loading…</p></aside>;
-  const f = d.food;
-  const composite = f.kind === "composite";
-
-  const startEdit = () => setEditing(Object.fromEntries(NUTRIENTS.map((x) => [x.id, d.nutrients[x.id] !== undefined ? String(d.nutrients[x.id]) : ""])));
-  const save = async () => {
-    if (!editing) return;
-    const changes: Record<string, number | null> = {};
-    for (const x of NUTRIENTS) {
-      const raw = editing[x.id].trim();
-      const before = d.nutrients[x.id];
-      if (raw === "" && before !== undefined) changes[x.id] = null;
-      else if (raw !== "" && Number(raw) !== before) {
-        const v = Number(raw);
-        if (!Number.isFinite(v) || v < 0) { setError(`${x.name}: a number of 0 or more.`); return; }
-        changes[x.id] = v;
-      }
-    }
-    if (!Object.keys(changes).length) { setEditing(null); return; }
-    setSaving(true);
-    setError("");
-    try {
-      setD(await api.health.saveFood(slug, { nutrients: changes }));
-      setEditing(null);
-      onChanged();
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-  const stopWaiting = async () => {
-    try { setD(await api.health.saveFood(slug, { pending: null })); onChanged(); } catch (e: any) { setError(e.message); }
-  };
-  const findMerge = async (q: string) => {
-    setMerge((m) => m && { ...m, q, into: undefined, plan: undefined });
-    if (!q.trim()) return;
-    const r = await api.health.foods(q).catch(() => ({ items: [] as FoodListItem[] }));
-    setMerge((m) => m && m.q === q ? { ...m, hits: r.items.filter((x) => x.slug !== slug).slice(0, 6) } : m);
-  };
-  const planMerge = async (into: FoodListItem) => {
-    try {
-      const r = await api.health.mergeFoods(slug, into.slug, true);
-      setMerge((m) => m && { ...m, into, plan: `${f.name} folds into ${into.name}: ${r.entries} entr${r.entries === 1 ? "y" : "ies"}${r.recipes.length ? ` and ${r.recipes.length} recipe${r.recipes.length === 1 ? "" : "s"}` : ""} re-pointed, and "${f.name}" kept as another name. This can't be undone.` });
-    } catch (e: any) { setError(e.message); }
-  };
-  const doMerge = async () => {
-    if (!merge?.into) return;
-    try {
-      await api.health.mergeFoods(slug, merge.into.slug, false);
-      onChanged();
-      go({ view: "health", tab: "foods", food: merge.into.slug });
-    } catch (e: any) { setError(e.message); }
-  };
-
-  const servingLabel = `${f.serving.label}${f.serving.g ? ` (${num(f.serving.g)} g)` : f.serving.ml ? ` (${num(f.serving.ml)} ml)` : ""}`;
-  return (
-    <aside className="h-detail" aria-label={f.name}>
-      <div className="h-dhead">
-        <div>
-          <h2>{f.name}</h2>
-          <p className="fine">{[f.brand, composite ? `recipe, version ${f.version}` : f.kind, servingLabel].filter(Boolean).join(" · ")}</p>
-          {f.aliases?.length ? <p className="fine">Also called: {f.aliases.join(", ")}</p> : null}
-        </div>
-        <button type="button" className="iconbtn" onClick={close} aria-label="Close">×</button>
-      </div>
-      {f.pending && (
-        <p className="h-pendnote fine">⧗ Waiting for a web lookup{f.pending_note ? `: ${f.pending_note}` : ""}. Research looks it up; every entry updates when it does.
-          {" "}<button type="button" className="linkbtn" onClick={stopWaiting}>Stop waiting</button></p>
-      )}
-      {error && <p className="fine h-error">{error}</p>}
-      <div className="h-actions">
-        {!composite && !editing && <button type="button" className="pill-btn" onClick={startEdit}>Edit values</button>}
-        {editing && <><button type="button" className="btn-primary" disabled={saving} onClick={save}>Save correction</button><button type="button" className="btn-ghost" onClick={() => setEditing(null)}>Cancel</button></>}
-        {!editing && <button type="button" className="pill-btn" onClick={() => setMerge(merge ? null : { q: "", hits: [] })}>Merge into…</button>}
-        {!editing && !composite && <ScanLabel ask={`Read this nutrition label into ${f.name} (food ${f.slug}).`} onAsk={onAsk} />}
-      </div>
-      {editing && <p className="fine">Per {f.serving.label}. Saving updates every entry that logged this food{d.uses.length ? ` (${d.uses.length})` : ""}. Empty removes a value.</p>}
-      {merge && (
-        <div className="h-merge">
-          <input className="fin" autoFocus placeholder="The food this is a duplicate of" value={merge.q} onChange={(e) => void findMerge(e.target.value)} />
-          {!merge.plan && merge.hits.map((h) => <button key={h.slug} type="button" className="h-food" onClick={() => void planMerge(h)}><span className="h-name">{h.name}{h.brand && <span className="fine"> {h.brand}</span>}</span></button>)}
-          {merge.plan && <><p className="fine">{merge.plan}</p><div className="h-actions"><button type="button" className="btn-primary" onClick={doMerge}>Merge</button><button type="button" className="btn-ghost" onClick={() => setMerge(null)}>Cancel</button></div></>}
-        </div>
-      )}
-
-      {composite && f.components?.length ? (
-        <section>
-          <div className="eyebrow">Made of</div>
-          <ul className="h-parts">
-            {f.components.map((c, i) => (
-              <li key={i}><button type="button" className="linkbtn" onClick={() => go({ view: "health", tab: "foods", food: c.food.split("@")[0] })}>{c.food}</button> <span className="fine">× {c.qty}{c.unit ? ` ${c.unit}` : ""}</span></li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      <section>
-        <div className="eyebrow">Nutrients per serving</div>
-        <table className="h-ntable">
-          <tbody>
-            {NUTRIENTS.filter((x) => editing || d.nutrients[x.id] !== undefined).map((x) => {
-              const src = sources.get(d.nutrient_sources[x.id]);
-              return (
-                <tr key={x.id}>
-                  <td>{x.name}</td>
-                  <td className="mono num">
-                    {editing
-                      ? <input className="fin h-ninput" inputMode="decimal" value={editing[x.id]} onChange={(e) => setEditing({ ...editing, [x.id]: e.target.value })} aria-label={x.name} />
-                      : `${src?.type === "ai-estimate" ? "~" : ""}${num(d.nutrients[x.id])} ${x.unit}`}
-                  </td>
-                  <td><span className={`h-src ${src?.type ?? "components"}`} title={src?.title ?? src?.note ?? src?.ref}>{sourceLabel(src?.type, d.nutrient_sources[x.id])}</span></td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </section>
-
-      {d.photos?.length ? (
-        <section>
-          <div className="eyebrow">Label photo{d.photos.length > 1 ? "s" : ""}</div>
-          <div className="h-photos">
-            {d.photos.map((p) => (
-              <figure key={p}><a href={keptPhotoUrl(p)} target="_blank" rel="noreferrer"><img src={keptPhotoUrl(p)} alt={`${f.name} label`} loading="lazy" /></a></figure>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      {f.sources?.length ? (
-        <section>
-          <div className="eyebrow">Sources</div>
-          <ul className="h-sources fine">
-            {f.sources.map((s) => (
-              <li key={s.key}><b>{sourceLabel(s.type, s.key)}</b> {s.title ?? s.note ?? ""}{s.ref && /^https?:/.test(s.ref) ? <> · <a href={s.ref} target="_blank" rel="noreferrer">page</a></> : s.ref?.startsWith("media/") ? <> · <a href={keptPhotoUrl(s.ref)} target="_blank" rel="noreferrer">photo</a></> : s.ref ? ` · ${s.ref}` : ""}{s.retrieved ? ` · ${s.retrieved}` : ""}</li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {d.notes && <section><div className="eyebrow">Notes</div><p className="fine">{d.notes}</p></section>}
-
-      <section>
-        <div className="eyebrow">Logged in {d.uses.length} entr{d.uses.length === 1 ? "y" : "ies"}</div>
-        <ul className="h-uses-list">
-          {d.uses.slice(0, 20).map((u) => (
-            <li key={u.id}><button type="button" className="chip entry" onClick={() => go({ view: "explore", sel: { kind: "entry", id: u.id } })}>{u.title}</button> <span className="fine mono">{u.occurred.slice(0, 10)}</span></li>
-          ))}
-        </ul>
-      </section>
-
-      {d.revisions.length > 0 && (
-        <p className="fine">Revision {f.revision} · {d.revisions.length} earlier revision{d.revisions.length === 1 ? "" : "s"} kept · last changed {f.updated.slice(0, 10)}</p>
-      )}
-    </aside>
-  );
-}
-
-function sourceLabel(type: string | undefined, key: string): string {
-  switch (type) {
-    case "usda-fdc": return "USDA";
-    case "off": return "Open Food Facts";
-    case "label": return "Label";
-    case "web": return "Web";
-    case "user": return "You";
-    case "ai-estimate": return "Estimate";
-    default: return key === "components" ? "Parts" : key;
-  }
 }

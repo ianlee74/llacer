@@ -16,14 +16,12 @@ const VIEWS: { view: Route["view"]; label: string }[] = [
 
 const icon = { viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": true, fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
-export function TopBar({ route, go, covered, onUncover, assistant, research, ask, children }: {
+export function TopBar({ route, go, covered, onUncover, research, ask, children }: {
   route: Route;
   go(r: Route): void;
   /** The Assistant is maximized over the view, and the way back: a tab shows its view again. */
   covered?: boolean;
   onUncover?(): void;
-  /** On a phone the Assistant is a view, so it has a tab; `unseen`: with an answer not seen yet. */
-  assistant?: { unseen: boolean };
   /** On the PC llacer runs on: how many finds wait for an answer. */
   research?: number;
   /** The "Jump or ask" box. */
@@ -40,11 +38,6 @@ export function TopBar({ route, go, covered, onUncover, assistant, research, ask
           <button key={view} type="button" aria-current={route.view === view && !covered ? "page" : undefined}
             onClick={() => { if (route.view !== view) go({ view }); else if (covered) onUncover?.(); }}>{label}</button>
         ))}
-        {assistant && (
-          <button type="button" aria-current={route.view === "assistant" ? "page" : undefined} onClick={() => { if (route.view !== "assistant") go({ view: "assistant" }); }}>
-            Assistant{assistant.unseen && <span className="conv-dot" role="img" aria-label="New reply" />}
-          </button>
-        )}
       </nav>
       <div className="jump-wrap">{ask}</div>
       <div className="top-right">{children}</div>

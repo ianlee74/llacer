@@ -43,13 +43,6 @@ describe("TopBar", () => {
     expect(screen.queryByRole("button", { name: /Assistant/ })).toBeNull(); // it's a pane, not a view
   });
 
-  it("on a phone the Assistant is a view, with a dot for an answer not seen", () => {
-    const go = vi.fn();
-    render(<TopBar route={{ view: "today" }} go={go} assistant={{ unseen: true }} />);
-    fireEvent.click(screen.getByRole("button", { name: /Assistant.*New reply/ }));
-    expect(go).toHaveBeenCalledWith({ view: "assistant" });
-  });
-
   it("under a maximized Assistant no view is showing, and its tab brings it back", () => {
     const go = vi.fn(), onUncover = vi.fn();
     render(<TopBar route={{ view: "health", date: "2026-02-03" }} go={go} covered onUncover={onUncover} />);
