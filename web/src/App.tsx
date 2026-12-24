@@ -150,8 +150,12 @@ export function App() {
     if (phone) go({ view: "assistant" });
     else setPane({ open: true });
     if (!focus) return;
-    if (composer.current) composer.current.focus();
-    else requestAnimationFrame(() => composer.current?.focus()); // once it's there
+    if (composer.current && !phone) composer.current.focus();
+    else requestAnimationFrame(() => { // once it's there (a phone's Today has a box of its own until then)
+      const box = composer.current;
+      box?.focus();
+      box?.setSelectionRange(box.value.length, box.value.length); // after what's in it, not before
+    });
   }, [phone, go, setPane]);
   // A phone's address for it, on a wide screen (a link, or the window got wider): the pane, beside Today.
   useEffect(() => {

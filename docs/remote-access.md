@@ -226,12 +226,12 @@ use `https://llacer.example.com`, never the IP address.
   your vault is stored on the phone.
 - On Android there's also [an app](../android/README.md) (Chrome, full screen, in the share
   sheet), built by GitHub for your host name.
-- **Journal reminders on the phone:** Settings (the gear) → Notifications turns them on for that device.
+- **Journal reminders on the phone:** More → Settings → Notifications turns them on for that device.
   They come by Web Push through the browser's push service (Google's for Chrome), encrypted for
   the phone and signed with your llacer's own key, so no account is involved, and they say only
   how long it's been since you journaled. Your llacer sends them, so the PC has to be on.
 - **Share to llacer:** with the app installed on Android, *Share* from another app (photos, a
-  link, text) opens llacer with it in the ask box. The camera button there takes a photo.
+  link, text) opens llacer with it in the Assistant's box. The camera button there takes a photo.
 
 ## 7. The VPN: WireGuard on the router
 

@@ -1,6 +1,7 @@
 /* The phone app (phone/, docs/decisions/design-d4-phone.md). Loaded last. Everything here is under a
    class only a phone's shell has (.phone-shell, or .phone on <html> for the dialogs, which sit outside
-   it), so nothing here can touch the desktop layout. What a finger taps is 44 px at least. */
+   it), so nothing here can touch the desktop layout. What a finger taps is 44 px high,
+   except names and labels in running text and in rows of chips. */
 
 /* --- the shell -------------------------------------------------------------------------------- */
 /* The window's height, or what the keyboard leaves of it (useKeyboard), whatever the app's zoom. */
@@ -97,8 +98,8 @@
 .phone-shell .todo.has-grip { grid-template-columns: 22px minmax(0, 1fr) auto; min-height: 44px; }
 .phone-shell .todo { min-height: 44px; grid-template-columns: 22px minmax(0, 1fr) auto; }
 .phone-shell .todo > span[aria-hidden]:first-child:not(.qmark) { display: none; }
-.phone-shell .todo-main { min-height: 40px; align-content: center; }
-.phone-shell .todo .prio { min-width: 40px; min-height: 30px; }
+.phone-shell .todo-main { min-height: 44px; align-content: center; }
+.phone-shell .todo .prio { min-width: 44px; min-height: 44px; }
 .phone-shell .todo .bicon { min-width: 40px; height: 44px; opacity: 1; }
 .phone-shell .todo .grip { display: none; } /* no dragging by touch: an opened to-do has its own arrows */
 
@@ -196,9 +197,10 @@
 .tr-where { grid-column: 1 / -1; }
 
 .phone-record .record { gap: 18px; }
-.phone-record .chip, .phone-record .linkbtn { min-height: 32px; }
+.phone-record .linkbtn, .phone-record :is(.rel, .contact-kv) .chip, .phone-record select { min-height: 44px; }
 .phone-record .mini-tl .tl-item { min-height: 44px; align-items: center; }
-.phone-record .contact-kv a { display: inline-block; padding: 6px 0; }
+.phone-record .contact-kv { align-items: center; }
+.phone-record .contact-kv a { display: inline-flex; align-items: center; min-height: 44px; }
 
 /* --- Health, Projects ------------------------------------------------------------------------- */
 .phone-health { padding: 14px 12px; container-type: inline-size; }
@@ -206,8 +208,10 @@
 .phone-health .h-row { min-height: 44px; }
 .phone-health .h-row.h-drink { grid-template-columns: minmax(0, 1fr) auto auto 44px; }
 .phone-health .fin { min-height: 44px; font-size: 16px; }
-.phone-health .h-picks .chip { min-height: 36px; }
+.phone-health :is(.h-picks .chip, .linkbtn, .h-more) { min-height: 44px; }
 .phone-health .chip.entry { min-width: 44px; min-height: 44px; justify-content: center; }
+.phone-health .h-days { gap: 8px; }
+.phone-health .h-daymark { width: 30px; height: 30px; }
 .h-scan { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; }
 
 .phone-tabs { flex: none; display: flex; gap: 4px; padding: 0 12px 10px; overflow-x: auto; scrollbar-width: none; }
@@ -215,7 +219,9 @@
 .phone-tabs button[aria-selected="true"] { background: var(--tile-3); color: var(--fg); font-weight: 600; }
 .phone-project .hubsec { padding: 0; }
 .phone-project .ov-grid { grid-template-columns: minmax(0, 1fr); }
-.phone-project :is(.ov-todo, .ov-sec > .linkbtn, .declist li) { min-height: 44px; }
+.phone-project :is(.ov-todo, .ov-sec > .linkbtn, .declist button, .ov-sec > .chips .chip) { min-height: 44px; }
+.phone-project .declist li { align-items: center; }
+.phone-project .declist time { padding: 0; }
 .phone-project .spark { margin-bottom: 18px; }
 .phone-page { overflow-wrap: anywhere; }
 .phone-pad { padding: 0 18px; }

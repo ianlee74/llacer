@@ -531,7 +531,8 @@ Built. Notes from building it:
     come from a private entry.
   - Each lens has a list or table view for screen readers and keyboards, works down to phone width
     (the record panel is the bottom sheet as before), and follows reduced motion (no animated
-    zoom). The record panel gains "On the timeline" for people and places, and clickable tags.
+    zoom). The record panel gains "On the timeline" for people and places, and clickable tags. (A phone
+    now has only Family and Trace: [decision](decisions/design-d4-phone.md).)
   - `setRole` with a month or year date ("2024-03") now closes the previous holder on the right
     day (it produced an invalid date before).
 

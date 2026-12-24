@@ -7,7 +7,7 @@ import { entry, hub, projects, todo } from "./fixtures.ts";
 
 const { api } = vi.hoisted(() => ({
   api: {
-    refs: vi.fn(), activity: vi.fn(), health: { planDue: vi.fn() }, explore: { people: vi.fn() },
+    refs: vi.fn(), activity: vi.fn(), health: { planDue: vi.fn() }, explore: { people: vi.fn(), search: vi.fn() },
     work: { projects: vi.fn(), templates: vi.fn(), today: vi.fn(), todos: vi.fn(), hub: vi.fn(), page: vi.fn(), newProject: vi.fn() },
   },
 }));
@@ -21,6 +21,7 @@ import { PhoneShell, PhoneTop, tabOf, useKeyboard } from "../src/phone/PhoneShel
 import { PhoneProjects } from "../src/phone/Projects.tsx";
 import { Trace } from "../src/phone/Trace.tsx";
 import { formatRoute, parseRoute, useRoute, type Route } from "../src/router.ts";
+import { SearchPalette } from "../src/Search.tsx";
 import { Today } from "../src/Today.tsx";
 
 const at = (url: string) => parseRoute(...(url.split("?") as [string, string?]));
@@ -76,6 +77,15 @@ describe("what a phone leaves out", () => {
     rerender(<OnDesktop what="Research" toLabel="Go to Today" onGo={onGo} narrow />);
     expect(screen.getByRole("heading").textContent).toMatch(/wider window/);
   });
+});
+
+it("search opens what's picked, over the whole view", async () => {
+  api.explore.search.mockResolvedValue({ hits: [{ kind: "topic", id: "maya-ortiz", title: "Maya Ortiz", type: "people" }], hidden_private: 0 });
+  const onPick = vi.fn();
+  render(<SearchPalette title="Jump to…" onPick={onPick} onClose={() => {}} onUnlock={() => {}} />);
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "maya" } });
+  fireEvent.click(await screen.findByRole("button", { name: /Maya Ortiz/ }));
+  expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ kind: "topic", id: "maya-ortiz" }));
 });
 
 describe("Back", () => {
