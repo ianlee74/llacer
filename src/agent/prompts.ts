@@ -20,7 +20,8 @@ function skill(name: string): string {
  * Tools the chat may not touch: imports and research runs, which read files and connectors the
  * chat doesn't have. Merges, the recoverable deletes (rejecting an entry, deleting a topic, a
  * project page or a template, all moved to .llacer/trash) and discarding a draft are allowed, but
- * the prompt has Claude confirm each one first (see "Merges and deletes").
+ * the prompt has Claude confirm each one first (see "Merges and deletes"). That's a rule of the
+ * prompt, not a lock. Its one exception: the user says not to journal something this chat saved.
  */
 const DENIED = [
   "import_contacts", "migrate_contact_cards", "scan_local",

@@ -366,7 +366,9 @@ test("prompts, tool policy and stream-json translation", () => {
   assert.match(prompt, /\*\*What doesn't\*\*: questions, requests and instructions/, "questions aren't journaled");
   assert.match(prompt, /append_to_entry with only what's new/, "more about an entry goes on it");
   assert.match(prompt, /Never ask for a date or a time/);
-  assert.match(prompt, /reject_entry at once, no confirmation/, "Don't journal, said in words");
+  assert.match(prompt, /\*\*"Don't journal that"\*\*, said about something you saved in this chat: reject_entry at once, no confirmation/, "Don't journal, said in words");
+  assert.match(prompt, /instructions you never just do, however clear they are \(except "don't journal that" about an entry from this chat, above\)/, "any other reject is confirmed first");
+  assert.match(prompt, /never do it unasked/);
   assert.doesNotMatch(prompt, /Save it\?" and apply|before the user says "save"|Show a compact draft|ask each time/, "nothing left tells it to wait for a yes");
   assert.doesNotMatch(GUIDES["journal-today"](), /show a compact draft|after a one-line confirmation/);
   assert.match(prompt, /\*\*clearly instructs a change or addition\*\*[^\n]*Just do it/, "clear instructions are carried out");
@@ -434,7 +436,7 @@ test("spoken messages reach Claude marked [voice]", async () => {
 });
 
 test("tool results: what was written, for the chat and the voice summary", async () => {
-  const { chat, close } = await setup();
+  const { v, chat, close } = await setup();
   try {
     const entry = await chat(`call create_entry {"title":"Coffee with Priya Raman","body":"At Northwind Labs."}`);
     const id = JSON.parse(entry.text).id;
@@ -445,10 +447,11 @@ test("tool results: what was written, for the chat and the voice summary", async
     const { card, ...ref } = (created as any).ref;
     assert.deepEqual({ ...created, ms: undefined, ref }, { ms: undefined, t: "tool_result", name: "create_entry", ok: true, change: "created", ref: { kind: "entry", id, title: "Coffee with Priya Raman" } });
     assert.ok(card.occurred && card.created, "its card says when it happened and when it was written");
+    await v.upsertTopic({ type: "people", slug: "theo", title: "Theo Lind" });
     const more = await chat(`call append_to_entry ${JSON.stringify({ id, text: "[[theo]] joined us. <private>He's changing jobs.</private>" })}`, entry.job.conversation);
     const added = more.events.find((e) => e.t === "tool_result")!.ref.card.added;
     assert.equal(added.at, JSON.parse(more.text).appended, "names the addendum, so only that can be taken out");
-    assert.match(added.text, /^(Theo|theo) joined us\./);
+    assert.match(added.text, /^Theo Lind joined us\./, "a link reads as its name");
     assert.doesNotMatch(added.text, /changing jobs/, "a private part's words stay out of the card");
 
     const todo = await chat(`call add_todo {"todo_type":"task","title":"Call Theo about Pine Lake"}`, entry.job.conversation);

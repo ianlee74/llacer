@@ -339,7 +339,8 @@ what's said here about its layout, rail and voice mode pill. Notes from building
   (`fromUser`, `dropEcho` in speech.ts).
 
 - Chat with streaming text, tool-activity lines, one conversation for asking, journaling and
-  fixing (originally Ask / Journal / Private modes), the "Journal this" draft flow, and suggested prompts from `interview_agenda`/to-dos.
+  fixing (originally Ask / Journal / Private modes), "Journal this" (at first a draft to
+  approve; now saved at once, like anything the user tells it), and suggested prompts from `interview_agenda`/to-dos.
 - **Citation chips:** the system prompt asks Claude to link vault items as `llacer:` links
   (`[Maya Ortiz](llacer:topic/maya-ortiz)`, `[…](llacer:entry/<id>)`). The UI renders them as
   type-colored chips, so no extra model call is needed.
@@ -590,14 +591,16 @@ Built. Notes from building it:
   the reminders around Projects' NOW line (`📅`, with the time span and location, no checkbox), as
   Today's single "Reminder" when one is next, and as dashed `📅` markers in Today's log once past.
 - **Today** (`Today.tsx`, `/today[/<date>]`) later moved the day's log out of Work into its own
-  view, for tasks and journaling: every entry that day (work or not), drafts written inline,
+  view, for tasks and journaling: every entry that day (work or not), drafts written inline
+  (later a new entry is told to the assistant instead: the day's last row, N and a to-do go to its
+  composer, see [the decision](decisions/design-d4-journal.md)),
   reminders, and every to-do that matters today (`/api/work/today?scope=all`: personal ones too,
   llacer's questions only when P1 or due; ones added there aren't tagged work), with "Check in
   with llacer" for the daily journal conversation. Its reminders are tasks only (never questions
   or gaps): overdue, due that day, or due within two days, grouped as Overdue / today / Coming up.
   Today later trimmed its panel to a single "Reminder" (the next one coming up: later today, then
   today's all-day ones, then the days ahead), since the to-do list below already has the rest; ✎
-  on it or on any to-do starts a draft about it in the journal (its title and project). Templates
+  on it or on any to-do started a draft about it in the journal (its title and project). Templates
   moved from a "From template" button beside "+ Write an entry" into the draft's editor: "Template ▾"
   copies one in, after anything already written, filling {{date}}, {{time}} and {{project}} and
   setting the draft's type and project when it has none (Projects' side-panel drafts too).
@@ -616,7 +619,8 @@ Built. Notes from building it:
   draft whose start was set to another day is appended there ("Appended to …", "Go there"). Work, since renamed Projects (`/projects` opens the last project), keeps
   projects, hubs and work to-dos; an entry started there is written in the side panel.
 - **API:** `/api/work/*` (`src/server/work.ts`): `today`, `projects[/<slug>[/entries|/pages…]]`,
-  `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423
+  `entries/<id>[/history]`, `entries/<id>/restore` (from the trash, or `{file, expected_rev}` to undo
+  a removed addendum), `entries/<id>/addenda/<at>` (DELETE takes one addendum out), `drafts`, `templates`, `todos`. A private entry while locked is a 423
   and is left out of every list.
 - **MCP:** `edit_entry`, `entry_history`, `list_project_pages`, `read_project_page`,
   `write_project_page`, `delete_project_page` (confirmed first in Converse), `list_templates`,

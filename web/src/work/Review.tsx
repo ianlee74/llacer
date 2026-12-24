@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Opening, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
 import { useChat, type Reply } from "../chat.ts";
+import { useJournal } from "../journal.ts";
 import { Markdown } from "../Markdown.tsx";
 import { Message } from "../Message.tsx";
 import { ReplyBox } from "./ReplyBox.tsx";
@@ -73,7 +74,8 @@ export function DraftReview({ draft, seed, unlockedNow, onUnlock, onSaved, onBac
   onBack(): void;
   onSignedOut?: () => void;
 }) {
-  const chat = useChat({ id: draft.conversation, remember: false, onSignedOut: () => onSignedOut?.() });
+  const journal = useJournal();
+  const chat = useChat({ id: draft.conversation, remember: false, onSignedOut: () => onSignedOut?.(), onChange: journal.noted });
   const [placeholder, setPlaceholder] = useState("Answer llacer…");
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
