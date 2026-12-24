@@ -43,7 +43,7 @@ class FakeRecognition {
 g.SpeechRecognition = FakeRecognition;
 
 const {
-  Speaker, Listener, EndOfTurn, SentenceFeed, speakable, speakLimit, fromUser, dropEcho, setPc, listensWith, listenProblem, needsVoiceSetup,
+  Speaker, Listener, EndOfTurn, SentenceFeed, speakable, speakLimit, fromUser, dropEcho, saysCutIn, setPc, listensWith, listenProblem, needsVoiceSetup,
   READ_PRIVATE, PRIVATE_NOTICE,
 } = await import("../web/src/speech.ts");
 
@@ -229,6 +229,11 @@ test("fromUser: llacer's own voice, misheard here and there, isn't the user", ()
   assert.equal(fromUser("Marianne", said), false, "a word or two over llacer's voice is likely its own, misheard");
   assert.equal(fromUser("Marianne", said, true), true, "but it's an answer once llacer is quiet");
   assert.equal(fromUser("in January", said, true), false);
+  const long = "You had coffee with Maya Ortiz this morning. Actually it was Thursday";
+  assert.equal(fromUser(long, said), true, "a few words after a lot of echo");
+  assert.equal(fromUser(`${long}. She starts at Northwind Labs in`, said), true, "and with more echo after them");
+  assert.equal(saysCutIn("she starts at Northwind Labs. Stop.", said), "Stop");
+  assert.equal(saysCutIn("stop", "I'll stop there."), "", "llacer's own word");
   assert.equal(fromUser("wait, that was yesterday", said), true);
   assert.equal(fromUser("she starts at Northwind Labs in no wait stop that", said), true, "a cut-in after its echo");
   assert.equal(dropEcho("she starts at Northwind Labs no wait stop that", said), "no wait stop that");

@@ -17,7 +17,7 @@ import { Chip, llacerLinks, type LinkTarget } from "./Markdown.tsx";
 import { LoopOrb, type OrbState } from "./Orb.tsx";
 import { followKey, nextFollow } from "./voiceFollow.ts";
 import {
-  canSpeak, dropEcho, END_OF_TURN_MS, EndOfTurn, fromUser, Listener, READ_PRIVATE, Speaker, speakable, speakLimit,
+  canSpeak, dropEcho, saysCutIn, END_OF_TURN_MS, EndOfTurn, fromUser, Listener, READ_PRIVATE, Speaker, speakable, speakLimit,
   useReadAloud, useReadPrivate, useWakeLock,
 } from "./speech.ts";
 
@@ -89,6 +89,10 @@ export function VoiceMode({ items, chatId, said: everything, send, onClose, onOp
   const nudge = useRef<Speaker | null>(null);
   /** The user cut in on this recognition turn. */
   const barged = useRef(false);
+  /** What was heard last over llacer's voice may be the user: the next words decide. */
+  const suspected = useRef(false);
+  /** The words it cut in with ("stop"), which stand even if the whole of it comes out blurred with llacer's voice. */
+  const cutWords = useRef("");
   /** What llacer said lately, and when it last went quiet: for telling the user from its echo. */
   const said = useRef<{ text: string; at: number }[]>([]);
   const quietSince = useRef(0);
@@ -200,8 +204,9 @@ export function VoiceMode({ items, chatId, said: everything, send, onClose, onOp
     if (listener.current.active) return;
     setError("");
     setHeard("");
-    barged.current = false;
+    barged.current = suspected.current = false;
     speechFrom.current = 0;
+    cutWords.current = "";
     const timed = turnRef.current === "user";
     const again = () => setTimeout(() => listenRef.current(), 150);
     /** The turn ended without words. */
@@ -216,7 +221,10 @@ export function VoiceMode({ items, chatId, said: everything, send, onClose, onOp
       onSpeechStart: () => { speechFrom.current ||= Date.now(); if (turnRef.current === "user") energy.current = 0.6; },
       onInterim: (t) => {
         if (!barged.current) {
-          if (audible() && !fromUser(t, saidText(), !talking())) return; // llacer hearing itself
+          if (audible() && !fromUser(t, saidText(), !talking())) { suspected.current = false; return; } // llacer hearing itself
+          // A piece of llacer's voice, cut off mid-word, is easily misheard: more of it has to sound like the user too.
+          cutWords.current = saysCutIn(t, saidText());
+          if (talking() && !suspected.current && !cutWords.current) { suspected.current = true; return; }
           if (turnRef.current === "llacer" || audible()) mayBarge();
         }
         if (hasWords(t)) eot.current!.hearing();
@@ -229,7 +237,8 @@ export function VoiceMode({ items, chatId, said: everything, send, onClose, onOp
         let t = heardText;
         const cutIn = barged.current;
         if (cutIn || audible()) {
-          const own = dropEcho(t, saidText());
+          let own = dropEcho(t, saidText());
+          if (cutIn && cutWords.current && !fromUser(own, saidText())) own = cutWords.current;
           // Only llacer's echo, also when the first words of it had sounded like the user: never sent as theirs.
           if (!fromUser(own, saidText(), !talking() && !cutIn)) {
             if (cutIn) falseAlarm();

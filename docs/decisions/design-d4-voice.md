@@ -6,7 +6,7 @@ Follows [phase 3, any chat journals by itself](design-d4-journal.md). **Built:**
 
 **Overrides**
 - **0025, silence confirms a save:** gone, with its countdown, ring and answer words. A spoken turn is saved at once.
-- **0025, the echo check** (`fromUser`, `dropEcho`): Whisper mishears llacer's own voice in ways a word-for-word check takes for the user, so it now also matches misheard words and stretches of letters. While llacer talks, one or two unknown words don't interrupt it unless they're words for that ("stop", "wait", "no", "never mind"). What was heard is checked once more before it's sent.
+- **0025, the echo check** (`fromUser`, `dropEcho`): Whisper mishears llacer's own voice in ways a word-for-word check takes for the user, so it now also matches misheard words and stretches of letters. While llacer talks, one or two unknown words don't interrupt it unless they're words for that ("stop", "wait", "no", "never mind"), and anything else has to sound like the user in two transcripts in a row. What was heard is checked once more before it's sent.
 - **0033, voice mode over Explore:** a call starts in the Assistant's pane, in the composer's place, and can go full screen and back. It doesn't go to Explore any more, but Explore still follows what llacer mentions when it's open. The floating card is only for a pane hidden mid-call. A phone is full screen, as before.
 - **0033, a tap on the orb:** dictates into the composer, to read over and send. It used to send by itself. Holding it, or the header's button, is voice mode.
 
@@ -25,7 +25,7 @@ Follows [phase 3, any chat journals by itself](design-d4-journal.md). **Built:**
 | English, larger (`small.en`) | 190 MB | 0.7 s | 2.3 s |
 | Any language (`small`) | 190 MB | not measured | not measured |
 
-- The default is small because it's asked again every 0.6 s while someone talks. The larger one got nothing right in our samples that it didn't. The efficiency cores stand in for an ordinary laptop; no laptop was tried.
+- The default is small because it's asked again every 0.6 s while someone talks. The larger one was the same on our few samples but for a name it got right in some runs. The efficiency cores stand in for an ordinary laptop; no laptop was tried.
 - Nothing downloads by itself. The first use of the microphone opens Settings → Voice, which shows size and source. Only the PC itself can download, choose or delete.
 
 **How it listens**
@@ -38,20 +38,23 @@ Follows [phase 3, any chat journals by itself](design-d4-journal.md). **Built:**
 - The desktop app, and browsers with no speech recognition: the PC. Other browsers, **phones too, keep their own recognition**, unless "Transcribe on the PC" is turned on for that browser. Then the audio goes over llacer's own connection to the PC.
 - When the PC was asked for and can't, voice says so. It never falls back to the browser's service, which may be a company's servers.
 
-**Echo, measured.** Two sets of six made-up replies in a synthetic voice, cut into about 190 pieces per condition and played back through the recognizer. The first set was used to tune the check, the second only to test it.
+**Echo, measured in a simulation**, without cancellation: made-up replies in a synthetic voice played into the real listener and Whisper, with the voice mode's rules. Six replies tuned the check; six others only tested it.
 
-| Taken for the user | Tuned on | Not tuned on |
-|---|---|---|
-| Clean | 5% | 1% |
-| Quiet, with room echo | 12% | 4% |
-| Quiet, with loud noise | 34% | 16% |
+| Of 6 replies | Paused by mistake: tuned on | Not tuned on | Echo sent as the user's: both |
+|---|---|---|---|
+| Clean | 0 | 0 | 0 |
+| Quiet, with room echo | 2 | 1 | 1 |
+| Quiet, with loud noise | 3 | 2 | 1 |
 
-All 16 made-up interruptions got through on their own; right after llacer's own voice, 3 of 64 were dropped. In loud noise, 8 of 69 longer pieces of echo would even have been sent as the user's (2 of 69 in the quiet room, none clean). A false interruption makes llacer pause for a second or two and carry on. The microphone also asks for echo cancellation of everything the PC plays, which this app's Chromium accepts; how much that takes out couldn't be measured without speakers and a microphone.
+- A mistaken pause lasts a second or two, then llacer carries on. **Echo that's sent is worse: it can be journaled.** It takes a badly misheard sentence, and "Don't journal" takes it out.
+- 16 made-up interruptions spoken over the quieter echo: 15 were heard. A few took a misheard word of llacer's along.
+- The microphone also asks for echo cancellation of everything the PC plays. This app's Chromium accepts that, but how much it takes out needs real speakers and a microphone. Headphones avoid all of it.
 
 **Also fixed:** the desktop app's permission check compared Electron's `http://localhost:4823/` with an address without the slash, so it never matched.
 
 **Known limits**
 - **Windows x64 only.** Elsewhere Settings → Voice says so and browsers keep their own recognition.
 - **It needs Microsoft's Visual C++ runtime,** which most PCs have. Without it, setup says so and links to it.
-- **Names are misheard** ("Maya Ortiz" came out as "my agortese" with every model). The prompt tells Claude to expect it. Giving Whisper the vault's names as a hint is the next thing to try.
-- **Interrupting takes about 1.5 s,** as it waits for words.
+- **Names are misheard** ("Maya Ortiz" came out as "my agortese"). The prompt tells Claude to expect it. Giving Whisper the vault's names as a hint is the next thing to try.
+- **Interrupting takes about 0.6 s with "stop" and the like, and 1.3 to 1.8 s otherwise,** as it waits for words.
+- **Not tried:** a person's voice, a phone, Firefox or Safari with the PC listening, and the larger models in the app.

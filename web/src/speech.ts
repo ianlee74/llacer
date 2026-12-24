@@ -558,6 +558,8 @@ const NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", 
 const plain = (w: string) => { const n = w.replace(/^(\d+)(st|nd|rd|th)$/, "$1"); return NUMBERS[+n] ?? n; };
 /** A stretch of letters has to match this well to count as the same words misheard ("the both dated the last"). */
 const SAME_STRETCH = 7;
+/** Once this many letters worse than at its best, a stretch is over: it mustn't reach across what the user said to more of llacer's words. */
+const STRETCH_OVER = 6;
 
 /**
  * Which letters of `heard` belong to the stretch that sounds most like a stretch of `said`: the best
@@ -566,17 +568,22 @@ const SAME_STRETCH = 7;
 function stretch(heard: string, said: string): [from: number, to: number] {
   let best = 0, at: [number, number] = [0, 0];
   let row = new Array<number>(said.length + 1).fill(0), from = new Array<number>(said.length + 1).fill(0);
+  let peak = [...row]; // the best score on the way to each place
   for (let i = 1; i <= heard.length; i++) {
-    const next = [0], start = [i];
+    const next = [0], start = [i], top = [0];
     for (let j = 1; j <= said.length; j++) {
       const diagonal = row[j - 1] + (heard[i - 1] === said[j - 1] ? 1 : -1), up = row[j] - 1, left = next[j - 1] - 1;
-      const v = Math.max(0, diagonal, up, left);
+      let v = Math.max(0, diagonal, up, left);
+      top[j] = Math.max(v, v === diagonal ? peak[j - 1] : v === up ? peak[j] : top[j - 1]);
+      if (v <= top[j] - STRETCH_OVER) v = 0;
+      if (v === 0) top[j] = 0;
       next[j] = v;
       start[j] = v === 0 ? i : v === diagonal ? (row[j - 1] ? from[j - 1] : i - 1) : v === up ? from[j] : start[j - 1];
       if (v > best) { best = v; at = [start[j], i]; }
     }
     row = next;
     from = start;
+    peak = top;
   }
   return best >= SAME_STRETCH ? at : [0, 0];
 }
@@ -599,6 +606,12 @@ function echoes(heardWords: string[], said: string): boolean[] {
 /** Said to cut in: enough alone, or right after llacer's own words. */
 const CUT_IN = /(?:^|[\s.,!?…-])(stop|wait|no|yes|yeah|okay|ok|pause|quiet|thanks|thank you|hold on(?: a (?:second|minute|moment))?|never mind|skip (?:that|this|it)(?: one)?)[\s.,!?…-]*$/i;
 
+/** The words said to cut in ("stop"), when what was heard ends with some that aren't llacer's own; else "". */
+export function saysCutIn(heard: string, said: string): string {
+  const cut = CUT_IN.exec(heard.trim())?.[1];
+  return cut && !` ${words(said).join(" ")} `.includes(` ${words(cut).join(" ")} `) ? cut : "";
+}
+
 /**
  * Whether what was heard is the user, not llacer's own voice: words said to cut in, a couple of
  * words it didn't say (more in a long stretch), or mostly new words. While llacer's talking, one or
@@ -606,13 +619,22 @@ const CUT_IN = /(?:^|[\s.,!?…-])(stop|wait|no|yes|yeah|okay|ok|pause|quiet|tha
  * if it's the user more will follow. Once it's quiet (`quiet`) a new word or two may be the answer.
  */
 export function fromUser(heard: string, said: string, quiet = false): boolean {
-  const cut = CUT_IN.exec(heard.trim())?.[1];
-  if (cut && !` ${words(said).join(" ")} `.includes(` ${words(cut).join(" ")} `)) return true;
-  const w = words(heard);
-  if (w.length < 3 && !quiet) return false;
-  const novel = echoes(w, said).filter((own) => !own).length;
-  if (w.length < 3) return novel > 0;
-  return novel >= Math.max(2, w.length / 4);
+  if (saysCutIn(heard, said)) return true;
+  const own = echoes(words(heard), said);
+  // All of it, or what's left after llacer's words at the start: a lot of those would hide the user's few.
+  return enoughNew(own, quiet) || enoughNew(own.slice(echoLength(own)), quiet);
+}
+
+function enoughNew(own: boolean[], quiet: boolean): boolean {
+  const novel = own.filter((x) => !x).length;
+  if (own.length < 3) return quiet && novel > 0;
+  return novel >= Math.max(2, own.length / 4);
+}
+
+/** How many words at the start are llacer's; two or fewer may be chance. */
+function echoLength(own: boolean[]): number {
+  const n = own.indexOf(false);
+  return n >= 3 ? n : 0;
 }
 
 /** What was heard without llacer's own words at the start (picked up before the user cut in). */
