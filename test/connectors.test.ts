@@ -69,8 +69,10 @@ test("connectors: anything unexpected means the source isn't read, and says why"
 });
 
 test("connectors: a job's environment has no keys, nothing of an outer session, and nothing of llacer's", () => {
-  const env = researchEnv({ PATH: "p", ANTHROPIC_API_KEY: "x", ANTHROPIC_AUTH_TOKEN: "x", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "x", CLAUDE_CODE_OAUTH_TOKEN: "outer", CLAUDE_AGENT_SDK_VERSION: "1", LLACER_VAULT: "v", LLACER_API_KEY: "k" });
+  const env = researchEnv({ PATH: "p", ANTHROPIC_API_KEY: "x", ANTHROPIC_AUTH_TOKEN: "x", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "x", CLAUDE_CODE_OAUTH_TOKEN: "outer", CLAUDE_AGENT_SDK_VERSION: "1", CLAUDE_PID: "1", CLAUDE_EFFORT: "x", CLAUDE_ANYTHING_NEW: "x", LLACER_VAULT: "v", LLACER_API_KEY: "k" });
   assert.deepEqual(env, { PATH: "p" });
+  const own = { PATH: "p", CLAUDE_CODE_OAUTH_TOKEN: "mine", CLAUDE_CONFIG_DIR: "d" };
+  assert.deepEqual(researchEnv(own), own, "the user's own sign-in stays");
 });
 
 /** Runs one connector job on the fake Claude. */

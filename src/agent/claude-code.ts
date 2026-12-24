@@ -332,9 +332,13 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
       || k === "ANTHROPIC_API_KEY" || k === "ANTHROPIC_AUTH_TOKEN" || (nested && k === "ANTHROPIC_BASE_URL"))));
 }
 
-/** childEnv() for research, which also has no use for llacer's own settings and keys (LLACER_*). */
+/**
+ * childEnv() for research: also without llacer's own settings and keys (LLACER_*), and of Claude's
+ * variables only the sign-in (as childEnv() decides) and where its settings folder is.
+ */
 export function researchEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(childEnv(env)).filter(([k]) => !k.startsWith("LLACER_")));
+  return Object.fromEntries(Object.entries(childEnv(env)).filter(([k]) =>
+    !k.startsWith("LLACER_") && (!k.startsWith("CLAUDE_") || k === "CLAUDE_CODE_OAUTH_TOKEN" || k === "CLAUDE_CONFIG_DIR")));
 }
 
 /** How to sign Claude Code in again: a new setup-token when it runs on one, else /login. */

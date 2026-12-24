@@ -84,7 +84,7 @@ export function counted(log: ReviewDecision[], since?: string): ReviewDecision[]
 export function reviewLine(settings: ReviewSettings, log: ReviewDecision[]): ReviewLine {
   if (!settings.tune) return { line: settings.line, tune: false, reason: "you set this yourself, so it stays put" };
   let line = clamp(settings.line);
-  let reason = "it moves as you keep and reject things";
+  let reason = "it hasn't moved yet";
   const asked: boolean[] = [];
   for (const d of counted(log, settings.since)) {
     const was = line;
