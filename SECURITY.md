@@ -89,6 +89,7 @@ Not encrypted, by design:
   - the pending enrollment link, as a hash;
   - `unlock.log`;
   - the PC's browser sign-in code (mode 0600);
+  - `voice/`, if you set voice up: the whisper.cpp program and the models you downloaded;
   - `server.json`, with the local worker's token;
   - Converse's history (`conversations-<hash of the vault path>/`; private conversations encrypted).
 - Logs (stdout, `unlock.log`) hold audit events: what happened, when, from where, and which
@@ -136,8 +137,19 @@ passed to Claude Code. Explore, Projects and the rest of the app don't send anyt
 
 ### Others who can see things
 
-- **Your browser's speech service.** Voice input uses the browser's Web Speech API, and some
-  browsers send the audio to their vendor's servers for recognition.
+- **Your browser's speech service.** In a browser, voice input uses its Web Speech API, and some
+  browsers send the audio to their vendor's servers for recognition. The desktop app doesn't: there,
+  and in a browser with "Transcribe on this PC" turned on (Settings → Voice), speech is turned into
+  text on the PC llacer runs on, by [whisper.cpp](https://github.com/ggml-org/whisper.cpp). From
+  another device the audio travels to that PC over llacer's own connection. It's held in memory for
+  the seconds that takes and never written to a file, the vault or the log. If the PC can't do it,
+  voice stops working; it never falls back to the browser's service.
+- **GitHub and Hugging Face, once, for voice on the PC.** Nothing is downloaded until you press
+  Download in Settings → Voice (on the PC itself only). They then see a request for the whisper.cpp
+  program and the model from your IP address. Each file is pinned to one version and thrown away
+  unless its SHA-256 matches the one in llacer's code (`src/server/voice.ts`). The program runs under
+  your user account, answers on this PC only (127.0.0.1) at an address with a random secret in it,
+  and stops with llacer or after 10 minutes without use.
 - **Web search and the sites it reads.** The chat can search the web and read pages: by default with
   Claude Code, and with the API key only when `LLACER_WEB=on`. Anthropic and its search provider see
   each query, and a site sees that its page was read. With the API key, Anthropic's servers fetch

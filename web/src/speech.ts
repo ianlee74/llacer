@@ -1,8 +1,12 @@
-// Voice in and out with the browser's own speech: the Web Speech API's recognition for what
-// the user says, and speechSynthesis for llacer's replies. Both are feature-detected; without
-// them, everything still works by typing. Recognition needs a secure context (localhost now,
-// the HTTPS hostname once remote access lands).
-import { useEffect, useRef, useState } from "react";
+// Voice in and out. In: the browser's own speech recognition (Web Speech API), or Whisper on the PC
+// llacer runs on (pcListener.ts, src/server/voice.ts) where the browser has none, in the desktop
+// app, and on any device that asks for it (Settings → Voice). Out: the browser's speechSynthesis.
+// Without either, everything still works by typing. Listening needs a secure context (localhost, or
+// HTTPS from another device).
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { VoiceSettings } from "../../src/shared/api.ts";
+import { Microphone } from "./mic.ts";
+import { PcListener, type PcSpeech } from "./pcListener.ts";
 
 /* The Web Speech API's recognition isn't in TypeScript's DOM types yet. */
 interface RecognitionResult { isFinal: boolean; 0: { transcript: string } }
@@ -21,14 +25,65 @@ type RecognitionCtor = new () => Recognition;
 const recognizer = (): RecognitionCtor | undefined =>
   typeof window === "undefined" ? undefined : (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
 
-export const canListen = !!recognizer() && typeof window !== "undefined" && window.isSecureContext;
 export const canSpeak = typeof window !== "undefined" && "speechSynthesis" in window;
+
+/*
+ * Which one listens. The desktop app's window has the browser's recognition only in name: there's no
+ * speech service behind it.
+ */
+const inDesktopApp = () => typeof navigator !== "undefined" && /\bElectron\//.test(navigator.userAgent ?? "");
+/** The browser can turn speech into text itself (most send the sound to their maker's servers for it). */
+export const browserListens = () => !!recognizer() && !inDesktopApp();
+
+/** The PC's side of it, once the app has asked (voiceSetup.ts): what's set up there, and how to reach it. */
+let pc: { settings: VoiceSettings; speech: Omit<PcSpeech, "mic" | "errorText"> } | null = null;
+const watchers = new Set<() => void>();
+const changed = () => { for (const w of watchers) w(); };
+export function setPc(next: typeof pc): void {
+  pc = next;
+  changed();
+}
+
+const ON_PC_KEY = "llacer.voice.onPc";
+/** This device asked for the PC to transcribe, though its browser could. */
+export function onPcSetting(): boolean {
+  try { return localStorage.getItem(ON_PC_KEY) === "on"; } catch { return false; }
+}
+export function setOnPc(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(ON_PC_KEY, "on");
+    else localStorage.removeItem(ON_PC_KEY);
+  } catch { /* blocked storage: not kept */ }
+  changed();
+}
+
+/** What listens here now: null when nothing can (listenProblem says why). Never the browser when the PC was asked for. */
+export function listensWith(): "browser" | "pc" | null {
+  if (typeof window === "undefined" || !window.isSecureContext) return null;
+  if (browserListens() && !onPcSetting()) return "browser";
+  return pc?.settings.ready ? "pc" : null;
+}
+
+/** Voice would work here after a download, and this browser may start it. */
+export const needsVoiceSetup = () => window.isSecureContext && listensWith() === null && !!pc?.settings.supported && pc.settings.editable;
 
 /** Why voice input isn't available here, or null when it is. */
 export function listenProblem(): string | null {
-  if (typeof window !== "undefined" && !window.isSecureContext) return "Voice needs a secure connection (localhost, or HTTPS once remote access is set up). Type instead.";
-  if (!recognizer()) return "This browser doesn't do speech recognition. Try Chrome or Edge, or type instead.";
-  return null;
+  if (typeof window !== "undefined" && !window.isSecureContext) return "Voice needs a secure connection (localhost, or HTTPS from another device). Type instead.";
+  if (listensWith()) return null;
+  if (!pc) return "Voice isn't ready yet. Try again in a moment.";
+  if (!pc.settings.supported) return `The PC llacer runs on can't turn speech into text (that needs Windows, x64).${browserListens() ? " Settings → Voice has this browser do it." : " Try Chrome or Edge, or type instead."}`;
+  if (pc.settings.downloading) return "Voice is still being set up.";
+  return pc.settings.editable ? "Voice needs a download first: Settings → Voice." : "Voice isn't set up yet: on the PC llacer runs on, open Settings → Voice.";
+}
+
+/** listensWith(), kept current. */
+export function useListensWith(): "browser" | "pc" | null {
+  return useSyncExternalStore((on) => {
+    watchers.add(on);
+    window.addEventListener("storage", on);
+    return () => { watchers.delete(on); window.removeEventListener("storage", on); };
+  }, listensWith);
 }
 
 /** A recognition error in words, or null for the ones that just mean "nothing was said". */
@@ -55,32 +110,22 @@ export interface ListenHandlers {
   onSpeechStart?(): void;
 }
 
-/** One recognition turn at a time. A turn ends after a pause (or on stop(), with what was heard). */
-export class Listener {
+/** Listening with the browser's recognition. */
+class BrowserListener {
   private rec: Recognition | null = null;
   private endTimer: ReturnType<typeof setTimeout> | undefined;
-  /** This turn ends on its own timer (`endAfterMs`), not the recognizer's end of speech. */
-  timed = false;
-
   get active(): boolean {
     return this.rec !== null;
   }
 
-  /**
-   * `hold`: keep listening through pauses until stop() (push-to-talk). `endAfterMs`: keep
-   * listening through pauses, and end the turn (keeping what was heard) this long after the
-   * last result. Before any result, the recognizer's own end still ends it with nothing.
-   */
   start(h: ListenHandlers, opts: { hold?: boolean; endAfterMs?: number } = {}): void {
-    const Recognizer = recognizer();
-    if (!Recognizer) return h.onError(listenProblem()!);
+    const Recognizer = recognizer()!;
     this.abort();
     const rec = new Recognizer();
     rec.lang = navigator.language || "en-US";
     rec.interimResults = true;
     rec.continuous = !!opts.hold || !!opts.endAfterMs;
     rec.maxAlternatives = 1;
-    this.timed = !!opts.endAfterMs;
     let final = "";
     let interim = "";
     let failed = false;
@@ -137,6 +182,56 @@ export class Listener {
     const rec = this.rec;
     this.rec = null;
     rec?.abort();
+  }
+}
+
+const microphone = new Microphone();
+
+/** One turn at a time, with what listens here. A turn ends after a pause (or on stop(), with what was heard). */
+export class Listener {
+  private browser = new BrowserListener();
+  private onPc = new PcListener({
+    mic: microphone,
+    warm: () => pc?.speech.warm(),
+    transcribe: (pcm, signal) => (pc ? pc.speech.transcribe(pcm, signal) : Promise.reject(new Error(listenProblem() ?? "Voice isn't ready."))),
+    errorText: (code) => recognitionError(code) ?? "The microphone stopped.",
+  });
+  /** This turn ends by `endAfterMs`, not at the first pause. */
+  timed = false;
+
+  get active(): boolean {
+    return this.browser.active || this.onPc.active;
+  }
+
+  /**
+   * `hold`: keep listening through pauses until stop() (push-to-talk). `endAfterMs`: keep
+   * listening through pauses, and end the turn (keeping what was heard) this long after the
+   * last words. With no words at all it ends with nothing after some seconds.
+   */
+  start(h: ListenHandlers, opts: { hold?: boolean; endAfterMs?: number } = {}): void {
+    this.abort();
+    this.timed = !!opts.endAfterMs;
+    const how = listensWith();
+    if (how) (how === "pc" ? this.onPc : this.browser).start(h, opts);
+    else h.onError(listenProblem()!);
+  }
+
+  /** Ends the turn now, keeping what was heard. */
+  stop(): void {
+    this.browser.stop();
+    this.onPc.stop();
+  }
+
+  /** Ends the turn and drops it. `keep`: what was just being said may be heard again by the next turn, where that's possible. */
+  abort(keep = true): void {
+    this.browser.abort();
+    this.onPc.abort(keep);
+  }
+
+  /** abort(), and the microphone goes off at once instead of staying ready for the next turn. */
+  release(): void {
+    this.browser.abort();
+    this.onPc.release();
   }
 }
 
@@ -224,7 +319,7 @@ export function speakable(md: string): string {
     .replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_, slug: string, text?: string) => text ?? slug.replace(/-/g, " "))
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/<!--[\s\S]*?(-->|$)|<!-?$/g, " ") // comments (the confirm-save marker), even half streamed in
+    .replace(/<!--[\s\S]*?(-->|$)|<!-?$/g, " ") // comments, even half streamed in
     .replace(/<[^>]+>/g, " ")
     .replace(/^\s*\|.*\|\s*$/gm, " ")
     .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, "")
@@ -387,120 +482,6 @@ export function useReadPrivate(): [boolean, (on: boolean) => void] {
   return [on, setReadPrivate];
 }
 
-/*
- * Silence confirms a save. On a spoken turn Claude reads back in one sentence what it will save,
- * adds "Saving it in a few seconds." and ends the reply with CONFIRM_MARKER. Voice mode then
- * counts down 3 s; words from the user stop it (and go to Claude: "yes" saves, "no" changes it),
- * and silence sends "save".
- */
-export const CONFIRM_MARKER = "<!-- llacer:confirm-save -->";
-export const CONFIRM_MS = 3000;
-/** The least a paused countdown resumes with. */
-export const CONFIRM_RESUME_MS = 1000;
-/** The longest a pause (sound that may be speech) holds the countdown without words. */
-export const CONFIRM_PAUSE_MS = 1500;
-
-/** Whether a finished reply ends with the confirm-save marker (its last non-blank line). */
-export function asksToSave(text: string, done = true): boolean {
-  if (!done) return false;
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  return lines[lines.length - 1] === CONFIRM_MARKER;
-}
-
-/** An answer to "Saving it in a few seconds": it cancels the countdown even when it sounds like echo. */
-export const ANSWER_WORDS = /(^|[^\p{L}\p{N}'’])(no|nope|nah|yes|yeah|yep|wait|stop|change|cancel|don['’]?t)(?=$|[^\p{L}\p{N}'’])/iu;
-
-const hasWords = (s: string) => /[\p{L}\p{N}]/u.test(s);
-
-/**
- * The 3 s countdown after a read-back. `heard()` takes what the mic hears: words from the user
- * (not llacer's echo) or an answer word cancel it. Sound that may be speech pauses it (`pause()`),
- * and `resume()` carries on with what was left, at least a second.
- */
-export class ConfirmCountdown {
-  state: "off" | "running" | "paused" = "off";
-  private timer: ReturnType<typeof setTimeout> | undefined;
-  private deadline = 0;
-  private left = 0;
-  private said = "";
-  /** Started, paused, resumed, cancelled or fired. */
-  onChange?: () => void;
-
-  private onFire: () => void;
-  readonly ms: number;
-
-  constructor(onFire: () => void, ms = CONFIRM_MS) {
-    this.onFire = onFire;
-    this.ms = ms;
-  }
-
-  get active(): boolean { return this.state !== "off"; }
-
-  /** How long until it fires. */
-  remaining(): number {
-    return this.state === "running" ? Math.max(0, this.deadline - Date.now()) : this.state === "paused" ? this.left : 0;
-  }
-
-  /** Starts counting; `said` is the read-back (for telling the user from its echo). */
-  start(said: string): void {
-    clearTimeout(this.timer);
-    this.said = said;
-    this.run(this.ms);
-  }
-
-  private run(ms: number): void {
-    this.state = "running";
-    this.left = ms;
-    this.deadline = Date.now() + ms;
-    this.timer = setTimeout(() => {
-      this.state = "off";
-      this.timer = undefined;
-      this.onChange?.();
-      this.onFire();
-    }, ms);
-    this.onChange?.();
-  }
-
-  /**
-   * Sound that may be speech: wait for words. If none cancel it within CONFIRM_PAUSE_MS (a
-   * cough, llacer's echo, a continuous recognizer that never ends the stretch), it resumes.
-   */
-  pause(): void {
-    if (this.state !== "running") return;
-    clearTimeout(this.timer);
-    this.left = Math.max(0, this.deadline - Date.now());
-    this.state = "paused";
-    this.timer = setTimeout(() => this.resume(), CONFIRM_PAUSE_MS);
-    this.onChange?.();
-  }
-
-  resume(): void {
-    if (this.state !== "paused") return;
-    clearTimeout(this.timer);
-    this.run(Math.max(this.left, CONFIRM_RESUME_MS));
-  }
-
-  /**
-   * What was heard: true when it cancelled the countdown (the words then go to Claude).
-   * `mayBeEcho`: llacer is audible or only just stopped, so its own words may be in it; once it
-   * can't be echo any more, any words cancel.
-   */
-  heard(text: string, mayBeEcho = true): boolean {
-    if (!this.active || !hasWords(text)) return false;
-    if (mayBeEcho && !fromUser(text, this.said) && !ANSWER_WORDS.test(text)) return false;
-    this.cancel();
-    return true;
-  }
-
-  cancel(): void {
-    if (!this.active) return;
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    this.state = "off";
-    this.onChange?.();
-  }
-}
-
 /** How long a pause ends the user's turn in voice mode. */
 export const END_OF_TURN_MS = 1200;
 
@@ -561,20 +542,84 @@ export class EndOfTurn {
 const word = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
 const words = (s: string) => s.split(/\s+/).map(word).filter(Boolean);
 
-/** Whether what was heard is the user, not llacer's own voice: a couple of words it didn't say, or mostly new words. */
-export function fromUser(heard: string, said: string): boolean {
-  const own = new Set(words(said));
+/** Letters to change, add or drop to get from one word to the other. */
+function distance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
+/** Whisper writes numbers as digits, whatever was on screen. */
+const NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+const plain = (w: string) => { const n = w.replace(/^(\d+)(st|nd|rd|th)$/, "$1"); return NUMBERS[+n] ?? n; };
+/** A stretch of letters has to match this well to count as the same words misheard ("the both dated the last"). */
+const SAME_STRETCH = 7;
+
+/**
+ * Which letters of `heard` belong to the stretch that sounds most like a stretch of `said`: the best
+ * local alignment (Smith-Waterman; a letter that fits +1, one that doesn't, or is missing, -1).
+ */
+function stretch(heard: string, said: string): [from: number, to: number] {
+  let best = 0, at: [number, number] = [0, 0];
+  let row = new Array<number>(said.length + 1).fill(0), from = new Array<number>(said.length + 1).fill(0);
+  for (let i = 1; i <= heard.length; i++) {
+    const next = [0], start = [i];
+    for (let j = 1; j <= said.length; j++) {
+      const diagonal = row[j - 1] + (heard[i - 1] === said[j - 1] ? 1 : -1), up = row[j] - 1, left = next[j - 1] - 1;
+      const v = Math.max(0, diagonal, up, left);
+      next[j] = v;
+      start[j] = v === 0 ? i : v === diagonal ? (row[j - 1] ? from[j - 1] : i - 1) : v === up ? from[j] : start[j - 1];
+      if (v > best) { best = v; at = [start[j], i]; }
+    }
+    row = next;
+    from = start;
+  }
+  return best >= SAME_STRETCH ? at : [0, 0];
+}
+
+/** Which of the words heard llacer said itself, or were a mishearing of its ("Ortis", "north wind"). */
+function echoes(heardWords: string[], said: string): boolean[] {
+  const heard = heardWords.map(plain), list = words(said).map(plain), own = new Set(list);
+  for (let i = 1; i < list.length; i++) own.add(list[i - 1] + list[i]); // two words run together
+  const all = [...own];
+  const out = heard.map((w) => own.has(w) || (w.length >= 4 && all.some((o) => Math.abs(o.length - w.length) <= 2 && distance(o, w) <= Math.floor(w.length / 3))));
+  const [from, to] = stretch(heard.join(""), list.join(""));
+  let at = 0;
+  heard.forEach((w, i) => {
+    if ((Math.min(to, at + w.length) - Math.max(from, at)) * 2 > w.length) out[i] = true;
+    at += w.length;
+  });
+  return out;
+}
+
+/** Said to cut in: enough alone, or right after llacer's own words. */
+const CUT_IN = /(?:^|[\s.,!?…-])(stop|wait|no|yes|yeah|okay|ok|pause|quiet|thanks|thank you|hold on(?: a (?:second|minute|moment))?|never mind|skip (?:that|this|it)(?: one)?)[\s.,!?…-]*$/i;
+
+/**
+ * Whether what was heard is the user, not llacer's own voice: words said to cut in, a couple of
+ * words it didn't say (more in a long stretch), or mostly new words. While llacer's talking, one or
+ * two other words don't count: its own are often misheard when only the end of one was caught, and
+ * if it's the user more will follow. Once it's quiet (`quiet`) a new word or two may be the answer.
+ */
+export function fromUser(heard: string, said: string, quiet = false): boolean {
+  const cut = CUT_IN.exec(heard.trim())?.[1];
+  if (cut && !` ${words(said).join(" ")} `.includes(` ${words(cut).join(" ")} `)) return true;
   const w = words(heard);
-  const novel = w.filter((x) => !own.has(x)).length;
-  return novel >= 2 || (w.length > 0 && novel / w.length >= 0.5);
+  if (w.length < 3 && !quiet) return false;
+  const novel = echoes(w, said).filter((own) => !own).length;
+  if (w.length < 3) return novel > 0;
+  return novel >= Math.max(2, w.length / 4);
 }
 
 /** What was heard without llacer's own words at the start (picked up before the user cut in). */
 export function dropEcho(heard: string, said: string): string {
-  const own = new Set(words(said));
-  const parts = heard.trim().split(/\s+/);
+  const parts = heard.trim().split(/\s+/), own = echoes(parts.map(word), said);
   let i = 0;
-  while (i < parts.length && (own.has(word(parts[i])) || !word(parts[i]))) i++;
+  while (i < parts.length && (own[i] || !word(parts[i]))) i++;
   return i >= 3 ? parts.slice(i).join(" ") : heard.trim();
 }
 

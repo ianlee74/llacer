@@ -18,7 +18,8 @@ export type {
 export { EXPLORE_STREAMS, PEOPLE_CIRCLES, PRIORITIES } from "../../src/shared/api.ts";
 export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthPhoto, HealthPlan, HealthPlansResponse, HealthTarget, HealthTrendsResponse, HealthWater, PhotoUploaded, PlanCheckBody, PlanDueItem, PlanDueResponse, PlanInputBody, PlanKind, PlanWeekday } from "../../src/shared/api.ts";
 import type { HealthPlan, HealthPlansResponse, HealthWater, PlanCheckBody, PlanDueResponse, PlanInputBody } from "../../src/shared/api.ts";
-import type { AboutResponse, AiSettings, AiSettingsPatch } from "../../src/shared/api.ts";
+import type { AboutResponse, AiSettings, AiSettingsPatch, VoiceSettings } from "../../src/shared/api.ts";
+export type { VoiceModel, VoiceSettings } from "../../src/shared/api.ts";
 export type { AboutResponse, AiField, AiSetting, AiSettings, AiSettingsPatch } from "../../src/shared/api.ts";
 import type { CaptureResponse } from "../../src/shared/api.ts";
 export type {
@@ -74,7 +75,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       ...init,
       credentials: "same-origin",
       headers: {
-        "Content-Type": "application/json",
+        "Content-Type": init.body instanceof Int16Array ? "application/octet-stream" : "application/json",
         ...(init.method && init.method !== "GET" ? { [CSRF_HEADER]: "1" } : {}),
         ...(vaultSelection ? { "x-llacer-vaults": vaultSelection.join(",") } : {}),
       },
@@ -285,6 +286,20 @@ export const api = {
     check: () => send<AboutResponse>("POST", "/api/about/check", {}),
     install: () => send<AboutResponse>("POST", "/api/about/install", {}),
     autoCheck: (auto_check: boolean) => send<AboutResponse>("PATCH", "/api/about", { auto_check }),
+  },
+  /** Speech to text on the PC (speech.ts, voiceSetup.ts). */
+  voice: {
+    get: () => call<VoiceSettings>("/api/voice"),
+    /** Gets Whisper going before the first words. */
+    warm: () => post<{ ok: true }>("/api/voice/warm"),
+    /** 16 kHz, 16-bit, mono sound to words. */
+    transcribe: (pcm: Int16Array<ArrayBuffer>, lang: string, signal: AbortSignal) =>
+      call<{ text: string }>(`/api/voice/transcribe?lang=${lang}`, { method: "POST", body: pcm, signal }).then((r) => r.text),
+    // Setting it up: this PC only.
+    download: (model: string) => post<VoiceSettings>("/api/voice/download", { model }),
+    cancel: () => post<VoiceSettings>("/api/voice/cancel"),
+    use: (model: string) => post<VoiceSettings>("/api/voice/use", { model }),
+    remove: (model: string) => post<VoiceSettings>("/api/voice/delete", { model }),
   },
   signOut: () => call<{ ok: true }>("/api/auth/signout", { method: "POST" }),
 };

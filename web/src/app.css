@@ -342,9 +342,6 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
 .vorb .face { fill: var(--surface-solid); stroke: var(--line-strong); }
 .vorb .hands { stroke: var(--fg); stroke-width: 5; stroke-linecap: round; fill: none; transform-origin: 120px 120px; }
 .vorb .nowdot { fill: var(--live); }
-/* Silence confirms a save: a thin ring drains over the countdown (dimmed with the orb in pocket mode). */
-.vorb .confirm { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 100; transform: rotate(-90deg); transform-origin: 120px 120px; animation: vdrain var(--left, 3000ms) linear forwards; }
-@keyframes vdrain { from { stroke-dashoffset: var(--from, 0); } to { stroke-dashoffset: 100; } }
 .vtop .pill-btn.on { border-color: var(--accent); color: var(--accent); }
 .vcap .vhint { margin-top: 6px; font-size: 12.5px; line-height: 1.4; color: var(--fg-3); }
 .vcap.off .vhint { visibility: hidden; }
@@ -371,31 +368,43 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
 .sum-actions { display: flex; gap: 8px; margin-top: 8px; }
 .sum-actions button { flex: 1; height: 46px; border-radius: 23px; border: 1px solid var(--line-strong); background: var(--surface); font: 600 14px var(--f-body); cursor: pointer; }
 .sum-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); }
-/* Wide screens: voice mode is a card floating over Explore, bottom left, clear of the record
-   panel. Below dialogs (the unlock dialog stays on top); Explore stays usable around it. */
+/* In the Assistant's pane: in the composer's place, under the messages, so its captions are short. */
+.voice-slot:empty { display: none; }
+.voice.pane {
+  position: static; z-index: auto; flex: none; max-height: 60vh; overflow-y: auto; padding: 0; border-top: 1px solid var(--line);
+  background: radial-gradient(260px 180px at 50% 40%, color-mix(in srgb, var(--vcol) 16%, transparent), transparent 70%);
+}
+/* The pane hidden mid-call: a card, bottom left, clear of Explore's record panel. Below dialogs
+   (the unlock dialog stays on top); the view stays usable around it. */
 .voice.float {
   inset: auto auto 92px 20px; /* above the time spine */ width: min(340px, calc(100vw / var(--zoom, 1) - 40px)); max-height: calc(70vh / var(--zoom, 1)); overflow-y: auto; padding: 0;
   border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: 0 20px 50px rgba(0, 0, 0, .35);
   background: radial-gradient(220px 200px at 50% 30%, color-mix(in srgb, var(--vcol) 18%, transparent), transparent 70%), var(--surface-solid);
   animation: vfloat-in .25s ease-out both;
 }
-.voice.float > * { max-width: none; }
-.voice.float .vtop { padding: 10px 14px 0; flex-wrap: wrap; row-gap: 6px; }
-.voice.float .vstage { flex: none; padding: 4px 0 22px; }
-.voice.float .vorb { width: 120px; }
-.voice.float .vstate { bottom: 2px; }
-.voice.float .vchips { padding: 0 12px; min-height: 0; }
-.voice.float .vcap { padding: 8px 16px 4px; min-height: 0; gap: 6px; }
-.voice.float .vcap .prev { font-size: 12px; }
-.voice.float .vcap .cur { font-size: 15px; max-height: 5.4em; }
-.voice.float .vctl { padding: 8px 16px 14px; }
-.voice.float .vbtn, .voice.float .vbtn.end { width: 44px; height: 44px; }
-.voice.float .vbtn.end { font-size: 18px; }
-.voice.float.summary { overflow-y: auto; }
-.voice.float .sum { padding: 16px 14px; }
-.voice.float .sum h2 { font-size: 18px; }
+.voice.float > *, .voice.pane > * { max-width: none; }
+.voice.float .vtop, .voice.pane .vtop { padding: 10px 14px 0; flex-wrap: wrap; row-gap: 6px; }
+.voice.float .vstage, .voice.pane .vstage { flex: none; padding: 4px 0 22px; }
+.voice.float .vorb, .voice.pane .vorb { width: 120px; }
+.voice.float .vstate, .voice.pane .vstate { bottom: 2px; }
+.voice.float .vchips, .voice.pane .vchips { padding: 0 12px; min-height: 0; }
+.voice.float .vcap, .voice.pane .vcap { padding: 8px 16px 4px; min-height: 0; gap: 6px; }
+.voice.float .vcap .prev, .voice.pane .vcap .prev { font-size: 12px; }
+.voice.float .vcap .cur, .voice.pane .vcap .cur { font-size: 15px; max-height: 5.4em; }
+.voice.float .vctl, .voice.pane .vctl { padding: 8px 16px 14px; }
+.voice.float .vbtn, .voice.pane .vbtn, .voice.float .vbtn.end, .voice.pane .vbtn.end { width: 44px; height: 44px; }
+.voice.float .vbtn.end, .voice.pane .vbtn.end { font-size: 18px; }
+.voice.float.summary, .voice.pane.summary { overflow-y: auto; }
+.voice.float .sum, .voice.pane .sum { padding: 16px 14px; }
+.voice.float .sum h2, .voice.pane .sum h2 { font-size: 18px; }
 @keyframes vfloat-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .voice.float { animation: none; } }
+
+/* Settings → Voice */
+.voice-models { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.voice-models li { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); }
+.voice-models li > div { flex: 1; min-width: 0; }
+.voice-models progress { width: 100%; margin-top: 6px; }
 
 /* sign-in */
 .signin { margin: auto; width: min(380px, 100%); display: grid; gap: 14px; padding: 28px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }

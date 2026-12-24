@@ -87,9 +87,10 @@ be updated by hand once, with the installer from the Releases page.
   hasn't been tried.
 
 
-**Voice input** uses the browser's speech recognition, which Electron doesn't include: the
-microphone button won't transcribe in the app's window. Use the tray's *Open in
-browser* (Chrome or Edge) to talk to llacer; replies are still read aloud in the app.
+**Voice input** is turned into text on this PC by Whisper, since Electron has no speech service of
+its own. The first use of the microphone opens Settings → Voice, which downloads it (about 70 MB,
+Windows x64 only so far). It isn't in the installer. See
+[the decision](../docs/decisions/design-d4-voice.md).
 
 `Start llacer.cmd` follows `origin/main`: it pulls merged pull requests every minute and
 restarts. The installed app runs the code it was built from, so a merged change reaches it with the

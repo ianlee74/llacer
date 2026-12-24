@@ -214,7 +214,7 @@ describe("Assistant", () => {
     return (
       <Assistant chat={chat} history={{ items: list, currentId: chat.currentId, busyIds: chat.busyIds, unseenIds: chat.unseenIds, onOpen: chat.open, onArchive: calls.onArchive, onDelete: calls.onDelete }}
         onRefreshHistory={() => {}} madePrivate={new Set()} phone={false} maximized={false} onMaximize={() => {}} onHide={calls.onHide} onNew={calls.onNew} onVoice={() => {}}
-        orb={{ state: "idle", onTap() {} }} transcript="" listening={false} draft={{ text: "", photos: [] }} onDraft={() => {}} onSend={calls.onSend} onFiles={() => {}} onDropPhoto={() => {}}
+        orb={{ state: "idle", onTap() {} }} transcript="" listening={false} voiceSlot={() => {}} inCall={false} draft={{ text: "", photos: [] }} onDraft={() => {}} onSend={calls.onSend} onFiles={() => {}} onDropPhoto={() => {}}
         inputRef={{ current: null }} suggestions={[]} onSuggestion={() => {}} onUnlock={() => {}} unlockedNow={false}
         message={{ onSave() {}, onChange() {}, onUnlock() {}, onRecheck() {} }} {...p} />
     );

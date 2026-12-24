@@ -59,6 +59,7 @@ import { withPhotos } from "../agent/prompts.ts";
 import { MAX_PHOTO_BYTES, MEDIA_DIR, PhotoError, photoTypeOf, vaultPhotoPath } from "../core/photos.ts";
 import type { MemberSession, VaultReader } from "../core/union.ts";
 import { BackgroundTagging } from "./tagging.ts";
+import { MAX_AUDIO_BYTES, Voice, VoiceError } from "./voice.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WEB_DIST = path.join(REPO, "web", "dist");
@@ -112,13 +113,13 @@ async function body(req: IncomingMessage): Promise<any> {
   }
 }
 
-/** A request's raw bytes (a photo upload), up to `max`. */
-async function rawBody(req: IncomingMessage, max: number): Promise<Buffer> {
+/** A request's raw bytes (a photo, or speech), up to `max`; `tooBig` says what to do about more. */
+async function rawBody(req: IncomingMessage, max: number, tooBig: string): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > max) throw new HttpError(413, "The photo is over 5 MB. Send a smaller one.");
+    if (size > max) throw new HttpError(413, tooBig);
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -199,6 +200,8 @@ export interface LlacerServerOptions {
   calendar?: Calendar;
   /** This copy's version and its updates (updates.ts; default: a copy run from source). */
   updates?: Updates;
+  /** Speech to text on this PC (voice.ts). */
+  voice?: Voice;
   /** `llacer serve --model`: it wins over Settings → AI, which then shows it as fixed. */
   claudeModel?: string;
 }
@@ -217,6 +220,7 @@ export class LlacerServer {
   /** Calendar events for the reminders (calendar.ts): this server's own, not a vault's. */
   readonly calendar: Calendar;
   readonly updates: Updates;
+  readonly voice: Voice;
   /** Told when Settings → AI changed (the worker reads it again). */
   onAiChanged: (() => void) | null = null;
   /** Conversations whose engine state (Claude's process or history) is alive in the worker. */
@@ -292,6 +296,7 @@ export class LlacerServer {
     this.conversations = new ConversationStore(this.vault, opts.conversationsDir);
     this.calendar = opts.calendar ?? new Calendar([]);
     this.updates = opts.updates ?? new Updates();
+    this.voice = opts.voice ?? new Voice({ log: (msg) => this.log(msg, { level: "warn" }) });
     // Today's background review of an entry appended as written (tagging.ts).
     this.tagging = new BackgroundTagging(this.jobs, {
       opened: async (c, title) => { await this.conversations.begin(c, title); await this.conversations.setArchived(c, true); },
@@ -418,6 +423,7 @@ export class LlacerServer {
     this.unwatchTls?.();
     this.jobs.close();
     this.links.close();
+    await this.voice.stop();
     const servers = [this.server, this.https, this.proxy, this.linkServer];
     for (const s of servers) s?.closeAllConnections();
     await Promise.all(servers.map((s) => new Promise<void>((resolve) => (s ? s.close(() => resolve()) : resolve()))));
@@ -461,6 +467,43 @@ export class LlacerServer {
     res.setHeader("X-Content-Type-Options", "nosniff");
     const up = existsSync(this.vault.configPath);
     send(res, up ? 200 : 503, { status: up ? "ok" : "unavailable" });
+  }
+
+  /**
+   * Speech to text on this PC (voice.ts). Any signed-in browser may send speech, a phone's too: it
+   * stays between the user's own devices, and is gone once it's text. Only this PC sets it up.
+   */
+  private async handleVoice(req: IncomingMessage, res: ServerResponse, p: string, url: URL, who: Caller): Promise<void> {
+    const local = who.where === "local";
+    const settings = () => send(res, 200, { ...this.voice.settings(), editable: local });
+    if (req.method === "GET" && p === "/api/voice") return settings();
+    if (req.method !== "POST") throw new HttpError(404, "Not found.");
+    try {
+      if (p === "/api/voice/warm") {
+        await this.voice.warm();
+        return send(res, 200, { ok: true });
+      }
+      if (p === "/api/voice/transcribe") {
+        const lang = url.searchParams.get("lang") ?? "en";
+        if (!/^[a-z]{2,3}$/.test(lang)) throw new HttpError(400, "lang must be a language code, like en.");
+        const pcm = await rawBody(req, MAX_AUDIO_BYTES, "That's more than half a minute of speech at once.");
+        // The page gave up on this one (it has more to send): so does Whisper.
+        const gone = new AbortController();
+        res.once("close", () => gone.abort());
+        const text = await this.voice.transcribe(pcm, lang, gone.signal).catch((err) => { if (!gone.signal.aborted) throw err; });
+        if (text !== undefined && !res.destroyed) send(res, 200, { text });
+        return;
+      }
+      if (!local) throw new HttpError(404, "Not found.");
+      if (p === "/api/voice/cancel") this.voice.cancel();
+      else if (p === "/api/voice/download") this.voice.download((await body(req)).model);
+      else if (p === "/api/voice/use") await this.voice.use((await body(req)).model);
+      else if (p === "/api/voice/delete") await this.voice.remove((await body(req)).model);
+      else throw new HttpError(404, "Not found.");
+      return settings();
+    } catch (err: any) {
+      throw err instanceof VoiceError ? new HttpError(409, err.message) : err;
+    }
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse, via: Listener): Promise<void> {
@@ -715,6 +758,7 @@ export class LlacerServer {
       }
       throw new HttpError(404, "Not found.");
     }
+    if (p === "/api/voice" || p.startsWith("/api/voice/")) return this.handleVoice(req, res, p, url, who);
     // The vault registry: list (any signed-in browser), change (this PC only).
     if (p === "/api/vaults" || p.startsWith("/api/vaults/")) return this.handleVaults(req, res, p, who, selection);
     // Connection codes for other computers (this PC only).
@@ -988,7 +1032,7 @@ export class LlacerServer {
     // Photos to send with a message: uploaded first, then named in the job's `photos`.
     if (POST && p === "/api/uploads") {
       const taken = typeof req.headers["x-photo-taken"] === "string" ? req.headers["x-photo-taken"] : undefined;
-      const data = await rawBody(req, MAX_PHOTO_BYTES);
+      const data = await rawBody(req, MAX_PHOTO_BYTES, "The photo is over 5 MB. Send a smaller one.");
       try {
         const photo = await v.photos.stage.add(data, { taken });
         const uploaded: PhotoUploaded = { id: photo.id, type: photo.type, bytes: photo.bytes };

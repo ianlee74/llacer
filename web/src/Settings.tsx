@@ -1,11 +1,12 @@
 // The Settings dialog, from the masthead's gear: AI (which Claude the chat uses, how hard it thinks,
-// the web, the API key) and About (this copy's version, and updating it). Both belong to the computer
-// llacer runs on, so other devices can look but not change them.
+// the web, the API key), Voice (VoiceSettings.tsx) and About (this copy's version, and updating it).
+// They belong to the computer llacer runs on, so other devices can look but not change them.
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, Unreachable, type AboutResponse, type AiField, type AiSettings, type AiSettingsPatch, type ContextResponse } from "./api.ts";
 import { Modal } from "./Dialogs.tsx";
+import { VoiceSettings } from "./VoiceSettings.tsx";
 
-export type SettingsTab = "ai" | "about";
+export type SettingsTab = "ai" | "voice" | "about";
 type Choice = [value: string, label: string];
 
 const MODELS: Choice[] = [
@@ -28,9 +29,10 @@ export function SettingsDialog({ tab, onTab, engine, onClose }: {
       <h2>Settings</h2>
       <div className="seg" role="group" aria-label="Settings section">
         <button type="button" aria-pressed={tab === "ai"} onClick={() => onTab("ai")}>AI</button>
+        <button type="button" aria-pressed={tab === "voice"} onClick={() => onTab("voice")}>Voice</button>
         <button type="button" aria-pressed={tab === "about"} onClick={() => onTab("about")}>About</button>
       </div>
-      {tab === "ai" ? <Ai engine={engine} /> : <About />}
+      {tab === "ai" ? <Ai engine={engine} /> : tab === "voice" ? <VoiceSettings /> : <About />}
       <div className="row"><button type="button" className="btn-ghost" onClick={onClose}>Close</button></div>
     </Modal>
   );

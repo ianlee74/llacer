@@ -246,6 +246,26 @@ export interface AboutResponse {
   editable: boolean;
 }
 
+/** Settings → Voice: transcribing on the PC llacer runs on, with Whisper (src/server/voice.ts). */
+export interface VoiceSettings {
+  /** This PC can run it. */
+  supported: boolean;
+  /** Downloaded, and ready for speech. */
+  ready: boolean;
+  /** The model in use. */
+  model: string | null;
+  models: VoiceModel[];
+  /** The program that runs the models. */
+  engine: { version: string; bytes: number; source: string; installed: boolean };
+  /** `progress`: 0 to 1. `checking`: it's here, and being started for the first time. */
+  downloading?: { model: string; progress: number; checking: boolean };
+  error?: string;
+  /** This browser is on that PC, so it may change these. */
+  editable: boolean;
+}
+
+export interface VoiceModel { id: string; name: string; note: string; bytes: number; english: boolean; installed: boolean; recommended: boolean; source: string }
+
 export interface ContextResponse {
   /** A newer version of llacer is out (this PC only). */
   update?: string;

@@ -167,6 +167,7 @@ A message that starts with ${VOICE_TAG} was spoken, and your reply will be read 
 - Keep the llacer: links (they show as chips and are read as their plain text).
 - Answer normally, private details included. The app decides what's read aloud: it doesn't read private vault data aloud unless the user has allowed it, and shows it on screen and says so instead. Don't add your own "that part is private" offer, and don't put private details in the first sentence when a public answer can lead.
 - What belongs in the journal is saved at once, as when it's typed: say what you saved in one short sentence ("I put your walk with June in this morning's journal."). Don't read it back first or wait for a yes. A "save" with nothing waiting to be saved gets "It's already saved." Clear instructions (fixes, to-dos) you just do, then say what changed.
+- It was turned into text by a program, which mishears names above all. When something reads like a mishearing of a person, place or project in the vault, use that one, and say so if it isn't certain.
 - Never repeat the ${VOICE_TAG} tag.`;
 
 /** A message's text with its photos' marks, which photo_view takes ("[photo p_…]"). */

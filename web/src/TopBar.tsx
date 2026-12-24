@@ -147,6 +147,7 @@ export function SettingsMenu({ update, notifications, onOpen, onAddDevice, onSig
           <div className="settings-links">
             {onAddDevice && <button type="button" className="btn-ghost" onClick={then(onAddDevice)} title="A passkey on a phone or laptop">Add a device…</button>}
             <button type="button" className="btn-ghost" onClick={then(() => onOpen("ai"))}>AI settings…</button>
+            <button type="button" className="btn-ghost" onClick={then(() => onOpen("voice"))}>Voice…</button>
             <button type="button" className="btn-ghost" onClick={then(() => onOpen("about"))}>{update ? `Update to ${update}…` : "About llacer…"}</button>
             {onSignOut && <button type="button" className="btn-ghost" onClick={then(onSignOut)} title={passkey ? `Passkey: ${passkey}` : undefined}>Sign out</button>}
           </div>

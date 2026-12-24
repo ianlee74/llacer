@@ -71,6 +71,9 @@ export interface AssistantProps {
   /** What's being heard, or why it can't listen. */
   transcript: string;
   listening: boolean;
+  /** Voice mode's place in here, and whether it's in it now (it takes the composer's). */
+  voiceSlot(el: HTMLElement | null): void;
+  inCall: boolean;
   draft: Draft;
   onDraft(text: string): void;
   onSend(): void;
@@ -209,6 +212,7 @@ export function Assistant(p: AssistantProps) {
             <Conversation {...p} />
           </div>
         )}
+        <div className="voice-slot" ref={p.voiceSlot} />
       </div>
       {p.aside}
     </section>
@@ -301,7 +305,7 @@ function Conversation(p: AssistantProps) {
           ))}
         </div>
       )}
-      <Composer {...p} />
+      {!p.inCall && <Composer {...p} />}
     </>
   );
 }
@@ -357,7 +361,7 @@ function Composer({ draft, onDraft, onSend, onFiles, onDropPhoto, inputRef, tran
         <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { take(imageFiles(e.target.files)); e.target.value = ""; }} />
         {phone && attach(camera, "Take a photo (a label or a plate)", "Take a photo: a nutrition label or a plate of food", cameraShape)}
         {attach(pick, "Add a photo (a label or a plate)", "Add a photo: a nutrition label or a plate of food", phone ? pictureShape : cameraShape)}
-        {canSend || uploading
+        {(canSend || uploading) && !listening
           ? <button className="send" disabled={uploading} aria-label={uploading ? "Uploading the photo" : chat.busy ? "Send when llacer is done" : "Send"}
               title={uploading ? "Uploading the photo…" : chat.busy ? "Goes as soon as llacer finishes this answer" : undefined}>Send</button>
           : <Orb state={orb.state} title={orb.title} onTap={orb.onTap} onLongPress={onVoice} />}

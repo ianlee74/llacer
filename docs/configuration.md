@@ -8,7 +8,7 @@ in the app folder. Nothing here lives in the vault.
 | Variable | Used by | Default | What it does |
 |---|---|---|---|
 | `LLACER_VAULT` | everything | not set: the registered vaults (below) | One vault folder to use instead of the registered vaults (a single vault, nothing saved). `--vault <path>` wins over it. `Start llacer.cmd` (`npm start`) and the desktop app ignore it when it names a registered vault, so vault management stays on. |
-| `LLACER_DATA` | everything | `%USERPROFILE%\.llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, photos sent from the web app (`uploads/`, kept 7 days), and remote access's files (below). |
+| `LLACER_DATA` | everything | `%USERPROFILE%\.llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, photos sent from the web app (`uploads/`, kept 7 days), speech-to-text (`voice/`, if set up in Settings → Voice), and remote access's files (below). |
 | `LLACER_INDEX` | everything | the app folder (Windows), `~/.cache/llacer` elsewhere | The search index file (a cache; safe to delete). With several vaults open, each gets its own file next to it (`<name>-<hash>.sqlite`). |
 | `PORT` | `llacer serve` | `4823` (`8080` in the container image) | The plain-HTTP port on 127.0.0.1 (this PC only), when `--port` isn't given. With `LLACER_BEHIND_PROXY`, the port the proxy forwards to instead (127.0.0.1 then gets a free port for the worker). |
 | `LLACER_PUBLIC_ORIGIN` | `llacer serve`, `llacer passkey add` | not set | Turns on remote access: the HTTPS address other devices use, like `https://llacer.example.com` (a port is optional; 443 by default). The server then also listens over HTTPS on that port on every interface, for that host name only. Its host name is the passkeys' relying-party ID. Needs the next two. See [remote-access.md](remote-access.md). |
@@ -212,6 +212,7 @@ variables (handy for the background task); an environment variable wins over its
 | `api_effort` | `LLACER_API_EFFORT` |
 | `web` | `LLACER_WEB` |
 | `update_check` (`false`: the desktop app doesn't look for updates once a day) | none |
+| `voice_model` (set by Settings → Voice: which downloaded Whisper model to use, `base.en`, `small.en` or `small`) | none |
 
 ```json
 {

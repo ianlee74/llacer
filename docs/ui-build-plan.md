@@ -293,24 +293,17 @@ what's said here about its layout, rail and voice mode pill. Notes from building
 - **Into voice mode, and the orb over Explore** (issue #33): holding the composer's orb for 500 ms
   opens voice mode (it opens while still held; a tap still starts and stops listening, and there's
   no push-to-talk). The "◉ Voice mode" pill and the rail's entry stay, as the keyboard and
-  screen-reader way in. On a wide screen (≥ 1100 px) voice mode is a card floating at the bottom
+  screen-reader way in. (Since the desktop redesign voice mode runs in the Assistant's pane or full
+  screen, and starting a call no longer goes to Explore; the card is for when the pane is hidden
+  ([decision](decisions/design-d4-voice.md)). A tap now dictates into the composer.) On a wide screen (≥ 1100 px) voice mode is a card floating at the bottom
   left over Explore (a "Voice mode" region, not a modal; no pocket mode), and starting a call goes
   to Explore. Explore selects the newest chip of each llacer reply as it streams in (each once per
   reply, in the current lens; the first follow pushes history, later ones replace it), and chips
   clicked during the call select there too, without ending it. On a phone or narrow window voice
   mode is full screen as before.
 - **Hands-free voice mode** (issue #25):
-  - **Silence confirms a save** (no longer: a spoken entry is saved at once too, so nothing sends the
-    marker; [the decision](decisions/design-d4-journal.md)). On a spoken turn Claude reads back in one sentence what it will
-    save, adds "Saving it in a few seconds." and ends the reply with `<!-- llacer:confirm-save -->`
-    on its own line (never shown or spoken; only for the journal read-back, never for merges,
-    deletes or other questions). If that read-back was spoken to the end (not cut, not stopped,
-    nothing withheld as private), voice mode counts down 3 s ("Saving in 3 s · say no to change",
-    and a ring drains around the orb). Silence sends "save" as a spoken turn. Words from the user,
-    or an answer word (no, yes, wait, change…, even in llacer's echo tail), cancel it and go to
-    Claude as an ordinary turn: "yes" saves, "no" or a correction changes the draft. Sound that may
-    be speech pauses the countdown (it resumes with at least 1 s); a tap, mute or ending cancels it.
-    Without the marker nothing auto-saves, and "yes" saves as before.
+  - **Silence confirms a save:** gone. A spoken entry is saved at once, like a typed one
+    ([the decision](decisions/design-d4-journal.md)).
   - **A 1.2 s pause ends the user's turn,** not the browser recognizer's own end of speech: on the
     user's turn recognition runs continuously and `Listener`'s `endAfterMs` timer ends it 1.2 s
     after the last result. On llacer's turn the barge-in watch stays non-continuous (its echo would
@@ -344,7 +337,8 @@ what's said here about its layout, rail and voice mode pill. Notes from building
 - **Citation chips:** the system prompt asks Claude to link vault items as `llacer:` links
   (`[Maya Ortiz](llacer:topic/maya-ortiz)`, `[…](llacer:entry/<id>)`). The UI renders them as
   type-colored chips, so no extra model call is needed.
-- **Voice:** Web Speech API recognition (interim results into the transcript line) and
+- **Voice** (in the desktop app, and where asked for, Whisper on the PC listens instead:
+  [decision](decisions/design-d4-voice.md)): Web Speech API recognition (interim results into the transcript line) and
   `speechSynthesis` for spoken replies. Feature-detected with a text fallback. HTTPS (the local
   hostname with its certificate) or localhost is required.
 - **Voice mode** (full screen, turn taking, interrupting, pocket mode, screen wake lock, end-of-call

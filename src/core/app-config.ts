@@ -65,6 +65,8 @@ export interface AppConfig {
   web?: string;
   /** The desktop app looks for a new version once a day unless this is false (src/server/updates.ts). */
   update_check?: boolean;
+  /** The Whisper model that transcribes speech on this PC, set in Settings → Voice (src/server/voice.ts). */
+  voice_model?: string;
 }
 
 /** A calendar to read: a feed's address (https) or a local .ics file. */

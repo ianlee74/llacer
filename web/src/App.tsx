@@ -4,9 +4,10 @@
 // the top bar (AskBox.tsx) opens things in Explore and asks in the chat that's open there.
 // Any chat journals by itself (journal.ts), so "new entry" anywhere just means typing in it; the
 // journal nudge's check-in opens on Today. An idea starts a chat with llacer's question as the first bubble, and sends nothing until it's answered.
-// Voice mode (hold the orb, or the wave button) is for hands-free talk: it takes over a narrow
-// screen, and on a wide one floats over Explore, which follows what llacer mentions.
-import { useCallback, useEffect, useRef, useState } from "react";
+// Voice mode (hold the orb, or the wave button) is for hands-free talk in the chat that's open: in the
+// pane, or over the whole screen (always on a phone). Explore beside it follows what llacer mentions.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, noteActivity, NotSignedIn, type ContextResponse, type ConversationInfo, type Opening, type SearchHit, type Suggestion } from "./api.ts";
 import { newId, useChat, type Reply } from "./chat.ts";
 import { Assistant, AssistantStrip, PaneIcon } from "./Assistant.tsx";
@@ -22,8 +23,9 @@ import { SettingsDialog, type SettingsTab } from "./Settings.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { RefsProvider, type LinkTarget } from "./Markdown.tsx";
 import type { OrbState } from "./Orb.tsx";
-import { canListen, canSpeak, Listener, listenProblem, speakLimit, useReadAloud, useReadPrivate } from "./speech.ts";
-import { VoiceMode } from "./VoiceMode.tsx";
+import { canSpeak, Listener, listenProblem, needsVoiceSetup, speakLimit, useListensWith, useReadAloud, useReadPrivate } from "./speech.ts";
+import { VoiceMode, type VoiceLayout } from "./VoiceMode.tsx";
+import { useVoiceSettings } from "./voiceSetup.ts";
 import { Explore } from "./Explore.tsx";
 import { Today } from "./Today.tsx";
 import { newCheckIn, newDiscussion, storeCheckIn, storedCheckIn, type OpenCheckIn } from "./work/CheckIn.tsx";
@@ -52,12 +54,14 @@ function useMedia(query: string): boolean {
   }, [query]);
   return on;
 }
-/** Voice mode floats over Explore from this width, and a maximized Assistant shows what it touched beside the chat (shell.css). */
+/** From this width a maximized Assistant shows what it touched beside the chat (shell.css). */
 const WIDE = "(min-width: 1100px)";
 /** A phone: no room for a pane, so the Assistant is a view (keep in step with shell.css). */
 const PHONE = "(max-width: 767px)";
 /** The time spine shows from this size; a phone, or a very low window, needs the room for the view. */
 const SPINE = "(min-width: 768px) and (min-height: 600px)";
+/** A pause this long ends dictation (longer than voice mode's: nobody's waiting to answer). */
+const DICTATION_PAUSE_MS = 2000;
 
 interface UnlockAsk {
   reason?: string;
@@ -75,6 +79,11 @@ export function App() {
   const [unlockAsk, setUnlockAsk] = useState<UnlockAsk | null>(null);
   const [peek, setPeek] = useState<{ target: LinkTarget; label: string; n?: number } | null>(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  /** Voice mode over the whole screen, where it could be in the pane. */
+  const [voiceFull, setVoiceFull] = useState(false);
+  /** Its place in the Assistant's pane (null while that's hidden), and the one outside the views. */
+  const [voiceSlot, setVoiceSlot] = useState<HTMLElement | null>(null);
+  const [voiceOver, setVoiceOver] = useState<HTMLElement | null>(null);
   const [listening, setListening] = useState(false);
   const [heard, setHeard] = useState("");
   const [voiceError, setVoiceError] = useState("");
@@ -244,19 +253,18 @@ export function App() {
     return () => window.removeEventListener("wheel", onZoomWheel);
   }, []);
 
-  /** On a wide screen voice mode floats over Explore, so going there doesn't end the call. */
-  const floatingCall = voiceOpen && wide;
-  /** Opens something in Explore (from a chip, the peek sheet or search). */
+  /** Opens something in Explore (from a chip, the peek sheet or search). Voice mode gives up the whole screen for it. */
   const explore = useCallback((r: Route) => {
     setPeek(null);
-    if (!wide) setVoiceOpen(false);
+    if (phone) setVoiceOpen(false);
+    else setVoiceFull(false);
     go(r);
-  }, [go, wide]);
+  }, [go, phone]);
   const routeRef = useRef(route);
   routeRef.current = route;
   /** Explore's following has pushed a history entry this call: later follows replace it, so Back leaves them in one step. */
   const followedThisCall = useRef(false);
-  /** Selects what llacer mentioned in the lens on screen, during a floating call (nothing when Explore isn't showing). */
+  /** Selects what llacer mentioned in the lens on screen, during a call (nothing when Explore isn't showing). */
   const followMention = useCallback((t: LinkTarget) => {
     const r = routeRef.current;
     if (r.view !== "explore" || (r.sel?.kind === t.kind && r.sel.id === t.id)) return;
@@ -283,17 +291,12 @@ export function App() {
   const sideBySide = wide && covered;
   const besideExplore = !phone && !covered && route.view === "explore";
   const openChip = useCallback((target: LinkTarget, label: string) => {
-    if (floatingCall) {
-      // A chip clicked during a floating call: selected in Explore (a history entry of its own), and the call goes on.
-      setPeek(null);
-      const r = routeRef.current;
-      const sel: Selection = { kind: target.kind, id: target.id };
-      go(r.view === "explore" ? selectIn(r, sel) : { view: "explore", sel });
+    if (sideBySide) setAside(target);
+    else if (besideExplore) {
+      explore(selectIn(routeRef.current as ExploreRoute, { kind: target.kind, id: target.id }));
       followedThisCall.current = false; // the next follow pushes, so Back still reaches this pick
-    } else if (sideBySide) setAside(target);
-    else if (besideExplore) explore(selectIn(routeRef.current as ExploreRoute, { kind: target.kind, id: target.id }));
-    else peekChip(target, label);
-  }, [floatingCall, sideBySide, besideExplore, peekChip, explore, go]);
+    } else peekChip(target, label);
+  }, [sideBySide, besideExplore, peekChip, explore]);
 
   const lastReply = [...items].reverse().find((i): i is Reply => i.role === "llacer");
 
@@ -394,7 +397,7 @@ export function App() {
   // Its "About and updates…" opens /?settings=about.
   const [settings, setSettings] = useState<SettingsTab | null>(() => {
     const tab = new URLSearchParams(location.search).get("settings");
-    return tab === "ai" || tab === "about" ? tab : null;
+    return tab === "ai" || tab === "voice" || tab === "about" ? tab : null;
   });
   useEffect(() => {
     if (new URLSearchParams(location.search).has("settings")) history.replaceState(history.state, "", location.pathname);
@@ -436,47 +439,58 @@ export function App() {
     void sendText(text, { photos: ids });
   }
 
-  // --- Talking: tap the composer's orb to talk, or hold it for voice mode ---------------------
-  function listen() {
+  // --- Talking: tap the composer's orb to dictate, or hold it for voice mode ------------------
+  const listensWith = useListensWith();
+  useVoiceSettings(!!ctx && signedIn);
+  /** Whether it can listen; if not it says why, or opens Settings → Voice when all it takes is a download. */
+  function canListen(): boolean {
     const problem = listenProblem();
-    if (problem) { setVoiceError(problem); return; }
+    if (problem && needsVoiceSetup()) setSettings("voice");
+    else setVoiceError(problem ?? "");
+    return !problem;
+  }
+  /** What's said goes into the composer, to read over and send. */
+  function listen() {
+    if (!canListen()) return;
     reading.stop();
-    setVoiceError("");
     setHeard("");
     setListening(true);
+    const id = chat.currentId;
+    const done = () => { setListening(false); setHeard(""); listener.current.release(); };
     listener.current.start({
       onInterim: setHeard,
       onFinal: (t) => {
-        setListening(false);
-        setHeard("");
-        void sendText(t, { voice: true });
+        done();
+        if (!/[\p{L}\p{N}]/u.test(t)) return;
+        drafts.addText(id, t);
+        composer.current?.focus();
       },
-      onEmpty: () => { setListening(false); setHeard(""); },
-      onError: (m) => { setListening(false); setVoiceError(m); },
-    });
+      onEmpty: done,
+      onError: (m) => { done(); setVoiceError(m); },
+    }, { endAfterMs: DICTATION_PAUSE_MS });
   }
   /**
    * Voice mode, from the orb's long-press or the header's wave button. A tap's
-   * listening is dropped (nothing heard is sent) and reading aloud stops. On a wide screen the
-   * call floats over Explore, so it goes there.
+   * listening is dropped and reading aloud stops. It runs in the chat that's open.
    */
   function openVoice() {
-    const problem = listenProblem();
-    if (problem) { setVoiceError(problem); return; }
+    if (!canListen()) return;
     if (listener.current.active) listener.current.abort();
     setListening(false);
     setHeard("");
-    setVoiceError("");
     reading.stop();
     followedThisCall.current = false;
+    setVoiceFull(false);
     setVoiceOpen(true);
-    if (wide) {
-      setPeek(null);
-      setPane({ maximized: false });
-      if (route.view !== "explore") go({ view: "explore" });
-    }
   }
-  const orbState: OrbState = listening ? "listening" : reading.speaking ? "speaking" : busy ? "thinking" : canListen ? "idle" : "muted";
+  const voiceLayout: VoiceLayout = phone || voiceFull ? "full" : voiceSlot ? "pane" : "float";
+  // Voice mode is drawn into an element of its own, which moves to where it shows: moving it doesn't restart the call.
+  const [voiceHost] = useState(() => { const el = document.createElement("div"); el.className = "voice-host"; return el; });
+  useLayoutEffect(() => {
+    if (voiceOpen) (voiceLayout === "pane" ? voiceSlot : voiceOver)?.append(voiceHost);
+    else voiceHost.remove();
+  }, [voiceOpen, voiceLayout, voiceSlot, voiceOver, voiceHost]);
+  const orbState: OrbState = listening ? "listening" : reading.speaking ? "speaking" : busy ? "thinking" : listensWith || needsVoiceSetup() ? "idle" : "muted";
   function tapOrb() {
     if (listening) listener.current.stop();
     else if (reading.speaking) reading.stop();
@@ -606,7 +620,7 @@ export function App() {
   const assistant = (
     <Assistant chat={chat} history={convList} onRefreshHistory={loadConversations} madePrivate={madePrivate}
       phone={phone} maximized={pane.maximized} onMaximize={(maximized) => setPane({ maximized })} onHide={() => setPane({ open: false, maximized: false })} onNew={newChat}
-      onVoice={openVoice} orb={{ state: orbState, title: canListen ? undefined : listenProblem() ?? undefined, onTap: tapOrb }} transcript={transcript} listening={listening}
+      onVoice={openVoice} orb={{ state: orbState, title: orbState === "muted" ? listenProblem() ?? undefined : undefined, onTap: tapOrb }} transcript={transcript} listening={listening} voiceSlot={setVoiceSlot} inCall={voiceOpen && voiceLayout === "pane"}
       draft={drafts.of(chatId)} onDraft={(text) => drafts.setText(chatId, text)} onSend={submit}
       onFiles={(files) => drafts.addPhotos(chatId, files)} onDropPhoto={(key) => drafts.dropPhoto(chatId, key)} inputRef={composer}
       suggestions={suggestions} onSuggestion={startIdea} unlockedNow={isUnlocked} onUnlock={(reason) => setUnlockAsk({ reason })}
@@ -682,12 +696,13 @@ export function App() {
           onUnlock={() => setUnlockAsk({ reason: "Explore leaves private entries out while they're locked." })} />
       )}
       </Shell>
-      {/* Outside the views, so it shows on every one; one instance, so a layout change never restarts the call. */}
-      {voiceOpen && (
-        <VoiceMode items={items} send={chat.send} layout={wide ? "float" : "full"}
-          onClose={() => setVoiceOpen(false)} onOpen={wide ? openChip : peekChip}
-          onMention={followMention} />
-      )}
+      <div ref={setVoiceOver} />
+      {/* One instance, wherever it shows, so a layout change never restarts the call. */}
+      {voiceOpen && createPortal(
+        <VoiceMode items={items} chatId={chat.currentId} said={() => Object.values(chatRef.current.threads).flatMap((t) => t.items.slice(t.sealed ?? 0))} send={chat.send}
+          layout={voiceLayout} onLayout={phone ? undefined : setVoiceFull}
+          onClose={() => setVoiceOpen(false)} onOpen={voiceLayout === "full" ? peekChip : openChip}
+          onMention={covered ? undefined : followMention} />, voiceHost)}
       {peek && (
         <PeekSheet key={peek.n ?? 0} target={peek.target} label={peek.label} onClose={() => setPeek(null)}
           onUnlock={() => setUnlockAsk({ then: () => setPeek((p) => (p ? { ...p, n: (p.n ?? 0) + 1 } : p)) })}

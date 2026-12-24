@@ -6,7 +6,7 @@ Follows [phase 2, the Assistant pane](design-d4-assistant.md). **Built:** every 
 
 **Overrides**
 - **Draft, then approve** (the build plan's Drafts, *docs/ui-build-plan.md*): not in the chat. No draft, no "Save it?", no question about dates. A draft is still shown when it's asked for, and in "Review with llacer" on a draft that's already open. How to write one is a guide (`GUIDES.drafts`) that comes with that review, so other chats don't carry it.
-- **0025:** a spoken turn saves at once too: no read-back, no silence that confirms, no `<!-- llacer:confirm-save -->`. The countdown's code is still in voice mode, unused, for phase 4 to remove.
+- **0025:** a spoken turn saves at once too: no read-back, no silence that confirms, no `<!-- llacer:confirm-save -->`. ([Phase 4](design-d4-voice.md) removed the countdown's code.)
 - **0030:** an entry moved to another day leaves the day it was on, unless it was written that day. Then it stays, under "By entry".
 - **"+ Write an entry" on Today:** gone. The last row ("Now · What happened, or what's on your mind?"), N and a click on a to-do go to the assistant's composer. Projects keeps its own editor.
 

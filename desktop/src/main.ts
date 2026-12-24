@@ -302,7 +302,7 @@ function followTheme(): void {
 function guardSession(): void {
   const allowed = new Set(["media", "notifications", "clipboard-read", "clipboard-sanitized-write", "fullscreen", "geolocation"]);
   session.defaultSession.setPermissionRequestHandler((wc, permission, done) => done(ours(wc.getURL()) && allowed.has(permission)));
-  session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) => requestingOrigin === origin() && allowed.has(permission));
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) => ours(requestingOrigin) && allowed.has(permission)); // it comes with a trailing slash
 }
 
 // ── tray ────────────────────────────────────────────────────────────────────
@@ -332,7 +332,6 @@ function menu(): Menu {
       type: "checkbox", checked: app.isPackaged && login.openAtLogin, enabled: app.isPackaged,
       click: (item) => void startAtSignIn(item.checked),
     },
-    // Voice input uses the browser's speech service, which Electron hasn't got: speak in the browser.
     { label: "Open in browser", click: () => void shell.openExternal(serving!.server.launchUrl) },
     { label: "About and updates…", click: () => show(`${origin()}/?settings=about`) },
     { label: "Show log", click: () => shell.showItemInFolder(LOG) },

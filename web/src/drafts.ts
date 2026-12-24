@@ -41,6 +41,8 @@ export function useDrafts(onError: (err: Error) => void) {
     /** Something's typed or attached (also right after a change, before it renders). */
     has: useCallback((id: string) => { const d = latest.current[id]; return !!d && (!!d.text.trim() || d.photos.length > 0); }, []),
     setText: useCallback((id: string, text: string) => update(id, (d) => ({ ...d, text })), [update]),
+    /** Adds what was dictated after what's there by now. */
+    addText: useCallback((id: string, text: string) => update(id, (d) => ({ ...d, text: d.text.trim() ? `${d.text.trimEnd()} ${text}` : text })), [update]),
     setPlaceholder: useCallback((id: string, placeholder?: string) => update(id, (d) => ({ ...d, placeholder })), [update]),
     addPhotos,
     dropPhoto: useCallback((id: string, key: string) => update(id, (d) => ({
