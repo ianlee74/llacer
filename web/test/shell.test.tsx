@@ -7,7 +7,7 @@ import type { ContextResponse, SpineResponse, SpineYear } from "../src/api.ts";
 const { api } = vi.hoisted(() => ({ api: { explore: { spine: vi.fn(), timeline: vi.fn() } } }));
 vi.mock("../src/api.ts", async () => ({ ...(await vi.importActual<typeof import("../src/api.ts")>("../src/api.ts")), api }));
 
-import { barsOf, monthsPerBar, periodOf, Spine, spineJump } from "../src/Spine.tsx";
+import { barsOf, monthsPerBar, periodOf, Spine, spineDrag, spineJump, windowOf } from "../src/Spine.tsx";
 import { LockButton, SettingsMenu, TopBar } from "../src/TopBar.tsx";
 import { Shell } from "../src/Shell.tsx";
 import { Timeline } from "../src/Timeline.tsx";
@@ -136,6 +136,46 @@ describe("the time spine", () => {
     expect(periodOf(parseRoute("/explore/timeline", "?z=days&at=2024-03-05"))).toBe("2024-03");
     expect(periodOf(parseRoute("/explore/people"))).toBeUndefined();
     expect(periodOf(parseRoute("/"))).toBeUndefined();
+  });
+
+  it("knows the window People › Drift shows, and moves it, or the timeline, along the strip", () => {
+    const drift = parseRoute("/explore/people", "?at=2025-06-30&span=1");
+    expect(windowOf(drift, "2026-12")).toEqual(["2024-07", "2025-06"]);
+    expect(windowOf(parseRoute("/explore/people"), "2026-12")).toEqual(["2025-01", "2026-12"]);
+    expect(windowOf(parseRoute("/explore/people", "?mode=trace"), "2026-12")).toBeUndefined();
+    expect(windowOf(parseRoute("/explore/river"), "2026-12")).toBeUndefined();
+    // The month is the window's middle, the span stays, and the window never ends after today.
+    expect(spineDrag(drift, "2024-08", "2026-12")).toEqual({ ...drift, at: "2025-02-28" });
+    expect(spineDrag(drift, "2026-10", "2026-12")).toEqual({ ...drift, at: undefined });
+    const timeline: Route = { view: "explore", lens: "timeline", zoom: "months", at: "2026-01" };
+    expect(spineDrag(timeline, "2024-03", "2026-12")).toEqual({ ...timeline, at: "2024-03" });
+    expect(spineDrag({ view: "explore", lens: "river" }, "2024-03", "2026-12")).toBeUndefined();
+    expect(spineDrag({ view: "today" }, "2024-03", "2026-12")).toBeUndefined();
+  });
+
+  it("a drag moves the view as it goes and isn't a click at its end; where there's nothing to move it does nothing", async () => {
+    api.explore.spine.mockResolvedValue(spine(year(2024, { 3: 2 }), year(2025, { 1: 1 })));
+    const go = vi.fn();
+    const timeline: Route = { view: "explore", lens: "timeline", zoom: "months", at: "2025-01" };
+    const { container, rerender } = render(<Spine reloadKey="locked:3" route={timeline} go={go} />);
+    await screen.findByRole("button", { name: "2025" });
+    const bars = container.querySelector(".spine-bars")!;
+    const x = (month: number) => ({ clientX: ((month - 0.5) / 24) * WIDTH, clientY: 5, buttons: 1 });
+    const drag = () => {
+      fireEvent.pointerDown(bars, x(3));
+      fireEvent.pointerMove(bars, x(5));
+      fireEvent.pointerUp(bars, x(5));
+    };
+    drag();
+    fireEvent.click(bars, x(5));
+    expect(go.mock.calls).toEqual([[{ ...timeline, at: "2024-05" }, { replace: true }]]);
+    // Let go off the strip: the pointer coming back doesn't go on with it.
+    drag();
+    fireEvent.pointerMove(bars, { ...x(9), buttons: 0 });
+    expect(go).toHaveBeenCalledTimes(2);
+    rerender(<Spine reloadKey="locked:3" route={{ view: "today" }} go={go} />);
+    drag();
+    expect(go).toHaveBeenCalledTimes(2);
   });
 
   it("moves a timeline that still shows everything, and it stays there", async () => {

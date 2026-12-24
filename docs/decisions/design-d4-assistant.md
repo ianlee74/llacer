@@ -13,7 +13,7 @@ Follows [phase 1, the shell](design-d4-shell.md). **Built:** the chats are a pan
 - **Open, width and maximized are kept in localStorage** (`llacer.pane`), so per device. It starts hidden under 1100 px. Hidden, a 46 px strip has a dot: rose for an answer not seen, teal while one is coming.
 - **Maximized hides the view but keeps it mounted.** Going anywhere, or a click on the view's own tab, brings it back. From 1100 px the things the chat touched show beside it, as Converse had them.
 - **A chip** opens in Explore when Explore is showing, else in the peek sheet.
-- **Explore beside the pane** puts the record under the drawing below 1400 px, because it lays out by the window's width. Other views size by container.
+- **Explore beside the pane** puts the record under the drawing only when the view itself is narrow. (Until [phase 7](design-d4-views.md) it went by the window's width.)
 - **Under 768 px it's a view at `/assistant`**, with a switcher instead of tabs. On a wide screen that address opens the pane beside Today.
 - **Shortcuts:** Ctrl J, Ctrl T, Ctrl Tab. Browsers keep the last two for themselves, so there they work only in the desktop app.
 

@@ -679,6 +679,7 @@ export function App() {
         <Explore route={route} go={go} reloadKey={reloadKey}
           onPathFrom={(slug) => setSearch({ pathFrom: slug })}
           onInterview={interviewAbout}
+          onAsk={(text) => askThere(text)}
           onUnlock={() => setUnlockAsk({ reason: "Explore leaves private entries out while they're locked." })} />
       )}
       </Shell>

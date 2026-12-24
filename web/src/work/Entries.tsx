@@ -350,36 +350,39 @@ export function EntryCard({ entry, projects, onChanged, onCaptured, onClosed, on
     <div className={`blk${editing ? " editing" : ""}${dim ? " dim" : ""}${entry.private ? " priv" : ""}`} id={`entry-${entry.id}`}>
       <time dateTime={entry.occurred}>{about ? hm(entry.created) : hm(entry.occurred)}{!about && entry.end && hm(entry.end) !== hm(entry.occurred) && <small>{hm(entry.end)}</small>}</time>
       <div className="body">
-        <div className="bhead">
-          <VaultDot id={entry.vault} />
-          <ProjectPill value={entry.project} projects={projects} onChange={(p) => void meta({ project: p })} readOnly={!(editing && mode !== "view")} />
-          <TypePick value={entry.type} onChange={(t) => void meta({ type: t })} />
-          {entry.private && <span className="priv-band"><Lock size={11} />Private</span>}
-          {!!entry.hidden_parts && !editing && (onUnlock
-            ? <button type="button" className="linkbtn bmeta hidden-parts" onClick={onUnlock} title="Parts of this entry are private and hidden while locked. Click to unlock and read them.">◌ {parts(entry.hidden_parts)} · unlock</button>
-            : <span className="bmeta hidden-parts priv-tag" title="Parts of this entry are private and hidden while locked">◌ {parts(entry.hidden_parts)} hidden</span>)}
-          <b className="btitle">{entry.title}</b>
-          {isNew && <span className="newtag">new</span>}
-          <span className="spacer" />
-          {entry.tagging?.going && <span className="bmeta tagging" role="status" title="llacer is reviewing it the way it reviews a draft: linking the people, places and topics it mentions (adding new ones), and closing to-dos it says are done. Editing the entry stops it; saving a change starts it over.">llacer is reviewing…</span>}
-          {entry.tagging?.error && tagging && (
-            <button type="button" className="linkbtn bmeta warn" title={`llacer couldn't review it: ${entry.tagging.error}. Click to try again.`}
-              onClick={() => void tagging.start().catch((err) => setNotice((err as Error).message))}>Review didn't run · retry</button>
-          )}
-          {onDiscuss && !!entry.flags?.length && (
-            <button type="button" className="bicon bflag" aria-label={`Talk through llacer's ${entry.flags.length === 1 ? "flag" : `${entry.flags.length} flags`} on ${entry.title}`}
-              title={`llacer has ${entry.flags.length === 1 ? "a question or suggestion" : `${entry.flags.length} questions or suggestions`}; click to talk them through:\n${entry.flags.map((f) => `• ${f}`).join("\n")}`}
-              onClick={onDiscuss}>⚑</button>
-          )}
-          {entry.edited && <span className="bmeta">edited {hm(entry.edited)}</span>}
-          {editing ? <SaveBadge s={auto.state} /> : (
-            <button type="button" className="bicon" title="Edit (or double-click)" aria-label={`Edit ${entry.title}`} onClick={() => setEditing(true)}>✎</button>
-          )}
-          {onFocus && !focused && <button type="button" className="bicon" title="Open in the side panel" aria-label="Open in the side panel" onClick={() => onFocus("panel")}>⤢</button>}
-          {onDeleted && (sure
-            ? <button type="button" className="btn-ghost warn bdel" autoFocus disabled={deleting} onClick={() => void remove()} onBlur={() => setSure(false)}
-                onKeyDown={(e) => { if (e.key === "Escape") setSure(false); }}>Delete it?</button>
-            : <button type="button" className="bicon" title="Delete (to the trash)" aria-label={`Delete ${entry.title}`} onClick={() => void remove()}>{"\u{1F5D1}︎"}</button>)}
+        <div className="bhead entry-head">
+          <div className="bh-main">
+            <VaultDot id={entry.vault} />
+            <b className="btitle">{entry.title}</b>
+            {isNew && <span className="newtag">new</span>}
+            <ProjectPill value={entry.project} projects={projects} onChange={(p) => void meta({ project: p })} readOnly={!(editing && mode !== "view")} />
+            <TypePick value={entry.type} onChange={(t) => void meta({ type: t })} />
+            {entry.private && <span className="priv-band"><Lock size={11} />Private</span>}
+            {!!entry.hidden_parts && !editing && (onUnlock
+              ? <button type="button" className="linkbtn bmeta hidden-parts" onClick={onUnlock} title="Parts of this entry are private and hidden while locked. Click to unlock and read them.">◌ {parts(entry.hidden_parts)} · unlock</button>
+              : <span className="bmeta hidden-parts priv-tag" title="Parts of this entry are private and hidden while locked">◌ {parts(entry.hidden_parts)} hidden</span>)}
+            {entry.tagging?.going && <span className="bmeta tagging" role="status" title="llacer is reviewing it the way it reviews a draft: linking the people, places and topics it mentions (adding new ones), and closing to-dos it says are done. Editing the entry stops it; saving a change starts it over.">llacer is reviewing…</span>}
+            {entry.tagging?.error && tagging && (
+              <button type="button" className="linkbtn bmeta warn" title={`llacer couldn't review it: ${entry.tagging.error}. Click to try again.`}
+                onClick={() => void tagging.start().catch((err) => setNotice((err as Error).message))}>Review didn't run · retry</button>
+            )}
+            {entry.edited && <span className="bmeta">edited {hm(entry.edited)}</span>}
+          </div>
+          <div className="bacts">
+            {onDiscuss && !!entry.flags?.length && (
+              <button type="button" className="bicon bflag" aria-label={`Talk through llacer's ${entry.flags.length === 1 ? "flag" : `${entry.flags.length} flags`} on ${entry.title}`}
+                title={`llacer has ${entry.flags.length === 1 ? "a question or suggestion" : `${entry.flags.length} questions or suggestions`}; click to talk them through:\n${entry.flags.map((f) => `• ${f}`).join("\n")}`}
+                onClick={onDiscuss}>⚑</button>
+            )}
+            {editing ? <SaveBadge s={auto.state} /> : (
+              <button type="button" className="bicon" title="Edit (or double-click)" aria-label={`Edit ${entry.title}`} onClick={() => setEditing(true)}>✎</button>
+            )}
+            {onFocus && !focused && <button type="button" className="bicon" title="Open in the side panel" aria-label="Open in the side panel" onClick={() => onFocus("panel")}>⤢</button>}
+            {onDeleted && (sure
+              ? <button type="button" className="btn-ghost warn bdel" autoFocus disabled={deleting} onClick={() => void remove()} onBlur={() => setSure(false)}
+                  onKeyDown={(e) => { if (e.key === "Escape") setSure(false); }}>Delete it?</button>
+              : <button type="button" className="bicon" title="Delete (to the trash)" aria-label={`Delete ${entry.title}`} onClick={() => void remove()}>{"\u{1F5D1}︎"}</button>)}
+          </div>
         </div>
         {about && <p className="babout" title="Written this day, about another">about {about.length >= 10 ? fullDay(about.slice(0, 10)) : about}</p>}
         {notice && <p className="error">{notice}</p>}

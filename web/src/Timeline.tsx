@@ -3,6 +3,7 @@
 // bar as wide as what it could mean. Zoom with the buttons, keys 1–4, the scroll wheel or
 // a pinch; drag (or the arrow keys) to move. Filters narrow it to people, tags and places.
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { LensHead } from "./LensHead.tsx";
 import { api, type TimelineFacet, type TimelineLensItem, type TimelineResponse } from "./api.ts";
 import { useWidth } from "./River.tsx";
 import { VaultDot } from "./Vaults.tsx";
@@ -315,21 +316,21 @@ export function Timeline({ reloadKey, zoom, at, filter, sel, onView, onFilter, o
 
   return (
     <div className="timeline" onKeyDown={key}>
-      <div className="tl-top">
-        <div className="zoom" role="group" aria-label="Zoom">
+      <LensHead title="Timeline" over={span}>
+        <div className="seg" role="group" aria-label="Zoom">
           {ZOOMS.map((z, i) => (
             <button key={z} type="button" aria-pressed={level === z} onClick={() => zoomTo(SCALE[z])} title={`${ZOOM_LABEL[z]} (${i + 1})`}>
               {ZOOM_LABEL[z]}<span className="kbd-hint" aria-hidden="true">{i + 1}</span>
             </button>
           ))}
         </div>
-        <div className="zoom" role="group" aria-label="Move">
-          <button type="button" onClick={() => zoomTo(view!.k / 1.6)} aria-label="Zoom out" disabled={!view}>−</button>
-          <button type="button" onClick={() => zoomTo(view!.k * 1.6)} aria-label="Zoom in" disabled={!view}>+</button>
-          <button type="button" onClick={fitNow} disabled={!data?.first} title="Fit everything (Home)">Fit</button>
-          <button type="button" onClick={() => view && animateTo({ k: Math.max(view.k, SCALE.months), c: nowT })} disabled={!view}>Today</button>
+        <div className="pills" role="group" aria-label="Move">
+          <button type="button" className="pill-btn" onClick={() => zoomTo(view!.k / 1.6)} aria-label="Zoom out" disabled={!view}>−</button>
+          <button type="button" className="pill-btn" onClick={() => zoomTo(view!.k * 1.6)} aria-label="Zoom in" disabled={!view}>+</button>
+          <button type="button" className="pill-btn" onClick={fitNow} disabled={!data?.first} title="Fit everything (Home)">Fit</button>
+          <button type="button" className="pill-btn" onClick={() => view && animateTo({ k: Math.max(view.k, SCALE.months), c: nowT })} disabled={!view}>Today</button>
         </div>
-      </div>
+      </LensHead>
       <div className="tl-filters" role="group" aria-label="Filters">
         {active.map((f) => (
           <span key={`${f.k}/${f.slug}`} className={`chip ${f.k === "people" ? "c-people" : f.k === "places" ? "c-places" : "tagchip"}`}>

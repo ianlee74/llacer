@@ -320,12 +320,21 @@ function Composer({ draft, onDraft, onSend, onFiles, onDropPhoto, inputRef, tran
   const uploading = photos.some((a) => !a.id && !a.error);
   const canSend = !!draft.text.trim() || photos.some((a) => a.id);
   const failed = photos.find((a) => a.error);
-  // Grow with what's typed.
+  // Grow with what's typed, and fit again when its width changes: what took two lines at 150% zoom, or in a
+  // narrower pane, may take one now.
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return; // jsdom
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => { if (el.clientWidth !== width) { width = el.clientWidth; fit(); } });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [draft.text, inputRef]);
   const take = (files: File[]) => { onFiles(files); inputRef.current?.focus(); };
   const attach = (input: RefObject<HTMLInputElement | null>, label: string, title: string, children: ReactNode) => (

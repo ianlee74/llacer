@@ -10,6 +10,7 @@ import { area, curveMonotoneX, stack, stackOffsetSilhouette, stackOrderNone } fr
 import {
   api, EXPLORE_STREAMS, type ExploreItem, type ExploreStream, type RiverMilestone, type RiverResponse, type RiverSpan, type RiverYearResponse, type StreamCounts,
 } from "./api.ts";
+import { LensHead } from "./LensHead.tsx";
 import { VaultDot } from "./Vaults.tsx";
 import { localPoint } from "./zoom.ts";
 
@@ -130,15 +131,13 @@ export function River({ reloadKey, year, onYear, onDate, onItem, onUnlock, onInt
   const shownYear = year ?? data.years.at(-1)?.year;
   return (
     <div className="river">
+      <LensHead title="The river" over={data.years.length ? `${range(data.years[0].year, data.years.at(-1)!.year)} · ${data.years.reduce((n, y) => n + y.items, 0)} items` : undefined} />
       <div className="rv-filters">
         <div className="rv-types" role="group" aria-label="Show or hide streams">
           {present.map((s) => (
             <button key={s} type="button" className={`chip c-${s}`} aria-pressed={!hidden.has(s)} onClick={() => toggle(s)}>{STREAM_LABELS[s]}</button>
           ))}
         </div>
-        <span className="fine mono">
-          {data.years.reduce((n, y) => n + y.items, 0)} items{data.years.length ? ` · ${data.years[0].year}–${data.years.at(-1)!.year}` : ""}
-        </span>
       </div>
       {data.hidden_private > 0 && (
         <div className="banner lock">◌ {data.hidden_private} private {data.hidden_private === 1 ? "entry isn't" : "entries aren't"} shown (locked). <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button> to include {data.hidden_private === 1 ? "it" : "them"}.</div>

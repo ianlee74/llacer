@@ -94,6 +94,10 @@ type By = "entry" | "happened";
 const BY_KEY = "llacer.today.by";
 const savedBy = (): By => { try { return localStorage.getItem(BY_KEY) === "happened" ? "happened" : "entry"; } catch { return "entry"; } };
 export const localNow = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString();
+/** The day in a few words: "Five things so far", "One moment", "Nothing yet". */
+const NUMBERS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
+const daySoFar = (n: number, what: string, today: boolean) =>
+  n ? `${NUMBERS[n] ?? n} ${what}${n === 1 ? "" : "s"}${today ? " so far" : ""}` : today ? "Nothing yet" : "Nothing here";
 const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 /** To-dos fetched at a time: the first page, and each one loaded as the list nears its end. */
 const PAGE = 30;
@@ -400,39 +404,42 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const remindersLeft = dueToday.filter((r) => (isEvent(r) ? !!r.time && r.time > now : !r.time || r.time > now)).length;
   return (
     <div className="work-view today-view">
-      <header className="whead">
-        <div className="date">
-          <button type="button" className="iconbtn" aria-label="Previous day" onClick={() => goDay(shift(date, -1))}>‹</button>
-          <span>{dayTitle(date)}<small>{day ? `${by === "happened" ? `${day.moments.length} moment${day.moments.length === 1 ? "" : "s"}` : entries(day.entries.length)}${isToday ? ` · ${remindersLeft} reminder${remindersLeft === 1 ? "" : "s"} left` : ""}` : " "}</small></span>
-          <button type="button" className="iconbtn" aria-label="Next day" onClick={() => goDay(shift(date, 1))} disabled={isToday}>›</button>
-          {!isToday && <button type="button" className="pill-btn" onClick={() => goDay(todayDate)}>Today</button>}
-        </div>
-        <div className="seg" role="group" aria-label="Show the day">
-          <button type="button" aria-pressed={by === "entry"} onClick={() => setBy("entry")} title="The entries about this day, and the ones written on it">By entry</button>
-          <button type="button" aria-pressed={by === "happened"} onClick={() => setBy("happened")} title="What happened this day, picked out of the entries that tell of it, whenever they were written">By when it happened</button>
-        </div>
-        {isToday && (
-          <button type="button" className="pill-btn checkin" onClick={onCheckIn} disabled={showCheckIn} title="Talk through your day with llacer; it writes the entry">
-            ✎ Check in with llacer
-          </button>
-        )}
-      </header>
       {(notice || movedTo) && (
         <div className="banner err w-notice" role="status">
           {movedTo && <>{movedTo.text} <button type="button" className="linkbtn" onClick={() => { const d = movedTo.date; setMovedTo(null); setNotice(""); goDay(d); }}>Go there</button> </>}
           {notice} <button type="button" className="linkbtn" onClick={() => { setNotice(""); setMovedTo(null); }}>Dismiss</button>
         </div>
       )}
-      <div className="wtabs" role="tablist" aria-label="Today">
-        {(["log", "todos"] as const).map((p) => (
-          <button key={p} type="button" role="tab" aria-selected={pane === p} onClick={() => setPane(p)}>{p === "log" ? "Journal" : "To-dos"}</button>
-        ))}
-      </div>
       <div className="wgrid" data-pane={pane} data-focus={focusMode}>
+        <header className="whead">
+          <div className="date">
+            <div className="day-nav">
+              <button type="button" className="iconbtn" aria-label="Previous day" onClick={() => goDay(shift(date, -1))}>‹</button>
+              <span className="over">{dayTitle(date)}{day && isToday ? ` · ${remindersLeft} reminder${remindersLeft === 1 ? "" : "s"} left` : ""}</span>
+              <button type="button" className="iconbtn" aria-label="Next day" onClick={() => goDay(shift(date, 1))} disabled={isToday}>›</button>
+              {!isToday && <button type="button" className="pill-btn" onClick={() => goDay(todayDate)}>Today</button>}
+            </div>
+            <h1>{day ? daySoFar(by === "happened" ? day.moments.length : day.entries.length, by === "happened" ? "moment" : "thing", isToday) : "\u00a0"}</h1>
+          </div>
+          <div className="seg" role="group" aria-label="Show the day">
+            <button type="button" aria-pressed={by === "entry"} onClick={() => setBy("entry")} title="The entries about this day, and the ones written on it">By entry</button>
+            <button type="button" aria-pressed={by === "happened"} onClick={() => setBy("happened")} title="What happened this day, picked out of the entries that tell of it, whenever they were written">By when it happened</button>
+          </div>
+          {news.size > 0 && <p className="from-chat" role="status">{news.size} new from your chat</p>}
+          {isToday && (
+            <button type="button" className="pill-btn checkin" onClick={onCheckIn} disabled={showCheckIn} title="Talk through your day with llacer; it writes the entry">
+              ✎ Check in with llacer
+            </button>
+          )}
+        </header>
+        <div className="wtabs" role="tablist" aria-label="Today">
+          {(["log", "todos"] as const).map((p) => (
+            <button key={p} type="button" role="tab" aria-selected={pane === p} onClick={() => setPane(p)}>{p === "log" ? "Journal" : "To-dos"}</button>
+          ))}
+        </div>
         <div className="wcenter">
           <div className="logwrap">
             <div className="log" aria-live="polite">
-              {news.size > 0 && <p className="from-chat" role="status">{news.size} new from your chat</p>}
               {!day && <div className="skel" />}
               {day?.has_private && <PrivateHere onUnlock={onUnlock} />}
               {day?.locked && hiddenIn > 0 && <div className="banner lock">◌ {entries(hiddenIn)} here {hiddenIn === 1 ? "has" : "have"} private parts hidden. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>}

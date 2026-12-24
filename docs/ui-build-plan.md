@@ -497,7 +497,9 @@ Built. Notes from building it:
     to-do says `· TO-DO`.
   - The table view adds Milestones, Gaps (with both actions) and Rough dates.
 - The fuzzy bars and the day-level zoom came later, in the zoomable timeline below.
-- **More lenses** (issue #26): River, Timeline, Constellation, Places and Tags.
+- **More lenses** (issue #26): River, Timeline, Constellation, Places and Tags. Since the desktop redesign
+  the lenses are a list beside the drawing and the record a tile, by the room there is, and the time strip
+  moves the window of the lenses that have one ([decision](decisions/design-d4-views.md)).
   - **Timeline** (`Timeline.tsx`, `GET /api/explore/timeline?from=&to=&people=&tags=&places=&limit=`):
     one axis that zooms continuously from decades to days (buttons, keys 1–4, `+`/`-`, the scroll wheel,
     which is also a trackpad pinch, and two-finger pinch). Drag, a sideways scroll or the arrow keys

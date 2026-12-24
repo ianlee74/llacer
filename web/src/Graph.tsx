@@ -4,6 +4,7 @@
 // the ways from one topic to another. Drag to pan, scroll or pinch to zoom.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationLinkDatum, type SimulationNodeDatum } from "d3-force";
+import { LensHead } from "./LensHead.tsx";
 import { api, type GraphEdge, type GraphNode, type GraphResponse, type PathResponse } from "./api.ts";
 import { TYPE_NAMES } from "./Dialogs.tsx";
 import { usePanZoom } from "./panzoom.ts";
@@ -165,6 +166,15 @@ export function Graph({ reloadKey, selected, path, onSelect, onPathTo, onClearPa
 
   return (
     <div className="graph-wrap">
+      <LensHead title="Constellation" over={data ? `${data.nodes.length} topic${data.nodes.length === 1 ? "" : "s"} · ${data.edges.length} link${data.edges.length === 1 ? "" : "s"}` : undefined}>
+        <div className="pills" role="group" aria-label="Move">
+          <button type="button" className="pill-btn" aria-label="Zoom out" onClick={() => pz.zoomBy(1 / 1.4)}>−</button>
+          <button type="button" className="pill-btn" aria-label="Zoom in" onClick={() => pz.zoomBy(1.4)}>+</button>
+          <button type="button" className="pill-btn" onClick={() => fit()}>Fit</button>
+          {path ? <button type="button" className="pill-btn on" onClick={onClearPath}>✕ Path</button>
+            : selected && onPathTo && <button type="button" className="pill-btn" onClick={onPathTo}>Path to…</button>}
+        </div>
+      </LensHead>
       <div className={`graph-box${lit.on ? " focusing" : ""}`} ref={box} {...pz.handlers}>
         {error && <p className="error ex-pad">{error}</p>}
         {!data && !error && <div className="ex-pad"><div className="skel" /></div>}
@@ -211,13 +221,6 @@ export function Graph({ reloadKey, selected, path, onSelect, onPathTo, onClearPa
             <span><em />together</span>
           </div>
         )}
-        <div className="graph-tools" onPointerDown={(e) => e.stopPropagation()}>
-          <button type="button" className="pill-btn" onClick={() => fit()}>Fit</button>
-          <button type="button" className="pill-btn" aria-label="Zoom in" onClick={() => pz.zoomBy(1.4)}>+</button>
-          <button type="button" className="pill-btn" aria-label="Zoom out" onClick={() => pz.zoomBy(1 / 1.4)}>−</button>
-          {path ? <button type="button" className="pill-btn on" onClick={onClearPath}>✕ Path</button>
-            : selected && onPathTo && <button type="button" className="pill-btn" onClick={onPathTo}>Path to…</button>}
-        </div>
       </div>
       {data && data.hidden_private > 0 && (
         <div className="banner lock">◌ Private entries aren't counted (locked), so some "together" lines are missing. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>

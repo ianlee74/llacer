@@ -16,19 +16,8 @@
 .pane-edge:hover::before, .pane-edge:active::before, .pane-edge:focus-visible::before { background: var(--accent); }
 .pane-edge:focus-visible { outline: none; }
 .views-body { flex: 1; min-height: 0; display: flex; }
-/* Beside the pane a view has less room than the window says. The ones that size by the window: */
-@media (min-width: 900px) and (max-width: 1399px) {
-  /* Explore's record goes under the drawing. */
-  .has-pane .stage { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-  .has-pane .stage.has-panel { grid-template-rows: minmax(0, 1fr) minmax(0, 45%); }
-}
-/* and with nothing opened, the drawing has all of it. */
-@media (min-width: 900px) and (max-width: 1799px) {
-  .has-pane .stage:not(.has-panel) { grid-template-columns: minmax(0, 1fr); }
-  .has-pane .stage:not(.has-panel) .side { display: none; }
-}
+/* Beside the pane a view has less room than the window says: Explore's sheet stays in the view's column. */
 @media (min-width: 768px) and (max-width: 899px) {
-  /* Its sheet stays in the view's column. */
   .has-pane .explore-view { grid-template-columns: minmax(0, 1fr); }
   .has-pane .lenses { overflow-x: auto; }
   .has-pane .stage { position: relative; }
@@ -181,6 +170,46 @@
 .ex-main, .side { --bg: var(--tile); } /* the halos around a drawing's labels, and its cut-outs */
 /* a view's header sits on the backdrop, above its tiles */
 .whead, .ex-bar { border-bottom: 0; padding: 4px 8px 12px; }
+/* a tile's own header: a teal line, and the title in the display face */
+.over { display: block; font: 400 12px/1.4 var(--f-mono); color: var(--live); }
+.lens-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; }
+.lens-title { min-width: 0; }
+.lens-title h1 { margin: 4px 0 0; font: 600 26px/1.15 var(--f-display); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.lens-tools, .pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lens-tools { gap: 8px; }
+
+/* --- Explore ----------------------------------------------------------------------------------- */
+.explore-box { flex: 1; min-width: 0; height: 100%; display: flex; }
+.ex-bar > .over { display: none; }
+@media (min-width: 900px) {
+  /* By the room the view has, which the pane and its width change. (Not on a narrow window: a
+     container would hold the bottom sheet, which is fixed to the window.) */
+  .explore-box { container: explore / inline-size; }
+  .side { position: relative; padding: 20px; }
+  .side > .sheet-bar { position: sticky; top: 0; z-index: 2; height: 0; margin: 0; align-items: flex-start; }
+  .sheet-bar + .record > .card-h { padding-right: 34px; }
+  .sheet-bar + .record > :not(.card-h):first-child { padding-right: 40px; }
+}
+/* Room for the lenses as a list, the drawing and the record side by side. */
+@container explore (min-width: 1080px) {
+  .explore-view { grid-template: minmax(0, 1fr) / 190px minmax(0, 1fr); gap: var(--tile-gap); }
+  .ex-bar { flex-flow: column nowrap; align-items: stretch; gap: 10px; padding: 18px 10px; background: var(--tile); border: 1px solid var(--tile-line); border-radius: var(--r-tile); }
+  .ex-bar > .over { display: block; padding: 0 12px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--fg-3); }
+  .lenses { flex-direction: column; background: none; padding: 0; }
+  .lenses button { padding: 9px 12px; border-radius: 10px; font-size: 15px; font-weight: 400; line-height: 1.3; text-align: left; }
+  .lenses button:hover { color: var(--fg); }
+  .lenses button[aria-selected="true"] { background: var(--tile-2); font-weight: 600; }
+}
+/* With nothing picked, the drawing has the record's room too, unless there's plenty. */
+@container explore (max-width: 1299px) {
+  .stage:not(.has-panel) { grid-template-columns: minmax(0, 1fr); }
+  .stage:not(.has-panel) .side { display: none; }
+}
+/* Too narrow for the two side by side: the record goes under the drawing. */
+@container explore (max-width: 819px) {
+  .stage.has-panel { grid-template: minmax(0, 1fr) minmax(0, 45%) / minmax(0, 1fr); }
+  .stage.has-panel .pp-sky { max-height: calc(34dvh / var(--zoom, 1)); }
+}
 
 @media (max-width: 767px) {
   .shell-body { --tile-gap: 8px; }
@@ -196,7 +225,7 @@
 .spine-peek .spine { position: absolute; inset: auto 0 0; padding-top: 10px; background: var(--shell); border-top: 1px solid var(--line-strong); opacity: 0; pointer-events: none; transition: opacity .12s; }
 .spine-peek:is(:hover, :focus-within) .spine { opacity: 1; pointer-events: auto; }
 .spine { flex: none; padding: 2px 24px 8px; }
-.spine-bars { position: relative; height: 34px; cursor: pointer; }
+.spine-bars { position: relative; height: 34px; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
 .spine-bars svg { display: block; overflow: visible; }
 .spine-bars path { fill: var(--line-strong); }
 .spine-bars path.on { fill: var(--accent); }

@@ -54,15 +54,20 @@ export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }:
   const tabs: { id: HealthTab; label: string }[] = [{ id: "day", label: "Day" }, { id: "trends", label: "Trends" }, { id: "plan", label: "Plan" }, { id: "foods", label: "Foods" }, { id: "goals", label: "Goals" }];
   return (
     <div className="health-view">
-      <div className="whead">
-        {tab === "day" && (
-          <div className="date">
-            <button type="button" className="iconbtn" aria-label="The day before" onClick={() => go({ view: "health", date: shift(day, -1) })}>‹</button>
-            <span>{dayTitle(day)}{day === today && <small>Today</small>}</span>
-            <button type="button" className="iconbtn" aria-label="The day after" disabled={day >= today} onClick={() => go({ view: "health", date: shift(day, 1) === today ? undefined : shift(day, 1) })}>›</button>
-            {day !== today && <button type="button" className="pill-btn" onClick={() => go({ view: "health" })}>Today</button>}
-          </div>
-        )}
+      <header className="whead">
+        <div className="date">
+          {tab === "day" ? (
+            <div className="day-nav">
+              <button type="button" className="iconbtn" aria-label="The day before" onClick={() => go({ view: "health", date: shift(day, -1) })}>‹</button>
+              <span className="over">{dayTitle(day)}{day === today && " · today"}</span>
+              <button type="button" className="iconbtn" aria-label="The day after" disabled={day >= today} onClick={() => go({ view: "health", date: shift(day, 1) === today ? undefined : shift(day, 1) })}>›</button>
+              {day !== today && <button type="button" className="pill-btn" onClick={() => go({ view: "health" })}>Today</button>}
+            </div>
+          ) : (
+            <span className="over">{tab === "trends" ? (range === 365 ? "The last year" : `The last ${range ?? 30} days`) : tab === "plan" ? "What to have and do, and when" : tab === "foods" ? "The food library" : "What you're working toward"}</span>
+          )}
+          <h1>{tab === "day" ? "Your day" : tabs.find((t) => t.id === tab)!.label}</h1>
+        </div>
         {tab === "trends" && (
           <nav className="seg" aria-label="Range">
             {HEALTH_RANGES.map((n) => (
@@ -78,7 +83,7 @@ export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }:
               onClick={() => go(t.id === "day" ? { view: "health", date } : t.id === "trends" ? { view: "health", tab: "trends", range } : { view: "health", tab: t.id })}>{t.label}</button>
           ))}
         </nav>
-      </div>
+      </header>
       <div className="health-body">
         {tab === "day" && <DayView day={day} go={go} reloadKey={reloadKey} />}
         {tab === "trends" && <TrendsView days={range ?? 30} go={go} reloadKey={reloadKey} />}

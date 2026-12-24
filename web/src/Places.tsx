@@ -4,6 +4,7 @@
 // (each one tells that server this device's address and where it's looking), so they show only
 // when `map_tiles` is set, and each device can still turn them off. The list has everything too.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { LensHead } from "./LensHead.tsx";
 import { api, type PlaceInfo, type PlacesResponse, type RoleHistory } from "./api.ts";
 import { useWidth } from "./River.tsx";
 import { inside, layersFor, pathIn, SHOW, type Level } from "./borders.ts";
@@ -49,14 +50,11 @@ export function Places({ reloadKey, selected, onSelect, onTimeline, onUnlock }: 
   const homeNow = data.roles.find((r) => r.role.toLowerCase() === "home")?.now;
   return (
     <div className="places">
-      <div className="rv-filters">
-        <span className="fine mono">
-          {data.places.length} place{data.places.length === 1 ? "" : "s"} · {mapped.length} with coordinates
-        </span>
+      <LensHead title="Places" over={`${data.places.length} place${data.places.length === 1 ? "" : "s"} · ${mapped.length} with coordinates`}>
         {selected && data.places.some((p) => p.slug === selected) && (
           <button type="button" className="pill-btn" onClick={() => onTimeline(selected)}>Show on the timeline</button>
         )}
-      </div>
+      </LensHead>
       {data.hidden_private > 0 && (
         <div className="banner lock">◌ Private entries aren't counted (locked). <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>
       )}
