@@ -113,3 +113,42 @@ test("research: backfill has no lower date limit and walks newest to oldest", as
   assert.equal(run2.windows.gmail.backfill.done, true);
   await r.end(run2.run_id, {});
 });
+
+/** A small JPEG with an EXIF date and place, and `extra` bytes of picture after it. */
+function jpeg(when: string, extra = 0): Buffer {
+  const tiff = Buffer.alloc(220);
+  tiff.write("II*\0", 0, "latin1");
+  tiff.writeUInt32LE(8, 4);
+  const entry = (at: number, tag: number, type: number, count: number, value: number | string) => {
+    tiff.writeUInt16LE(tag, at); tiff.writeUInt16LE(type, at + 2); tiff.writeUInt32LE(count, at + 4);
+    if (typeof value === "string") tiff.write(value, at + 8, "latin1"); else tiff.writeUInt32LE(value, at + 8);
+  };
+  tiff.writeUInt16LE(2, 8);
+  entry(10, 0x8769, 4, 1, 40); // the EXIF part
+  entry(22, 0x8825, 4, 1, 80); // the GPS part
+  tiff.writeUInt16LE(1, 40);
+  entry(42, 0x9003, 2, 20, 60);
+  tiff.write(`${when}\0`, 60, "latin1");
+  tiff.writeUInt16LE(4, 80);
+  entry(82, 1, 2, 2, "N\0"); entry(94, 2, 5, 3, 140); entry(106, 3, 2, 2, "W\0"); entry(118, 4, 5, 3, 164);
+  for (const [at, parts] of [[140, [47, 45, 0]], [164, [90, 20, 0]]] as const) parts.forEach((n, i) => { tiff.writeUInt32LE(n, at + i * 8); tiff.writeUInt32LE(1, at + i * 8 + 4); });
+  const app1 = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), tiff]);
+  const head = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 0]);
+  head.writeUInt16BE(app1.length + 2, 4);
+  return Buffer.concat([head, app1, Buffer.from([0xff, 0xda, 0, 2]), Buffer.alloc(extra), Buffer.from([0xff, 0xd9])]);
+}
+
+test("photos: dates and places come from the metadata, and no file is left open", async () => {
+  // In a process of its own: Node ends it when a file left open is collected.
+  const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-photos-"));
+  for (let i = 0; i < 6; i++) await writeFile(path.join(dir, `p${i}.jpg`), jpeg(`2026:07:1${i} 10:15:00`, i * 200_000));
+  const code = `
+    import { indexPhotos } from ${JSON.stringify(new URL("../src/core/research.ts", import.meta.url).href)};
+    const r = await indexPhotos({ roots: [${JSON.stringify(dir)}], takeout_roots: [], extensions: ["jpg"], exclude: [] }, 3000, undefined, ${JSON.stringify(path.join(dir, "cache.json"))});
+    for (let i = 0; i < 5; i++) { gc(); await new Promise((r) => setTimeout(r, 30)); }
+    console.log(JSON.stringify(Object.values(r.cache)));`;
+  const out = execFileSync(process.execPath, ["--expose-gc", "--input-type=module", "-e", code], { encoding: "utf8" });
+  const photos = JSON.parse(out.trim().split("\n").at(-1)!);
+  assert.equal(photos.length, 6);
+  assert.ok(photos.every((p: any) => p.src === "exif" && Math.abs(p.lat - 47.75) < 0.001 && Math.abs(p.lon + 90.333) < 0.001), out);
+});

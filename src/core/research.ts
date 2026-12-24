@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -652,6 +652,24 @@ function localStamp(d: Date): string {
 
 let photoIndexing = false;
 
+/** A JPEG's metadata comes before its picture, within this. */
+const JPEG_HEAD = 512 * 1024;
+
+/**
+ * A photo's EXIF. exifr gets the bytes, never the path: it leaves files it opened itself open, and
+ * Node ends the process when it finds one.
+ */
+async function readExif(file: string, options: Record<string, unknown>): Promise<any> {
+  if (!/\.jpe?g$/i.test(file)) return exifr.parse(await readFile(file), options);
+  const fh = await open(file, "r");
+  try {
+    const { buffer, bytesRead } = await fh.read(Buffer.alloc(JPEG_HEAD), 0, JPEG_HEAD, 0);
+    return await exifr.parse(buffer.subarray(0, bytesRead), options);
+  } finally {
+    await fh.close();
+  }
+}
+
 /** Incrementally indexes photo metadata (EXIF / Takeout sidecars) into a local cache. */
 export async function indexPhotos(cfg: SourcesConfig["photos"], maxNew = 3000, onProgress?: (done: number, total: number) => void, cacheFile = photoCachePath()) {
   if (photoIndexing) return { total: 0, indexed: 0, remaining: -1, busy: true };
@@ -683,7 +701,7 @@ export async function indexPhotos(cfg: SourcesConfig["photos"], maxNew = 3000, o
           // Only local files are read; cloud-only files would be downloaded by OneDrive.
           // latitude/longitude are computed from the raw GPS tags, so those must be picked too.
           const pick = ["DateTimeOriginal", "CreateDate", "GPSLatitude", "GPSLatitudeRef", "GPSLongitude", "GPSLongitudeRef"];
-          const exif = await exifr.parse(f.path, { pick, gps: true, reviveValues: true });
+          const exif = await readExif(f.path, { pick, gps: true, reviveValues: true });
           const taken = exif?.DateTimeOriginal ?? exif?.CreateDate;
           if (taken instanceof Date && !isNaN(+taken)) meta = { ...meta, src: "exif", t: localStamp(taken) };
           if (typeof exif?.latitude === "number" && typeof exif?.longitude === "number") { meta.lat = exif.latitude; meta.lon = exif.longitude; }
