@@ -52,6 +52,13 @@ production dependencies into `desktop/build/app` (the repository's layout, so ev
 path still holds), and packages it with electron-builder. It installs per user (no
 administrator), unsigned for now, so Windows SmartScreen asks before the first run.
 
+The app's icon (taskbar, Start menu, tray, notifications) is `desktop/icon.png`, drawn from
+`desktop/icon.svg`. After changing the drawing, make the PNG again with ImageMagick:
+
+```
+magick -background none desktop/icon.svg -resize 256x256 -strip -define png:color-type=6 -depth 8 desktop/icon.png
+```
+
 ## Updates
 
 The installed Windows app asks GitHub for the latest release a minute after it starts and then once

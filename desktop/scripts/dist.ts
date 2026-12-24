@@ -43,6 +43,7 @@ copy(path.join("web", "public"));
 copy("LICENSE");
 copy(path.join("desktop", "main.mjs"));
 copy(path.join("desktop", "src"));
+copy(path.join("desktop", "icon.png")); // the windows, tray and notifications
 copy("package-lock.json");
 
 const root = JSON.parse(readFileSync(path.join(REPO, "package.json"), "utf8"));
@@ -69,7 +70,7 @@ const config = {
   npmRebuild: false,
   directories: { app: STAGE, output: path.join(DESKTOP, "dist") },
   files: ["**/*"],
-  win: { target: dirOnly ? "dir" : "nsis", icon: path.join(REPO, "web", "public", "icon-512.png") },
+  win: { target: dirOnly ? "dir" : "nsis", icon: path.join(DESKTOP, "icon.png") },
   nsis: {
     oneClick: false,
     perMachine: false, // installs for this user only: no administrator, and llacer runs as you
