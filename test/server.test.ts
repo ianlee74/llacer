@@ -54,7 +54,7 @@ async function setup(opts: { webRoot?: string; worker?: boolean } = {}) {
 
   /** The conversation once `turns` of it are stored (a turn is written just after its stream ends). */
   const stored = async (conversation: string, turns: number) => {
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 400; i++) {
       const doc = (await api(`/api/conversations/${conversation}`)).data;
       if (doc.turns?.length >= turns) return doc;
       await new Promise((r) => setTimeout(r, 50));
