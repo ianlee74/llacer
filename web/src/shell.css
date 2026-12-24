@@ -18,7 +18,7 @@
 .views-body { flex: 1; min-height: 0; display: flex; }
 /* Beside the pane a view has less room than the window says: Explore's sheet stays in the view's column. */
 @media (min-width: 768px) and (max-width: 899px) {
-  .has-pane .explore-view { grid-template-columns: minmax(0, 1fr); }
+  .has-pane :is(.explore-view, .health-layout) { grid-template-columns: minmax(0, 1fr); }
   .has-pane .lenses { overflow-x: auto; }
   .has-pane .stage { position: relative; }
   .has-pane .stage.has-panel .side { position: absolute; }
@@ -155,21 +155,21 @@
 .lens-tools, .pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .lens-tools { gap: 8px; }
 
-/* --- Explore ----------------------------------------------------------------------------------- */
-.explore-box { flex: 1; min-width: 0; height: 100%; display: flex; }
+/* --- Explore, and Health's list of views -------------------------------------------------------- */
+.explore-box, .health-box { flex: 1; min-width: 0; height: 100%; display: flex; }
 .ex-bar > .eyeline { display: none; }
 @media (min-width: 900px) {
   /* By the room the view has, which the pane and its width change. (Not on a narrow window: a
      container would hold the bottom sheet, which is fixed to the window.) */
-  .explore-box { container: explore / inline-size; }
+  .explore-box, .health-box { container: explore / inline-size; }
   .side { position: relative; padding: 20px; }
   .side > .sheet-bar { position: sticky; top: 0; z-index: 2; height: 0; margin: 0; align-items: flex-start; }
   .sheet-bar + .record > .card-h { padding-right: 34px; }
   .sheet-bar + .record > :not(.card-h):first-child { padding-right: 40px; }
 }
-/* Room for the lenses as a list, the drawing and the record side by side. */
+/* Room for the lenses (or Health's views) as a list, the drawing and the record side by side. */
 @container explore (min-width: 1080px) {
-  .explore-view { grid-template: minmax(0, 1fr) / 190px minmax(0, 1fr); gap: var(--tile-gap); }
+  .explore-view, .health-layout { grid-template: minmax(0, 1fr) / 190px minmax(0, 1fr); gap: var(--tile-gap); }
   .ex-bar { flex-flow: column nowrap; align-items: stretch; gap: 10px; padding: 18px 10px; background: var(--tile); border: 1px solid var(--tile-line); border-radius: var(--r-tile); }
   .ex-bar > .eyeline { display: block; padding: 0 12px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--fg-3); }
   .lenses { flex-direction: column; background: none; padding: 0; }

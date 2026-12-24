@@ -368,7 +368,9 @@ The extraction needs the AI, so the backfill is a tool the chat drives, not a CL
 
 ## Health view
 
-A top-level view, next to Today, Explore and Projects, with three tabs. It's all public, so
+A top-level view, next to Today, Explore and Projects. Its views (Day, Trends, Plan, Foods and
+Goals) are a list on the left, like Explore's lenses, or a row on top when there's less room; a
+phone has Day, Trends and Goals as tabs. It's all public, so
 it works while the vault is locked.
 
 - **Day:**
