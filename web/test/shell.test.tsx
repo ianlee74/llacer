@@ -12,7 +12,8 @@ import { LockButton, SettingsMenu, TopBar } from "../src/TopBar.tsx";
 import { Shell } from "../src/Shell.tsx";
 import { Timeline } from "../src/Timeline.tsx";
 import { DEFAULT_WIDTH, KEY as PANE_KEY, MIN_WIDTH, usePane } from "../src/pane.ts";
-import { formatRoute, parseRoute, type Route } from "../src/router.ts";
+import { startView } from "../src/prefs.ts";
+import { formatRoute, parseRoute, useRoute, type Route } from "../src/router.ts";
 import { KEY, setChoice } from "../src/theme.ts";
 
 const WIDTH = 960;
@@ -185,6 +186,17 @@ describe("what a device keeps", () => {
     expect(parseRoute("/settings/about")).toEqual({ view: "settings", category: "about" });
     expect(formatRoute({ view: "settings", category: "about" })).toBe("/settings/about");
     expect(formatRoute({ view: "settings" })).toBe("/settings");
+  });
+
+  it("opens on the view chosen in Settings, unless the address names one", () => {
+    let route!: Route;
+    const Probe = () => { [route] = useRoute(); return null; };
+    const at = (address: string) => { history.replaceState(null, "", address); const { unmount } = render(<Probe />); unmount(); return route.view; };
+    expect(at("/")).toBe("today");
+    startView.set("health");
+    expect([at("/"), at("/?new"), at("/projects"), at("/today")]).toEqual(["health", "health", "projects", "today"]);
+    startView.set("today");
+    history.replaceState(null, "", "/");
   });
 
   it("the pane follows a width reset in another window, and doesn't undo it", () => {

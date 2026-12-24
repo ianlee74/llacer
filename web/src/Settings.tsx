@@ -86,11 +86,11 @@ export const CATEGORIES: Category[] = [
     summary: (h) => h.data.ai && modelName(h.data.ai.claude_model.value),
   },
   {
-    id: "devices", label: "Devices", group: "pc", Page: DevicesPage, lead: (h) => `The phones and laptops that use the llacer on ${pc(h)}.`,
+    id: "devices", label: "Devices", group: "pc", Page: DevicesPage, lead: () => "The phones and laptops that can use this llacer.",
     summary: (h) => (h.data.devices?.length ? String(h.data.devices.length) : undefined),
   },
   {
-    id: "about", label: "About and updates", group: "foot", Page: AboutPage, lead: (h) => `The llacer on ${pc(h)}.`,
+    id: "about", label: "About and updates", group: "foot", Page: AboutPage, lead: (h) => `The version on ${pc(h)}, and newer ones.`,
     summary: (h) => h.ctx?.update && `${h.ctx.update} is out`,
   },
 ];
