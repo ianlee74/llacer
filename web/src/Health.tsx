@@ -1,5 +1,6 @@
 // Health: what was eaten, burned and weighed, from the journal's intake, activity and weight, and
-// the food library they come from. Five tabs: Day (one day's meals, water, totals and every nutrient
+// the food library they come from. Five views, listed on the left like Explore's lenses (a row on top
+// when there's less room; shell.css): Day (one day's meals, water, totals and every nutrient
 // against its Daily Value and any goal), Trends (weight and its smoothed trend, calories, any
 // nutrient over a range, with goal lines), Foods (the library: where each value came from,
 // corrections, merges), Goals (how each goal is going) and Plan (meals, vitamins, medications and
@@ -97,35 +98,41 @@ export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk, p
     );
   }
   return (
-    <div className="health-view">
-      <header className="whead">
-        <div className="date">
-          {tab === "day" ? (
-            <div className="day-nav">
-              <button type="button" className="iconbtn" aria-label="The day before" onClick={() => go({ view: "health", date: shift(day, -1) })}>‹</button>
-              <span className="eyeline">{dayTitle(day)}{day === today && " · today"}</span>
-              <button type="button" className="iconbtn" aria-label="The day after" disabled={day >= today} onClick={() => go({ view: "health", date: shift(day, 1) === today ? undefined : shift(day, 1) })}>›</button>
-              {day !== today && <button type="button" className="pill-btn" onClick={() => go({ view: "health" })}>Today</button>}
-            </div>
-          ) : (
-            <span className="eyeline">{tab === "trends" ? (range === 365 ? "The last year" : `The last ${range ?? 30} days`) : tab === "plan" ? "What to have and do, and when" : tab === "foods" ? "The food library" : "What you're working toward"}</span>
-          )}
-          <h1>{tab === "day" ? "Your day" : tabs.find((t) => t.id === tab)!.label}</h1>
+    <div className="health-box">
+      <div className="health-layout">
+        <div className="ex-bar">
+          <span className="eyeline" aria-hidden="true">Health</span>
+          <div className="lenses" role="tablist" aria-label="Health">
+            {tabs.map((t) => (
+              <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => goTab(t.id)}>{t.label}</button>
+            ))}
+          </div>
         </div>
-        {tab === "trends" && ranges}
-        <nav className="seg h-tabs" aria-label="Health">
-          {tabs.map((t) => (
-            <button key={t.id} type="button" aria-pressed={tab === t.id}
-              onClick={() => goTab(t.id)}>{t.label}</button>
-          ))}
-        </nav>
-      </header>
-      <div className="health-body">
-        {tab === "day" && <DayView day={day} go={go} reloadKey={reloadKey} />}
-        {tab === "trends" && <TrendsView days={range ?? 30} go={go} reloadKey={reloadKey} />}
-        {tab === "foods" && (more.it ? <more.it.FoodsView open={food} go={go} reloadKey={reloadKey} onAsk={onAsk} /> : <LoadPart failed={more.failed} />)}
-        {tab === "goals" && <GoalsView go={go} reloadKey={reloadKey} onAsk={onAsk} />}
-        {tab === "plan" && (more.it ? <more.it.PlansView reloadKey={reloadKey} onAsk={onAsk} /> : <LoadPart failed={more.failed} />)}
+        <div className="health-view">
+          <header className="whead">
+            <div className="date">
+              {tab === "day" ? (
+                <div className="day-nav">
+                  <button type="button" className="iconbtn" aria-label="The day before" onClick={() => go({ view: "health", date: shift(day, -1) })}>‹</button>
+                  <span className="eyeline">{dayTitle(day)}{day === today && " · today"}</span>
+                  <button type="button" className="iconbtn" aria-label="The day after" disabled={day >= today} onClick={() => go({ view: "health", date: shift(day, 1) === today ? undefined : shift(day, 1) })}>›</button>
+                  {day !== today && <button type="button" className="pill-btn" onClick={() => go({ view: "health" })}>Today</button>}
+                </div>
+              ) : (
+                <span className="eyeline">{tab === "trends" ? (range === 365 ? "The last year" : `The last ${range ?? 30} days`) : tab === "plan" ? "What to have and do, and when" : tab === "foods" ? "The food library" : "What you're working toward"}</span>
+              )}
+              <h1>{tab === "day" ? "Your day" : tabs.find((t) => t.id === tab)!.label}</h1>
+            </div>
+            {tab === "trends" && ranges}
+          </header>
+          <div className="health-body">
+            {tab === "day" && <DayView day={day} go={go} reloadKey={reloadKey} />}
+            {tab === "trends" && <TrendsView days={range ?? 30} go={go} reloadKey={reloadKey} />}
+            {tab === "foods" && (more.it ? <more.it.FoodsView open={food} go={go} reloadKey={reloadKey} onAsk={onAsk} /> : <LoadPart failed={more.failed} />)}
+            {tab === "goals" && <GoalsView go={go} reloadKey={reloadKey} onAsk={onAsk} />}
+            {tab === "plan" && (more.it ? <more.it.PlansView reloadKey={reloadKey} onAsk={onAsk} /> : <LoadPart failed={more.failed} />)}
+          </div>
+        </div>
       </div>
     </div>
   );

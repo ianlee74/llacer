@@ -454,7 +454,7 @@ div.pv.public { border-left-color: var(--line-strong); text-decoration: none; }
 .cc-hint { font-size: 13.5px; margin: 0; }
 .cc-group { display: grid; gap: 8px; margin-bottom: 18px; }
 .cc-group h3 { margin: 0; }
-.explore-view { flex: 1; min-width: 0; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.explore-view, .health-layout { flex: 1; min-width: 0; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 
 /* --- Explore ------------------------------------------------------------------------------ */
 .ex-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
@@ -1508,9 +1508,9 @@ textarea.fin { height: auto; padding: 8px 10px; }
 .manage-vaults .inline-form input { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: transparent; color: inherit; font: inherit; max-width: 220px; }
 
 /* Health: a day's food, exercise and weight; trends; the food library (Health.tsx) */
-.health-view { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; container-type: inline-size; }
+.health-view { min-width: 0; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
 /* The header is the top of the view's tile, like Today's: the day (or what the tab shows) on the left, the
-   Trends range and the tabs on the right. */
+   Trends range on the right. The list of views is beside it (.ex-bar, as in Explore). */
 .health-view .whead { justify-content: flex-start; align-items: flex-end; gap: 12px 8px; }
 .health-view .date { margin-right: auto; }
 @container (min-width: 640.1px) {

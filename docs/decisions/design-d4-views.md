@@ -10,6 +10,7 @@ From the approved desktop redesign (mockups "D4"). **Built:** the insides of the
 **Decisions and why**
 - **Explore lays out by the room it has**, not the window's, because the pane's width changes it. From 1080 px: the lens list, the drawing and the record side by side. From 820 px: the lenses are a row on top, and the record stays beside the drawing (a 1440 px window with the pane open). Under that, the record goes under the drawing. A window under 900 px keeps the bottom sheet.
 - **One tab list for the lenses**, turned from a list into a row by CSS, so there's one set of controls to keep right.
+- **Health's views are the same list** (Day, Trends, Plan, Foods, Goals), with the same styles and the same 1080 px switch to a row on top, so the two pages match. They were a segmented control at the right of its header, where the Trends range still is. The phone keeps its tabs.
 - **With nothing picked, the record's tile shows only when there's plenty of room** (1300 px). It would be an empty column.
 - **The strip marks Drift's window and can be dragged there and on the timeline.** Drift's span is 1, 2 or 5 years and the timeline's is its zoom, so a drag moves the window and doesn't set its length. No lens takes a free range. Elsewhere a click opens the month, as before. Drift keeps its own slider, which works from the keyboard.
 - **"Ask about Maya" goes to the open chat** ("Tell me about Maya Ortiz."), like the ask box.
