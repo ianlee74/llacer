@@ -476,7 +476,8 @@ function quit(code = 0, last?: () => Promise<void>): Promise<void> {
     say("Stopped.");
     await last?.();
     tray?.destroy();
-    logFile?.end();
+    // The last lines must reach the log before the process is gone: exit() doesn't wait for them.
+    await new Promise<void>((resolve) => { if (logFile) logFile.end(resolve); else resolve(); });
     app.exit(code);
   })();
 }

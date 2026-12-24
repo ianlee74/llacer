@@ -63,7 +63,7 @@ spawnSync(exe, ["--quit", ...extra], { env, timeout: 30_000 });
 const code = await Promise.race([exited, new Promise<"timeout">((r) => setTimeout(() => r("timeout"), 30_000))]);
 if (code === "timeout") { app.kill(); fail("it didn't stop within 30 seconds of --quit"); }
 const text = readFileSync(log, "utf8");
-if (!text.includes("[desktop] Stopped.")) fail("it exited without stopping cleanly");
+if (!text.includes("[desktop] Stopped.")) fail(`it exited (code ${code}) without stopping cleanly`);
 if (code !== 0) fail(`it exited with code ${code}`);
 say("stopped cleanly");
 rmSync(scratch, { recursive: true, force: true });
