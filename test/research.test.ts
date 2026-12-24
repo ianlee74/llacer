@@ -138,7 +138,7 @@ function jpeg(when: string, extra = 0): Buffer {
   return Buffer.concat([head, app1, Buffer.from([0xff, 0xda, 0, 2]), Buffer.alloc(extra), Buffer.from([0xff, 0xd9])]);
 }
 
-test("photos: dates and places come from the metadata, and no file is left open", async () => {
+test("photos: dates and places come from the metadata, and no file is left open", { skip: process.platform !== "win32" && "local file scanning is Windows only" }, async () => {
   // In a process of its own: Node ends it when a file left open is collected.
   const dir = await mkdtemp(path.join(os.tmpdir(), "llacer-photos-"));
   for (let i = 0; i < 6; i++) await writeFile(path.join(dir, `p${i}.jpg`), jpeg(`2026:07:1${i} 10:15:00`, i * 200_000));
