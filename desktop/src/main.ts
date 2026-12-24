@@ -23,7 +23,7 @@ import { appMenu, contextMenu, settingsCategory, type PageCommand } from "./menu
 import { DEFAULT_SIZE, MIN_SIZE, SETTINGS_SIZE, nextState, placeWindow, readState, writeState, type WindowState } from "./window-state.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const ICON = path.join(ROOT, "web", "public", "icon-192.png");
+const ICON = path.join(ROOT, "desktop", "icon.png"); // drawn from desktop/icon.svg
 const APP_ID = "net.llacer.desktop";
 const WIN = process.platform === "win32";
 /** The web app's top bar height in px (.masthead in web/src/shell.css), where the window's buttons sit. */
