@@ -10,12 +10,13 @@ import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/500.css";
 import "./theme.css";
 import "./app.css";
+import "./shell.css";
 import { App } from "./App.tsx";
 import { Enroll } from "./SignIn.tsx";
 import { applyTheme, readChoice } from "./theme.ts";
 import { applyZoom, readLevel } from "./zoom.ts";
 
-// In the desktop app the masthead is the window's title bar (see .desktop in app.css).
+// In the desktop app the top bar is the window's title bar (see .desktop in shell.css).
 if (/\bElectron\//.test(navigator.userAgent)) document.documentElement.classList.add("desktop");
 
 // index.html's boot script has already applied the stored theme; this syncs theme.ts with it.

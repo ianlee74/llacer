@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0D0F22" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#F4F1EC" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#080A1A" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#ECE9E3" media="(prefers-color-scheme: light)" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
@@ -13,12 +13,12 @@
     <title>llacer</title>
     <script>
       // The device's theme choice, applied before the first paint (and on SignIn/Enroll).
-      // Keep in step with web/src/theme.ts: the key, the values and the colours (--bg in theme.css).
+      // Keep in step with web/src/theme.ts: the key, the values and the colours (--shell in theme.css).
       try {
         var t = localStorage.getItem("llacer.theme");
         if (t === "dark" || t === "light") {
           document.documentElement.dataset.theme = t;
-          var bg = t === "dark" ? "#0D0F22" : "#F4F1EC";
+          var bg = t === "dark" ? "#080A1A" : "#ECE9E3";
           document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) { m.content = bg; });
         }
       } catch (e) { /* private window: follow the system */ }

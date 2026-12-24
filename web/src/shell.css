@@ -1,0 +1,91 @@
+/* The shell around every view (Shell.tsx): the top bar, the view's tiles on a darker backdrop, room
+   for a pane beside them, and the time spine along the foot. Loaded after app.css. Colors are the
+   shell and tile tokens in theme.css. */
+/* Viewport units are zoomed with the page (#142), so they're divided by the app zoom to stay the window's size. */
+.shell { height: 100%; height: calc(100dvh / var(--zoom, 1)); display: flex; flex-direction: column; }
+:where(.shell *) { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.shell-body { flex: 1; min-height: 0; display: flex; gap: var(--tile-gap); padding: 0 var(--tile-gap) var(--tile-gap); }
+.shell-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* The Assistant's place: as wide as --pane-w says, but the view keeps at least half. */
+.shell-pane { flex: none; width: min(var(--pane-w, 440px), 50%); min-width: 0; display: flex; flex-direction: column; }
+.views-body { flex: 1; min-height: 0; display: flex; }
+/* Converse stays mounted under the other views, so its conversation goes on. */
+.shell:not(.converse) .app { display: none; }
+
+/* --- the top bar ---------------------------------------------------------------------------- */
+.masthead { flex: none; display: flex; align-items: center; gap: 4px 16px; min-height: 52px; padding: 0 16px 0 20px; }
+.masthead > .brand { width: 24px; height: 24px; flex: none; }
+.views { display: flex; gap: 20px; flex: none; }
+.views button { border: 0; background: none; padding: 7px 2px; font: 500 15px/1.4 var(--f-body); color: var(--fg-3); cursor: pointer; border-radius: 0; }
+.views button:hover { color: var(--fg); }
+.views button[aria-current="page"] { color: var(--fg); font-weight: 600; background: linear-gradient(var(--accent), var(--accent)) 0 100% / 100% 2px no-repeat; }
+.jump-wrap { flex: 1; min-width: 0; display: flex; justify-content: center; }
+.jump {
+  width: 320px; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px 12px 6px 14px; border-radius: 18px; cursor: pointer;
+  background: var(--tile); border: 1px solid var(--line); color: var(--fg-3); font: 400 14px/1.4 var(--f-body); text-align: left; white-space: nowrap;
+}
+.jump:hover { border-color: var(--line-strong); color: var(--fg-2); }
+.jump svg { flex: none; }
+.jump > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.top-right { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+.bar-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; height: 32px; padding: 0 8px;
+  border: 0; border-radius: var(--r-sm); background: none; color: var(--fg-2); font: 500 12px/1 var(--f-mono); cursor: pointer; white-space: nowrap;
+}
+.bar-btn:hover, .bar-btn[aria-expanded="true"] { background: var(--tile-2); color: var(--fg); }
+.bar-btn.lock.open { color: var(--live); }
+@media (max-width: 1179px) { .jump { width: 38px; padding: 8px 10px; } .jump > span { display: none; } }
+/* Narrow: the views take a row of their own, under the brand and the lock. */
+@media (max-width: 860px) {
+  .masthead { flex-wrap: wrap; padding: 6px 12px 0; }
+  .masthead .views { order: 3; width: 100%; justify-content: space-between; gap: 8px; padding: 0 4px 6px; }
+}
+@media (max-width: 760px) { .jump-wrap { visibility: hidden; } } /* the ask box is right under the bar */
+@media (max-width: 400px) { .lock-word { display: none; } }
+
+/* The desktop app (desktop/src/main.ts): no window frame, so the top bar is the title bar. It
+   drags the window, its controls don't, and the window's buttons sit over its right end
+   (titlebar-area-*: the part of the top the buttons leave free). Screens without it (sign-in) get
+   a strip along the top to drag by. */
+.desktop .masthead {
+  -webkit-app-region: drag; app-region: drag;
+  /* Divided by the app zoom (#142): the window's buttons don't zoom, and the padding would. */
+  padding-right: calc((100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) / var(--zoom, 1) + 12px);
+}
+.desktop .masthead :is(button, a, input, select, textarea, [role="button"], .views, .seg, .lockchip) { -webkit-app-region: no-drag; app-region: no-drag; }
+.desktop .masthead :is(.settings-menu, .vault-menu) { -webkit-app-region: no-drag; app-region: no-drag; }
+.desktop body:not(:has(.masthead))::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 36px; -webkit-app-region: drag; app-region: drag; z-index: 1000; }
+
+/* --- tiles ---------------------------------------------------------------------------------- */
+/* Each view's own columns are the tiles: the gap between them replaces the lines that used to. */
+.conv-rail, .conv-main, .conv-context, .ex-main, .side, .wrail, .wcenter, .wtoday, .wfocus, .health-body {
+  background: var(--tile); border: 1px solid var(--tile-line); border-radius: var(--r-tile);
+}
+.app, .stage, .wgrid { gap: var(--tile-gap); }
+.ex-main { overflow: hidden; }
+.ex-main, .side { --bg: var(--tile); } /* the halos around a drawing's labels, and its cut-outs */
+/* a view's header sits on the backdrop, above its tiles */
+.whead, .ex-bar { border-bottom: 0; padding: 4px 8px 12px; }
+
+@media (max-width: 760px) {
+  .shell-body { --tile-gap: 8px; }
+  .conv-rail, .conv-main, .conv-context, .ex-main, .side, .wrail, .wcenter, .wtoday, .wfocus, .health-body { border-radius: var(--r-md); }
+}
+
+/* --- the time spine -------------------------------------------------------------------------- */
+.spine { flex: none; padding: 2px 24px 8px; }
+.spine-bars { position: relative; height: 34px; cursor: pointer; }
+.spine-bars svg { display: block; overflow: visible; }
+.spine-bars path { fill: var(--line-strong); }
+.spine-bars path.on { fill: var(--accent); }
+.spine-bars path.now { fill: var(--live); }
+.spine-hover { fill: var(--accent-soft); }
+.spine-tip {
+  position: absolute; bottom: calc(100% + 4px); transform: translateX(-50%); z-index: 20; padding: 5px 9px; border-radius: var(--r-sm); pointer-events: none; white-space: nowrap;
+  background: var(--surface-solid); border: 1px solid var(--line-strong); color: var(--fg); font: 500 11.5px/1.3 var(--f-mono);
+}
+.spine-empty { position: absolute; inset: auto 0 4px; color: var(--fg-3); font-size: 13px; cursor: default; }
+.spine-years { position: relative; height: 20px; margin-top: 3px; overflow: hidden; }
+.spine-years button { position: absolute; top: 0; border: 0; background: none; padding: 2px 0; color: var(--fg-3); font: 400 11px/1.4 var(--f-mono); cursor: pointer; }
+.spine-years button:hover, .spine-years button[aria-current] { color: var(--fg); }
+.spine-years button:focus-visible { outline-offset: -2px; }

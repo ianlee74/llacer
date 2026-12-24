@@ -6,12 +6,13 @@
 // "Journal this" starts a new one (the journal nudge's check-in opens on Today); an idea starts one with llacer's
 // question as the first bubble, and sends nothing until it's answered.
 // Voice mode (hold the orb, or the "◉ Voice mode" pill) is for hands-free talk: it takes over a
-// narrow screen, and on a wide one floats over Explore, which follows what llacer mentions. One masthead (brand, views, lock) sits
-// over every view. On a wide screen Converse gets a panel for what the conversation touched (and
-// the records opened from it) and, wider still, a rail of ideas. The ask box is on every view (at
+// narrow screen, and on a wide one floats over Explore, which follows what llacer mentions. The shell
+// (Shell.tsx) is the same around every view: the top bar, the view's tiles and the time spine. On a
+// wide screen Converse gets a panel for what the conversation touched (and the records opened from
+// it) and, wider still, a rail of ideas. The ask box is on every view (at
 // the foot of Converse's column, or the top on a phone): Enter asks, and its jump-to list opens
 // things in Explore. Ctrl K focuses it.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, noteActivity, NotSignedIn, type ContextResponse, type ConversationInfo, type Opening, type SearchHit, type Suggestion } from "./api.ts";
 import { newId, useChat, type Reply } from "./chat.ts";
 import { Message, when } from "./Message.tsx";
@@ -37,87 +38,11 @@ import { closeStaleNudges, takeShared, usePush } from "./push.ts";
 import { selectIn, useRoute, type Route, type Selection } from "./router.ts";
 import { ConverseContext, ConverseRail } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
-import { nextChoice, setChoice, useThemeChoice, type ThemeChoice } from "./theme.ts";
-import { canStep, DEFAULT as DEFAULT_ZOOM, keyAction, onZoomWheel, setZoom, useZoom, zoomBy } from "./zoom.ts";
-
-const THEME_UI: Record<ThemeChoice, { title: string; label: string; icon: ReactNode }> = {
-  system: {
-    title: "Theme: follows the system. Switch to dark", label: "Theme: system. Switch to dark",
-    icon: <><circle cx="8" cy="8" r="5.8" /><path d="M8 2.2a5.8 5.8 0 0 1 0 11.6z" fill="currentColor" /></>,
-  },
-  dark: {
-    title: "Theme: dark. Switch to light", label: "Theme: dark. Switch to light",
-    icon: <path d="M13.2 10.1A5.8 5.8 0 0 1 5.9 2.8a5.8 5.8 0 1 0 7.3 7.3z" />,
-  },
-  light: {
-    title: "Theme: light. Switch to follow the system", label: "Theme: light. Switch to follow the system",
-    icon: <><circle cx="8" cy="8" r="2.8" /><path d="M8 1.2v1.6M8 13.2v1.6M1.2 8h1.6M13.2 8h1.6M3.2 3.2l1.1 1.1M11.7 11.7l1.1 1.1M3.2 12.8l1.1-1.1M11.7 4.3l1.1-1.1" /></>,
-  },
-};
-
-/** The masthead's theme button: shows the current mode; a click moves to the next (system → dark → light). */
-function ThemeButton() {
-  const choice = useThemeChoice();
-  const ui = THEME_UI[choice];
-  return (
-    <button type="button" className="iconbtn theme-btn" onClick={() => setChoice(nextChoice(choice))} title={ui.title} aria-label={ui.label}>
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">{ui.icon}</svg>
-    </button>
-  );
-}
-
-const IS_MAC = typeof navigator !== "undefined" && /mac/i.test((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || "");
-const pct = (level: number) => `${level} %`;
-
-/** The masthead's Settings (gear): a popover with the per-device zoom level (#142), and the way to AI settings and About. A dot: a new version is out. */
-function SettingsButton({ update, onOpen }: { update?: string; onOpen(tab: SettingsTab): void }) {
-  const zoom = useZoom();
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const gear = useRef<HTMLButtonElement>(null);
-  const zoomOut = useRef<HTMLButtonElement>(null);
-  const zoomIn = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    (canStep(zoom, -1) ? zoomOut : zoomIn).current?.focus();
-    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); gear.current?.focus(); } };
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <div className="settings" ref={box}>
-      <button type="button" ref={gear} className="iconbtn" onClick={() => setOpen(!open)} aria-label={update ? `Settings (llacer ${update} is available)` : "Settings"} aria-haspopup="true" aria-expanded={open}
-        title={update ? `Settings: llacer ${update} is available` : zoom === DEFAULT_ZOOM ? "Settings" : `Settings: zoom ${pct(zoom)}`}>
-        {update && <span className="settings-dot" aria-hidden="true" />}
-        <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="8" cy="8" r="2.2" />
-          <path d="M6.9 1.5h2.2l.4 1.8 1.2.7 1.8-.6 1.1 1.9-1.4 1.2v1.4l1.4 1.2-1.1 1.9-1.8-.6-1.2.7-.4 1.8H6.9l-.4-1.8-1.2-.7-1.8.6-1.1-1.9 1.4-1.2V7.3L2.4 6.1l1.1-1.9 1.8.6 1.2-.7z" />
-        </svg>
-      </button>
-      {open && (
-        <div className="settings-menu" role="dialog" aria-label="Settings">
-          <p className="section-label">Settings</p>
-          <div className="settings-row">
-            <span className="settings-name">Zoom</span>
-            <button type="button" ref={zoomOut} className="iconbtn" onClick={() => zoomBy(-1)} disabled={!canStep(zoom, -1)} aria-label="Zoom out" title={`Zoom out (${IS_MAC ? "⌘" : "Ctrl"} −)`}>−</button>
-            <span className="settings-value" aria-live="polite">{pct(zoom)}</span>
-            <button type="button" ref={zoomIn} className="iconbtn" onClick={() => zoomBy(1)} disabled={!canStep(zoom, 1)} aria-label="Zoom in" title={`Zoom in (${IS_MAC ? "⌘" : "Ctrl"} +)`}>+</button>
-          </div>
-          <div className="settings-reset">
-            <button type="button" className="pill-btn" onClick={() => setZoom(DEFAULT_ZOOM)} disabled={zoom === DEFAULT_ZOOM} title={`Back to ${pct(DEFAULT_ZOOM)}`}>Reset</button>
-          </div>
-          <p className="settings-hint">{IS_MAC ? "Pinch or Ctrl + scroll, or ⌘ + / − / 0" : "Ctrl + scroll, or Ctrl + / − / 0"}</p>
-          <div className="settings-links">
-            <button type="button" className="btn-ghost" onClick={() => { setOpen(false); onOpen("ai"); }}>AI settings…</button>
-            <button type="button" className="btn-ghost" onClick={() => { setOpen(false); onOpen("about"); }}>{update ? `Update to ${update}…` : "About llacer…"}</button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
+import { Shell } from "./Shell.tsx";
+import { LockButton, SettingsMenu, TopBar } from "./TopBar.tsx";
+import { Spine } from "./Spine.tsx";
+import { usePageCommands } from "./desktop.ts";
+import { keyAction, onZoomWheel, zoomBy } from "./zoom.ts";
 
 /** Whether a media query matches, following changes. */
 function useMedia(query: string): boolean {
@@ -135,6 +60,8 @@ function useMedia(query: string): boolean {
 const WIDE = "(min-width: 1100px)";
 /** A phone: the ask box sits at the top of every view (keep in step with app.css). */
 const PHONE = "(max-width: 760px)";
+/** The time spine shows from this size; a phone, or a very low window, needs the room for the view. */
+const SPINE = "(min-width: 768px) and (min-height: 600px)";
 
 const PLACEHOLDER = "Ask, tell me what happened, or what to fix…";
 
@@ -191,6 +118,7 @@ export function App() {
   const [catching, setCatching] = useState(false);
   const wide = useMedia(WIDE);
   const phone = useMedia(PHONE);
+  const roomForSpine = useMedia(SPINE);
 
   const refresh = useCallback(async () => {
     try {
@@ -256,6 +184,11 @@ export function App() {
     if (isLocal) api.auth().then((a) => setRemoteOrigin(a.remote_origin ?? null), () => {});
   }, [isLocal]);
 
+  /** To the ask box, out of its pill if it's in one. */
+  const focusAsk = useCallback(() => {
+    setAskOpen(true);
+    input.current?.focus();
+  }, []);
   // Ctrl K (⌘K on a Mac), or / when not typing, goes to the ask box, from any view.
   // Ctrl (⌘) + = / + / − / 0 zooms the app, also while typing, as browser zoom does (#142).
   useEffect(() => {
@@ -269,8 +202,7 @@ export function App() {
       const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
       if (((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") || (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
         e.preventDefault();
-        setAskOpen(true);
-        input.current?.focus();
+        focusAsk();
       }
     };
     document.addEventListener("keydown", onKey);
@@ -449,6 +381,20 @@ export function App() {
   useEffect(() => {
     if (new URLSearchParams(location.search).has("settings")) history.replaceState(history.state, "", location.pathname);
   }, []);
+  // The desktop app's menu (desktop/src/menus.ts). With no page open yet it opens /?new, or the ones above.
+  usePageCommands((c) => {
+    if (c === "new-chat") newChat();
+    else if (c === "settings") setSettings("ai");
+    else if (c === "about") setSettings("about");
+    else zoomBy(c === "zoom-in" ? 1 : c === "zoom-out" ? -1 : 0);
+  });
+  const newFromMenu = useRef(new URLSearchParams(location.search).has("new"));
+  useEffect(() => {
+    if (!newFromMenu.current || !ctx) return;
+    newFromMenu.current = false;
+    history.replaceState(history.state, "", location.pathname);
+    newChat();
+  }, [ctx]); // eslint-disable-line react-hooks/exhaustive-deps
   // Its "Add a phone…" opens /?adddevice: the passkey QR code, or why there isn't one yet.
   const addFromTray = useRef(new URLSearchParams(location.search).has("adddevice"));
   useEffect(() => {
@@ -616,16 +562,6 @@ export function App() {
   const isUnlocked = ctx?.private_tier === "unlocked";
   const showSuggestions = !busy && suggestions.length > 0;
   const transcript = listening ? heard || "Listening…" : voiceError || (busy && lastReply?.status) || "";
-  /** Beside Explore, Converse shows only once there's a conversation; the ask box starts one. */
-  const views = (
-    <nav className="views seg" aria-label="View">
-      <button type="button" aria-pressed={route.view === "converse"} onClick={() => go({ view: "converse" })}>Converse</button>
-      <button type="button" aria-pressed={route.view === "today"} onClick={() => go(route.view === "today" ? route : { view: "today" })}>Today</button>
-      <button type="button" aria-pressed={route.view === "explore"} onClick={() => go(route.view === "explore" ? route : { view: "explore" })}>Explore</button>
-      <button type="button" aria-pressed={route.view === "projects"} onClick={() => go(route.view === "projects" ? route : { view: "projects" })}>Projects</button>
-      <button type="button" aria-pressed={route.view === "health"} onClick={() => go(route.view === "health" ? route : { view: "health" })}>Health</button>
-    </nav>
-  );
   const journalNudge = ctx?.nudges?.find((n) => n.kind === "journal");
   const nudgeUi = journalNudge && (
     <button type="button" className="lockchip nudge" onClick={journalToday}
@@ -633,13 +569,6 @@ export function App() {
       ✎ <span className="wide-only">journal · </span>{journalNudge.since ? ago(journalNudge.since) : "now"}
     </button>
   );
-  const lockUi = ctx && ctx.private_tier !== "not set up" && (isUnlocked
-    ? <>
-        <span className="lockchip open" title="Private data is unlocked; it locks again by itself">● <span className="wide-only">unlocked · </span>{Math.max(1, Math.ceil(ctx.unlock_seconds_left / 60))} min</span>
-        <button type="button" className="lockchip lock-now" onClick={toggleLock}>Lock now</button>
-      </>
-    : <button type="button" className="lockchip" onClick={toggleLock} title="Unlock private data">● locked</button>);
-
   /**
    * The transcript line and the ask box: in Converse's column on Converse, at the foot of Today's
    * journal and of Explore's canvas, centered under the other views at the same width, and at the top of every view on a phone.
@@ -709,7 +638,12 @@ export function App() {
     </div>
   );
 
-  const newConversation = () => { chat.newConversation(); setAside(null); setPlaceholder(null); };
+  function newConversation() { chat.newConversation(); setAside(null); setPlaceholder(null); }
+  function newChat() {
+    newConversation();
+    go({ view: "converse" });
+    requestAnimationFrame(focusAsk); // the ask box moves with the view
+  }
   const convList: ConversationListProps = {
     items: conversations, currentId: chat.currentId, busyIds: chat.busyIds, unseenIds: chat.unseenIds,
     onOpen: (id) => { if (id !== chat.currentId) { setAside(null); setPlaceholder(null); } chat.open(id); go({ view: "converse" }); },
@@ -748,35 +682,20 @@ export function App() {
   return (
     <VaultsProvider ctx={ctx}>
     <RefsProvider onOpen={openChip}>
-      <div className={`shell ${route.view}`}>
-      <header className="masthead">
-        <div className="brand"><img src="/favicon.svg" alt="" /><span className="brand-name">llacer</span></div>
-        {views}
-        <div className="top-right">
-          <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={isLocal && (ctx?.vaults?.length ?? 0) > 0 ? () => setManageVaults(true) : undefined} />
-          {nudgeUi}
-          {lockUi}
-          <ThemeButton />
-          <SettingsButton update={ctx?.update} onOpen={setSettings} />
-          {notifications.available && (
-            <button type="button" className={`iconbtn${notifications.on ? " on" : ""}`} onClick={() => void notifications.toggle()} disabled={notifications.busy}
-              title={notifications.on ? "Notifications are on for this device (journal reminders). Turn them off" : "Get journal reminders on this device, even with llacer closed"}
-              aria-label={notifications.on ? "Turn notifications off on this device" : "Turn notifications on for this device"} aria-pressed={notifications.on}>
-              <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill={notifications.on ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.4"><path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1.2 1.3H2.8z" /><path d="M6.6 14.2a1.5 1.5 0 0 0 2.8 0" /></svg>
-            </button>
-          )}
-          {isLocal && remoteOrigin && (
-            <button type="button" className="iconbtn" onClick={() => setAddDevice(true)} title="Add a device (a passkey on a phone or laptop)" aria-label="Add a device">
-              <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="4" y="1.5" width="8" height="13" rx="1.6" /><path d="M7 12.2h2" /></svg>
-            </button>
-          )}
-          {ctx?.access.where === "remote" && (
-            <button type="button" className="iconbtn" onClick={signOut} title={`Sign out (passkey: ${ctx.access.passkey})`} aria-label="Sign out">⏻</button>
-          )}
-        </div>
-      </header>
-      {phone && dock}
-      <div className="views-body">
+      <Shell view={route.view}
+        top={(
+          <TopBar route={route} go={go} onJump={focusAsk}>
+            <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={isLocal && (ctx?.vaults?.length ?? 0) > 0 ? () => setManageVaults(true) : undefined} />
+            {nudgeUi}
+            <LockButton ctx={ctx} onToggle={() => void toggleLock()} />
+            <SettingsMenu update={ctx?.update} onOpen={setSettings} notifications={notifications}
+              onAddDevice={isLocal && remoteOrigin ? () => setAddDevice(true) : undefined}
+              onSignOut={ctx?.access.where === "remote" ? () => void signOut() : undefined} passkey={ctx?.access.where === "remote" ? ctx.access.passkey : undefined} />
+          </TopBar>
+        )}
+        above={phone && dock}
+        foot={!phone && route.view !== "converse" && route.view !== "today" && route.view !== "explore" && dock}
+        spine={roomForSpine && <Spine reloadKey={reloadKey} route={route} go={go} />}>
       <div className="app">
         <ConverseRail ctx={ctx} suggestions={suggestions} showIdeas={items.length > 0} busy={busy}
           history={convList} onNew={newConversation}
@@ -888,9 +807,7 @@ export function App() {
           onInterview={interviewAbout}
           onUnlock={() => setUnlockAsk({ reason: "Explore leaves private entries out while they're locked." })} />
       )}
-      </div>
-      {!phone && route.view !== "converse" && route.view !== "today" && route.view !== "explore" && dock}
-      </div>
+      </Shell>
       {/* Outside the views, so it shows on every one; one instance, so a layout change never restarts the call. */}
       {voiceOpen && (
         <VoiceMode items={items} send={chat.send} layout={wide ? "float" : "full"}

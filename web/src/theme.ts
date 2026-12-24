@@ -9,8 +9,8 @@ export type ThemeChoice = "system" | "dark" | "light";
 export type Resolved = "dark" | "light";
 
 export const KEY = "llacer.theme";
-/** --bg in theme.css, for the theme-color metas (browser, PWA and TWA chrome, desktop window buttons). */
-const BG: Record<Resolved, string> = { dark: "#0D0F22", light: "#F4F1EC" };
+/** --shell in theme.css, for the theme-color metas (browser, PWA and TWA chrome, desktop window buttons). */
+const BG: Record<Resolved, string> = { dark: "#080A1A", light: "#ECE9E3" };
 
 const parse = (v: string | null | undefined): ThemeChoice => (v === "dark" || v === "light" ? v : "system");
 
@@ -24,9 +24,6 @@ export function writeChoice(c: ThemeChoice): void {
     else localStorage.setItem(KEY, c);
   } catch { /* private window: the choice applies for this session */ }
 }
-
-const ORDER: ThemeChoice[] = ["system", "dark", "light"];
-export const nextChoice = (c: ThemeChoice): ThemeChoice => ORDER[(ORDER.indexOf(c) + 1) % ORDER.length];
 
 export const resolve = (c: ThemeChoice, systemDark: boolean): Resolved => (c === "system" ? (systemDark ? "dark" : "light") : c);
 

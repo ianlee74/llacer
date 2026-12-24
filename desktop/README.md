@@ -7,6 +7,9 @@ server, console window or scheduled task.
 - **Tray.** Closing the window hides it: the server keeps running, so your phone and other
   devices keep reaching llacer. The tray menu has Open llacer, Journal now, Add a phone…, Unlock…, Lock, Start
   at sign-in, Open in browser, Show log and Quit llacer.
+- **The window** opens where it was, at the size it was (`window.json`), if that screen is still
+  there. Alt or F10 opens the menu (File, Edit, View, Window, Help); Ctrl + T starts a new chat and
+  Ctrl + , opens Settings. Right-click has cut, copy and paste, spelling, and a link's own items.
 - **Quit stops the server cleanly**: the vaults and their indexes are closed before the app
   exits. So do Windows signing out or shutting down, and `llacer.exe --quit`.
 - **Start at sign-in** (installed app only) starts it in the tray. Turning it on offers to remove
@@ -20,8 +23,8 @@ server, console window or scheduled task.
 
 Settings, the vaults and passkeys are the same as `llacer serve`'s (the app folder,
 `~\.llacer` on Windows). The app's own files are in `~\.llacer\desktop`: `llacer.log` (the
-server's output; the previous run's is `llacer.log.1`) and `profile\` (the window's sign-in
-cookie and cache).
+server's output; the previous run's is `llacer.log.1`), `window.json` (where the window was) and
+`profile\` (the window's sign-in cookie and cache).
 
 ## From the checkout
 

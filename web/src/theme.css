@@ -10,13 +10,19 @@
 
   --bg: #0D0F22;
   --bg-2: #141734;
+  /* the shell: the window's backdrop, and the tiles the views sit in (shell.css) */
+  --shell: #080A1A;
+  --tile: #101329;
+  --tile-2: #171A38;       /* a control's track, a bubble */
+  --tile-3: #2A2E5C;       /* the picked part of a control */
+  --tile-line: rgba(170, 176, 255, .1);
   --surface: rgba(38, 42, 86, .55);
   --surface-solid: #1B1E40;
   --line: rgba(170, 176, 255, .14);
   --line-strong: rgba(170, 176, 255, .28);
   --fg: #ECEAF4;
   --fg-2: #A9AACB;
-  --fg-3: #6E7099;
+  --fg-3: #8E90B8;
   --accent: var(--rose);
   --accent-soft: rgba(232, 84, 122, .16);
   --live: var(--teal);
@@ -30,7 +36,7 @@
   --t-projects: #7F75E6;
   --t-pets: #5F9C4E;
   --t-private: #8A8CB0;
-  --t-other: var(--fg-3);    /* any other topic type, or none: neutral, drawn last */
+  --t-other: #6E7099;       /* any other topic type, or none: neutral, drawn last */
 
   --f-display: "Unbounded", "Segoe UI", system-ui, sans-serif;
   --f-body: "Figtree", "Segoe UI", system-ui, sans-serif;
@@ -39,25 +45,29 @@
   --r-sm: 8px;
   --r-md: 14px;
   --r-lg: 22px;
+  --r-tile: 20px;
+  --tile-gap: 12px;
   color-scheme: dark;
 }
 
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     --bg: #F4F1EC; --bg-2: #ECE8F2; --surface: rgba(255, 255, 255, .7); --surface-solid: #FFFFFF;
+    --shell: #ECE9E3; --tile: #FFFFFF; --tile-2: #F0EDF5; --tile-3: #DCD8EE; --tile-line: rgba(35, 38, 79, .1);
     --line: rgba(35, 38, 79, .12); --line-strong: rgba(35, 38, 79, .24);
-    --fg: #1C1F44; --fg-2: #4E5179; --fg-3: #85879F;
+    --fg: #1C1F44; --fg-2: #4E5179; --fg-3: #6A6C8C;
     --accent: #C9365F; --accent-soft: rgba(201, 54, 95, .1); --live: #17877A; --danger: #B5501F; --flag: #CC2B2B;
-    --t-people: #C9365F; --t-places: #008B78; --t-orgs: #9A7712; --t-projects: #5D52C9; --t-pets: #4C8F3B; --t-private: #6B6E92;
+    --t-people: #C9365F; --t-places: #008B78; --t-orgs: #9A7712; --t-projects: #5D52C9; --t-pets: #4C8F3B; --t-private: #6B6E92; --t-other: #85879F;
     color-scheme: light;
   }
 }
 
 :root[data-theme="light"] {
   --bg: #F4F1EC; --bg-2: #ECE8F2; --surface: rgba(255, 255, 255, .7); --surface-solid: #FFFFFF;
+  --shell: #ECE9E3; --tile: #FFFFFF; --tile-2: #F0EDF5; --tile-3: #DCD8EE; --tile-line: rgba(35, 38, 79, .1);
   --line: rgba(35, 38, 79, .12); --line-strong: rgba(35, 38, 79, .24);
-  --fg: #1C1F44; --fg-2: #4E5179; --fg-3: #85879F;
+  --fg: #1C1F44; --fg-2: #4E5179; --fg-3: #6A6C8C;
   --accent: #C9365F; --accent-soft: rgba(201, 54, 95, .1); --live: #17877A; --danger: #B5501F; --flag: #CC2B2B;
-  --t-people: #C9365F; --t-places: #008B78; --t-orgs: #9A7712; --t-projects: #5D52C9; --t-pets: #4C8F3B; --t-private: #6B6E92;
+  --t-people: #C9365F; --t-places: #008B78; --t-orgs: #9A7712; --t-projects: #5D52C9; --t-pets: #4C8F3B; --t-private: #6B6E92; --t-other: #85879F;
   color-scheme: light;
 }

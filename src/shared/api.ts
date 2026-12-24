@@ -547,6 +547,16 @@ export interface RiverYearResponse {
   hidden_private: number;
 }
 
+/** A year of the time spine: how many entries each month has (January first), and the ones known only to the year or coarser. */
+export interface SpineYear { year: number; months: number[]; undated: number }
+
+/** GET /api/explore/spine: entries per month over the whole timeline, through this year; empty with no entries. */
+export interface SpineResponse {
+  years: SpineYear[];
+  /** Private entries left out because the private tier is locked. */
+  hidden_private: number;
+}
+
 /** GET /api/explore/date?d=<YYYY[-MM[-DD]]>: what happened then. */
 export interface DateResponse {
   date: string;

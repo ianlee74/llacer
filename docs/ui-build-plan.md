@@ -249,9 +249,9 @@ Built. Notes from building it:
 - Add `/mcp` (Streamable HTTP) to the server, with per-conversation tokens and policy enforcement.
 - Engine interface. ClaudeCodeEngine runs against `/mcp`.
 - Scaffold `web/` (Vite, React, TS), using the design doc's theme tokens and fonts as CSS variables.
-- The masthead theme button cycles system → dark → light. It sets `data-theme` on `<html>` (none
+- Theme is System, Dark or Light in the top bar's Settings (gear) menu. It sets `data-theme` on `<html>` (none
   for system), is remembered per device (`llacer.theme`), and the desktop window buttons follow it.
-- The masthead's Settings (gear) sets the zoom (80–150 %; Ctrl + scroll, Ctrl + / − / 0),
+- The same menu sets the zoom (80–150 %; Ctrl + scroll, Ctrl + / − / 0),
   remembered per device (`llacer.zoom`); over a drawing, Ctrl + scroll zooms the drawing.
 - Add `llacer serve`, which serves `web/dist` and the API. Use `vite dev` with a proxy during development.
 - **Verify:** an Ask round trip with the fake `claude` and with the real CLI. The UI's Unlock now also

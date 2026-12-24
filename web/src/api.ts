@@ -1,7 +1,7 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
   CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type VaultsResponse, type LinkCreated, type LinksResponse, type UnlockResponse, type ContextResponse, type ConversationDoc, type ConversationInfo, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent, type JobState,
-  type JobRequest, type PasskeyLink, type PathResponse, type PeopleResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
+  type JobRequest, type PasskeyLink, type PathResponse, type PeopleResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type SpineResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
   type ContactPatch, type ContactUpdate, type PasskeySetupStep, type PasskeyUnlockState,
   type FoodDetailResponse, type FoodListItem, type FoodPatch, type HealthDayResponse, type HealthGoalsResponse, type HealthTrendsResponse,
@@ -12,7 +12,7 @@ import { startAuthentication, startRegistration } from "@simplewebauthn/browser"
 export type { ContactAddress, ContactCard, ContactDate, ContactIdNumber, ContactPatch, ContactRelation, ContactUpdate, ContactValue, Employment } from "../../src/shared/api.ts";
 export type {
   Access, AuthState, VaultStatus, VaultsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
-  Opening, Peek, PeopleCircle, PeopleEntry, PeoplePerson, PeopleResponse, RiverGapTodo, RiverMilestone, RiverResponse, RiverSpan, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
+  Opening, Peek, PeopleCircle, PeopleEntry, PeoplePerson, PeopleResponse, RiverGapTodo, RiverMilestone, RiverResponse, RiverSpan, RiverYearResponse, SearchHit, SearchResponse, SpineResponse, SpineYear, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
   MapTiles, PasskeyUnlockState, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
 export { EXPLORE_STREAMS, PEOPLE_CIRCLES, PRIORITIES } from "../../src/shared/api.ts";
@@ -240,6 +240,8 @@ export const api = {
   explore: {
     river: () => call<RiverResponse>("/api/explore/river"),
     year: (year: number) => call<RiverYearResponse>(`/api/explore/river/${year}`),
+    /** Entries per month, for the strip along the foot of the window. */
+    spine: () => call<SpineResponse>("/api/explore/spine"),
     date: (d: string) => call<DateResponse>(`/api/explore/date?d=${encodeURIComponent(d)}`),
     graph: (focus?: string) => call<GraphResponse>(`/api/explore/graph${focus ? `?focus=${encodeURIComponent(focus)}` : ""}`),
     path: (from: string, to: string) => call<PathResponse>(`/api/explore/path?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),

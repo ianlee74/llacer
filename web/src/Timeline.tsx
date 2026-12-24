@@ -115,6 +115,7 @@ export function Timeline({ reloadKey, zoom, at, filter, sel, onView, onFilter, o
 
   // Where the address says to look, once we know how wide the canvas is (and, to fit, the extent).
   const fromRoute = (d: TimelineResponse | null): View | null => {
+    fitted.current = false; // or the next address write would fit it again (the time spine's jumps)
     if (at) return { k: SCALE[zoom ?? "years"], c: centerOf(at) };
     if (!d?.first || !d.last) return zoom ? { k: SCALE[zoom], c: Date.now() / DAY_MS } : null;
     if (zoom) return { k: SCALE[zoom], c: tOf(d.last) - (W / 2 - PAD * 3) / SCALE[zoom] };

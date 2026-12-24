@@ -9,6 +9,7 @@ import { generateKeypair, protectIdentity } from "../src/core/crypto.ts";
 import { UnlockPrompt } from "../src/core/unlock.ts";
 import { McpContext } from "../src/mcp/tools.ts";
 import { LlacerServer } from "../src/server/server.ts";
+import { spine } from "../src/server/explore.ts";
 import { mapTiles } from "../src/server/settings.ts";
 import type { MapTiles } from "../src/shared/api.ts";
 
@@ -40,7 +41,7 @@ async function setup(opts: { webRoot?: string; mapTiles?: MapTiles } = {}) {
 /** Every Explore read a locked browser could make, as one string. */
 async function everything(get: (p: string) => Promise<{ status: number; data: any }>, ids: string[]) {
   const paths = [
-    "/api/explore/river", "/api/explore/river/2023", "/api/explore/river/2026", "/api/explore/graph",
+    "/api/explore/river", "/api/explore/spine", "/api/explore/river/2023", "/api/explore/river/2026", "/api/explore/graph",
     "/api/explore/path?from=theo&to=aldo-ferretti", "/api/explore/path?from=maya-ortiz&to=aldo-ferretti",
     "/api/explore/topic/maya-ortiz", "/api/explore/topic/aldo-ferretti", "/api/explore/topic/pine-lake-lodge",
     "/api/explore/date?d=2026-04-12", "/api/explore/date?d=2023",
@@ -84,6 +85,43 @@ test("Explore: the river counts entries and events by year, month and topic type
     assert.ok(april.items.find((i: any) => i.title.startsWith(SECRET)).private);
   } finally {
     await close();
+  }
+});
+
+test("Explore: the spine counts entries by month through this year, and leaves private ones out while locked", async () => {
+  const { v, get, unlock, close } = await setup();
+  try {
+    const locked = (await get("/api/explore/spine")).data;
+    const thisYear = new Date().getFullYear();
+    assert.equal(locked.years[0].year, 2024, "the private 2023 entry doesn't stretch it");
+    assert.equal(locked.years.at(-1).year, Math.max(2026, thisYear), "it runs through this year");
+    assert.equal(locked.hidden_private, 2);
+    const y = (r: any, year: number) => r.years.find((x: any) => x.year === year);
+    assert.deepEqual(y(locked, 2024).months, [0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0], "a month-precision entry is in its month");
+    assert.equal(y(locked, 2025).undated, 1, "a year-precision entry has no month");
+    assert.equal(y(locked, 2026).months[3], 0, "April's private entry isn't counted");
+    assert.equal(y(locked, 2026).months[5], 1, "entries only, not their events");
+    await v.createEntry({ title: "Growing up by the river", occurred: "1990", occurred_precision: "decade", body: "Those years." });
+    const long = (await get("/api/explore/spine")).data;
+    assert.equal(long.years[0].year, 1990);
+    assert.equal(long.years[0].undated, 1);
+    assert.deepEqual(y(long, 1995), { year: 1995, months: Array(12).fill(0), undated: 0 }, "empty years are there");
+    await unlock();
+    const open = (await get("/api/explore/spine")).data;
+    assert.equal(open.hidden_private, 0);
+    assert.equal(y(open, 2023).months[7], 1);
+    assert.equal(y(open, 2026).months[3], 1);
+  } finally {
+    await close();
+  }
+});
+
+test("Explore: the spine of an empty vault is empty", async () => {
+  const v = await tempVault();
+  try {
+    assert.deepEqual(await spine(v), { years: [], hidden_private: 0 });
+  } finally {
+    v.close();
   }
 });
 

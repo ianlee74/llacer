@@ -1,0 +1,166 @@
+// The shell: the top bar's tabs, lock and settings menu, and the time spine along the foot.
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ContextResponse, SpineResponse, SpineYear } from "../src/api.ts";
+
+const { api } = vi.hoisted(() => ({ api: { explore: { spine: vi.fn(), timeline: vi.fn() } } }));
+vi.mock("../src/api.ts", async () => ({ ...(await vi.importActual<typeof import("../src/api.ts")>("../src/api.ts")), api }));
+
+import { barsOf, monthsPerBar, periodOf, Spine, spineJump } from "../src/Spine.tsx";
+import { LockButton, SettingsMenu, TopBar } from "../src/TopBar.tsx";
+import { Shell } from "../src/Shell.tsx";
+import { Timeline } from "../src/Timeline.tsx";
+import { parseRoute, type Route } from "../src/router.ts";
+import { KEY, setChoice } from "../src/theme.ts";
+
+const WIDTH = 960;
+beforeEach(() => {
+  // jsdom lays nothing out: every element is 960 px wide, at the left edge.
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(WIDTH);
+  api.explore.spine.mockReset();
+});
+
+const year = (y: number, months: Record<number, number> = {}, undated = 0): SpineYear => ({ year: y, months: Array.from({ length: 12 }, (_, i) => months[i + 1] ?? 0), undated });
+const spine = (...years: SpineYear[]): SpineResponse => ({ years, hidden_private: 0 });
+
+describe("TopBar", () => {
+  it("marks the view showing, and goes to the others", () => {
+    const go = vi.fn();
+    render(<TopBar route={{ view: "health", date: "2026-02-03" }} go={go} onJump={() => {}} />);
+    const tab = (name: string) => screen.getByRole("button", { name });
+    expect(tab("Health").getAttribute("aria-current")).toBe("page");
+    expect(tab("Today").getAttribute("aria-current")).toBeNull();
+    fireEvent.click(tab("Health"));
+    expect(go).not.toHaveBeenCalled(); // it would lose the day
+    for (const [name, view] of [["Today", "today"], ["Explore", "explore"], ["Projects", "projects"], ["Converse", "converse"]]) {
+      fireEvent.click(tab(name));
+      expect(go).toHaveBeenLastCalledWith({ view });
+    }
+  });
+
+  it("the lock says which way it goes, and isn't there without a private tier", () => {
+    const ctx = (private_tier: string) => ({ private_tier, unlock_seconds_left: 700 }) as ContextResponse;
+    const onToggle = vi.fn();
+    const { rerender } = render(<LockButton ctx={ctx("locked")} onToggle={onToggle} />);
+    fireEvent.click(screen.getByRole("button", { name: /locked\. Unlock/ }));
+    rerender(<LockButton ctx={ctx("unlocked")} onToggle={onToggle} />);
+    fireEvent.click(screen.getByRole("button", { name: /unlocked for 12 more min\. Lock now/ }));
+    expect(onToggle).toHaveBeenCalledTimes(2);
+    rerender(<LockButton ctx={ctx("not set up")} onToggle={onToggle} />);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("SettingsMenu", () => {
+  const menu = (props: Partial<Parameters<typeof SettingsMenu>[0]> = {}) => {
+    render(<SettingsMenu notifications={{ available: false, on: false, busy: false, toggle: vi.fn() }} onOpen={vi.fn()} {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+  };
+
+  it("sets the theme on this device; System is the default and stores nothing", () => {
+    menu();
+    const pick = (name: string) => screen.getByRole("button", { name });
+    expect(pick("System").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(pick("Light"));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(localStorage.getItem(KEY)).toBe("light");
+    expect(pick("Light").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(pick("System"));
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(localStorage.getItem(KEY)).toBeNull();
+    setChoice("system");
+  });
+
+  it("leads to AI settings, About and what this device can do", () => {
+    const onOpen = vi.fn(), onAddDevice = vi.fn();
+    menu({ onOpen, onAddDevice });
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add a device…" }));
+    expect(onAddDevice).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "About llacer…" }));
+    expect(onOpen).toHaveBeenCalledWith("about");
+  });
+});
+
+describe("the time spine", () => {
+  it("puts fewer months in a bar the more room there is", () => {
+    expect(monthsPerBar(8, 1400)).toBe(1);
+    expect(monthsPerBar(40, 1400)).toBe(3);
+    expect(monthsPerBar(90, 1400)).toBe(12);
+    expect(barsOf([year(2024, { 1: 2, 3: 1, 12: 4 }, 5)], 3).map((b) => b.n)).toEqual([3, 0, 0, 4]);
+    expect(barsOf([year(2024, { 1: 2 }, 5)], 12)).toEqual([{ year: 2024, month: 0, months: 12, n: 7 }]);
+  });
+
+  it("opens the river, or moves the timeline when it's showing", () => {
+    expect(spineJump({ view: "today" }, "2024-03")).toEqual({ view: "explore", sel: { kind: "date", id: "2024-03" } });
+    expect(spineJump({ view: "health" }, "2024")).toEqual({ view: "explore", lens: "river", year: 2024 });
+    const timeline: Route = { view: "explore", lens: "timeline", zoom: "days", at: "2026-01-01", filter: { people: ["theo"] } };
+    expect(spineJump(timeline, "2024-03")).toEqual({ ...timeline, zoom: "months", at: "2024-03" });
+    expect(spineJump(timeline, "2024")).toEqual({ ...timeline, zoom: "years", at: "2024" });
+  });
+
+  it("knows the month or year on screen", () => {
+    expect(periodOf(parseRoute("/today/2025-07-04"))).toBe("2025-07");
+    expect(periodOf(parseRoute("/explore/date/2024-03"))).toBe("2024-03");
+    expect(periodOf(parseRoute("/explore/river/2024"))).toBe("2024");
+    expect(periodOf(parseRoute("/explore/timeline", "?z=days&at=2024-03-05"))).toBe("2024-03");
+    expect(periodOf(parseRoute("/explore/people"))).toBeUndefined();
+    expect(periodOf(parseRoute("/"))).toBeUndefined();
+  });
+
+  it("moves a timeline that still shows everything, and it stays there", async () => {
+    api.explore.timeline.mockResolvedValue({ first: "2019-08-01", last: "2026-12-24", items: [], bars: [], gaps: [], hidden_private: 0, people: [], tags: [], places: [] });
+    let jump = (_at: string) => {};
+    const seen: string[] = [];
+    function Lens() {
+      const [r, setR] = useState<{ zoom?: "years" | "months"; at?: string }>({});
+      jump = (at) => setR({ zoom: "months", at });
+      return <Timeline reloadKey="" {...r} onView={(zoom, at) => { seen.push(`${zoom} ${at.slice(0, 7)}`); setR({ zoom: zoom as "years", at }); }} onFilter={() => {}} onItem={() => {}} onUnlock={() => {}} />;
+    }
+    render(<Lens />);
+    await waitFor(() => expect(seen).toHaveLength(1), { timeout: 3000 }); // the fit, written to the address
+    act(() => jump("2025-05"));
+    // Two address writes' time, in steps: a state change inside act only applies when it ends.
+    for (let i = 0; i < 6; i++) await act(() => new Promise((r) => setTimeout(r, 200)));
+    expect(seen.slice(1)).toEqual(["months 2025-05"]);
+  });
+
+  it("a click on a bar opens its month, and a year's label the year", async () => {
+    api.explore.spine.mockResolvedValue(spine(year(2025, { 3: 2 }), year(2026, { 1: 1 })));
+    const go = vi.fn();
+    const { container } = render(<Spine reloadKey="locked:3" route={{ view: "today" }} go={go} />);
+    fireEvent.click(await screen.findByRole("button", { name: "2025" }));
+    expect(go).toHaveBeenLastCalledWith({ view: "explore", lens: "river", year: 2025 });
+    const bars = container.querySelector(".spine-bars")!;
+    fireEvent.click(bars, { clientX: (2.5 / 24) * WIDTH, clientY: 5 }); // the third of 24 months
+    expect(go).toHaveBeenLastCalledWith({ view: "explore", sel: { kind: "date", id: "2025-03" } });
+  });
+
+  it("asks for nothing until the vault's state is known, says so when it's empty, and clears on an error", async () => {
+    api.explore.spine.mockResolvedValue(spine());
+    const { rerender, container } = render(<Spine reloadKey="" route={{ view: "today" }} go={() => {}} />);
+    expect(api.explore.spine).not.toHaveBeenCalled();
+    rerender(<Spine reloadKey="locked:0" route={{ view: "today" }} go={() => {}} />);
+    expect(await screen.findByText(/fills in here as you journal/)).toBeTruthy();
+    api.explore.spine.mockResolvedValue(spine(year(2026, { 1: 1 })));
+    rerender(<Spine reloadKey="unlocked:1" route={{ view: "today" }} go={() => {}} />);
+    await waitFor(() => expect(container.querySelector("svg")).not.toBeNull());
+    api.explore.spine.mockRejectedValue(new Error("offline"));
+    rerender(<Spine reloadKey="locked:1" route={{ view: "today" }} go={() => {}} />);
+    await waitFor(() => expect(container.querySelector("svg")).toBeNull()); // the old bars counted private entries
+  });
+});
+
+describe("Shell", () => {
+  it("gives the pane a column beside the view, and none when there's no pane", () => {
+    const { container, rerender } = render(<Shell view="today" top={<header />} pane={<p>Assistant</p>}><p>View</p></Shell>);
+    expect(container.querySelector(".shell-body > .shell-pane")!.textContent).toBe("Assistant");
+    expect(container.querySelector(".shell-body > .shell-main")!.textContent).toBe("View");
+    rerender(<Shell view="today" top={<header />}><p>View</p></Shell>);
+    expect(container.querySelector(".shell-pane")).toBeNull();
+  });
+});

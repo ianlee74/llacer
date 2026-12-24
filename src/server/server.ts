@@ -785,6 +785,7 @@ export class LlacerServer {
       };
       if (p === "/api/explore/river") return send(res, 200, await explore.river(v));
       if ((m = /^\/api\/explore\/river\/(\d{4})$/.exec(p))) return send(res, 200, await explore.riverYear(v, Number(m[1])));
+      if (p === "/api/explore/spine") return send(res, 200, await explore.spine(v));
       if (p === "/api/explore/date") {
         try {
           return send(res, 200, explore.onDate(v, q("d")));
