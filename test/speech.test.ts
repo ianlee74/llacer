@@ -1,6 +1,6 @@
 // The voice Speaker's hold/resume: a possible barge-in quiets llacer without losing its place.
-// And hands-free voice mode's pure parts: the 1.2 s end of turn, silence confirms a save, and the
-// private read-aloud guard.
+// And hands-free voice mode's pure parts: the 1.2 s end of turn, telling the user from
+// llacer's echo, and the private read-aloud guard.
 import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -10,6 +10,7 @@ const spoken: string[] = [];
 let playing: U | null = null;
 const g = globalThis as any;
 g.window = g;
+g.isSecureContext = true;
 g.SpeechSynthesisUtterance = class { lang = ""; text: string; constructor(text: string) { this.text = text; } };
 g.speechSynthesis = {
   speak(u: U) { playing = u; spoken.push(u.text); },
@@ -42,8 +43,8 @@ class FakeRecognition {
 g.SpeechRecognition = FakeRecognition;
 
 const {
-  Speaker, Listener, EndOfTurn, ConfirmCountdown, SentenceFeed, asksToSave, speakable, speakLimit, fromUser,
-  READ_PRIVATE, ANSWER_WORDS, PRIVATE_NOTICE, CONFIRM_MARKER,
+  Speaker, Listener, EndOfTurn, SentenceFeed, speakable, speakLimit, fromUser, dropEcho, saysCutIn, setPc, listensWith, listenProblem, needsVoiceSetup,
+  READ_PRIVATE, PRIVATE_NOTICE,
 } = await import("../web/src/speech.ts");
 
 const handlers = () => {
@@ -185,22 +186,9 @@ test("EndOfTurn: words within 1.2 s join the cut-in; later words are a new send"
   }
 });
 
-test("asksToSave: only a finished reply whose last line is the marker", () => {
-  const readBack = `Lunch with Priya at the lake. Saving it in a few seconds.\n${CONFIRM_MARKER}\n`;
-  assert.equal(asksToSave(readBack), true);
-  assert.equal(asksToSave(readBack, false), false, "not done yet");
-  assert.equal(asksToSave(`${CONFIRM_MARKER}\nShall I merge them?`), false, "marker mid-text");
-  assert.equal(asksToSave("Lunch with Priya. Shall I save it?"), false, "no marker");
-});
-
-test("the marker is never spoken or shown in captions", () => {
-  const out = speakable(`Save it? ${CONFIRM_MARKER}`);
-  assert.ok(!/llacer|confirm/.test(out), out);
-  // Captions show speakable(reply.text) as it streams: a half-arrived marker doesn't flash.
-  assert.equal(speakable("Saving it in a few seconds.\n<!-- llacer:conf"), "Saving it in a few seconds.");
-  const feed = new SentenceFeed();
-  const said = feed.take("Lunch with Priya. Saving it in a few seconds.\n<!-- llacer:conf", false) + feed.take(`Lunch with Priya. Saving it in a few seconds.\n${CONFIRM_MARKER}`, true);
-  assert.ok(!/llacer|confirm/.test(said), said);
+test("comments are never spoken, half streamed in or whole (older conversations have a hidden marker)", () => {
+  assert.equal(speakable("Lunch with Priya. <!-- llacer:confirm-save -->"), "Lunch with Priya.");
+  assert.equal(speakable("Lunch with Priya.\n<!-- llacer:conf"), "Lunch with Priya.");
 });
 
 test("SentenceFeed with a limit never hands out text past it", () => {
@@ -232,80 +220,52 @@ test("READ_PRIVATE matches the request, not the notice", () => {
   assert.equal(PRIVATE_NOTICE, "Part of this is private, so it's on screen.");
 });
 
-test("ANSWER_WORDS: answers to the read-back, not the read-back's own last sentence", () => {
-  for (const s of ["no", "No, it was dinner", "yeah", "don't", "wait"]) assert.match(s, ANSWER_WORDS, s);
-  for (const s of ["Saving it in a few seconds.", "Lunch with Priya at Pine Lake", "nobody knows"]) assert.doesNotMatch(s, ANSWER_WORDS, s);
+test("fromUser: llacer's own voice, misheard here and there, isn't the user", () => {
+  const said = "You had coffee with Maya Ortiz this morning. She starts at Northwind Labs in January.";
+  assert.equal(fromUser("You had coffee with Maya Ortis this morning", said), false);
+  assert.equal(fromUser("she starts at North Wind Labs in January", said), false, "a word split in two");
+  assert.equal(fromUser("coffee with mayaortiz this", said), false, "two run together");
+  assert.equal(fromUser("no", said), true);
+  assert.equal(fromUser("Marianne", said), false, "a word or two over llacer's voice is likely its own, misheard");
+  assert.equal(fromUser("Marianne", said, true), true, "but it's an answer once llacer is quiet");
+  assert.equal(fromUser("in January", said, true), false);
+  const long = "You had coffee with Maya Ortiz this morning. Actually it was Thursday";
+  assert.equal(fromUser(long, said), true, "a few words after a lot of echo");
+  assert.equal(fromUser(`${long}. She starts at Northwind Labs in`, said), true, "and with more echo after them");
+  assert.equal(saysCutIn("she starts at Northwind Labs. Stop.", said), "Stop");
+  assert.equal(saysCutIn("stop", "I'll stop there."), "", "llacer's own word");
+  assert.equal(fromUser("wait, that was yesterday", said), true);
+  assert.equal(fromUser("she starts at Northwind Labs in no wait stop that", said), true, "a cut-in after its echo");
+  assert.equal(dropEcho("she starts at Northwind Labs no wait stop that", said), "no wait stop that");
 });
 
-test("ConfirmCountdown: silence saves; the user's words, an answer word or speech pausing it don't let it", () => {
-  mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  try {
-    const readBack = "Lunch with Priya at Pine Lake. Saving it in a few seconds.";
-    let fired = 0;
-    const c = new ConfirmCountdown(() => fired++);
+const settings = (over: object = {}) => ({ supported: true, ready: true, model: "base.en", models: [], engine: { version: "1", bytes: 1, source: "", installed: true }, editable: true, ...over });
+const speech = { warm() {}, transcribe: async () => "" };
+const as = (userAgent: string, run: () => void) => {
+  const was = Object.getOwnPropertyDescriptor(g, "navigator")!;
+  Object.defineProperty(g, "navigator", { configurable: true, value: { language: "en-US", userAgent } });
+  try { run(); } finally { Object.defineProperty(g, "navigator", was); setPc(null); }
+};
 
-    c.start(readBack);
-    mock.timers.tick(2999);
-    assert.equal(fired, 0);
-    mock.timers.tick(1);
-    assert.equal(fired, 1, "fires save after 3000 ms");
-    assert.ok(!c.active);
-
-    c.start(readBack);
-    assert.equal(c.heard("…"), false, "a wordless result doesn't cancel it");
-    assert.equal(c.heard("Saving it in a few seconds."), false, "pure echo of the read-back doesn't cancel it");
-    assert.equal(c.heard("actually make it dinner"), true, "the user's words cancel it");
-    mock.timers.tick(5000);
-    assert.equal(fired, 1);
-
-    const withNo = "Lunch with Priya, no dessert, at Pine Lake. Saving it in a few seconds.";
-    c.start(withNo);
-    assert.equal(fromUser("no", withNo), false, "a bare no could be echo by attribution alone");
-    assert.equal(c.heard("no"), true, "but it's an answer word");
-    mock.timers.tick(5000);
-    assert.equal(fired, 1);
-
-    c.start(readBack);
-    assert.equal(c.heard("Pine Lake", false), true, "once it can't be echo, any words cancel it");
-
-    c.start(readBack);
-    mock.timers.tick(2600);
-    c.pause(); // speech started
-    mock.timers.tick(1000);
-    assert.equal(fired, 1, "paused while someone may be talking");
-    assert.equal(c.remaining(), 400);
-    c.resume(); // it came to no words
-    assert.equal(c.remaining(), 1000, "resumes with at least a second");
-    mock.timers.tick(999);
-    assert.equal(fired, 1);
-    mock.timers.tick(1);
-    assert.equal(fired, 2);
-
-    // A pause that no words follow (and no end of the stretch is heard) resumes by itself.
-    c.start(readBack);
-    mock.timers.tick(2800);
-    c.pause();
-    mock.timers.tick(1499);
-    assert.equal(c.state, "paused");
-    mock.timers.tick(1);
-    assert.equal(c.state, "running");
-    mock.timers.tick(1000);
-    assert.equal(fired, 3, "it still saves");
-    c.start(readBack);
-    c.pause();
-    assert.equal(c.heard("no"), true);
-    mock.timers.tick(5000);
-    assert.equal(fired, 3, "words during the pause cancel it");
-
-    c.start(readBack);
-    mock.timers.tick(500);
-    c.pause();
-    c.resume();
-    assert.equal(c.remaining(), 2500, "resumes with what was left");
-    c.cancel();
-    mock.timers.tick(5000);
-    assert.equal(fired, 3, "cancelled (a tap, mute, the end)");
-  } finally {
-    mock.timers.reset();
-  }
+test("What listens: the browser where it can, the PC in the desktop app, and why not", () => {
+  as("Mozilla/5.0 Chrome/150.0", () => {
+    assert.equal(listensWith(), "browser");
+    assert.equal(listenProblem(), null);
+  });
+  // Electron has SpeechRecognition too, with nothing behind it.
+  as("Mozilla/5.0 Chrome/150.0 Electron/45.0", () => {
+    assert.equal(listensWith(), null, "not known yet");
+    assert.ok(listenProblem());
+    setPc({ settings: settings({ ready: false }), speech });
+    assert.equal(listensWith(), null);
+    assert.equal(needsVoiceSetup(), true, "a download away");
+    setPc({ settings: settings({ ready: false, editable: false }), speech });
+    assert.equal(needsVoiceSetup(), false, "only the PC itself downloads");
+    assert.match(listenProblem()!, /on the PC llacer runs on/);
+    setPc({ settings: settings({ ready: false, supported: false }), speech });
+    assert.match(listenProblem()!, /Windows/);
+    setPc({ settings: settings(), speech });
+    assert.equal(listensWith(), "pc");
+    assert.equal(listenProblem(), null);
+  });
 });

@@ -7,54 +7,20 @@
 //   Drag the window across the years or press play.
 // - Trace: everyone you were with in person in the days before a date, for telling them about an
 //   illness. Calls and messages are left out unless you ask for them.
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { api, PEOPLE_CIRCLES, type PeopleCircle, type PeopleEntry, type PeoplePerson, type PeopleResponse } from "./api.ts";
-import { useWidth } from "./River.tsx";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { LensHead } from "./LensHead.tsx";
+import { api, PEOPLE_CIRCLES, type PeopleCircle, type PeoplePerson, type PeopleResponse } from "./api.ts";
 import { DRIFT_SPANS, TRACE_DAYS, type PeopleMode } from "./router.ts";
+import { DAY_MS, dn, ds, model, monthDay, MONTHS, monthYear, plural, today, traceOf, traceText, YEAR, yearStart, type Model } from "./trace.ts";
+import { useWidth } from "./useWidth.ts";
 
 const CIRCLE_NAMES: Record<PeopleCircle, string> = { family: "Family", friends: "Friends", work: "Work", other: "Others" };
-const MODES: { mode: PeopleMode; label: string; hint: string }[] = [
-  { mode: "threads", label: "Threads", hint: "Who was there, and when" },
-  { mode: "drift", label: "Drift", hint: "Who was close, and how that changed" },
-  { mode: "trace", label: "Trace", hint: "Who you were with before a day" },
+const MODES: { mode: PeopleMode; label: string; title: string; hint: string }[] = [
+  { mode: "threads", label: "Threads", title: "Who was there", hint: "Who was there, and when" },
+  { mode: "drift", label: "Drift", title: "Who was close", hint: "Who was close, and how that changed" },
+  { mode: "trace", label: "Trace", title: "Who you were with", hint: "Who you were with before a day" },
 ];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const DAY_MS = 86_400_000;
-const YEAR = 365.25;
-
-/** Days since 1970 for a YYYY-MM-DD date, and back. */
-const dn = (d: string) => { const [y, m = 1, dd = 1] = d.split("-").map(Number); return Date.UTC(y, m - 1, dd) / DAY_MS; };
-const ds = (n: number) => new Date(Math.round(n) * DAY_MS).toISOString().slice(0, 10);
-const yearStart = (y: number) => Date.UTC(y, 0, 1) / DAY_MS;
-function today(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-const monthYear = (n: number) => { const d = new Date(n * DAY_MS); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
-const monthDay = (n: number) => { const d = new Date(n * DAY_MS); return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`; };
 const color = (c: PeopleCircle) => `var(--c-${c})`;
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** Everything the three views share, worked out once per load. */
-interface Model {
-  data: PeopleResponse;
-  person: Map<string, PeoplePerson>;
-  /** Each person's entries, oldest first. */
-  of: Map<string, PeopleEntry[]>;
-  /** The first entry's day, and today (or the last entry, if that's later). */
-  t0: number;
-  t1: number;
-}
-
-function model(data: PeopleResponse): Model {
-  const of = new Map<string, PeopleEntry[]>(data.people.map((p) => [p.slug, []]));
-  for (const e of data.entries) for (const s of e.people) of.get(s)?.push(e);
-  const now = dn(today());
-  const first = data.entries.length ? dn(data.entries[0].date) : now - YEAR;
-  const last = data.entries.length ? dn(data.entries[data.entries.length - 1].date) : now;
-  return { data, person: new Map(data.people.map((p) => [p.slug, p])), of, t0: first, t1: Math.max(now, last) };
-}
-
 /** The busiest `n` people (and the selected one), grouped by circle, busiest first in each. */
 function pick(people: PeoplePerson[], n: number, selected?: string): PeoplePerson[] {
   const top = [...people].sort((a, b) => b.entries - a.entries).slice(0, n);
@@ -92,29 +58,33 @@ export function People({ reloadKey, mode, at, span, days, selected, onView, onSe
     return c;
   }, [data]);
 
-  let body;
-  if (error) body = <div className="banner err">Couldn't load people: {error}</div>;
-  else if (!m) body = <div className="skel" style={{ height: 320 }} />;
-  else if (!m.data.people.length) body = <p className="ex-hint muted">No one is in your journal yet. Once entries name people, you'll see them here over time.</p>;
-  else if (mode === "threads") body = <Threads m={m} selected={selected} onSelect={onSelect} onEntry={onEntry} />;
-  else if (mode === "trace") body = <Trace m={m} at={at} days={days ?? 14} selected={selected} onSelect={onSelect} onEntry={onEntry} onView={onView} />;
-  else body = <Drift m={m} at={at} span={span ?? 2} selected={selected} onSelect={onSelect} onView={onView} />;
-
-  return (
-    <div className="people">
-      <div className="pp-top">
+  /** The header, over what the mode shows (each knows its own dates). */
+  const head = (over?: string) => (
+    <>
+      <LensHead title={MODES.find((x) => x.mode === mode)!.title} over={over}>
         <div className="seg" role="group" aria-label="View">
           {MODES.map((x) => (
             <button key={x.mode} type="button" aria-pressed={mode === x.mode} title={x.hint} onClick={() => onView({ mode: x.mode })}>{x.label}</button>
           ))}
         </div>
-        <span className="pp-q">{MODES.find((x) => x.mode === mode)!.hint}</span>
-        <div className="pp-legend" aria-label="Circles">
-          {PEOPLE_CIRCLES.filter((c) => counts[c]).map((c) => (
-            <span key={c} style={{ "--c": color(c) } as CSSProperties}><i />{CIRCLE_NAMES[c]} <b>{counts[c]}</b></span>
-          ))}
-        </div>
+      </LensHead>
+      <div className="pp-legend" aria-label="Circles">
+        {PEOPLE_CIRCLES.filter((c) => counts[c]).map((c) => (
+          <span key={c} style={{ "--c": color(c) } as CSSProperties}><i />{CIRCLE_NAMES[c]} <b>{counts[c]}</b></span>
+        ))}
       </div>
+    </>
+  );
+  let body;
+  if (error) body = <>{head()}<div className="banner err">Couldn't load people: {error}</div></>;
+  else if (!m) body = <>{head()}<div className="skel" style={{ height: 320 }} /></>;
+  else if (!m.data.people.length) body = <>{head()}<p className="ex-hint muted">No one is in your journal yet. Once entries name people, you'll see them here over time.</p></>;
+  else if (mode === "threads") body = <Threads m={m} head={head} selected={selected} onSelect={onSelect} onEntry={onEntry} />;
+  else if (mode === "trace") body = <Trace m={m} head={head} at={at} days={days ?? 14} selected={selected} onSelect={onSelect} onEntry={onEntry} onView={onView} />;
+  else body = <Drift m={m} head={head} at={at} span={span ?? 2} selected={selected} onSelect={onSelect} onView={onView} />;
+
+  return (
+    <div className="people">
       {body}
       {data && data.hidden_private > 0 && (
         <div className="banner lock">◌ {plural(data.hidden_private, "private entry", "private entries")} aren't counted while locked. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>
@@ -129,7 +99,7 @@ export function People({ reloadKey, mode, at, span, days, selected, onView, onSe
 const LANE = 30, HEAD = 22, LABEL_W = 132, AXIS = 26;
 const THREAD_ZOOMS = [1, 2, 4, 8, 16];
 
-function Threads({ m, selected, onSelect, onEntry }: { m: Model; selected?: string; onSelect(slug: string): void; onEntry(id: string): void }) {
+function Threads({ m, head, selected, onSelect, onEntry }: { m: Model; head(over: string): ReactNode; selected?: string; onSelect(slug: string): void; onEntry(id: string): void }) {
   const [ref, w] = useWidth<HTMLDivElement>();
   const [zoom, setZoom] = useState(1);
   const [all, setAll] = useState(false);
@@ -198,8 +168,9 @@ function Threads({ m, selected, onSelect, onEntry }: { m: Model; selected?: stri
 
   return (
     <div className="pp-threads">
+      {head(`${monthYear(m.t0)} to ${monthYear(m.t1)}`)}
       <div className="pp-tools">
-        <div className="zoom" role="group" aria-label="Zoom">
+        <div className="seg" role="group" aria-label="Zoom">
           {THREAD_ZOOMS.map((z) => <button key={z} type="button" aria-pressed={zoom === z} onClick={() => setZoom(z)}>{z === 1 ? "All" : `${z}×`}</button>)}
         </div>
         {m.data.people.length > 30 && (
@@ -302,8 +273,8 @@ function snapshot(m: Model, people: PeoplePerson[], angle: Map<string, number>, 
   return at;
 }
 
-function Drift({ m, at, span, selected, onSelect, onView }: {
-  m: Model; at?: string; span: number; selected?: string;
+function Drift({ m, head, at, span, selected, onSelect, onView }: {
+  m: Model; head(over: string): ReactNode; at?: string; span: number; selected?: string;
   onSelect(slug: string): void; onView(v: { at?: string; span?: number }, replace?: boolean): void;
 }) {
   const len = span * YEAR;
@@ -378,6 +349,7 @@ function Drift({ m, at, span, selected, onSelect, onView }: {
 
   return (
     <div className="pp-drift">
+      {head(`${monthYear(end - len)} to ${monthYear(end)}`)}
       <div className="pp-stage">
         <svg viewBox="0 0 740 570" className="pp-sky" role="img" aria-label={`People nearer the center the more entries they're in from ${monthYear(end - len)} to ${monthYear(end)}`}>
           {[R_NEAR, (R_NEAR + R_FAR) / 2, R_FAR].map((r) => <circle key={r} className="pp-guide" cx={CX} cy={CY} r={r} />)}
@@ -421,8 +393,7 @@ function Drift({ m, at, span, selected, onSelect, onView }: {
       </div>
       <div className="pp-tools">
         <button type="button" className="pill-btn pp-play" onClick={play} aria-label={playing ? "Pause" : "Play through the years"}>{playing ? "❚❚" : "▶"}</button>
-        <span className="pp-win">{monthYear(end - len)} – {monthYear(end)}</span>
-        <div className="zoom" role="group" aria-label="Window">
+        <div className="seg" role="group" aria-label="Window">
           {DRIFT_SPANS.map((n) => <button key={n} type="button" aria-pressed={span === n} onClick={() => onView({ span: n, at: ds(end) }, true)}>{n} yr</button>)}
         </div>
       </div>
@@ -493,10 +464,8 @@ function Scrubber({ m, end, len, onMove, onDone }: { m: Model; end: number; len:
 
 // ---------------------------------------------------------------- Trace
 
-interface Contact { slug: string; n: number; last: number; places: Set<string>; group: number; remote: number }
-
-function Trace({ m, at, days, selected, onSelect, onEntry, onView }: {
-  m: Model; at?: string; days: number; selected?: string;
+function Trace({ m, head, at, days, selected, onSelect, onEntry, onView }: {
+  m: Model; head(over: string): ReactNode; at?: string; days: number; selected?: string;
   onSelect(slug: string): void; onEntry(id: string): void; onView(v: { at?: string; days?: number }, replace?: boolean): void;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
@@ -505,27 +474,7 @@ function Trace({ m, at, days, selected, onSelect, onEntry, onView }: {
   const day = at && /^\d{4}-\d{2}-\d{2}$/.test(at) ? at : today();
   const last = dn(day), first = last - days + 1;
 
-  const t = useMemo(() => {
-    const hits: PeopleEntry[] = [], maybe: PeopleEntry[] = [];
-    for (const e of m.data.entries) {
-      const a = dn(e.date);
-      if (e.fuzzy) { if (a <= last && dn(e.end ?? e.date) >= first) maybe.push(e); }
-      else if (a >= first && a <= last) hits.push(e);
-    }
-    const counted = hits.filter((e) => calls || !e.remote);
-    const contacts = new Map<string, Contact>();
-    for (const e of counted) for (const s of e.people) {
-      const c = contacts.get(s) ?? { slug: s, n: 0, last: 0, places: new Set<string>(), group: 0, remote: 0 };
-      if (e.remote) c.remote++; else c.n++;
-      c.last = Math.max(c.last, dn(e.date));
-      if (e.place && !e.remote) c.places.add(e.place);
-      c.group = Math.max(c.group, e.people.length);
-      contacts.set(s, c);
-    }
-    const list = [...contacts.values()].sort((a, b) => b.last - a.last || b.n - a.n);
-    const callsOnly = [...new Set(hits.filter((e) => e.remote && !calls).flatMap((e) => e.people))].filter((s) => !contacts.has(s));
-    return { hits, maybe, list, callsOnly, remote: hits.filter((e) => e.remote).length };
-  }, [m, first, last, calls]);
+  const t = useMemo(() => traceOf(m, first, last, calls), [m, first, last, calls]);
 
   const rows = [...t.list.map((c) => c.slug), ...t.callsOnly];
   const ROW = 34, TOP = 28, LW = 140, W = Math.max(560, width || 860);
@@ -535,22 +484,18 @@ function Trace({ m, at, days, selected, onSelect, onEntry, onView }: {
   const near = selected ? new Set([selected, ...t.hits.filter((e) => e.people.includes(selected)).flatMap((e) => e.people)]) : null;
 
   const copy = async () => {
-    const text = t.list.map((c) => {
-      const p = m.person.get(c.slug)!;
-      const where = c.places.size ? ` at ${[...c.places].join(", ")}` : "";
-      return `${p.title}: last ${monthDay(c.last)} (${plural(c.n + c.remote, "time")}${where})`;
-    }).join("\n");
-    try { await navigator.clipboard.writeText(`With me in the ${days} days up to ${monthDay(last)}:\n${text}`); setCopied("Copied"); }
+    try { await navigator.clipboard.writeText(traceText(m, t, days, last)); setCopied("Copied"); }
     catch { setCopied("Couldn't copy"); }
     setTimeout(() => setCopied(""), 2000);
   };
 
   return (
     <div className="pp-trace">
+      {head(`${monthDay(first)} to ${monthDay(last)}`)}
       <div className="pp-tools">
         <label className="pp-eyebrow" htmlFor="pp-day">Look back from</label>
         <input id="pp-day" type="date" className="pp-date" value={day} max={today()} onChange={(e) => e.target.value && onView({ at: e.target.value }, true)} />
-        <div className="zoom" role="group" aria-label="Days">
+        <div className="seg" role="group" aria-label="Days">
           {TRACE_DAYS.map((n) => <button key={n} type="button" aria-pressed={days === n} onClick={() => onView({ days: n, at: day }, true)}>{n} days</button>)}
         </div>
         <label className="pp-check"><input type="checkbox" checked={calls} onChange={(e) => setCalls(e.target.checked)} /> Count calls and messages</label>

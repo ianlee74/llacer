@@ -6,10 +6,14 @@ server, console window or scheduled task.
 
 - **Tray.** Closing the window hides it: the server keeps running, so your phone and other
   devices keep reaching llacer. The tray menu has Open llacer, Journal now, Add a phone…, Unlock…, Lock, Start
-  at sign-in, Open in browser, Show log and Quit llacer.
+  at sign-in, Open in browser, Settings…, About and updates…, Show log and Quit llacer.
+- **The window** opens where it was, at the size it was (`window.json`), if that screen is still
+  there. Alt or F10 opens the menu (File, Edit, View, Window, Help); Ctrl + T starts a new chat and
+  Ctrl + , opens Settings, a window of its own (one at most, with its own remembered place). What's changed there shows in
+  the main window at once. Right-click has cut, copy and paste, spelling, and a link's own items.
 - **Quit stops the server cleanly**: the vaults and their indexes are closed before the app
   exits. So do Windows signing out or shutting down, and `llacer.exe --quit`.
-- **Start at sign-in** (installed app only) starts it in the tray. Turning it on offers to remove
+- **Start at sign-in** (installed app only; also in Settings → General) starts it in the tray. Turning it on offers to remove
   the `llacer` scheduled task from `llacer service install`, which would otherwise fight it for
   the port.
 - **Journal nudges** are native notifications; clicking one opens the check-in.
@@ -20,8 +24,8 @@ server, console window or scheduled task.
 
 Settings, the vaults and passkeys are the same as `llacer serve`'s (the app folder,
 `~\.llacer` on Windows). The app's own files are in `~\.llacer\desktop`: `llacer.log` (the
-server's output; the previous run's is `llacer.log.1`) and `profile\` (the window's sign-in
-cookie and cache).
+server's output; the previous run's is `llacer.log.1`), `window.json` and `settings-window.json` (where the windows were) and
+`profile\` (the window's sign-in cookie and cache).
 
 ## From the checkout
 
@@ -51,7 +55,7 @@ administrator), unsigned for now, so Windows SmartScreen asks before the first r
 ## Updates
 
 The installed Windows app asks GitHub for the latest release a minute after it starts and then once
-a day (the checkbox in **Settings → About** turns that off). A newer one puts a dot on the gear.
+a day (the checkbox in **Settings → About and updates** turns that off). A newer one puts a dot on the gear.
 Nothing is installed until you press **Update and restart**: llacer downloads the installer, checks
 it against the SHA-256 GitHub lists, closes the vaults, installs silently and opens again.
 
@@ -84,9 +88,10 @@ be updated by hand once, with the installer from the Releases page.
   hasn't been tried.
 
 
-**Voice input** uses the browser's speech recognition, which Electron doesn't include: the
-microphone button won't transcribe in the app's window. Use the tray's *Open in
-browser* (Chrome or Edge) to talk to llacer; replies are still read aloud in the app.
+**Voice input** is turned into text on this PC by Whisper, since Electron has no speech service of
+its own. The first use of the microphone opens Settings → Voice, which downloads it (about 70 MB,
+Windows x64 only so far). It isn't in the installer. See
+[the decision](../docs/decisions/design-d4-voice.md).
 
 `Start llacer.cmd` follows `origin/main`: it pulls merged pull requests every minute and
 restarts. The installed app runs the code it was built from, so a merged change reaches it with the

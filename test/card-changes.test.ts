@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cardChanges, CARD_CHANGES, saveMessage, withCardChanges } from "../src/shared/card-changes.ts";
 import { parseParts } from "../src/shared/private-parts.ts";
-import { systemPrompt } from "../src/agent/prompts.ts";
+import { GUIDES } from "../src/agent/prompts.ts";
 
 const DRAFT = `# Lunch\n\nLunch with Jane. <private suggested="your health">My knee hurt.</private> Then <private suggested="Jane's job">Jane quit.</private>`;
 const parts = parseParts(DRAFT);
@@ -27,8 +27,8 @@ test("card changes: a typed reply carries the card's changes after it", () => {
     `It was Tuesday\n\n${CARD_CHANGES}\n\nPrivacy changes:\n- Make part 1 public: “My knee hurt.”`);
 });
 
-test("card changes: the prompt keeps them in the next draft", () => {
-  const p = systemPrompt();
+test("card changes: the drafts guide keeps them in the next draft", () => {
+  const p = GUIDES.drafts();
   assert.ok(p.includes(`"${CARD_CHANGES}"`));
   assert.match(p, /never suggest a part the user made public again/);
 });

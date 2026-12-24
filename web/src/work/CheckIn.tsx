@@ -1,10 +1,11 @@
 // The daily check-in (journal-today) on Today: a conversation with llacer in Today's side panel,
 // beside the journal it writes into. The journal nudge, its toast and "Check in with llacer" open
-// it. It's an ordinary conversation, so it's in Converse's history too ("Open in Converse"). A
+// it. It's an ordinary conversation, so it's in the Assistant's history too ("Open in Assistant"). A
 // flagged entry's ⚑ opens a talk about it in the same panel.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Opening } from "../api.ts";
 import { useChat, type Reply } from "../chat.ts";
+import { useJournal } from "../journal.ts";
 import { Message } from "../Message.tsx";
 import { ReplyBox } from "./ReplyBox.tsx";
 import { waitsForAnswer } from "./waiting.ts";
@@ -41,7 +42,7 @@ export const newCheckIn = (id: string): OpenCheckIn => ({ id, date: today(), see
 /** A talk about a flagged entry, in the same panel, opening with its flags (nothing is sent until the user answers). */
 export const newDiscussion = (id: string, opening: Opening, title: string): OpenCheckIn => ({ id, date: today(), title, opening, fresh: true });
 
-export function CheckIn({ id, seed, title, opening, fresh, unlockedNow, onUnlock, onSignedOut, onTurnDone, onConverse, onClose }: {
+export function CheckIn({ id, seed, title, opening, fresh, unlockedNow, onUnlock, onSignedOut, onTurnDone, onAssistant, onClose }: {
   /** The check-in's conversation. */
   id: string;
   /** The heading, for a talk about a flagged entry (default: the check-in's). */
@@ -55,9 +56,10 @@ export function CheckIn({ id, seed, title, opening, fresh, unlockedNow, onUnlock
   unlockedNow: boolean; onUnlock(): void; onSignedOut(): void;
   /** A reply finished: the journal may have changed. */
   onTurnDone(): void;
-  onConverse(): void; onClose(): void;
+  onAssistant(): void; onClose(): void;
 }) {
-  const chat = useChat({ id, remember: false, onSignedOut, onTurnDone, opening });
+  const journal = useJournal();
+  const chat = useChat({ id, remember: false, onSignedOut, onTurnDone: () => { onTurnDone(); journal.refresh(); }, onChange: journal.noted, opening });
   const [placeholder, setPlaceholder] = useState("Answer llacer…");
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -87,8 +89,8 @@ export function CheckIn({ id, seed, title, opening, fresh, unlockedNow, onUnlock
     <div className="checkin-panel">
       <div className="fhead">
         <span className="ttl">{title ?? "Check-in with llacer"}</span>
-        <button type="button" className="pill-btn" onClick={onConverse} title="Carry on in Converse">Open in Converse</button>
-        <button type="button" className="bicon" aria-label="Close the check-in" title="Close (it stays in Converse's history)" onClick={onClose}>✕</button>
+        <button type="button" className="pill-btn" onClick={onAssistant} title="Carry on in the assistant">Open in Assistant</button>
+        <button type="button" className="bicon" aria-label="Close the check-in" title="Close (it stays in the assistant's history)" onClick={onClose}>✕</button>
       </div>
       <div className="review">
         <div className="rv-log" ref={log} aria-live="polite">

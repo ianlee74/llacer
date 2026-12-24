@@ -46,7 +46,7 @@ export interface MessagesClient {
 }
 
 export interface ApiEngineOptions {
-  /** Default: $ANTHROPIC_API_KEY, else the key saved in Settings → AI. Without one the engine reports itself unavailable. */
+  /** Default: $ANTHROPIC_API_KEY, else the key saved in Settings → Assistant. Without one the engine reports itself unavailable. */
   apiKey?: string;
   /** Default: $LLACER_API_MODEL, else claude-sonnet-5-5. */
   model?: string;
@@ -72,6 +72,8 @@ interface Conversation {
   tools: BetaToolUnion[];
   /** What the chat may use the web for. Unless "none", the server's web tools are among `tools`. */
   web: WebScope;
+  /** A research job's own prompt, instead of the chat's. */
+  prompt?: string;
   history: BetaMessageParam[];
   idle?: NodeJS.Timeout;
 }
@@ -88,7 +90,7 @@ interface Turn {
   web: Map<string, WebTool>;
 }
 
-/** The model and effort from the options, the environment or Settings → AI (config.json), checked. */
+/** The model and effort from the options, the environment or Settings → Assistant (config.json), checked. */
 export function apiSettings(opts: { model?: string; effort?: string } = {}, env: NodeJS.ProcessEnv = process.env, config: AppConfig = env === process.env ? readAppConfig() : {}): { model: string; effort: ApiEffort } {
   const model = (opts.model ?? env.LLACER_API_MODEL ?? "").trim() || config.api_model || DEFAULT_API_MODEL;
   const effort = (opts.effort ?? env.LLACER_API_EFFORT ?? "").trim().toLowerCase() || API_EFFORTS.find((e) => e === config.api_effort) || DEFAULT_API_EFFORT;
@@ -116,7 +118,7 @@ export class ApiEngine implements Engine {
     this.opts = { ...opts, idleMs: opts.idleMs ?? 15 * 60_000, maxRequests: opts.maxRequests ?? 25 };
   }
 
-  /** Settings → AI changed: the model and effort for new conversations, and the key for all of them. */
+  /** Settings → Assistant changed: the model and effort for new conversations, and the key for all of them. */
   reload(): void {
     Object.assign(this, apiSettings(this.opts));
     if (this.opts.apiKey !== undefined || this.opts.client) return;
@@ -145,6 +147,7 @@ export class ApiEngine implements Engine {
   }
 
   async run(job: EngineJob, emit: (e: JobEvent) => void, signal: AbortSignal): Promise<void> {
+    if (job.research?.connector) throw new Error("Gmail and Google Calendar can only be read through Claude Code, not with an API key.");
     const started = Date.now();
     const conv = await this.conversation(job, signal);
     clearTimeout(conv.idle);
@@ -184,7 +187,8 @@ export class ApiEngine implements Engine {
       if (tally.usage.requests) emit({ t: "usage", usage: tally.usage });
       throw signal.aborted ? new Error("Stopped.") : new Error(describe(err));
     } finally {
-      if (this.conversations.get(job.conversation) === conv) {
+      if (job.research) this.close(job.conversation); // one message, and nothing kept
+      else if (this.conversations.get(job.conversation) === conv) {
         conv.idle = setTimeout(() => this.close(job.conversation), this.opts.idleMs);
         conv.idle.unref();
       }
@@ -195,7 +199,7 @@ export class ApiEngine implements Engine {
   private async request(conv: Conversation, emit: (e: JobEvent) => void, signal: AbortSignal, turn: Turn): Promise<BetaMessage> {
     // Haiku has no server-side fallback (the parameter is pointless there).
     const fallbacks = /^claude-haiku-/.test(conv.model) ? {} : { fallbacks: "default" as const, betas: [FALLBACK_BETA] };
-    const system: BetaTextBlockParam[] = [{ type: "text", text: systemPrompt({ web: conv.web }), cache_control: { type: "ephemeral" } }];
+    const system: BetaTextBlockParam[] = [{ type: "text", text: conv.prompt ?? systemPrompt({ web: conv.web }), cache_control: { type: "ephemeral" } }];
     const stream = this.sdk().beta.messages.stream({
       model: conv.model,
       max_tokens: MAX_TOKENS,
@@ -275,9 +279,9 @@ export class ApiEngine implements Engine {
       return existing;
     }
     const { tools } = await mcp.listTools(undefined, { signal });
-    const web = webFor("api");
+    const web = job.research ? "none" : webFor("api");
     const conv: Conversation = {
-      token: job.mcp.token, model: this.model, effort: this.effort, mcp, history: [], web,
+      token: job.mcp.token, model: this.model, effort: this.effort, mcp, history: [], web, prompt: job.research?.prompt,
       tools: [...(web !== "none" ? webTools(this.model) : []), ...tools.map((t, i): BetaTool => ({
         name: t.name,
         description: t.description ?? "",
@@ -345,9 +349,9 @@ export function webTools(model: string): BetaToolUnion[] {
 
 /** The SDK's errors, said plainly. */
 function describe(err: any): string {
-  if (err instanceof Anthropic.AuthenticationError) return "The Claude API rejected ANTHROPIC_API_KEY (401). Check the key in Settings → AI, or restart llacer after changing the variable.";
+  if (err instanceof Anthropic.AuthenticationError) return "The Claude API rejected ANTHROPIC_API_KEY (401). Check the key in Settings → Assistant, or restart llacer after changing the variable.";
   if (err instanceof Anthropic.PermissionDeniedError) return `The API key can't use this model (403): ${err.message}`;
-  if (err instanceof Anthropic.NotFoundError) return `The Claude API doesn't know this model (404). Check it in Settings → AI (or LLACER_API_MODEL). ${err.message}`;
+  if (err instanceof Anthropic.NotFoundError) return `The Claude API doesn't know this model (404). Check it in Settings → Assistant (or LLACER_API_MODEL). ${err.message}`;
   if (err instanceof Anthropic.RateLimitError) return "The Claude API is rate limiting this key (429). Wait a minute and try again.";
   if (err instanceof Anthropic.APIConnectionError) return `Can't reach the Claude API: ${err.message}`;
   if (err instanceof Anthropic.APIError) return `Claude API error${err.status ? ` (${err.status})` : ""}: ${err.message}`;

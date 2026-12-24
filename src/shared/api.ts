@@ -9,6 +9,24 @@ export interface VaultRef {
   /** Topic type (people, places…) or to-do type (question, task, gap). */
   type?: string;
   private?: boolean;
+  /** An entry's facts for its card in the chat. Absent in turns from before cards (GET /api/refs has them). */
+  card?: EntryFacts;
+}
+
+/** What an entry's card in the chat shows besides its title. */
+export interface EntryFacts {
+  /** The entry's type (event, idea, reflection…); none for a plain note. */
+  type?: string;
+  /** When it happened, and when it was written. */
+  occurred: string;
+  precision?: string;
+  created: string;
+  /** Titles of the people and things it's linked to. */
+  links?: string[];
+  /** How many parts of its text are private. */
+  parts?: number;
+  /** This call added to an entry that was already there: the addendum, and how it starts. */
+  added?: { at: string; text?: string };
 }
 
 /**
@@ -206,6 +224,27 @@ export interface AiSettings extends Record<AiField, AiSetting> {
 /** null: back to the default (or, for the key, forget it). */
 export type AiSettingsPatch = Partial<Record<AiField | "api_key", string | null>>;
 
+/** GET /api/settings/reminders: when the journal nudge comes (src/server/nudges.ts). */
+export interface ReminderSettings {
+  /** Hours without an entry; null: never. */
+  hours: number | null;
+  /** "env" wins over Settings, so it's fixed there. */
+  source: "env" | "saved" | "default";
+  variable: string;
+  /** This PC only. */
+  editable: boolean;
+}
+
+/** GET /api/startup (this PC only): whether llacer starts when the user signs in to the computer. */
+export interface StartupSettings {
+  /** Only the installed desktop app can. */
+  available: boolean;
+  on: boolean;
+}
+
+/** GET /api/passkeys (this PC only): the devices that can sign in, by their passkeys' names. */
+export interface DevicesResponse { devices: { name: string; created: string; last_used?: string }[] }
+
 /** This copy of llacer and its updates (src/server/updates.ts). */
 export interface AboutResponse {
   /** "0.2.0"; for a copy run from source, what git describes ("0.1.9-3-g5178729"), when it can. */
@@ -228,6 +267,26 @@ export interface AboutResponse {
   editable: boolean;
 }
 
+/** Settings → Voice: transcribing on the PC llacer runs on, with Whisper (src/server/voice.ts). */
+export interface VoiceSettings {
+  /** This PC can run it. */
+  supported: boolean;
+  /** Downloaded, and ready for speech. */
+  ready: boolean;
+  /** The model in use. */
+  model: string | null;
+  models: VoiceModel[];
+  /** The program that runs the models. */
+  engine: { version: string; bytes: number; source: string; installed: boolean };
+  /** `progress`: 0 to 1. `checking`: it's here, and being started for the first time. */
+  downloading?: { model: string; progress: number; checking: boolean };
+  error?: string;
+  /** This browser is on that PC, so it may change these. */
+  editable: boolean;
+}
+
+export interface VoiceModel { id: string; name: string; note: string; bytes: number; english: boolean; installed: boolean; recommended: boolean; source: string }
+
 export interface ContextResponse {
   /** A newer version of llacer is out (this PC only). */
   update?: string;
@@ -241,6 +300,8 @@ export interface ContextResponse {
   access: Access;
   /** Active nudges (src/server/nudges.ts): at most one of each kind. */
   nudges: Nudge[];
+  /** On the PC itself: how many of research's finds wait for the user (private ones only while unlocked). */
+  research?: { waiting: number };
   /** Every registered vault; counts and topics above are across the selected ones. */
   vaults?: VaultStatus[];
   default_vault?: string;
@@ -381,7 +442,9 @@ export interface Suggestion {
 /** Titles and types for `llacer:` links, so chips get their topic type's color. */
 export interface RefsResponse {
   topics: Record<string, { title: string; type: string }>;
-  entries: Record<string, { title: string; occurred: string; private?: boolean }>;
+  entries: Record<string, { title: string; occurred: string; private?: boolean; card?: EntryFacts; /** Its addenda still there. */ addenda?: string[] }>;
+  /** The entries asked for that aren't in any vault (any more). */
+  gone?: string[];
 }
 
 /** A quick look at what a chip points to. */
@@ -402,6 +465,15 @@ export interface UnlockRequest {
   /** The vault passphrase, typed into the web app's unlock dialog. Without it, the passphrase page opens on the PC. */
   passphrase?: string;
 }
+
+/**
+ * What a turn waits behind: the worker runs each lane's turns separately (LANES in
+ * src/agent/worker.ts says how many at once), so none holds up another. `chat`: a conversation the
+ * user is having. `background`: llacer's own reviews of what was just saved (src/server/tagging.ts).
+ * `research`: going through the user's sources (src/server/research.ts).
+ */
+export const LANE_NAMES = ["chat", "background", "research"] as const;
+export type Lane = (typeof LANE_NAMES)[number];
 
 export interface JobCreated {
   id: string;
@@ -456,7 +528,7 @@ export interface ConversationDoc {
 /** What to do when Claude Code isn't available (the router's error, and the chat after a "no" to API credits). */
 export const FIX_CLAUDE_CODE = [
   "To use your Claude subscription, install Claude Code (https://claude.com/claude-code), run `claude` in a terminal and sign in with /login, then send the message again. If it's installed somewhere else, start `llacer serve --claude <path>`.",
-  "Or add an API key in Settings → AI (or set ANTHROPIC_API_KEY before starting llacer) to use API credits instead; llacer asks before using them.",
+  "Or add an API key in Settings → Assistant (or set ANTHROPIC_API_KEY before starting llacer) to use API credits instead; llacer asks before using them.",
 ].join("\n\n");
 
 /** State-changing API calls must carry this header (on top of the SameSite cookie). */
@@ -544,6 +616,16 @@ export interface RiverYearResponse {
   items: ExploreItem[];
   /** All the year's items (`items` is capped). */
   total: number;
+  hidden_private: number;
+}
+
+/** A year of the time spine: how many entries each month has (January first), and the ones known only to the year or coarser. */
+export interface SpineYear { year: number; months: number[]; undated: number }
+
+/** GET /api/explore/spine: entries per month over the whole timeline, through this year; empty with no entries. */
+export interface SpineResponse {
+  years: SpineYear[];
+  /** Private entries left out because the private tier is locked. */
   hidden_private: number;
 }
 
@@ -1002,6 +1084,8 @@ export interface WorkEntry {
   id: string;
   title: string;
   occurred: string;
+  /** When it was written (absent from an older server). */
+  created?: string;
   end?: string;
   type?: string;
   project?: string;
@@ -1123,7 +1207,7 @@ export interface DayMoment {
   /** Where it came from: a moment, an event, or the whole entry (not picked apart yet). */
   from: "moment" | "event" | "entry";
   /** The entry it's in. */
-  entry: { id: string; title: string; occurred: string; private?: boolean; /** Its private parts hidden while locked. */ hidden_parts?: number };
+  entry: { id: string; title: string; occurred: string; /** When it was written (absent from an older server). */ created?: string; private?: boolean; /** Its private parts hidden while locked. */ hidden_parts?: number };
   vault?: string;
 }
 
@@ -1140,7 +1224,10 @@ export interface UnsplitEntry {
 /** GET /api/work/today?date=&scope=work|all (Work: work to-dos only; Today: all of them) */
 export interface TodayResponse {
   date: string;
-  /** That day's entries, oldest first, with their text. */
+  /**
+   * That day's entries, oldest first, with their text. scope=all: also the ones the user wrote
+   * that day about another day (their `occurred`).
+   */
   entries: WorkEntry[];
   drafts: WorkDraft[];
   reminders: Reminder[];
@@ -1152,6 +1239,11 @@ export interface TodayResponse {
   later: WorkTodo[];
   /** The private tier is locked: private entries aren't shown. */
   locked: boolean;
+  /**
+   * While locked: the day has private entries. Only ever yes or no, never how many, when or what
+   * (the one exception in CONTRIBUTING.md's rule). False while unlocked: they're in `entries`.
+   */
+  has_private: boolean;
   /** What happened that day, from entries written then or later, in time order. */
   moments: DayMoment[];
   /** Entries that may tell of the day but aren't picked apart yet (their moments above are a stand-in). */
@@ -1530,3 +1622,111 @@ export interface PlanInputBody {
 
 /** POST /api/health/plans/check: done, skipped, or null to undo. */
 export interface PlanCheckBody { plan: string; day: string; slot: string; status: "done" | "skipped" | null }
+
+// --- Research (src/server/research.ts): this PC only -----------------------------------------
+
+export const CONNECTOR_IDS = ["gmail", "calendar"] as const;
+/** Sources read through the signed-in Claude account's connectors. */
+export type ConnectorId = (typeof CONNECTOR_IDS)[number];
+export const RESEARCH_SOURCES = [...CONNECTOR_IDS, "git", "photos", "files", "contacts"] as const;
+export type ResearchSourceId = (typeof RESEARCH_SOURCES)[number];
+
+/** nightly: once a night, at `at`. idle: about hourly, while nobody is using Claude or llacer. */
+export const RESEARCH_SCHEDULES = ["manual", "nightly", "idle"] as const;
+export type ResearchSchedule = (typeof RESEARCH_SCHEDULES)[number];
+
+export interface ResearchSource {
+  id: ResearchSourceId;
+  /** Read through Claude's connectors, not from this PC. */
+  connector?: true;
+  on: boolean;
+  /** Folders on this PC the user added (vCard exports: files too). Nothing else is ever scanned. */
+  folders: string[];
+  scanning?: true;
+  /** Why it isn't being read: it can't be, or the last try failed. */
+  problem?: string;
+  /** How many of its items have been reviewed, ever. */
+  reviewed: number;
+  /** The last time something of it was reviewed. */
+  last?: string;
+  /** How far back it has been reviewed (YYYY-MM-DD). */
+  reached?: string;
+  /** Nothing older is left. */
+  finished?: true;
+}
+
+/** Something research found: an entry it made. */
+export interface ResearchFinding {
+  id: string;
+  title: string;
+  occurred: string;
+  private?: true;
+  facts: EntryFacts;
+  excerpt?: string;
+  /** "3 emails", "1 day of commits": what it comes from. */
+  from?: string;
+  confidence?: number;
+  /** While it waits: what research asks. */
+  question?: string;
+  /** Why it waits whatever its confidence. */
+  held?: string;
+}
+
+export interface ResearchRunSummary {
+  started: string;
+  ended: string;
+  added: number;
+  asked: number;
+  skipped: number;
+  /** Why it ended before going through everything. */
+  stopped?: string;
+  /** It ended because something went wrong. */
+  failed?: true;
+}
+
+export interface ResearchView {
+  /** Why research can't run at all here (the default vault is on another computer, no Claude…). */
+  unavailable?: string;
+  state: "running" | "paused" | "idle";
+  /** What it's on now: "Reading your photos". */
+  now?: string;
+  progress?: { done: number; total?: number; unit: string };
+  /** A scheduled run that's due but waiting: why. */
+  waiting_for?: string;
+  /** This run so far. */
+  run?: Omit<ResearchRunSummary, "ended">;
+  last?: ResearchRunSummary;
+  schedule: ResearchSchedule;
+  /** HH:MM, for nightly. */
+  at: string;
+  line: { line: number; tune: boolean; reason: string };
+  /** Waiting for the user, newest first; `ask_total` counts them all. */
+  ask: ResearchFinding[];
+  ask_total: number;
+  /** Added by itself: the newest, and what came within a day before it. */
+  added: ResearchFinding[];
+  added_total: number;
+  /** The vault is locked, so private finds (if there are any) aren't shown. */
+  locked: boolean;
+  sources: ResearchSource[];
+  model?: string;
+  effort?: string;
+  /** Use API credits when Claude Code isn't available (never for connectors). */
+  use_api: boolean;
+  /** Only the API key is there: Gmail and Calendar can't be read. */
+  api_only?: true;
+  /** The desktop app can show a folder picker. */
+  can_pick: boolean;
+}
+
+/** PATCH /api/research: what it names changes. */
+export interface ResearchPatch {
+  schedule?: ResearchSchedule;
+  at?: string;
+  line?: number;
+  tune?: boolean;
+  model?: string | null;
+  effort?: string | null;
+  use_api?: boolean;
+  sources?: Partial<Record<ResearchSourceId, { on?: boolean; folders?: string[] }>>;
+}

@@ -166,6 +166,8 @@ Optional fields:
 | `importance`, `mood`, `energy` | numbers |
 | `author` | `me` or `agent` (written by an AI) |
 | `confidence` | `high`, `medium`, `low`: how sure an agent was |
+| `confidence_pct` | The same as a number, 0 to 100, on what research wrote |
+| `review_question` | What the user is asked while a `pending` entry waits |
 | `review` | `pending` or `approved`: an agent's entry waiting for the person to check it |
 | `research_run` | the research run that wrote it |
 | `follow_ups`, `flags` | strings: things to ask or check |

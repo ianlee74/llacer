@@ -1,0 +1,214 @@
+/* The shell around every view (Shell.tsx): the top bar, the view's tiles on a darker backdrop, room
+   for a pane beside them, and the time spine along the foot. Loaded after app.css. Colors are the
+   shell and tile tokens in theme.css. */
+/* Viewport units are zoomed with the page (#142), so they're divided by the app zoom to stay the window's size. */
+.shell { height: 100%; height: calc(100dvh / var(--zoom, 1)); display: flex; flex-direction: column; }
+:where(.shell *) { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.shell-body { flex: 1; min-height: 0; display: flex; gap: var(--tile-gap); padding: 0 var(--tile-gap) var(--tile-gap); }
+.shell-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* The Assistant's place: as wide as --pane-w says, but the view keeps at least half. */
+.shell-pane { position: relative; flex: none; width: min(var(--pane-w, 440px), 50%); min-width: 0; display: flex; flex-direction: column; }
+.shell-body.maximized .shell-main { display: none; }
+.shell-body.maximized .shell-pane { flex: 1; width: auto; }
+/* its left edge, over the gap, to drag */
+.pane-edge { position: absolute; left: calc(0px - var(--tile-gap)); top: 0; bottom: 0; width: var(--tile-gap); z-index: 5; cursor: col-resize; touch-action: none; }
+.pane-edge::before { content: ""; position: absolute; left: calc(50% - 2px); top: calc(50% - 22px); width: 4px; height: 44px; border-radius: 2px; background: var(--line-strong); }
+.pane-edge:hover::before, .pane-edge:active::before, .pane-edge:focus-visible::before { background: var(--accent); }
+.pane-edge:focus-visible { outline: none; }
+.views-body { flex: 1; min-height: 0; display: flex; }
+/* Beside the pane a view has less room than the window says: Explore's sheet stays in the view's column. */
+@media (min-width: 768px) and (max-width: 899px) {
+  .has-pane .explore-view { grid-template-columns: minmax(0, 1fr); }
+  .has-pane .lenses { overflow-x: auto; }
+  .has-pane .stage { position: relative; }
+  .has-pane .stage.has-panel .side { position: absolute; }
+}
+
+/* --- the Assistant (Assistant.tsx) ------------------------------------------------------------ */
+.assistant { flex: 1; min-width: 0; min-height: 0; display: flex; gap: var(--tile-gap); }
+.as-frame { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--pane); border: 1px solid var(--line-strong); border-radius: var(--r-tile); }
+.as-head { flex: none; height: 50px; display: flex; align-items: center; gap: 2px; padding: 0 10px 0 18px; }
+.as-head h2 { flex: 1; margin: 0; font: 600 13px/1.3 var(--f-display); }
+.as-live { color: var(--live); }
+.as-badge { position: absolute; top: 3px; right: 3px; display: flex; }
+.as-tabs { flex: none; display: flex; align-items: flex-end; min-height: 33px; padding: 0 8px 0 12px; border-bottom: 1px solid var(--line); }
+.as-gap { flex: 1 0 4px; }
+.as-tabs .bar-btn { flex: none; min-width: 30px; padding: 0 7px; }
+.as-tabs .bar-btn:disabled { opacity: .35; cursor: default; background: none; color: var(--fg-2); }
+.as-tablist { flex: 0 1 auto; min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.as-tablist::-webkit-scrollbar { display: none; }
+.as-tablist button {
+  flex: 0 1 auto; min-width: 72px; max-width: 200px; height: 32px; display: flex; align-items: center; gap: 7px; padding: 0 12px; border: 0; border-radius: 10px 10px 0 0;
+  background: none; color: var(--fg-2); font: 400 14px/1.4 var(--f-body); white-space: nowrap; cursor: pointer;
+}
+.as-tablist button:hover { color: var(--fg); background: var(--tile-2); }
+.as-tablist button[aria-selected="true"] { background: var(--tile); color: var(--fg); font-weight: 600; box-shadow: inset 0 2px var(--accent); }
+.as-tablist button:focus-visible { outline-offset: -2px; }
+.as-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.as-confirm { flex: 1; display: flex; align-items: center; gap: 12px; min-height: 32px; padding: 0 8px; font-size: 13px; color: var(--fg-2); }
+.as-confirm span { flex: 1; }
+.as-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--tile); }
+/* a readable column, however wide the pane is */
+.as-body > * { box-sizing: border-box; width: 100%; padding-left: max(16px, (100% - 760px) / 2); padding-right: max(16px, (100% - 760px) / 2); }
+.as-body > .banner { width: auto; margin: 10px 16px 0; padding: 8px 12px; }
+.as-body .thread { gap: 14px; padding-top: 14px; }
+.as-body .suggest { max-height: 45%; overflow-y: auto; }
+.as-body .msg-me, .as-body .answer .md { font-size: 14.5px; }
+.as-body .empty h3 { font-size: 20px; }
+.day-group { display: contents; }
+.daybreak { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--fg-2); }
+.daybreak::before, .daybreak::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.daybreak b { color: var(--fg); font-weight: 600; }
+.as-foot { flex: none; padding-top: 4px; padding-bottom: 14px; }
+.as-foot .transcript:not(:empty) { padding: 0 6px 8px; }
+.as-compose { display: flex; align-items: flex-end; gap: 6px; padding: 5px 5px 5px 16px; border-radius: 24px; background: var(--shell); border: 1px solid var(--line-strong); }
+.as-compose:focus-within { border-color: var(--accent); }
+.as-compose textarea { flex: 1; min-width: 0; resize: none; max-height: 180px; padding: 8px 0; border: 0; outline: 0; background: none; color: inherit; font: 400 15px/1.4 var(--f-body); }
+.as-compose textarea::placeholder { color: var(--fg-3); }
+.as-compose .attach { width: 36px; height: 36px; border: 0; background: none; }
+.as-compose .orb { width: 38px; height: 38px; }
+.as-compose .send { height: 36px; padding: 0 16px; border-radius: 18px; }
+.as-history { overflow-y: auto; padding-bottom: 16px; }
+.as-history-h { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding-top: 14px; padding-bottom: 8px; }
+.as-history-h .linkbtn { font-size: 13px; }
+.as-history-h h3 { margin: 0; font: 600 14px/1.4 var(--f-body); }
+/* hidden: a strip in its place */
+.as-strip {
+  flex: none; width: 46px; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 0; cursor: pointer;
+  background: var(--pane); border: 1px solid var(--line-strong); border-radius: var(--r-tile); color: var(--fg-2);
+}
+.as-strip:hover { color: var(--fg); border-color: var(--fg-3); }
+.as-strip-name { writing-mode: vertical-rl; font: 600 12px/1.2 var(--f-display); letter-spacing: .04em; }
+/* maximized with the room for it: what the chat touched, beside it */
+.assistant > .conv-context { flex: none; width: clamp(340px, 30%, 500px); box-sizing: border-box; overflow-y: auto; padding: 16px 20px; }
+/* on a phone: phone/phone.css */
+
+/* --- the top bar ---------------------------------------------------------------------------- */
+.masthead { flex: none; display: flex; align-items: center; gap: 4px 16px; min-height: 52px; padding: 0 16px 0 20px; }
+.masthead > .brand { width: 24px; height: 24px; flex: none; }
+.views { display: flex; gap: 20px; flex: none; }
+.views button { border: 0; background: none; padding: 7px 2px; font: 500 15px/1.4 var(--f-body); color: var(--fg-3); cursor: pointer; border-radius: 0; }
+.views button:hover { color: var(--fg); }
+.views .conv-dot { margin-left: 5px; vertical-align: 2px; }
+.views button[aria-current="page"] { color: var(--fg); font-weight: 600; background: linear-gradient(var(--accent), var(--accent)) 0 100% / 100% 2px no-repeat; }
+.jump-wrap { flex: 1; min-width: 0; display: flex; justify-content: center; }
+.ask-box { position: relative; width: 320px; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 13px; border-radius: 18px; background: var(--tile); border: 1px solid var(--line); color: var(--fg-3); }
+.ask-box:hover { border-color: var(--line-strong); }
+.ask-box:focus-within { border-color: var(--accent); }
+.ask-glass, .ask-box > .kbd { flex: none; pointer-events: none; }
+.ask-box .omni { position: static; flex: 1; min-width: 0; }
+.ask-box textarea { display: block; box-sizing: border-box; width: 100%; height: 34px; resize: none; overflow: hidden; padding: 7px 0; border: 0; outline: 0; background: none; color: var(--fg); font: 400 14px/20px var(--f-body); }
+.ask-box textarea:focus { overflow-y: auto; }
+.ask-box textarea::placeholder { color: var(--fg-3); }
+.ask-box .omni-jumps { left: 50%; right: auto; width: min(480px, calc(100vw / var(--zoom, 1) - 32px)); transform: translateX(-50%); animation: none; }
+.ask-box:has(.ask-catch) .omni-jumps { display: none; }
+.ask-box .ask-catch { position: absolute; left: 0; right: 0; top: calc(100% + 8px); z-index: 41; color: var(--fg); }
+.top-right { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+.bar-btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; height: 32px; padding: 0 8px;
+  border: 0; border-radius: var(--r-sm); background: none; color: var(--fg-2); font: 500 12px/1 var(--f-mono); cursor: pointer; white-space: nowrap;
+}
+.bar-btn:hover, .bar-btn[aria-expanded="true"] { background: var(--tile-2); color: var(--fg); }
+.bar-btn.lock.open { color: var(--live); }
+/* Little room: only the glass, until the cursor is in it. */
+@media (min-width: 768px) and (max-width: 1179px) {
+  .ask-box:not(:focus-within) { width: 38px; height: 34px; padding: 0 10px; }
+  .ask-box:not(:focus-within) > .kbd { display: none; }
+  .ask-box:not(:focus-within) .omni { position: absolute; inset: 0; opacity: 0; }
+  .ask-box:not(:focus-within) textarea { cursor: pointer; }
+}
+/* Narrow: the views take a row of their own, under the brand and the lock. */
+@media (max-width: 860px) {
+  .masthead { flex-wrap: wrap; padding: 6px 12px 0; }
+  .masthead .views { order: 3; width: 100%; justify-content: space-between; gap: 8px; padding: 0 4px 6px; }
+}
+.shell > .banner { flex: none; margin: 0 var(--tile-gap) 8px; }
+
+/* The desktop app (desktop/src/main.ts): no window frame, so the top bar is the title bar. It
+   drags the window, its controls don't, and the window's buttons sit over its right end
+   (titlebar-area-*: the part of the top the buttons leave free). Screens without it (sign-in) get
+   a strip along the top to drag by. */
+.desktop .masthead {
+  -webkit-app-region: drag; app-region: drag;
+  /* Divided by the app zoom (#142): the window's buttons don't zoom, and the padding would. */
+  padding-right: calc((100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) / var(--zoom, 1) + 12px);
+}
+.desktop .masthead :is(button, a, input, select, textarea, [role="button"], .views, .seg, .lockchip) { -webkit-app-region: no-drag; app-region: no-drag; }
+.desktop .masthead :is(.settings-menu, .vault-menu, .ask-box) { -webkit-app-region: no-drag; app-region: no-drag; }
+.desktop body:not(:has(.masthead, .set-top))::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 36px; -webkit-app-region: drag; app-region: drag; z-index: 1000; }
+
+/* --- tiles ---------------------------------------------------------------------------------- */
+/* Each view's own columns are the tiles: the gap between them replaces the lines that used to. */
+.conv-context, .ex-main, .side, .wrail, .wcenter, .wtoday, .wfocus, .health-body {
+  background: var(--tile); border: 1px solid var(--tile-line); border-radius: var(--r-tile);
+}
+.stage, .wgrid { gap: var(--tile-gap); }
+.ex-main { overflow: hidden; }
+.ex-main, .side { --bg: var(--tile); } /* the halos around a drawing's labels, and its cut-outs */
+/* a view's header sits on the backdrop, above its tiles */
+.whead, .ex-bar { border-bottom: 0; padding: 4px 8px 12px; }
+/* a tile's own header: a teal line, and the title in the display face */
+.eyeline { display: block; font: 400 12px/1.4 var(--f-mono); color: var(--live); }
+.lens-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; }
+.lens-title { min-width: 0; }
+.lens-title h1 { margin: 4px 0 0; font: 600 26px/1.15 var(--f-display); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.lens-tools, .pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lens-tools { gap: 8px; }
+
+/* --- Explore ----------------------------------------------------------------------------------- */
+.explore-box { flex: 1; min-width: 0; height: 100%; display: flex; }
+.ex-bar > .eyeline { display: none; }
+@media (min-width: 900px) {
+  /* By the room the view has, which the pane and its width change. (Not on a narrow window: a
+     container would hold the bottom sheet, which is fixed to the window.) */
+  .explore-box { container: explore / inline-size; }
+  .side { position: relative; padding: 20px; }
+  .side > .sheet-bar { position: sticky; top: 0; z-index: 2; height: 0; margin: 0; align-items: flex-start; }
+  .sheet-bar + .record > .card-h { padding-right: 34px; }
+  .sheet-bar + .record > :not(.card-h):first-child { padding-right: 40px; }
+}
+/* Room for the lenses as a list, the drawing and the record side by side. */
+@container explore (min-width: 1080px) {
+  .explore-view { grid-template: minmax(0, 1fr) / 190px minmax(0, 1fr); gap: var(--tile-gap); }
+  .ex-bar { flex-flow: column nowrap; align-items: stretch; gap: 10px; padding: 18px 10px; background: var(--tile); border: 1px solid var(--tile-line); border-radius: var(--r-tile); }
+  .ex-bar > .eyeline { display: block; padding: 0 12px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--fg-3); }
+  .lenses { flex-direction: column; background: none; padding: 0; }
+  .lenses button { padding: 9px 12px; border-radius: 10px; font-size: 15px; font-weight: 400; line-height: 1.3; text-align: left; }
+  .lenses button:hover { color: var(--fg); }
+  .lenses button[aria-selected="true"] { background: var(--tile-2); font-weight: 600; }
+}
+/* With nothing picked, the drawing has the record's room too, unless there's plenty. */
+@container explore (max-width: 1299px) {
+  .stage:not(.has-panel) { grid-template-columns: minmax(0, 1fr); }
+  .stage:not(.has-panel) .side { display: none; }
+}
+/* Too narrow for the two side by side: the record goes under the drawing. */
+@container explore (max-width: 819px) {
+  .stage.has-panel { grid-template: minmax(0, 1fr) minmax(0, 45%) / minmax(0, 1fr); }
+  .stage.has-panel .pp-sky { max-height: calc(34dvh / var(--zoom, 1)); }
+}
+
+/* --- the time spine -------------------------------------------------------------------------- */
+/* On hover (Settings → Appearance): out of sight, in the gap under the tiles, until the pointer or the
+   keyboard gets there; then it comes up over the view. */
+.shell:has(> .spine-peek) .shell-body { padding-bottom: 0; }
+.spine-peek { flex: none; position: relative; z-index: 30; height: var(--tile-gap); }
+.spine-peek::before { content: ""; position: absolute; left: calc(50% - 22px); top: calc(50% - 2px); width: 44px; height: 4px; border-radius: 2px; background: var(--line-strong); }
+.spine-peek .spine { position: absolute; inset: auto 0 0; padding-top: 10px; background: var(--shell); border-top: 1px solid var(--line-strong); opacity: 0; pointer-events: none; transition: opacity .12s; }
+.spine-peek:is(:hover, :focus-within) .spine { opacity: 1; pointer-events: auto; }
+.spine { flex: none; padding: 2px 24px 8px; }
+.spine-bars { position: relative; height: 34px; cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
+.spine-bars svg { display: block; overflow: visible; }
+.spine-bars path { fill: var(--line-strong); }
+.spine-bars path.on { fill: var(--accent); }
+.spine-bars path.now { fill: var(--live); }
+.spine-hover { fill: var(--accent-soft); }
+.spine-tip {
+  position: absolute; bottom: calc(100% + 4px); transform: translateX(-50%); z-index: 20; padding: 5px 9px; border-radius: var(--r-sm); pointer-events: none; white-space: nowrap;
+  background: var(--surface-solid); border: 1px solid var(--line-strong); color: var(--fg); font: 500 11.5px/1.3 var(--f-mono);
+}
+.spine-empty { position: absolute; inset: auto 0 4px; color: var(--fg-3); font-size: 13px; cursor: default; }
+.spine-years { position: relative; height: 20px; margin-top: 3px; overflow: hidden; }
+.spine-years button { position: absolute; top: 0; border: 0; background: none; padding: 2px 0; color: var(--fg-3); font: 400 11px/1.4 var(--f-mono); cursor: pointer; }
+.spine-years button:hover, .spine-years button[aria-current] { color: var(--fg); }
+.spine-years button:focus-visible { outline-offset: -2px; }

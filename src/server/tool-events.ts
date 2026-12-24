@@ -3,21 +3,31 @@
 // data out (so the chat can offer Unlock). Worked out here, from the tool results, so every
 // engine gets the same events.
 import type { LocalVault } from "../core/vault.ts";
+import type { VaultReader } from "../core/union.ts";
+import { replaceParts } from "../shared/private-parts.ts";
 import type { JobEvent, VaultRef } from "../shared/api.ts";
+import { entryFacts, factsFromCall } from "./entry-facts.ts";
 
 export type ToolOutcome = { ok: true; result: unknown } | { ok: false; error: string };
 
 type Result = Extract<JobEvent, { t: "tool_result" }>;
 
-/** The tool_result event for a finished call: the item it wrote, if it's a write. */
-export function toolResultEvent(vault: LocalVault, tool: string, args: any, outcome: ToolOutcome, ms?: number): Result {
+/** How an addition starts, for its card (private parts left out, links by name). */
+function opening(vault: Pick<VaultReader, "getTopic">, text: string, max = 140): string | undefined {
+  const line = replaceParts(text, () => "").split("\n").map((l) => l.replace(/^[#>*\-\s]+|\[[ x]\]\s*/g, "").replace(/\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (_, slug, name) => name ?? vault.getTopic(slug)?.meta.title ?? slug).trim()).find(Boolean) ?? "";
+  return line.length > max ? `${line.slice(0, max).replace(/\s+\S*$/, "")}…` : line || undefined;
+}
+
+/** The tool_result event for a finished call: the item it wrote, if it's a write. `vault`: the one the call was about. */
+export function toolResultEvent(vault: Pick<VaultReader, "getEntry" | "getTopic">, tool: string, args: any, outcome: ToolOutcome, ms?: number): Result {
   const event: Result = { t: "tool_result", name: tool, ok: outcome.ok, ...(ms === undefined ? {} : { ms }) };
   if (!outcome.ok) return event;
   const r = (outcome.result ?? {}) as any;
   const entry = (id: string | undefined, extra: Partial<VaultRef> = {}): VaultRef | undefined => {
     if (!id) return undefined;
     const meta = vault.getEntry(id)?.meta;
-    return { kind: "entry", id, title: extra.title ?? meta?.title, private: extra.private ?? meta?.private ?? undefined };
+    const card = extra.card ?? (meta ? entryFacts(vault, meta) : undefined);
+    return { kind: "entry", id, title: extra.title ?? meta?.title, private: extra.private ?? meta?.private ?? undefined, ...(card ? { card } : {}) };
   };
   const topic = (slug: string | undefined, title?: string, type?: string): VaultRef | undefined => {
     if (!slug) return undefined;
@@ -31,11 +41,15 @@ export function toolResultEvent(vault: LocalVault, tool: string, args: any, outc
 
   switch (tool) {
     case "create_entry":
-      // While locked, a new private entry isn't readable: the title comes from the call.
-      return { ...event, change: "created", ref: entry(r.id, { title: args.title, private: vault.getEntry(r.id) ? undefined : true }) };
+      // While locked, a new private entry isn't readable: its title and facts come from the call.
+      return { ...event, change: "created", ref: entry(r.id, { title: args.title, private: args.private || undefined, card: vault.getEntry(r.id) ? undefined : factsFromCall(vault, args) }) };
     case "append_draft":
       return { ...event, change: "created", ref: entry(r.id) };
-    case "append_to_entry":
+    case "append_to_entry": {
+      const ref = entry(args.id);
+      if (ref?.card && r.appended) ref.card = { ...ref.card, added: { at: String(r.appended), text: ref.private ? undefined : opening(vault, String(args.text ?? "")) } };
+      return { ...event, change: "updated", ref };
+    }
     case "edit_entry":
     case "update_entry_meta":
       return { ...event, change: "updated", ref: entry(args.id) };
@@ -121,7 +135,8 @@ const READS_ENTRIES = new Set(["search", "timeline", "read_topic", "connections"
  * READS_ENTRIES).
  */
 export async function hidesPrivate(vault: LocalVault, tool: string, args: any, outcome: ToolOutcome): Promise<boolean> {
-  if (UNLOCK_TOOLS.has(tool) || vault.session.unlocked || !vault.config.recipient) return false;
+  // prepare_entry only looks for what an entry goes with: nothing the user asked to see is missing.
+  if (tool === "prepare_entry" || UNLOCK_TOOLS.has(tool) || vault.session.unlocked || !vault.config.recipient) return false;
   if (!outcome.ok) return /unlock/i.test(outcome.error);
   const text = JSON.stringify(outcome.result ?? null);
   if (/"private_(?:parts_)?hidden":\s*[1-9]|"locked":\s*true|request_unlock|"privateUnchecked":\s*true/.test(text)) return true;

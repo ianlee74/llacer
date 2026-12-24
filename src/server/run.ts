@@ -8,7 +8,7 @@ import { webSettings } from "../agent/prompts.ts";
 import { readApiKey } from "../core/api-key.ts";
 import { EngineRouter } from "../agent/router.ts";
 import { Worker, type WorkerOptions } from "../agent/worker.ts";
-import { LlacerServer, browserToken, type ServerInfo } from "./server.ts";
+import { LlacerServer, browserToken, type ServerInfo, type Startup } from "./server.ts";
 import { linkListen, mapTiles, remoteSettings } from "./settings.ts";
 import { Calendar } from "./calendar.ts";
 import { JournalNudge, journalNudgeHours, windowsToasts, type Notifier } from "./nudges.ts";
@@ -37,6 +37,10 @@ export interface ServeOptions {
   notifier?: (openUrl: () => string) => Notifier | null;
   /** This copy's version, and how it updates (the desktop app's). Default: a copy run from source. */
   updates?: Updates;
+  /** Starting at sign-in (the installed desktop app's). Default: none, so Settings doesn't offer it. */
+  startup?: Startup;
+  /** Shows a folder picker on this computer (the desktop app's); null: cancelled. */
+  pickFolder?: () => Promise<string | null>;
   /** Where log lines go (default stdout). */
   write?: (line: string) => void;
 }
@@ -70,17 +74,18 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
   // And pushed to the phones (and browsers) that turned notifications on, opening llacer there.
   const push = new PushService({ subject: remote?.origin, livePasskeys: () => new Set(listPasskeys().map((p) => p.id)), log });
   const notifier = allNotifiers(local, push.notifier(() => "/?journal"));
-  const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier, log }) : null;
+  const nudge = new JournalNudge(v, { hours: nudgeHours, notifier, log }); // off: it waits for Settings → Notifications
   // Calendar events among the reminders: off unless calendar_ics / LLACER_CALENDAR_ICS is set.
   const calendar = Calendar.fromConfig({ log: (msg) => log(msg, { level: "warn" }) });
-  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push, androidFingerprints: androidFingerprints(), calendar, updates: opts.updates, claudeModel: opts.model });
+  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push, androidFingerprints: androidFingerprints(), calendar, updates: opts.updates, startup: opts.startup, claudeModel: opts.model, research: { pickFolder: opts.pickFolder, checkConnector: opts.noWorker ? undefined : (id) => new ClaudeCodeEngine({ claude: opts.claude }).checkConnector(id) } });
   try {
     await server.start(opts.port ?? (Number(process.env.PORT) || 4823));
   } catch (err) {
     vaults.close();
     throw err;
   }
-  nudge?.start();
+  nudge.start();
+  server.research.start(); // does nothing until a source is turned on in Settings → Research
   if (remote?.proxy) {
     // No browser on this machine (a container): the launch link only works from inside it.
     log(`llacer: ${remote.origin} through a TLS-ending proxy, which reaches llacer over HTTP on ${remote.proxy.host}:${server.proxyPort}. Signing in with a passkey. Remote unlocks last ${remote.unlockMinutes} minute${remote.unlockMinutes === 1 ? "" : "s"}.`,
@@ -101,9 +106,10 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
 
   let stopped: Promise<void> | undefined;
   const stop = () => stopped ??= (async () => {
+    await server.research.stop(); // before the worker: it ends its job itself, and goes on at the next start
     worker?.stop();
     server.updates.stop();
-    await nudge?.stop();
+    await nudge.stop();
     await server.stop();
     vaults.close();
   })();
@@ -112,7 +118,7 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
 
 /**
  * A worker running chat turns with Claude Code (the user's subscription), falling back to the
- * Claude API when there is a key (ANTHROPIC_API_KEY, or Settings → AI), Claude Code isn't available and the user says yes.
+ * Claude API when there is a key (ANTHROPIC_API_KEY, or Settings → Assistant), Claude Code isn't available and the user says yes.
  */
 export function startWorker(info: ServerInfo, format: LogFormat, opts: Pick<ServeOptions, "claude" | "model" | "write"> = {}, locate?: WorkerOptions["locate"]): Worker {
   let worker: Worker | undefined = undefined;

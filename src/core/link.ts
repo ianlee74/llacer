@@ -1,6 +1,6 @@
 // Links: how one computer's llacer reaches a vault that another computer's llacer serves.
 //
-// The serving computer makes a connection code (`llacer link add`, or Manage vaults in the web
+// The serving computer makes a connection code (`llacer link add`, or Settings → Vaults in the web
 // app): its address and a secret, like `http://192.168.1.30:4824#llk1.3f9a1c20.<secret>`. The
 // secret never travels again. Every request and answer is sealed with a key derived from it
 // (AES-256-GCM), so the link is private and tamper-proof even over plain HTTP on a home network,

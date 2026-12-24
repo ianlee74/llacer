@@ -35,7 +35,8 @@ export function selfSigned(hosts: string[], opts: { days?: number; notBefore?: D
   const to = new Date(from.getTime() + (opts.days ?? 30) * 86_400_000);
   const ecdsaSha256 = seq(oid("1.2.840.10045.4.3.2"));
   const serial = randomBytes(8);
-  serial[0] &= 0x7f;
+  serial[0] &= 0x7f; // positive
+  serial[0] |= 0x40; // and never a leading zero byte, which DER does not allow
   const san = seq(oid("2.5.29.17"), tlv(0x04, seq(...hosts.map((h) => tlv(0x82, Buffer.from(h))))));
   const tbs = seq(
     tlv(0xa0, tlv(0x02, Buffer.from([2]))), // v3

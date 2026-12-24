@@ -30,12 +30,13 @@ import { atomicWrite } from "../core/util.ts";
 import { GuideKeeper } from "../core/guides.ts";
 import { appDataDir, writeAppConfig } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { CSRF_HEADER, type AuthState, type VaultStatus, type VaultsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse, type WorkTodo } from "../shared/api.ts";
+import { CSRF_HEADER, LANE_NAMES, type AuthState, type DevicesResponse, type ReminderSettings, type StartupSettings, type VaultStatus, type VaultsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse, type WorkTodo } from "../shared/api.ts";
 import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from "./links.ts";
 import { JobQueue, type Job } from "./jobs.ts";
 import { ConversationLocked, ConversationStore, compactEvents } from "./conversations.ts";
 import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
-import { hidesPrivate, readsPrivate, toolResultEvent } from "./tool-events.ts";
+import { hidesPrivate, readsPrivate, toolResultEvent, type ToolOutcome } from "./tool-events.ts";
+import { goneEntries, withFacts } from "./entry-facts.ts";
 import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
 import { handleWorkAcross } from "./work-vaults.ts";
@@ -48,7 +49,7 @@ import { AuditLog, type AuditEvent } from "./audit.ts";
 import type { RemoteSettings } from "./settings.ts";
 import { certProblems, readTls, watchTls } from "./tls.ts";
 import { logger, type Log } from "./log.ts";
-import type { JournalNudge } from "./nudges.ts";
+import { reminderSettings, saveReminderHours, type JournalNudge } from "./nudges.ts";
 import type { PushService } from "./push.ts";
 import { AiSettingsError, aiSettings, saveAiSettings } from "./ai-settings.ts";
 import { Updates } from "./updates.ts";
@@ -56,8 +57,10 @@ import { assetLinks } from "./android.ts";
 import type { EngineJob } from "../agent/engine.ts";
 import { withPhotos } from "../agent/prompts.ts";
 import { MAX_PHOTO_BYTES, MEDIA_DIR, PhotoError, photoTypeOf, vaultPhotoPath } from "../core/photos.ts";
-import type { MemberSession } from "../core/union.ts";
+import type { MemberSession, VaultReader } from "../core/union.ts";
 import { BackgroundTagging } from "./tagging.ts";
+import { ResearchError, ResearchRunner, type ResearchRunnerOptions } from "./research.ts";
+import { MAX_AUDIO_BYTES, Voice, VoiceError } from "./voice.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const WEB_DIST = path.join(REPO, "web", "dist");
@@ -67,6 +70,8 @@ export function serverInfoPath(): string {
   return path.join(appDataDir(), "server.json");
 }
 
+/** How this copy starts when the user signs in to the computer. */
+export interface Startup { on(): boolean; set(on: boolean): Promise<void> }
 export interface ServerInfo { url: string; worker_token: string; pid: number }
 
 /**
@@ -111,13 +116,13 @@ async function body(req: IncomingMessage): Promise<any> {
   }
 }
 
-/** A request's raw bytes (a photo upload), up to `max`. */
-async function rawBody(req: IncomingMessage, max: number): Promise<Buffer> {
+/** A request's raw bytes (a photo, or speech), up to `max`; `tooBig` says what to do about more. */
+async function rawBody(req: IncomingMessage, max: number, tooBig: string): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > max) throw new HttpError(413, "The photo is over 5 MB. Send a smaller one.");
+    if (size > max) throw new HttpError(413, tooBig);
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -178,7 +183,7 @@ export interface LlacerServerOptions {
   tlsPollMs?: number;
   /** Where passkeys and sign-ins live (default: the app folder). */
   authDir?: string;
-  /** Converse's history (default: the app folder, per vault). */
+  /** The Assistant's history (default: the app folder, per vault). */
   conversationsDir?: string;
   /** The passkey sessions' clock (tests). */
   clock?: () => number;
@@ -186,6 +191,8 @@ export interface LlacerServerOptions {
   log?: Log;
   /** Explore's map tiles from an external server (default: none, a plain grid). */
   mapTiles?: MapTiles | null;
+  /** Starting at sign-in to the computer (the installed desktop app's). */
+  startup?: Startup;
   /** The journal nudge (`llacer serve` starts it): shown in /api/context. */
   nudge?: JournalNudge | null;
   /** Where other computers' llacer reach this one's vaults, besides the public origin (src/server/links.ts). */
@@ -198,7 +205,11 @@ export interface LlacerServerOptions {
   calendar?: Calendar;
   /** This copy's version and its updates (updates.ts; default: a copy run from source). */
   updates?: Updates;
-  /** `llacer serve --model`: it wins over Settings → AI, which then shows it as fixed. */
+  /** Speech to text on this PC (voice.ts). */
+  voice?: Voice;
+  /** Research inside llacer (`llacer serve` starts its schedule): what this process can do for it. */
+  research?: Pick<ResearchRunnerOptions, "checkConnector" | "pickFolder" | "usage" | "lastSession" | "statePath" | "now">;
+  /** `llacer serve --model`: it wins over Settings → Assistant, which then shows it as fixed. */
   claudeModel?: string;
 }
 
@@ -206,6 +217,7 @@ export class LlacerServer {
   readonly jobs = new JobQueue();
   readonly mcpTokens = new McpTokens();
   readonly tagging: BackgroundTagging;
+  readonly research: ResearchRunner;
   readonly context: McpContext;
   readonly browserToken: string;
   readonly workerToken = randomBytes(24).toString("hex");
@@ -216,7 +228,8 @@ export class LlacerServer {
   /** Calendar events for the reminders (calendar.ts): this server's own, not a vault's. */
   readonly calendar: Calendar;
   readonly updates: Updates;
-  /** Told when Settings → AI changed (the worker reads it again). */
+  readonly voice: Voice;
+  /** Told when Settings → Assistant changed (the worker reads it again). */
   onAiChanged: (() => void) | null = null;
   /** Conversations whose engine state (Claude's process or history) is alive in the worker. */
   private live = new Set<string>();
@@ -291,10 +304,15 @@ export class LlacerServer {
     this.conversations = new ConversationStore(this.vault, opts.conversationsDir);
     this.calendar = opts.calendar ?? new Calendar([]);
     this.updates = opts.updates ?? new Updates();
+    this.voice = opts.voice ?? new Voice({ log: (msg) => this.log(msg, { level: "warn" }) });
     // Today's background review of an entry appended as written (tagging.ts).
     this.tagging = new BackgroundTagging(this.jobs, {
       opened: async (c, title) => { await this.conversations.begin(c, title); await this.conversations.setArchived(c, true); },
       stopped: (c) => this.mcpTokens.revoke(c),
+    });
+    this.research = new ResearchRunner({
+      ...opts.research, vaults: this.vaults, jobs: this.jobs, log: this.log, researchFor: (id) => this.context.researchFor(id),
+      revoke: (c) => this.mcpTokens.revoke(c), lastActive: () => this.lastActivity,
     });
     this.jobs.onFinish = (job) => void this.recordTurn(job).catch((err) => this.log(`llacer: couldn't save a conversation turn: ${err.message}`, { level: "warn" }));
   }
@@ -323,6 +341,7 @@ export class LlacerServer {
 
   /** A finished turn goes into its conversation's history (unless it didn't run: waiting for the OK to use API credits). */
   private async recordTurn(job: Job): Promise<void> {
+    if (job.lane === "research") return; // not a conversation, and it holds other people's emails
     if (job.events.some((e) => e.t === "approval_needed")) return;
     await this.conversations.append(job.conversation, {
       at: new Date(job.created).toISOString(), answered: new Date(job.finished ?? Date.now()).toISOString(), text: job.text, voice: job.voice, opening: job.opening, photos: job.photos, events: compactEvents(job.events),
@@ -417,6 +436,7 @@ export class LlacerServer {
     this.unwatchTls?.();
     this.jobs.close();
     this.links.close();
+    await this.voice.stop();
     const servers = [this.server, this.https, this.proxy, this.linkServer];
     for (const s of servers) s?.closeAllConnections();
     await Promise.all(servers.map((s) => new Promise<void>((resolve) => (s ? s.close(() => resolve()) : resolve()))));
@@ -462,6 +482,43 @@ export class LlacerServer {
     send(res, up ? 200 : 503, { status: up ? "ok" : "unavailable" });
   }
 
+  /**
+   * Speech to text on this PC (voice.ts). Any signed-in browser may send speech, a phone's too: it
+   * stays between the user's own devices, and is gone once it's text. Only this PC sets it up.
+   */
+  private async handleVoice(req: IncomingMessage, res: ServerResponse, p: string, url: URL, who: Caller): Promise<void> {
+    const local = who.where === "local";
+    const settings = () => send(res, 200, { ...this.voice.settings(), editable: local });
+    if (req.method === "GET" && p === "/api/voice") return settings();
+    if (req.method !== "POST") throw new HttpError(404, "Not found.");
+    try {
+      if (p === "/api/voice/warm") {
+        await this.voice.warm();
+        return send(res, 200, { ok: true });
+      }
+      if (p === "/api/voice/transcribe") {
+        const lang = url.searchParams.get("lang") ?? "en";
+        if (!/^[a-z]{2,3}$/.test(lang)) throw new HttpError(400, "lang must be a language code, like en.");
+        const pcm = await rawBody(req, MAX_AUDIO_BYTES, "That's more than half a minute of speech at once.");
+        // The page gave up on this one (it has more to send): so does Whisper.
+        const gone = new AbortController();
+        res.once("close", () => gone.abort());
+        const text = await this.voice.transcribe(pcm, lang, gone.signal).catch((err) => { if (!gone.signal.aborted) throw err; });
+        if (text !== undefined && !res.destroyed) send(res, 200, { text });
+        return;
+      }
+      if (!local) throw new HttpError(404, "Not found.");
+      if (p === "/api/voice/cancel") this.voice.cancel();
+      else if (p === "/api/voice/download") this.voice.download((await body(req)).model);
+      else if (p === "/api/voice/use") await this.voice.use((await body(req)).model);
+      else if (p === "/api/voice/delete") await this.voice.remove((await body(req)).model);
+      else throw new HttpError(404, "Not found.");
+      return settings();
+    } catch (err: any) {
+      throw err instanceof VoiceError ? new HttpError(409, err.message) : err;
+    }
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse, via: Listener): Promise<void> {
     const url = new URL(req.url ?? "/", this.origin);
     const p = url.pathname;
@@ -493,8 +550,8 @@ export class LlacerServer {
       if (!this.opts.androidFingerprints?.length) throw new HttpError(404, "Not found.");
       return send(res, 200, assetLinks(this.opts.androidFingerprints));
     }
-    if (p === "/mcp") return handleMcp(req, res, this.mcpTokens, this.context, (grant) => this.mcpHooks(grant));
-    if (p.startsWith("/worker/")) return this.handleWorker(req, res, p);
+    if (p === "/mcp") return handleMcp(req, res, this.mcpTokens, this.context, (grant) => this.mcpHooks(grant), (c) => this.research.batchOf(c));
+    if (p.startsWith("/worker/")) return this.handleWorker(req, res, p, url);
     if (p === "/signin" && req.method === "GET") {
       const t = url.searchParams.get("t")?.trim().toLowerCase() ?? "";
       if (t && same(t, this.browserToken)) {
@@ -545,7 +602,7 @@ export class LlacerServer {
         if (this.vault.session.unlocked || args?.private === true || JSON.stringify(args ?? {}).includes("<private>")) {
           void this.conversations.markPrivate(conversation).catch(() => {});
         }
-        this.jobs.note(conversation, toolResultEvent(this.vault, tool, args, outcome, ms));
+        this.jobs.note(conversation, toolResultEvent(this.entryOwner(args, outcome), tool, args, outcome, ms));
         // Noted now, before Claude says anything about it: read-aloud stops from here (not the `unlocked` test above, which marks every call).
         if (readsPrivate(this.vault, tool, args, outcome)) this.jobs.note(conversation, { t: "private_read", tool });
         // Awaited: this may read the disk, and once Claude has the result the turn can end, which drops later notes.
@@ -553,6 +610,12 @@ export class LlacerServer {
         if (hidden) this.jobs.note(conversation, { t: "unlock_needed", tool });
       },
     };
+  }
+
+  /** The vault with the entry a call wrote (default: the default vault), for its card. */
+  private entryOwner(args: any, outcome: ToolOutcome): Pick<VaultReader, "getEntry" | "getTopic"> {
+    const ids = [(outcome.ok ? outcome.result as any : undefined)?.id, args?.id, args?.entry_id, String(args?.event_id ?? "").split("#")[0]].filter((x): x is string => typeof x === "string" && !!x);
+    return this.vaults.openVaults().find((b) => ids.some((id) => b.reader.getEntry(id)))?.reader ?? this.vault;
   }
 
   // --- Passkeys: enrollment (the link from `llacer passkey add`), sign-in and sign-out -------
@@ -644,6 +707,12 @@ export class LlacerServer {
       const { token, expires } = await createEnrollment({ name: typeof name === "string" && name.trim() ? name.trim().slice(0, 60) : undefined, dir: this.opts.authDir, now: this.opts.clock?.() });
       return send(res, 200, { url: `${this.remote.origin}/enroll#${token}`, expires: new Date(expires).toISOString(), minutes: ENROLL_MINUTES });
     }
+    // Settings → Devices, as `llacer passkey list`. Removing one stays with the command line.
+    if (GET && p === "/api/passkeys") {
+      if (who.where !== "local") throw new HttpError(404, "Not found.");
+      const out: DevicesResponse = { devices: listPasskeys(this.opts.authDir).map(({ name, created, last_used }) => ({ name, created, last_used })) };
+      return send(res, 200, out);
+    }
     if (GET && p === "/api/context") {
       const u = await view();
       await v.refresh();
@@ -669,11 +738,12 @@ export class LlacerServer {
         vaults: this.vaultStatuses(read, who),
         default_vault: this.vaults.defaultId,
         selection: read,
+        ...(who.where === "local" ? { research: { waiting: await this.research.waiting() } } : {}),
         ...(who.where === "local" && this.updates.available ? { update: this.updates.available } : {}),
       };
       return send(res, 200, ctx);
     }
-    // Settings → AI and About: any signed-in browser reads them, this PC changes them.
+    // Settings → Assistant and About: any signed-in browser reads them, this PC changes them.
     if (p === "/api/settings/ai") {
       const local = who.where === "local";
       if (req.method === "PATCH" && local) {
@@ -685,6 +755,29 @@ export class LlacerServer {
         this.onAiChanged?.();
       } else if (!GET) throw new HttpError(404, "Not found.");
       return send(res, 200, { ...aiSettings(this.opts.claudeModel), editable: local });
+    }
+    // Settings → Notifications: likewise.
+    if (p === "/api/settings/reminders") {
+      const local = who.where === "local";
+      if (req.method === "PATCH" && local) {
+        const { hours } = await body(req);
+        if (hours !== null && !(typeof hours === "number" && hours > 0 && hours <= 168)) throw new HttpError(400, "hours must be a number from 1 to 168, or null for never.");
+        if (reminderSettings().source === "env") throw new HttpError(400, "LLACER_JOURNAL_NUDGE_HOURS sets this, and wins over Settings. Unset it and restart llacer to change it here.");
+        await saveReminderHours(hours);
+        await this.opts.nudge?.setHours(hours);
+      } else if (!GET) throw new HttpError(404, "Not found.");
+      return send(res, 200, { ...reminderSettings(), editable: local } satisfies ReminderSettings);
+    }
+    // Settings → General: this PC only.
+    if (p === "/api/startup") {
+      if (who.where !== "local") throw new HttpError(404, "Not found.");
+      const { startup } = this.opts;
+      if (req.method === "PATCH" && startup) {
+        const { on } = await body(req);
+        if (typeof on !== "boolean") throw new HttpError(400, "on must be true or false.");
+        await startup.set(on);
+      } else if (!GET) throw new HttpError(404, "Not found.");
+      return send(res, 200, { available: !!startup, on: startup?.on() ?? false } satisfies StartupSettings);
     }
     if (p === "/api/about" || p.startsWith("/api/about/")) {
       const local = who.where === "local";
@@ -708,6 +801,11 @@ export class LlacerServer {
       }
       throw new HttpError(404, "Not found.");
     }
+    if (p === "/api/research" || p.startsWith("/api/research/")) {
+      if (who.where !== "local") throw new HttpError(404, "Not found."); // it reads this PC's folders
+      return this.handleResearch(req, res, p);
+    }
+    if (p === "/api/voice" || p.startsWith("/api/voice/")) return this.handleVoice(req, res, p, url, who);
     // The vault registry: list (any signed-in browser), change (this PC only).
     if (p === "/api/vaults" || p.startsWith("/api/vaults/")) return this.handleVaults(req, res, p, who, selection);
     // Connection codes for other computers (this PC only).
@@ -754,7 +852,15 @@ export class LlacerServer {
     if (GET && p === "/api/refs") {
       const u = await view();
       const list = (k: string) => (url.searchParams.get(k) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-      return send(res, 200, refs(u, list("topics"), list("entries")));
+      const ids = list("entries").slice(0, 200);
+      const found = await withFacts(u, refs(u, list("topics"), ids));
+      // Said only when every vault could be looked in: an entry in a closed one isn't gone.
+      const missing = ids.filter((id) => !found.entries[id]);
+      if (missing.length && this.vaults.defs.every((d) => !d.enabled || this.vaults.isOpen(d.id))) {
+        const gone = await goneEntries(this.vaults.openVaults().map((b) => b.reader), missing).catch(() => []);
+        if (gone.length) found.gone = gone;
+      }
+      return send(res, 200, found);
     }
     if (GET && p === "/api/peek") {
       const found = await peek(await view(), url.searchParams.get("ref") ?? "");
@@ -785,6 +891,7 @@ export class LlacerServer {
       };
       if (p === "/api/explore/river") return send(res, 200, await explore.river(v));
       if ((m = /^\/api\/explore\/river\/(\d{4})$/.exec(p))) return send(res, 200, await explore.riverYear(v, Number(m[1])));
+      if (p === "/api/explore/spine") return send(res, 200, await explore.spine(v));
       if (p === "/api/explore/date") {
         try {
           return send(res, 200, explore.onDate(v, q("d")));
@@ -972,7 +1079,7 @@ export class LlacerServer {
     // Photos to send with a message: uploaded first, then named in the job's `photos`.
     if (POST && p === "/api/uploads") {
       const taken = typeof req.headers["x-photo-taken"] === "string" ? req.headers["x-photo-taken"] : undefined;
-      const data = await rawBody(req, MAX_PHOTO_BYTES);
+      const data = await rawBody(req, MAX_PHOTO_BYTES, "The photo is over 5 MB. Send a smaller one.");
       try {
         const photo = await v.photos.stage.add(data, { taken });
         const uploaded: PhotoUploaded = { id: photo.id, type: photo.type, bytes: photo.bytes };
@@ -1014,7 +1121,7 @@ export class LlacerServer {
       return send(res, 200, created);
     }
 
-    // Converse's history: the list, one conversation's turns, archive, delete.
+    // The Assistant's history: the list, one conversation's turns, archive, delete.
     if (GET && p === "/api/conversations") {
       const items = (await this.conversations.list())
         .map((c) => (this.jobs.pending(c.id) ? { ...c, running: true } : c))
@@ -1381,17 +1488,65 @@ export class LlacerServer {
     throw new HttpError(404, "Not found.");
   }
 
+  /** The Research tab and Settings → Research. */
+  private async handleResearch(req: IncomingMessage, res: ServerResponse, p: string): Promise<void> {
+    const r = this.research;
+    const POST = req.method === "POST";
+    const view = async () => send(res, 200, await r.view());
+    try {
+      if (p === "/api/research") {
+        if (req.method === "PATCH") await r.configure(await body(req));
+        else if (req.method !== "GET") throw new HttpError(404, "Not found.");
+        return await view();
+      }
+      const act = POST ? ({ run: () => r.runNow(), pause: () => r.pause(), resume: () => r.resume(), stop: () => r.cancel() } as Record<string, () => Promise<void>>)[p.slice("/api/research/".length)] : undefined;
+      if (act) {
+        await act();
+        return await view();
+      }
+      if (POST && p === "/api/research/pick-folder") return send(res, 200, { folder: await r.pickFolder() });
+      const m = /^\/api\/research\/entries\/([0-9A-Z]{26})\/(keep|reject|undo|why)$/.exec(p);
+      if (POST && m) {
+        const { reason } = (await body(req)) ?? {};
+        if (m[2] === "keep") await r.keep(m[1]);
+        else if (m[2] === "undo") await r.undo(m[1]);
+        else if (m[2] === "why") {
+          if (typeof reason !== "string" || !reason.trim()) throw new HttpError(400, "Give a reason.");
+          await r.why(m[1], reason.trim().slice(0, 300));
+        } else await r.reject(m[1], typeof reason === "string" ? reason.slice(0, 300) : undefined);
+        return await view();
+      }
+    } catch (err) {
+      throw err instanceof ResearchError ? new HttpError(err.status, err.message) : err;
+    }
+    throw new HttpError(404, "Not found.");
+  }
+
   // --- Worker API: the worker long-polls for jobs and posts back what Claude does ----
-  private async handleWorker(req: IncomingMessage, res: ServerResponse, p: string): Promise<void> {
+  private async handleWorker(req: IncomingMessage, res: ServerResponse, p: string, url: URL): Promise<void> {
     const auth = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
     if (!auth || !same(auth, this.workerToken)) throw new HttpError(401, "Bad worker token.");
     let m: RegExpExecArray | null;
+    const id = req.headers["x-llacer-worker"];
+    const workerId = typeof id === "string" ? id : undefined;
     if (req.method === "GET" && p === "/worker/next") {
-      let gone = false;
-      res.on("close", () => { gone = !res.writableEnded; });
-      const job = await this.jobs.next();
-      if (gone && job) return this.jobs.requeue(job); // the worker hung up while we waited
+      const gone = new AbortController();
+      res.on("close", () => { if (!res.writableEnded) gone.abort(); });
+      const asked = url.searchParams.get("lane");
+      const lane = LANE_NAMES.find((l) => l === (asked ?? "chat"));
+      if (!lane) throw new HttpError(400, `No lane "${asked}".`);
+      const job = await this.jobs.next(lane, { worker: workerId, gone: gone.signal });
+      if (gone.signal.aborted && job) return this.jobs.requeue(job); // the worker hung up while we waited
       if (!job) { res.writeHead(204).end(); return; }
+      if (lane === "research") {
+        const research = this.research.jobOf(job.conversation);
+        if (!research) { // its run ended while it was queued
+          this.jobs.finish(job.id, false, "This research job is over.");
+          res.writeHead(204).end();
+          return;
+        }
+        return send(res, 200, { id: job.id, conversation: job.conversation, text: job.text, api_approved: job.api_approved, research, mcp: { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation, undefined, true) } } satisfies EngineJob);
+      }
       const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation, job.vaults) };
       // Claude no longer holds this conversation (it went idle, or the server restarted): send what was said.
       // It was told the start was locked: send that start once the vault is unlocked.
@@ -1446,6 +1601,7 @@ export class LlacerServer {
     // The worker is stopping mid-turn: the turn goes back in the queue, and Claude's state for
     // every conversation went with the worker, so each is sent its history next time.
     if (req.method === "POST" && (m = /^\/worker\/jobs\/([^/]+)\/interrupted$/.exec(p))) {
+      if (workerId) this.jobs.leave(workerId);
       this.jobs.interrupt(m[1]);
       this.live.clear();
       this.missing.clear();

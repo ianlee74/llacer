@@ -13,7 +13,7 @@ Status: draft, 2026-10-07. The visual design lives in the published design doc
 | Private tier | Unlockable remotely, but only right after a fresh passkey check, with a shorter unlock window. |
 | AI engine | Claude Code (`claude -p`) on the user's subscription, as in the PoC. Fallback: the Claude API with an API key, only when Claude Code is unavailable, and only after the user approves it for that conversation. |
 | Frontend | React + Vite + TypeScript. |
-| First view | Converse (chat + voice), then API fallback, remote access, Explore, Work. |
+| First view | Converse (chat + voice), then API fallback, remote access, Explore, Work. Since the desktop redesign the app opens on Today, and Converse is the Assistant, a pane beside every view ([decision](decisions/design-d4-assistant.md)). A phone has a reduced app of its own ([what it leaves out](decisions/design-d4-phone.md)). |
 | Run mode | Background task at Windows sign-in. |
 | License | MIT (already in `package.json`/`LICENSE`). |
 
@@ -22,7 +22,9 @@ Status: draft, 2026-10-07. The visual design lives in the published design doc
 Only the Claude plumbing, not its page:
 
 - **Worker pattern.** Jobs go on an in-memory queue. The worker long-polls it (`/worker/next`), so the
-  worker only makes outbound HTTP calls. It runs one job at a time and costs nothing while idle. Keep this:
+  worker only makes outbound HTTP calls. It costs nothing while idle, and runs a few chats at once, one turn per conversation
+  (lanes: [decision](decisions/design-d4-assistant.md); research has one, with its own tools:
+  [decision](decisions/design-d4-research.md)). Keep this:
   it also lets a worker run on another machine later.
 - **One `claude` process per conversation**, with stream-json in and out:
   `-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
@@ -31,8 +33,8 @@ Only the Claude plumbing, not its page:
 - `childEnv()`, which strips a parent Claude Code session's variables so the child uses its own
   claude.ai login. `translate()`, which turns stream-json into a few UI events. `explain()` for known errors.
 - **Tool policy and system prompt** built from the skills (`prompts.ts`). Originally three modes
-  (Ask read-only, Journal, Private); now one conversation that answers questions, drafts journal
-  entries for approval and carries out clear instructions. Merges (topics, tags) and the
+  (Ask read-only, Journal, Private); now one conversation that answers questions, journals
+  what the user tells it and carries out clear instructions. Merges (topics, tags) and the
   recoverable deletes (`reject_entry`, `delete_topic`, `delete_project_page`, all to `.llacer/trash`)
   are allowed but confirmed first; imports and research runs aren't available there (they need
   files and connectors the chat doesn't have).
@@ -249,16 +251,18 @@ Built. Notes from building it:
 - Add `/mcp` (Streamable HTTP) to the server, with per-conversation tokens and policy enforcement.
 - Engine interface. ClaudeCodeEngine runs against `/mcp`.
 - Scaffold `web/` (Vite, React, TS), using the design doc's theme tokens and fonts as CSS variables.
-- The masthead theme button cycles system → dark → light. It sets `data-theme` on `<html>` (none
+- Theme is System, Dark or Light in the top bar's gear menu and in Settings → Appearance
+  ([decision](decisions/design-d4-settings.md)). It sets `data-theme` on `<html>` (none
   for system), is remembered per device (`llacer.theme`), and the desktop window buttons follow it.
-- The masthead's Settings (gear) sets the zoom (80–150 %; Ctrl + scroll, Ctrl + / − / 0),
+- Settings → Appearance sets the zoom (80–150 %; Ctrl + scroll, Ctrl + / − / 0),
   remembered per device (`llacer.zoom`); over a drawing, Ctrl + scroll zooms the drawing.
 - Add `llacer serve`, which serves `web/dist` and the API. Use `vite dev` with a proxy during development.
 - **Verify:** an Ask round trip with the fake `claude` and with the real CLI. The UI's Unlock now also
   unlocks the chat's tools (the same `Vault`).
 
 ### Phase 1: Converse + voice
-Built. Notes from building it:
+Built. Converse has since become the Assistant pane ([decision](decisions/design-d4-assistant.md)), which replaces
+what's said here about its layout, rail and voice mode pill. Notes from building it:
 - **What tools did comes from the server, not the engine.** `/mcp` reports each finished call
   (`createMcpServer`'s `onResult` hook), and the server adds `tool_result` (with the entry, topic
   or to-do written), `unlock_needed` and `private_read` events to the conversation's running job. Both engines
@@ -274,7 +278,8 @@ Built. Notes from building it:
 - **Spoken turns** reach Claude prefixed `[voice]`; the system prompt's "Spoken turns" section
   asks for short, ear-friendly answers (what's private isn't read aloud: see the `private_read`
   guard below).
-- **Drafts:** Journal and Private show the draft in a ```` ```draft ```` block, which the app turns
+- **Drafts** (later only when asked for or in "Review with llacer": a chat saves entries at once and
+  shows them as cards, see [the decision](decisions/design-d4-journal.md)): Journal and Private show the draft in a ```` ```draft ```` block, which the app turns
   into a card with Save (sends "save") and Change.
 - **Chips:** `llacer:topic/<slug>`, `llacer:entry/<id>`, `llacer:date/<date>` and `[[wikilinks]]`.
   `GET /api/refs` gives titles and types for colors; `GET /api/peek` backs the chip's sheet
@@ -290,23 +295,17 @@ Built. Notes from building it:
 - **Into voice mode, and the orb over Explore** (issue #33): holding the composer's orb for 500 ms
   opens voice mode (it opens while still held; a tap still starts and stops listening, and there's
   no push-to-talk). The "◉ Voice mode" pill and the rail's entry stay, as the keyboard and
-  screen-reader way in. On a wide screen (≥ 1100 px) voice mode is a card floating at the bottom
+  screen-reader way in. (Since the desktop redesign voice mode runs in the Assistant's pane or full
+  screen, and starting a call no longer goes to Explore; the card is for when the pane is hidden
+  ([decision](decisions/design-d4-voice.md)). A tap now dictates into the composer.) On a wide screen (≥ 1100 px) voice mode is a card floating at the bottom
   left over Explore (a "Voice mode" region, not a modal; no pocket mode), and starting a call goes
   to Explore. Explore selects the newest chip of each llacer reply as it streams in (each once per
   reply, in the current lens; the first follow pushes history, later ones replace it), and chips
   clicked during the call select there too, without ending it. On a phone or narrow window voice
   mode is full screen as before.
 - **Hands-free voice mode** (issue #25):
-  - **Silence confirms a save.** On a spoken turn Claude reads back in one sentence what it will
-    save, adds "Saving it in a few seconds." and ends the reply with `<!-- llacer:confirm-save -->`
-    on its own line (never shown or spoken; only for the journal read-back, never for merges,
-    deletes or other questions). If that read-back was spoken to the end (not cut, not stopped,
-    nothing withheld as private), voice mode counts down 3 s ("Saving in 3 s · say no to change",
-    and a ring drains around the orb). Silence sends "save" as a spoken turn. Words from the user,
-    or an answer word (no, yes, wait, change…, even in llacer's echo tail), cancel it and go to
-    Claude as an ordinary turn: "yes" saves, "no" or a correction changes the draft. Sound that may
-    be speech pauses the countdown (it resumes with at least 1 s); a tap, mute or ending cancels it.
-    Without the marker nothing auto-saves, and "yes" saves as before.
+  - **Silence confirms a save:** gone. A spoken entry is saved at once, like a typed one
+    ([the decision](decisions/design-d4-journal.md)).
   - **A 1.2 s pause ends the user's turn,** not the browser recognizer's own end of speech: on the
     user's turn recognition runs continuously and `Listener`'s `endAfterMs` timer ends it 1.2 s
     after the last result. On llacer's turn the barge-in watch stays non-continuous (its echo would
@@ -335,11 +334,13 @@ Built. Notes from building it:
   (`fromUser`, `dropEcho` in speech.ts).
 
 - Chat with streaming text, tool-activity lines, one conversation for asking, journaling and
-  fixing (originally Ask / Journal / Private modes), the "Journal this" draft flow, and suggested prompts from `interview_agenda`/to-dos.
+  fixing (originally Ask / Journal / Private modes), "Journal this" (at first a draft to
+  approve; now saved at once, like anything the user tells it), and suggested prompts from `interview_agenda`/to-dos.
 - **Citation chips:** the system prompt asks Claude to link vault items as `llacer:` links
   (`[Maya Ortiz](llacer:topic/maya-ortiz)`, `[…](llacer:entry/<id>)`). The UI renders them as
   type-colored chips, so no extra model call is needed.
-- **Voice:** Web Speech API recognition (interim results into the transcript line) and
+- **Voice** (in the desktop app, and where asked for, Whisper on the PC listens instead:
+  [decision](decisions/design-d4-voice.md)): Web Speech API recognition (interim results into the transcript line) and
   `speechSynthesis` for spoken replies. Feature-detected with a text fallback. HTTPS (the local
   hostname with its certificate) or localhost is required.
 - **Voice mode** (full screen, turn taking, interrupting, pocket mode, screen wake lock, end-of-call
@@ -433,7 +434,7 @@ Built. Notes from building it:
   - **Terminal:** `llacer passkey add` draws it with half blocks (two rows per line, about 45×23
     characters), black on white with ANSI 256 colors whatever the theme. Only on a terminal:
     piped output and `--no-qr` print just the link.
-  - **The PC's web app:** an "Add a device" button (on 127.0.0.1, when remote access is set up)
+  - **The PC's web app:** an "Add a device" button in Settings → Devices (on 127.0.0.1, when remote access is set up)
     calls `POST /api/passkeys/link`, which is local only like `/signin` (404 from the HTTPS name,
     even signed in), needs the launch-link cookie and the `x-llacer` header, and answers
     `no-store`. The link lives only in the dialog's state and is never logged; the service worker
@@ -466,8 +467,8 @@ Built. Notes from building it:
   lens isn't the selection's own. The server answers anything under `/explore/` with the app,
   dots included (a slug like `st.-louis`).
 - **Chips:** a topic or entry chip still opens the peek sheet, which gains "Open in Explore"; a
-  date chip opens Explore at that date. Ctrl K (⌘K) works from Converse too.
-- **Layout:** at 1180 px and up, Converse docks in a 380 px column beside Explore (its header now
+  date chip opens Explore at that date. Ctrl K (⌘K) works from every view.
+- **Layout** (before the Assistant pane): at 1180 px and up, Converse docks in a 380 px column beside Explore (its header now
   uses container queries). Below that, Converse and Explore are tabs; under 900 px the record panel
   is a bottom sheet (half or full height).
 - **Libraries:** `d3-shape` 3.2.0 (stack, silhouette offset, monotone areas) and `d3-force` 3.0.0.
@@ -496,7 +497,9 @@ Built. Notes from building it:
     to-do says `· TO-DO`.
   - The table view adds Milestones, Gaps (with both actions) and Rough dates.
 - The fuzzy bars and the day-level zoom came later, in the zoomable timeline below.
-- **More lenses** (issue #26): River, Timeline, Constellation, Places and Tags.
+- **More lenses** (issue #26): River, Timeline, Constellation, Places and Tags. Since the desktop redesign
+  the lenses are a list beside the drawing and the record a tile, by the room there is, and the time strip
+  moves the window of the lenses that have one ([decision](decisions/design-d4-views.md)).
   - **Timeline** (`Timeline.tsx`, `GET /api/explore/timeline?from=&to=&people=&tags=&places=&limit=`):
     one axis that zooms continuously from decades to days (buttons, keys 1–4, `+`/`-`, the scroll wheel,
     which is also a trackpad pinch, and two-finger pinch). Drag, a sideways scroll or the arrow keys
@@ -528,7 +531,8 @@ Built. Notes from building it:
     come from a private entry.
   - Each lens has a list or table view for screen readers and keyboards, works down to phone width
     (the record panel is the bottom sheet as before), and follows reduced motion (no animated
-    zoom). The record panel gains "On the timeline" for people and places, and clickable tags.
+    zoom). The record panel gains "On the timeline" for people and places, and clickable tags. (A phone
+    now has only Family and Trace: [decision](decisions/design-d4-phone.md).)
   - `setRole` with a month or year date ("2024-03") now closes the previous holder on the right
     day (it produced an invalid date before).
 
@@ -586,14 +590,16 @@ Built. Notes from building it:
   the reminders around Projects' NOW line (`📅`, with the time span and location, no checkbox), as
   Today's single "Reminder" when one is next, and as dashed `📅` markers in Today's log once past.
 - **Today** (`Today.tsx`, `/today[/<date>]`) later moved the day's log out of Work into its own
-  view, for tasks and journaling: every entry that day (work or not), drafts written inline,
+  view, for tasks and journaling: every entry that day (work or not), drafts written inline
+  (later a new entry is told to the assistant instead: the day's last row, N and a to-do go to its
+  composer, see [the decision](decisions/design-d4-journal.md)),
   reminders, and every to-do that matters today (`/api/work/today?scope=all`: personal ones too,
   llacer's questions only when P1 or due; ones added there aren't tagged work), with "Check in
   with llacer" for the daily journal conversation. Its reminders are tasks only (never questions
   or gaps): overdue, due that day, or due within two days, grouped as Overdue / today / Coming up.
   Today later trimmed its panel to a single "Reminder" (the next one coming up: later today, then
   today's all-day ones, then the days ahead), since the to-do list below already has the rest; ✎
-  on it or on any to-do starts a draft about it in the journal (its title and project). Templates
+  on it or on any to-do started a draft about it in the journal (its title and project). Templates
   moved from a "From template" button beside "+ Write an entry" into the draft's editor: "Template ▾"
   copies one in, after anything already written, filling {{date}}, {{time}} and {{project}} and
   setting the draft's type and project when it has none (Projects' side-panel drafts too).
@@ -612,7 +618,8 @@ Built. Notes from building it:
   draft whose start was set to another day is appended there ("Appended to …", "Go there"). Work, since renamed Projects (`/projects` opens the last project), keeps
   projects, hubs and work to-dos; an entry started there is written in the side panel.
 - **API:** `/api/work/*` (`src/server/work.ts`): `today`, `projects[/<slug>[/entries|/pages…]]`,
-  `entries/<id>[/history]`, `drafts`, `templates`, `todos`. A private entry while locked is a 423
+  `entries/<id>[/history]`, `entries/<id>/restore` (from the trash, or `{file, expected_rev}` to undo
+  a removed addendum), `entries/<id>/addenda/<at>` (DELETE takes one addendum out), `drafts`, `templates`, `todos`. A private entry while locked is a 423
   and is left out of every list.
 - **MCP:** `edit_entry`, `entry_history`, `list_project_pages`, `read_project_page`,
   `write_project_page`, `delete_project_page` (confirmed first in Converse), `list_templates`,

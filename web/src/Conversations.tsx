@@ -1,9 +1,8 @@
-// Converse's history: the conversations so far, newest first. Open one to read it or carry it on;
-// archive what's finished (it comes back if you talk in it again), or delete it for good.
-// Shown in Converse's left rail on a wide screen, and in a sheet from the conversation bar otherwise.
+// The history: the conversations so far, newest first. Open one to read it or carry it on; archive
+// what's finished (it comes back if you talk in it again), or delete it for good. The Assistant's
+// clock button shows it.
 import { useState } from "react";
 import type { ConversationInfo } from "./api.ts";
-import { Modal } from "./Dialogs.tsx";
 
 export interface ConversationListProps {
   items: ConversationInfo[] | null;
@@ -85,19 +84,5 @@ export function ConversationList({ items, currentId, busyIds, unseenIds, onOpen,
         </button>
       )}
     </div>
-  );
-}
-
-/** The history in a sheet, where there's no rail for it. */
-export function ConversationsSheet(props: ConversationListProps & { onNew(): void; onClose(): void }) {
-  const { onNew, onClose, onOpen } = props;
-  return (
-    <Modal label="Conversations" onClose={onClose} className="conv-sheet">
-      <div className="conv-sheet-h">
-        <h2>Conversations</h2>
-        <button type="button" className="pill-btn" onClick={() => { onNew(); onClose(); }}>+ New</button>
-      </div>
-      <ConversationList {...props} onOpen={(id) => { onOpen(id); onClose(); }} />
-    </Modal>
   );
 }

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { writeRegistry } from "../src/core/app-config.ts";
 import { VaultSet, addRemoteVault } from "../src/core/vaults.ts";
+import { generateKeypair } from "../src/core/crypto.ts";
 import { formatCode } from "../src/core/link.ts";
 import { localIso } from "../src/core/time.ts";
 import { LlacerServer } from "../src/server/server.ts";
@@ -13,6 +14,7 @@ import { createLink } from "../src/server/links.ts";
 import { tempVault } from "./helpers.ts";
 
 const today = localIso().slice(0, 10);
+const PRIVATE_DAY = "2026-02-03";
 
 /**
  * Personal (default) and Work vaults behind one server. With `remote`, Work is served by another
@@ -24,9 +26,10 @@ async function setup(opts: { remote?: boolean; calendar?: () => Calendar } = {})
   const personal = await tempVault();
   await personal.upsertTopic({ type: "projects", slug: "garden", title: "Garden", fields: { status: "active" } });
   await personal.createEntry({ title: "Seeds", occurred: `${today}T08:00:00`, body: "Tomatoes.", project: "garden" });
-  const work = await tempVault();
+  const work = await tempVault({ recipient: (await generateKeypair()).recipient }); // it has a private tier, locked; Personal has none
   await work.upsertTopic({ type: "projects", slug: "atlas", title: "Atlas", fields: { status: "active" } });
   await work.createEntry({ title: "Standup", occurred: `${today}T09:30:00`, body: "Maps.", type: "standup", project: "atlas" });
+  for (const n of [1, 2]) await work.createEntry({ title: `Quillfeather ${n}`, occurred: `${PRIVATE_DAY}T1${n}:00:00`, body: "Quillfeather." }, { private: true });
   personal.close();
 
   let laptop: LlacerServer | null = null;
@@ -86,6 +89,19 @@ for (const remote of [false, true]) {
       assert.equal(solo.length, 1, "one vault read: still once");
     } finally {
       await s?.close();
+    }
+  });
+
+  test(`Work across vaults (${where}): one yes or no for a day's private entries while locked, not whose`, async () => {
+    const { api, close } = await setup({ remote });
+    try {
+      const quiet = { entries: [], drafts: [], reminders: [], todos: [], more: [], later: [], moments: [], unsplit: [] };
+      const day = async (d: string, sel?: string) => (await api(`/today?date=${d}&scope=all`, "GET", undefined, sel)).data;
+      assert.deepEqual(await day(PRIVATE_DAY), { date: PRIVATE_DAY, ...quiet, locked: true, has_private: true });
+      assert.deepEqual(await day("2026-02-04"), { date: "2026-02-04", ...quiet, locked: true, has_private: false });
+      assert.equal((await day(PRIVATE_DAY, "personal")).has_private, false);
+    } finally {
+      await close();
     }
   });
 

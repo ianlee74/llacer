@@ -1,0 +1,63 @@
+/* The Research view (Research.tsx), and its page in Settings. Loaded after journal.css. */
+.res { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--tile-gap); }
+.res .tile { box-sizing: border-box; min-width: 0; background: var(--tile); border: 1px solid var(--tile-line); border-radius: var(--r-tile); }
+.res h2, .res p, .res ul { margin: 0; }
+.res .section-label.res-asks { color: var(--ask-fg); }
+.res .section-label.res-added { color: var(--jc-day); }
+.res-status { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; padding: 20px 24px; }
+.res-now { flex: 1 1 340px; min-width: 0; }
+.res-now h1 { margin: 4px 0 0; font: 600 26px/1.15 var(--f-display); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.res .res-why { margin-top: 8px; color: var(--fg-2); }
+.res-progress { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
+.res-progress span { font: 12px/1.4 var(--f-mono); color: var(--fg-2); }
+.res-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--tile-2); overflow: hidden; }
+.res-bar i { display: block; height: 100%; border-radius: 3px; background: var(--jc-day); transition: width .3s; }
+.res-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.res-when { height: 34px; padding: 0 10px; border: 0; border-radius: 14px; background: var(--tile-2); color: var(--fg); font: 14px var(--f-body); }
+.res-error { padding: 0 24px; }
+.res-cols { flex: 1; min-height: 0; display: flex; gap: var(--tile-gap); }
+.res-found { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 20px 22px; overflow-y: auto; }
+.res-found > * { flex: none; }
+.res-head { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; }
+.res-head h2 { flex: 1; }
+.res-head .linkbtn { font-size: 13px; }
+.res-none { color: var(--fg-3); font-size: 13px; }
+.res .res-line { margin-top: auto; padding-top: 10px; color: var(--fg-2); font-size: 13px; }
+.res-sources { flex: none; width: 350px; display: flex; flex-direction: column; padding: 20px 22px; overflow-y: auto; }
+.res-sources > * { flex: none; }
+.res-sources ul { list-style: none; padding: 0; margin: 8px 0 12px; }
+.res-sources li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.res-sources li > div { flex: 1; min-width: 0; }
+.res-sources li b { font-weight: 600; }
+.res-sources li p, .res-sources li > span { font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }
+.res-sources li > span { flex: none; }
+.res-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-3); }
+.res-dot.on { background: var(--jc-day); }
+.res-dot.bad { background: var(--ask-fg); }
+.res .res-note { margin-top: auto; padding-top: 14px; color: var(--fg-2); font-size: 13px; }
+/* One that waits for an answer */
+.jcard.asks { border: 1px dashed var(--ask-line); background: var(--ask-bg); }
+.jcard.asks .jc-when b { color: var(--ask-fg); }
+.jcard.asks.private { border: 1.5px dashed var(--priv-line); background: var(--priv-bg); }
+.jcard.asks.private .jc-when b { color: var(--priv-fg); }
+.jc-ask { margin-top: 2px; font-size: 13px; }
+.jc-acts .jc-yes { color: var(--ask-fg); font-weight: 600; }
+.res-reason { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.res-reason input { flex: 1; min-width: 0; max-width: 420px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: none; color: var(--fg); font: 13px var(--f-body); }
+/* With the Assistant open there's no room beside the finds. */
+.has-pane .res-cols { flex-direction: column; overflow-y: auto; }
+.has-pane .res-found, .has-pane .res-sources { flex: none; width: auto; overflow: visible; }
+@media (max-width: 1000px) {
+  .res-cols { flex-direction: column; overflow-y: auto; }
+  .res-found, .res-sources { flex: none; width: auto; overflow: visible; }
+}
+/* Settings → Research */
+.set-folders { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; font: 12.5px/1.5 var(--f-mono); color: var(--fg-2); }
+.set-folders li { display: flex; gap: 10px; align-items: baseline; }
+.set-folders span { min-width: 0; overflow-wrap: anywhere; }
+.set-page .settings-pane .set-row p.warn { color: var(--ask-fg); }
+.set-page .settings-pane .set-addfolder, .set-page .settings-pane form.set-control { display: flex; align-items: center; }
+.set-addfolder {  gap: 8px; margin-top: 8px; }
+.set-addfolder input { flex: 1; min-width: 0; }
+.set-control input[type="time"], .set-control input[type="number"], .set-addfolder input { box-sizing: border-box; height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--tile-2); color: var(--fg); font: 14px var(--f-body); }
+.set-control input[type="number"] { width: 72px; }

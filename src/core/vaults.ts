@@ -353,7 +353,7 @@ export async function addRemoteVault(input: { code: string; name?: string; id?: 
   const twin = reg.vaults.find((b) => b.url === url && b.token?.split(".")[1] === token.id);
   if (twin) throw new Error(`That connection is already the vault "${twin.id}".`);
   const hello = await new LinkClient(url, token).call<HelloAnswer>("hello", {}, { timeoutMs: 15_000 });
-  if (placeholderOnly(reg)) throw new Error("This computer has no vault of its own yet. Create one first (llacer init, or Manage vaults → A folder on this one): new entries go there, and its key keeps the other vaults' passphrases.");
+  if (placeholderOnly(reg)) throw new Error("This computer has no vault of its own yet. Create one first (llacer init, or Settings → Vaults → A folder on this one): new entries go there, and its key keeps the other vaults' passphrases.");
   const name = input.name?.trim() || helloVault(hello).name;
   const id = input.id ?? vaultIdFor(name, reg.vaults.map((b) => b.id));
   const def: VaultDef = { id, name, url, token: `llk1.${token.id}.${token.secret}`, enabled: input.enabled ?? true };

@@ -1,4 +1,4 @@
-// Settings → AI and About over the API: what's saved, what wins over it, that the key never comes
+// Settings → Assistant and About over the API: what's saved, what wins over it, that the key never comes
 // back, and that only this PC changes anything. Also LLACER_VAULT giving way to the registry.
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -35,7 +35,7 @@ async function setup(claudeModel?: string) {
   return { server, api, logged, changed: () => changed, close: async () => { await server.stop(); v.close(); } };
 }
 
-test("Settings → AI: saved, used by the engines, and put back to the default", async () => {
+test("Settings → Assistant: saved, used by the engines, and put back to the default", async () => {
   const { api, changed, close } = await setup();
   try {
     const before = await api("GET", "/api/settings/ai");
@@ -51,7 +51,7 @@ test("Settings → AI: saved, used by the engines, and put back to the default",
   } finally { await close(); }
 });
 
-test("Settings → AI: bad values change nothing, and the environment and --model win", async () => {
+test("Settings → Assistant: bad values change nothing, and the environment and --model win", async () => {
   process.env.LLACER_CLAUDE_EFFORT = "low";
   const { api, close } = await setup("opus");
   try {
@@ -64,7 +64,7 @@ test("Settings → AI: bad values change nothing, and the environment and --mode
   } finally { await close(); }
 });
 
-test("Settings → AI: the key is saved apart from config.json and never returned or logged", async () => {
+test("Settings → Assistant: the key is saved apart from config.json and never returned or logged", async () => {
   const { api, logged, close } = await setup();
   try {
     const engine = new ApiEngine();

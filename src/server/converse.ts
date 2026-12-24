@@ -1,4 +1,4 @@
-// Read-only helpers behind the Converse view: suggested prompts, and what `llacer:` links in
+// Read-only helpers behind the Assistant: suggested prompts, and what `llacer:` links in
 // a reply point to (for citation chips). None of this calls the model.
 import type { LocalVault } from "../core/vault.ts";
 import type { MemberVault, VaultReader } from "../core/union.ts";
@@ -65,7 +65,7 @@ export async function suggestions(vault: LocalVault, limit = 6, others: MemberVa
   for (let i = 0; out.length < limit - 1 && groups.some((g) => g.length > i); i++) {
     for (const g of groups) if (g[i] && out.length < limit - 1) out.push(g[i]);
   }
-  out.push({ label: "Journal this", title: "How was today?", ask: "How was today?", text: "a journal check-in: interview the user about their day and draft an entry" });
+  out.push({ label: "Journal this", title: "How was today?", ask: "How was today?", text: "a journal check-in: interview the user about their day and journal what they say" });
   return out;
 }
 

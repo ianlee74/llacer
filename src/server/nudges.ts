@@ -10,9 +10,9 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import path from "node:path";
 import type { LocalVault } from "../core/vault.ts";
-import { appDataDir, readAppConfig, type AppConfig } from "../core/app-config.ts";
+import { appDataDir, readAppConfig, writeAppConfig, type AppConfig } from "../core/app-config.ts";
 import { localIso } from "../core/time.ts";
-import type { Nudge } from "../shared/api.ts";
+import type { Nudge, ReminderSettings } from "../shared/api.ts";
 import { logger, type Log } from "./log.ts";
 
 export const DEFAULT_JOURNAL_HOURS = 4;
@@ -29,6 +29,16 @@ export function journalNudgeHours(env: NodeJS.ProcessEnv = process.env, config: 
   if (!Number.isFinite(n) || n <= 0) throw new Error(`LLACER_JOURNAL_NUDGE_HOURS must be a positive number of hours, or off (got "${raw}").`);
   return n;
 }
+
+/** Settings → Notifications: the hours in force, and whether the environment fixes them. */
+export function reminderSettings(): Omit<ReminderSettings, "editable"> {
+  const env = !!process.env.LLACER_JOURNAL_NUDGE_HOURS?.trim();
+  return { hours: journalNudgeHours(), source: env ? "env" : readAppConfig().journal_nudge_hours === undefined ? "default" : "saved", variable: "LLACER_JOURNAL_NUDGE_HOURS" };
+}
+
+/** Saves the hours (null: off) in config.json. */
+export const saveReminderHours = (hours: number | null): Promise<unknown> =>
+  writeAppConfig({ journal_nudge_hours: hours === null ? "off" : hours === DEFAULT_JOURNAL_HOURS ? undefined : hours });
 
 /**
  * When the user last journaled (ms), or null if never: the last time they wrote, added to or
@@ -92,8 +102,8 @@ export function sinceWords(ms: number): string {
 }
 
 export interface JournalNudgeOptions {
-  /** Hours without an entry before nudging (default 4). */
-  hours?: number;
+  /** Hours without an entry before nudging (default 4); null: off, until setHours. */
+  hours?: number | null;
   /** How often to look (default a minute). */
   intervalMs?: number;
   notifier?: Notifier | null;
@@ -105,7 +115,7 @@ export interface JournalNudgeOptions {
 
 /** The journal nudge: watches for a long gap since the last entry. */
 export class JournalNudge {
-  readonly hours: number;
+  hours: number | null;
   private current: (Nudge & { step: number }) | null = null;
   private timer: NodeJS.Timeout | null = null;
   private checking: Promise<void> | null = null;
@@ -115,7 +125,7 @@ export class JournalNudge {
   constructor(vault: LocalVault, opts: JournalNudgeOptions = {}) {
     this.vault = vault;
     this.opts = opts;
-    this.hours = opts.hours ?? DEFAULT_JOURNAL_HOURS;
+    this.hours = opts.hours === undefined ? DEFAULT_JOURNAL_HOURS : opts.hours;
   }
 
   /** The active nudge, if any (at most one). */
@@ -126,8 +136,9 @@ export class JournalNudge {
   }
 
   start(): void {
-    void this.check();
-    this.timer = setInterval(() => void this.check(), this.opts.intervalMs ?? 60_000);
+    const look = () => { if (this.hours !== null) void this.check(); };
+    look();
+    this.timer = setInterval(look, this.opts.intervalMs ?? 60_000);
     this.timer.unref();
   }
 
@@ -135,6 +146,13 @@ export class JournalNudge {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     await this.checking;
+  }
+
+  /** Changes the hours (null: off) without a restart. A nudge that no longer applies goes at once. */
+  async setHours(hours: number | null): Promise<void> {
+    await this.checking; // one looking with the old hours finishes first
+    this.hours = hours;
+    await this.check();
   }
 
   /** Looks once: raises, replaces or clears the nudge. Overlapping calls share one look. */
@@ -149,8 +167,8 @@ export class JournalNudge {
     const now = (this.opts.now ?? Date.now)();
     const last = await lastJournaled(this.vault);
     const gap = last === null ? Infinity : now - last;
-    const every = this.hours * 3_600_000;
-    if (gap < every) {
+    const every = (this.hours ?? Infinity) * 3_600_000;
+    if (this.hours === null || gap < every) {
       this.current = null;
       if (this.opts.notifier) await this.toastState(async (s) => {
         if (!s.up) return false;

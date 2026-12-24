@@ -5,7 +5,7 @@
 // says are done, and flags it (⚑) with whatever it would have asked. One per entry at a time:
 // editing the entry stops it (so llacer doesn't write to an entry that's changing under it), and
 // saving the edit starts it over. Its conversation is archived from the start (it's still in
-// Converse's history). Memory only, like the job queue. The same runs pick an older entry apart
+// the Assistant's history). Memory only, like the job queue. The same runs pick an older entry apart
 // into its moments (for Today's "By when it happened"), changing nothing else, and look over a
 // to-do just added in the web app, once: its due date, project, priority and title from what it
 // says, with a red ⚑ (and the question in its notes) for whatever llacer would have asked. A change
@@ -99,7 +99,7 @@ export class BackgroundTagging {
   async start(id: string, vaults?: string[], what: TaggingKind = "tag"): Promise<{ job: string; conversation: string }> {
     this.stop(id);
     const conversation = randomUUID();
-    const job = this.jobs.add({ conversation, text: MESSAGES[what](id), vaults });
+    const job = this.jobs.add({ conversation, text: MESSAGES[what](id), vaults }, "background");
     this.runs.set(id, { job: job.id, conversation });
     await this.hooks.opened(conversation, `${TITLES[what]} ${id}`);
     return { job: job.id, conversation };

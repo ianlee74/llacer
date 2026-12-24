@@ -8,7 +8,7 @@ in the app folder. Nothing here lives in the vault.
 | Variable | Used by | Default | What it does |
 |---|---|---|---|
 | `LLACER_VAULT` | everything | not set: the registered vaults (below) | One vault folder to use instead of the registered vaults (a single vault, nothing saved). `--vault <path>` wins over it. `Start llacer.cmd` (`npm start`) and the desktop app ignore it when it names a registered vault, so vault management stays on. |
-| `LLACER_DATA` | everything | `%USERPROFILE%\.llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, photos sent from the web app (`uploads/`, kept 7 days), and remote access's files (below). |
+| `LLACER_DATA` | everything | `%USERPROFILE%\.llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, photos sent from the web app (`uploads/`, kept 7 days), speech-to-text (`voice/`, if set up in Settings → Voice), and remote access's files (below). |
 | `LLACER_INDEX` | everything | the app folder (Windows), `~/.cache/llacer` elsewhere | The search index file (a cache; safe to delete). With several vaults open, each gets its own file next to it (`<name>-<hash>.sqlite`). |
 | `PORT` | `llacer serve` | `4823` (`8080` in the container image) | The plain-HTTP port on 127.0.0.1 (this PC only), when `--port` isn't given. With `LLACER_BEHIND_PROXY`, the port the proxy forwards to instead (127.0.0.1 then gets a free port for the worker). |
 | `LLACER_PUBLIC_ORIGIN` | `llacer serve`, `llacer passkey add` | not set | Turns on remote access: the HTTPS address other devices use, like `https://llacer.example.com` (a port is optional; 443 by default). The server then also listens over HTTPS on that port on every interface, for that host name only. Its host name is the passkeys' relying-party ID. Needs the next two. See [remote-access.md](remote-access.md). |
@@ -57,7 +57,7 @@ in the app folder. Nothing here lives in the vault.
   the device that opens it. `--name` pre-fills its label on that device's page. A new link
   replaces an unused one.
 - `add` also shows the link as a QR code on a terminal; `--no-qr` leaves it out (piped output
-  never has it). The PC's web app makes the same link and code with its "Add a device" button.
+  never has it). The PC's web app makes the same link and code: Settings → Devices → *Add a device*.
 - `remove` signs out the browsers that signed in with that passkey.
 
 `llacer service install | remove | status` (Windows)
@@ -89,7 +89,7 @@ Each vault is an ordinary vault folder with its own private key and passphrase, 
 tags and index.
 
 - **Registered** in the app folder's `config.json` (`vaults`, `default_vault`): with
-  `llacer vaults …`, `llacer init`, or the web app's **Manage vaults** (on the PC).
+  `llacer vaults …`, `llacer init`, or the web app's **Settings → Vaults** (on the PC).
 - **Enabled** vaults are read together by default: `llacer serve`, the web app and the MCP server
   (Claude Code, Claude Desktop). A web app tab can pick other vaults with the masthead's vault
   picker (for that tab only); MCP tools take `vaults`.
@@ -103,7 +103,7 @@ tags and index.
   together; the others are asked for by name.
 - **The Today and Projects views** show the day's journal, projects, drafts and to-dos from every vault read, each with
   its vault's dot. Something new goes to its project's vault (a new project to the vault picked
-  beside its name); a draft given a project in another vault moves there. **Converse's
+  beside its name); a draft given a project in another vault moves there. **The Assistant's
   suggestions** come from the default vault's agenda plus the other vaults' to-dos, and **the
   journal nudge** watches the default vault.
 - **On another computer:** a vault can be one that another computer's llacer serves (below).
@@ -117,11 +117,11 @@ tags and index.
 Each computer runs its own `llacer serve` for the vaults it keeps, say your personal vault at home
 and your work vault on the work laptop. Either can use the other's vaults alongside its own:
 
-1. On the computer with the vault (the work laptop), make a connection code: **Manage vaults →
+1. On the computer with the vault (the work laptop), make a connection code: **Settings → Vaults →
    Let another computer connect**, or `llacer link add --name "Home PC"`. For another computer to
    reach it, set `LLACER_LINK_LISTEN` there first (say `4824`), or use its remote access name
    (`LLACER_PUBLIC_ORIGIN`). A code looks like `http://192.168.1.30:4824#llk1.3f9a1c20.…`.
-2. On the computer that will use it (home), paste it into **Manage vaults → Add a vault → On
+2. On the computer that will use it (home), paste it into **Settings → Vaults → Add a vault → On
    another computer**, or run `llacer vaults connect <code>`.
 
 How it works:
@@ -136,7 +136,7 @@ How it works:
 - **Texts, searches and records** come from the other computer each time: an entry's text (and
   history), a topic's notes and contact details, a search (which runs on that computer's own
   index; the hits are interleaved with this computer's). Nothing of them is stored here.
-- **While the other computer is off**, lists still work from the catalogue (Manage vaults and the
+- **While the other computer is off**, lists still work from the catalogue (Settings → Vaults and the
   picker say "offline" and how old it is); texts, searches of it and changes say it can't be reached.
 - **Changes** to that vault (from the web app or Claude's tools) go to its own server, which makes
   them in its vault; its catalogue here is brought up to date before the answer comes back, so a
@@ -151,7 +151,7 @@ How it works:
   home network; over the internet, prefer the HTTPS remote-access name. The secret is kept in this
   computer's `config.json` and never shown to browsers; the other computer keeps only the key, in
   its `links.json`. Anyone with the code can read and change that vault, so treat it like a
-  password; `llacer link remove` (or **Remove** in Manage vaults) cuts it off.
+  password; `llacer link remove` (or **Remove** in Settings → Vaults) cuts it off.
 - **The two computers' clocks** must be within 5 minutes of each other.
 - **What it doesn't do:** a link reaches one vault (make one code per vault), research runs on the
   vault's own computer (its sources are there), a vault on another computer can't be the default
@@ -171,10 +171,10 @@ passphrase that stops working (changed on its computer) is reported and asked fo
 
 - **Give one:** when connecting (the connect form's passphrase field, or `llacer vaults connect`
   asks), in the unlock dialog's second step (**Remember this passphrase**, ticked by default), in
-  **Manage vaults → Remember it**, or `llacer vaults passphrase <id>`. It is checked first: a vault
+  **Settings → Vaults → Remember it**, or `llacer vaults passphrase <id>`. It is checked first: a vault
   on another computer is unlocked there and locked again at once (unless it was unlocked already);
   a folder vault's identity file is opened with it.
-- **Forget one:** **Manage vaults → Forget**, `llacer vaults passphrase <id> --forget`, or by
+- **Forget one:** **Settings → Vaults → Forget**, `llacer vaults passphrase <id> --forget`, or by
   removing the vault.
 - **Changing the default vault** re-encrypts them to the new default's key while the old default
   is unlocked; otherwise they are forgotten (the server log says so) and must be given again.
@@ -212,6 +212,7 @@ variables (handy for the background task); an environment variable wins over its
 | `api_effort` | `LLACER_API_EFFORT` |
 | `web` | `LLACER_WEB` |
 | `update_check` (`false`: the desktop app doesn't look for updates once a day) | none |
+| `voice_model` (set by Settings → Voice: which downloaded Whisper model to use, `base.en`, `small.en` or `small`) | none |
 
 ```json
 {
@@ -228,14 +229,45 @@ variables (handy for the background task); an environment variable wins over its
 }
 ```
 
-The last six are what the web app's **Settings** (the gear) saves on the PC:
+## Settings
 
-- **AI**: the models, effort and web use, for new conversations, without a restart. One that a
+Most of what's above can be left alone: **Settings** in the web app covers the everyday choices. It
+opens from the gear or with Ctrl + , at `/settings/<category>` in a browser, and in a window of its
+own in the desktop app.
+
+**This device**, kept by the browser (or the desktop app's window) in its `localStorage`, so each one
+has its own:
+
+| Category | What | Key |
+|---|---|---|
+| General | The view llacer opens on | `llacer.start`: `explore`, `projects` or `health` (absent: Today) |
+| Appearance | Theme | `llacer.theme`: `dark` or `light` (absent: the system's) |
+| Appearance | Zoom | `llacer.zoom`: 80, 90, 110, 125 or 150 (absent: 100) |
+| Appearance | The Assistant pane's width (*Reset width*) | `llacer.pane` |
+| Appearance | Time strip, *Always* or *On hover* | `llacer.strip`: `hover` (absent: always) |
+| Voice | Transcribe on the PC; read private things aloud | `llacer.voice.onPc`, `llacer.voice.readPrivate`: `on` |
+
+**The PC llacer runs on.** Other devices can look at some of these, but only that PC changes them:
+
+- **General → Start at sign-in** (the installed desktop app): in the system's own startup settings.
+- **Notifications → Remind me to journal**: `journal_nudge_hours`, without a restart. Fixed while
+  `LLACER_JOURNAL_NUDGE_HOURS` is set. Turning reminders on for a phone or browser is there too, and is that device's own.
+- **Voice**: which Whisper model, and downloading it (`voice_model`).
+- **Vaults**: the registered vaults (above), and connection codes.
+- **Privacy and lock**: lock and unlock, and the passkeys that unlock.
+- **Devices**: adding a phone or laptop, and which ones can sign in.
+- **Assistant**: the models, effort and web use, for new conversations, without a restart. One that a
   variable (or `--model`) sets shows as fixed. A separate `llacer worker` needs a restart for the
   API settings.
+- **Research**: what it reads (folders on this PC, Gmail, Google Calendar), when it runs (every night at a time you
+  pick, hourly while idle, or only when you start it: the default), how sure it must be to add something
+  without asking, and its model and effort. On this PC only. Sources, schedule and model are in the app
+  folder's `research.json`, for each vault; how sure is in the vault's `.llacer/research/review.json`. Research inside
+  llacer doesn't scan the folders in the vault's `sources.yaml`; that file still says whose commits count
+  (`git.author_patterns`) and which folders are work.
 - The **API key** saved there goes in its own file, `anthropic-key` in the app folder.
   `ANTHROPIC_API_KEY` wins over it. The key is never shown again, logged or returned by the API.
-- **About**: this copy's version, *Check for updates*, and (the installed Windows app) *Update and
+- **About and updates**: this copy's version, *Check for updates*, and (the installed Windows app) *Update and
   restart*. See [desktop/README.md](../desktop/README.md#updates).
 
 ## Calendar
@@ -330,7 +362,7 @@ Chat turns run in one of two engines:
    found, when it isn't signed in (`claude auth status`), or after a run failed to authenticate
    (with a token, because it was revoked or expired; `claude auth status` can't tell, since it
    doesn't check the token). Those checks never make a model call.
-2. **The Claude API**, with `ANTHROPIC_API_KEY` or a key saved in Settings → AI. This spends API credits, so it's only a
+2. **The Claude API**, with `ANTHROPIC_API_KEY` or a key saved in Settings → Assistant. This spends API credits, so it's only a
    fallback:
    - It's used only while Claude Code is unavailable.
    - The first message of a conversation doesn't run. The chat says why Claude Code isn't
@@ -365,6 +397,8 @@ turns in the app folder so it can be reopened from the history (encrypted once i
 private data; see [SECURITY.md](../SECURITY.md)). When Claude no longer holds a conversation (15
 minutes without a message, or a restart), carrying it on sends the transcript so far (the most
 recent 40,000 characters) with the next message.
+
+[Research](../SECURITY.md#research) sends what the sources you turned on give, except contacts.
 
 The calendar (above) sends nothing to Anthropic: its feed is fetched only from the calendar's own
 host, by the server.

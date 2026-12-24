@@ -1,3 +1,4 @@
+import { bandOf, validPct } from "./review-line.ts";
 import { readFile, rename, stat, mkdir, unlink } from "node:fs/promises";
 import { existsSync, readdirSync, renameSync } from "node:fs";
 import path from "node:path";
@@ -76,7 +77,11 @@ export interface EntryInput {
   energy?: number;
   author?: "me" | "agent";
   confidence?: "high" | "medium" | "low";
+  /** 0-100, for what research writes; `confidence` follows it unless given. */
+  confidence_pct?: number;
   review?: "pending" | "approved";
+  review_question?: string;
+  review_held?: true;
   research_run?: string;
   /** Each becomes a To Do task linked to the entry (kept encrypted on private entries). */
   follow_ups?: string[];
@@ -486,8 +491,11 @@ export class LocalVault {
       mood: input.mood,
       energy: input.energy,
       author: input.author ?? "me",
-      confidence: input.confidence,
+      confidence: input.confidence ?? (validPct(input.confidence_pct) !== undefined ? bandOf(input.confidence_pct!) : undefined),
+      confidence_pct: validPct(input.confidence_pct),
       review: input.review,
+      review_question: input.review === "pending" ? input.review_question?.trim() || undefined : undefined,
+      review_held: input.review === "pending" ? input.review_held : undefined,
       research_run: input.research_run,
       follow_ups: opts.private ? input.follow_ups : undefined, // public: tracked as to-dos instead
       flags: cleanFlags(input.flags),
@@ -877,17 +885,95 @@ export class LocalVault {
     return { meta, body: stripGenerated(body) };
   }
 
+  /**
+   * Adds text under an "## Addendum <time>" heading, unique in the entry: `meta.appended` names it
+   * (removeAddendum). The version before is always kept, so what came with it can be told apart.
+   */
   async appendToEntry(id: string, text: string): Promise<Entry> {
     await this.refresh();
     const entry = await this.loadEntry(id);
     const warnings: string[] = [];
-    const now = localIso();
-    entry.body = `${entry.body.trim()}\n\n## Addendum ${now}\n\n${text.trim()}`;
+    let at = new Date();
+    while (entry.body.includes(addendumHeading(localIso(at)))) at = new Date(at.getTime() + 1000);
+    const now = localIso(at);
+    await this.keepVersion(entry);
+    entry.body = `${entry.body.trim()}\n\n${addendumHeading(now)}\n\n${text.trim()}`;
     entry.meta.appended = now;
     if (!entry.meta.private) entry.body = await this.sealParts(entry.meta, entry.body, warnings);
     entry.meta.topics = this.linkedTopics(entry.meta, entry.body, entry.meta.topics, warnings);
     await this.saveEntry(entry);
     return entry;
+  }
+
+  /** Keeps an entry as it is now in its history (encrypted for a private one). */
+  private async keepVersion(entry: Entry): Promise<string> {
+    const v = await this.history.keep(`entries/${entry.meta.id}`, stringifyDoc(structuredClone(entry.meta), entry.body), { encrypt: !!entry.meta.private, always: true });
+    return v!.file;
+  }
+
+  /**
+   * Takes one addendum back out ("Don't journal" on what the chat added): its text, and the
+   * moments, events, food, exercise, photos and links that came with it, which are the ones the
+   * version before the addendum didn't have (up to the next addendum, whose own stay). Everything
+   * else in the entry stays. `undo` is the version to give restoreVersion.
+   */
+  async removeAddendum(id: string, at: string): Promise<{ entry: Entry; undo: string }> {
+    await this.refresh();
+    const entry = await this.loadEntry(id);
+    const m = entry.meta;
+    const blocks = addenda(entry.body);
+    const i = blocks.findIndex((b) => b.at === at);
+    if (i < 0) throw new Error("Addendum not found.");
+    // The entry before this addendum, and with it but before the next one.
+    const has = (body: string, stamp: string) => addenda(body).some((b) => b.at === stamp);
+    let before: { meta: EntryMeta; body: string } | undefined, after: { meta: EntryMeta; body: string } = { meta: m, body: entry.body };
+    const next = blocks[i + 1]?.at;
+    for (const { file } of await this.entryHistory(id)) {
+      const v = await this.entryVersion(id, file);
+      if (!has(v.body, at)) { before = v; break; }
+      if (next && !has(v.body, next) && has(after.body, next)) after = v;
+    }
+    const undo = await this.keepVersion(entry);
+    entry.body = `${entry.body.slice(0, blocks[i].start).trimEnd()}\n\n${entry.body.slice(blocks[i].end).trimStart()}`.trim();
+    const linked = new Set(wikilinks(entry.body));
+    if (before) {
+      const old = before.meta as Record<string, any>, now = after.meta as Record<string, any>, cur = m as Record<string, any>;
+      const key = (x: unknown) => JSON.stringify(x);
+      const came = (field: string) => {
+        const had = new Set<string>((old[field] ?? []).map(key));
+        return new Set<string>((now[field] ?? []).map(key).filter((k: string) => !had.has(k)));
+      };
+      for (const field of ["moments", "events", "intake", "activity", "photos", "itinerary", "people", "topics", "tags"]) {
+        const gone = came(field);
+        if (!gone.size || !Array.isArray(cur[field])) continue;
+        const names = field === "people" || field === "topics";
+        const left = cur[field].filter((x: unknown) => !gone.has(key(x)) || (names && linked.has(String(x))));
+        // An entry not picked apart before goes back to that ("moments" there at all says it was).
+        if (left.length || field === "topics" || field === "tags" || old[field]) cur[field] = left;
+        else delete cur[field];
+      }
+      if (key(now.weight) !== key(old.weight) && key(m.weight) === key(now.weight)) {
+        if (old.weight) m.weight = old.weight;
+        else delete m.weight;
+      }
+    }
+    const last = addenda(entry.body).at(-1)?.at;
+    if (last) m.appended = last;
+    else delete m.appended;
+    m.topics = this.linkedTopics(m, entry.body, m.topics, []);
+    await this.saveEntry(entry);
+    return { entry: await this.loadEntry(id), undo };
+  }
+
+  /** Puts back a version from the entry's history (what it was meanwhile is kept there too). */
+  async restoreVersion(id: string, file: string, expectedRev?: string): Promise<Entry> {
+    await this.refresh();
+    const entry = await this.loadEntry(id);
+    if (expectedRev && expectedRev !== this.entryRev(entry)) throw new ConflictError(`"${entry.meta.title}" was changed since, so this can't be undone.`, this.entryRev(entry));
+    const { meta, body } = await this.entryVersion(id, file);
+    await this.keepVersion(entry);
+    await this.saveEntry({ meta: { ...meta, occurred: entry.meta.occurred }, body, path: entry.path });
+    return this.loadEntry(id);
   }
 
   /**
@@ -922,6 +1008,15 @@ export class LocalVault {
       m.project = patch.project || undefined;
       // A move to another project takes the old one out of the entry's topics (unless the text links it).
       if (oldProject && oldProject !== m.project && !wikilinks(entry.body).includes(oldProject)) m.topics = m.topics.filter((t) => t !== oldProject);
+    }
+    if (patch.confidence_pct !== undefined) {
+      m.confidence_pct = validPct(patch.confidence_pct);
+      if (patch.confidence === undefined && m.confidence_pct !== undefined) m.confidence = bandOf(m.confidence_pct);
+    }
+    if (patch.review_question !== undefined) m.review_question = patch.review_question.trim() || undefined;
+    if (m.review !== "pending") { // answered: nothing is asked any more
+      delete m.review_question;
+      delete m.review_held;
     }
     if (patch.flags !== undefined) m.flags = cleanFlags(patch.flags);
     if (timesChanged) {
@@ -984,18 +1079,73 @@ export class LocalVault {
     return ev;
   }
 
-  /** Moves an entry to .llacer/trash (recoverable), e.g. a rejected research draft. */
+  /**
+   * Moves an entry to .llacer/trash (restoreEntry brings it back), e.g. a rejected research draft.
+   * A private entry goes without an unlock: it's moved as it is, still encrypted, and nothing of it is read.
+   */
   async trashEntry(id: string): Promise<string> {
     await this.refresh();
-    const entry = await this.loadEntry(id);
-    const dest = this.p(".llacer", "trash", path.basename(entry.path));
+    const ref = this.getEntry(id);
+    const rel = ref?.path ?? (await this.listPrivateStubs()).find((x) => x.id === id)?.path;
+    if (!rel) await this.loadEntry(id); // the usual "not found / unlock first" error
+    const from = rel!;
+    const ext = from.endsWith(".md.age") ? ".md.age" : ".md";
+    const base = this.p(".llacer", "trash", path.basename(from, ext));
+    let dest = `${base}${ext}`;
+    for (let i = 2; existsSync(dest); i++) dest = `${base}-${i}${ext}`;
     await mkdir(path.dirname(dest), { recursive: true });
-    await rename(this.p(entry.path), dest);
-    if (entry.meta.private) {
+    await rename(this.p(from), dest);
+    if (ext === ".md.age") {
       this.store.removePrivate(id);
       this.privateEntries.delete(id);
-    } else this.store.removePath(entry.path);
+    } else {
+      this.store.removePath(from);
+      this.store.removePrivate(`parts:${id}`);
+    }
     return toPosix(path.relative(this.root, dest));
+  }
+
+  /** Brings an entry back from .llacer/trash (a private one stays encrypted, and shows once unlocked). */
+  async restoreEntry(id: string): Promise<string> {
+    await this.refresh();
+    if (this.getEntry(id) || (await this.listPrivateStubs()).some((x) => x.id === id)) throw new Error("The entry is already in the journal.");
+    const dir = this.p(".llacer", "trash");
+    for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+      const stamp = /^(\d{4})-(\d{2})-/.exec(name);
+      if (!stamp) continue;
+      const file = path.join(dir, name);
+      const place = async (top: string, base: string, ext: string) => {
+        const at = `${top}/${stamp[1]}/${stamp[2]}/${base}`;
+        let rel = `${at}${ext}`;
+        for (let i = 2; existsSync(this.p(rel)); i++) rel = `${at}-${i}${ext}`;
+        await mkdir(path.dirname(this.p(rel)), { recursive: true });
+        await rename(file, this.p(rel));
+        return rel;
+      };
+      if (name.endsWith(".md.age")) {
+        const [at, named] = path.basename(name, ".md.age").split("_");
+        if (named?.split("-")[0] !== id) continue; // "-2": a second of that name in the trash
+        const rel = await place("private", `${at}_${id}`, ".md.age");
+        if (this.session.unlocked) {
+          const { meta, body } = this.parseEntry(rel, await decryptText(new Uint8Array(await readFile(this.p(rel))), this.session.key()));
+          const entry = { meta: { ...meta, private: true as const }, body, path: rel };
+          this.privateEntries.set(id, entry);
+          this.store.putPrivate(entry);
+        }
+        return rel;
+      }
+      if (!name.endsWith(".md")) continue;
+      const text = await readFile(file, "utf8");
+      if (!text.includes(id)) continue;
+      const { meta, body } = this.parseEntry(name, text);
+      if (meta.id !== id) continue;
+      const rel = await place("journal", path.basename(name, ".md"), ".md");
+      const s = await stat(this.p(rel));
+      this.store.putEntry({ meta, body, path: rel }, s.mtimeMs, s.size);
+      await this.indexParts(meta);
+      return rel;
+    }
+    throw new Error("Entry not found in the trash.");
   }
 
   listEntries(q: {
@@ -2155,6 +2305,14 @@ function renderLogged(m: EntryMeta, vault: LocalVault): string[] {
 /** A private entry is encrypted whole, so its own `<private>` marks are just text. */
 function unwrapParts(body: string): string {
   return replaceParts(body, (p) => p.text?.trim() ?? "");
+}
+
+const addendumHeading = (at: string) => `## Addendum ${at}`;
+
+/** The addenda in an entry's text: when each was added, and where it starts and ends. */
+export function addenda(body: string): { at: string; start: number; end: number }[] {
+  const found = [...body.matchAll(/^## Addendum (\d{4}-\d{2}-\d{2}T\S+)[ \t]*$/gm)].map((m) => ({ at: m[1], start: m.index }));
+  return found.map((x, i) => ({ ...x, end: found[i + 1]?.start ?? body.length }));
 }
 
 /** An entry's moments, checked, in time order (ones at the same time keep the order given). */

@@ -27,7 +27,7 @@ calculations, and replaces its data entry with the journal.
 | Web search | An optional extra tier, under the chat's one web setting (`LLACER_WEB`). On by default in `claude -p` mode; off in API mode. Food lookups that need the web but can't do it now go into a queue for the research routine. |
 | Units | US for display (lb, oz, fl oz, cups); metric in storage (g, ml, kg). |
 | Version 1 scope | Track all nutrients, exercise and weight; Health view; backfill of past check-ins. Goals come later. |
-| Health view | A fourth top-level view next to Converse, Explore and Projects. Nutrients are measured against both the FDA Daily Value and your own targets. |
+| Health view | A top-level view next to Today, Explore and Projects. Nutrients are measured against both the FDA Daily Value and your own targets. |
 | Feedback | A "day so far" line after every entry that logs something, when every food is already resolved. Otherwise a partial line, and the full numbers in the evening check-in. |
 | Goals | Weight, daily nutrient and weekly exercise goals, set in conversation. Targets can be worked out from a profile on your own person record (public, like weight). Coaching suggestions only in the evening check-in. A changed calorie budget is proposed and waits for your yes. |
 
@@ -312,10 +312,12 @@ Built 2026-10-23. Water drunk is tracked by day, a glass or a bottle at a time.
 
 ## The Logged strip
 
-On the web app's draft card the Logged list is tappable, a light shortcut on top of chat rather
+In the web app a chat saves a meal at once, and a correction is said afterwards
+([any chat journals by itself](decisions/design-d4-journal.md)). The strip is for the drafts that are
+still shown: "Review with llacer", or one that's asked for. On the draft card the Logged list is tappable, a light shortcut on top of chat rather
 than a form: change a food's amount or swap one food for another without typing a correction.
 
-- **Where it comes from.** In the web chat the agent doesn't type the list. Inside the draft it
+- **Where it comes from.** There the agent doesn't type the list. Inside the draft it
   writes a `~~~logged` block with one line of JSON: `day` (the day it counts toward), `entry` (only
   when the draft changes an existing entry), and the `intake`, `activity` and `weight` it will pass
   to `create_entry`. The foods are saved first, so each is a library slug. A block that doesn't
@@ -366,7 +368,7 @@ The extraction needs the AI, so the backfill is a tool the chat drives, not a CL
 
 ## Health view
 
-A fourth top-level view, next to Converse, Explore and Projects, with three tabs. It's all public, so
+A top-level view, next to Today, Explore and Projects, with three tabs. It's all public, so
 it works while the vault is locked.
 
 - **Day:**

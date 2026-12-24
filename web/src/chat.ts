@@ -1,6 +1,6 @@
-// The Converse threads: what was said, what Claude answered, and what its tools did. Several
-// conversations can be open at once, each with its own turn in flight (the worker runs one turn
-// at a time, so another conversation's turn waits in the queue). The server keeps every turn
+// The Assistant's chats: what was said, what Claude answered, and what its tools did. Several
+// conversations are open at once, as tabs, and answer side by side, a few at a time (LANES in
+// src/agent/worker.ts); a turn past that waits in the queue. The server keeps every turn
 // (src/server/conversations.ts), so an earlier conversation can be reopened from the history and
 // carried on. One conversation is for asking, journaling and fixing things alike: Claude works
 // out which each message is. An idea from the rail opens a conversation the other way round:
@@ -32,6 +32,8 @@ export interface Mine {
   voice?: boolean;
   /** Photos sent with it (upload ids). */
   photos?: string[];
+  /** When it was sent (ISO). */
+  at?: string;
   /** Said while llacer was still answering: sent once that answer is done. */
   queued?: boolean;
 }
@@ -45,6 +47,8 @@ export interface Reply {
   askPhotos?: string[];
   /** llacer's own question that opened the conversation (nothing ran; the user answers it). */
   opening?: boolean;
+  /** An opening: when it was asked, or answered once that's stored (ISO). */
+  at?: string;
   /** The message this answers was spoken (its reply is read aloud). */
   voice?: boolean;
   text: string;
@@ -83,7 +87,7 @@ export interface Thread {
   /** "new": nothing sent yet. "locked": private, and the vault is locked. */
   state: "new" | "loading" | "ready" | "locked" | "error";
   error?: string;
-  /** A reply finished while another conversation was showing. */
+  /** A reply finished, or waits for an unlock, and the user hasn't had it on screen since. */
   unseen?: boolean;
   /** llacer asked first and the answer hasn't been sent yet: it goes with the first message. */
   opening?: Opening;
@@ -99,18 +103,25 @@ let seq = 0;
 const nextKey = () => `k${++seq}`;
 export const newId = () => globalThis.crypto?.randomUUID?.() ?? `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 const blank = (id: string): Thread => ({ id, items: [], busy: false, state: "new" });
-/** Without the new conversations nothing was sent in (an unanswered opening too): there's nothing to go back to. */
-const untouched = (all: Record<string, Thread>): Record<string, Thread> =>
-  Object.fromEntries(Object.entries(all).filter(([, t]) => t.state !== "new" || t.items.some((i) => i.role === "me")));
+/** Nothing was sent in it (an unanswered opening too), so the server doesn't have it. */
+export const untouched = (t: Thread): boolean => t.state === "new" && !t.items.some((i) => i.role === "me");
 const ID = /^[\w-]{1,100}$/;
 
-/** The conversation this tab shows, kept across a reload. */
-const CURRENT = "llacer.conversation";
-function storedCurrent(): string | null {
-  try { return sessionStorage.getItem(CURRENT); } catch { return null; }
+/** The chats open as tabs, and the one showing. Kept for this window across a reload, and on this device for the next one. */
+const CHATS = "llacer.chats";
+interface Chats { tabs: string[]; current?: string }
+function storedChats(): Chats {
+  try {
+    const c = JSON.parse(sessionStorage.getItem(CHATS) ?? localStorage.getItem(CHATS) ?? "null") as Partial<Chats> | null;
+    const tabs = Array.isArray(c?.tabs) ? [...new Set(c.tabs.filter((id) => typeof id === "string" && ID.test(id)))] : [];
+    return { tabs, current: tabs.find((id) => id === c?.current) };
+  } catch { return { tabs: [] }; }
 }
-function storeCurrent(id: string): void {
-  try { sessionStorage.setItem(CURRENT, id); } catch { /* blocked storage: not kept */ }
+function storeChats(json: string): void {
+  try {
+    sessionStorage.setItem(CHATS, json);
+    localStorage.setItem(CHATS, json);
+  } catch { /* blocked storage: not kept */ }
 }
 
 /** What a turn sent: sent again if the server loses it (a restart mid-answer). */
@@ -127,14 +138,14 @@ const restart = (r: Reply): Reply => ({
 });
 
 /** llacer's opening question as a chat item: a finished reply that answers nothing. */
-const openingItem = (o: Opening): Reply => ({ role: "llacer", key: nextKey(), ask: "", opening: true, text: o.ask, tools: [], changes: [], done: true });
+const openingItem = (o: Opening, at = new Date().toISOString()): Reply => ({ role: "llacer", key: nextKey(), ask: "", opening: true, at, text: o.ask, tools: [], changes: [], done: true });
 
 /** A stored conversation's turns as chat items. */
 export function itemsFromTurns(turns: ConversationTurn[]): Item[] {
   const out: Item[] = [];
   for (const t of turns) {
-    if (t.opening) out.push(openingItem(t.opening));
-    out.push({ role: "me", key: nextKey(), text: t.text, voice: t.voice, photos: t.photos });
+    if (t.opening) out.push(openingItem(t.opening, t.at));
+    out.push({ role: "me", key: nextKey(), text: t.text, voice: t.voice, photos: t.photos, at: t.at });
     const start: Reply = { role: "llacer", key: nextKey(), ask: t.text, askPhotos: t.photos, voice: t.voice, text: "", tools: [], changes: [], done: false };
     out.push({ ...t.events.reduce(apply, start), done: true, status: undefined, waiting: false, early: undefined, sent: t.answered });
   }
@@ -143,19 +154,28 @@ export function itemsFromTurns(turns: ConversationTurn[]): Item[] {
 
 /**
  * `id`: the conversation to start with (a draft reviewed on Today has its own). `remember`: keep
- * the conversation showing across a reload (Converse does; a review is found from its draft).
- * `opening`: llacer asks first in it (a ⚑ talk's questions); shown until the server has the
+ * the open chats across a reload (the Assistant does; a review is found from its draft).
+ * `hidden`: the chat showing isn't on screen, so its answers are unseen too. `keep`: an unsent
+ * chat to keep when another is started (something's typed in it).
+ * `onChange`: something was written to the vault, as it happens. `opening`: llacer asks first in it (a ⚑ talk's questions); shown until the server has the
  * conversation, so nothing is asked of Claude until the user answers.
  */
-export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversation: string) => void; id?: string; remember?: boolean; opening?: Opening }) {
+export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversation: string) => void; onChange?: (c: Change) => void; id?: string; remember?: boolean; opening?: Opening; hidden?: boolean; keep?: (id: string) => boolean }) {
+  const remember = opts.remember ?? true;
+  const [stored] = useState<Chats>(() => (remember ? storedChats() : { tabs: [] }));
   const [threads, setThreads] = useState<Record<string, Thread>>(() => {
-    const id = opts.id ?? newId();
+    const id = opts.id ?? stored.current ?? newId();
+    if (id === stored.current) return { [id]: { ...blank(id), state: "loading" } };
     return { [id]: opts.opening ? { ...blank(id), items: [openingItem(opts.opening)], opening: opts.opening } : blank(id) };
   });
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
   const [currentId, setCurrentId] = useState(() => Object.keys(threads)[0]);
   const currentRef = useRef(currentId);
+  /** The chats open as tabs, in order. One not looked at since a reload has no thread here yet. */
+  const [tabs, setTabs] = useState<string[]>(() => (stored.tabs.includes(currentId) ? stored.tabs : [...stored.tabs, currentId]));
+  const tabsRef = useRef(tabs);
+  const putTabs = (next: string[]) => { tabsRef.current = next; setTabs(next); };
   /** Conversations with a turn in flight (state updates lag; this doesn't). */
   const busyRef = useRef(new Set<string>());
   /** What the user added while a turn was in flight, per conversation, and who's waiting for it to go. */
@@ -188,12 +208,28 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     else busyRef.current.delete(id);
     patch(id, (t) => ({ ...t, busy }));
   };
-  const remember = opts.remember ?? true;
   const show = (id: string) => {
     if (id !== currentRef.current) { cardRef.current = ""; publicRef.current = []; } // that card is gone
     currentRef.current = id;
     setCurrentId(id);
-    if (remember) storeCurrent(id);
+    if (!tabsRef.current.includes(id)) putTabs([...tabsRef.current, id]);
+  };
+  /** The user has this conversation in front of them. */
+  const looking = (id: string) => currentRef.current === id && !callbacks.current.hidden;
+  const drop = (ids: string[]) => {
+    for (const id of ids) {
+      for (const q of queuedRef.current.get(id) ?? []) q.sent(null);
+      queuedRef.current.delete(id);
+    }
+    setThreads((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !ids.includes(id))));
+  };
+  /** Shows a new conversation, in place of any others nothing was sent in. */
+  const begin = (thread: Thread) => {
+    const gone = Object.values(threadsRef.current).filter((t) => untouched(t) && !callbacks.current.keep?.(t.id)).map((t) => t.id);
+    drop(gone);
+    putTabs(tabsRef.current.filter((x) => !gone.includes(x)));
+    show(thread.id);
+    setThreads((all) => ({ ...all, [thread.id]: thread }));
   };
 
   /** The turn is over: what the user added meanwhile goes next, as one message. */
@@ -233,7 +269,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     let ran = false;
     const end = () => {
       updateReply(id, key, (r) => ({ ...r, done: true, status: undefined, waiting: false, sent: r.sent ?? new Date().toISOString() }));
-      if (currentRef.current !== id) patch(id, (t) => ({ ...t, unseen: true }));
+      if (!looking(id)) patch(id, (t) => ({ ...t, unseen: true }));
       callbacks.current.onTurnDone?.(id);
       idle(id);
     };
@@ -249,6 +285,8 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
           seen++;
           ran = true;
           updateReply(id, key, (r) => apply(r, e));
+          if (e.t === "tool_result" && e.ok && e.ref && e.change) callbacks.current.onChange?.({ tool: e.name, change: e.change, ref: e.ref });
+          if (e.t === "unlock_needed" && e.waiting && !looking(id)) patch(id, (t) => ({ ...t, unseen: true }));
         },
         end,
         lost: () => void reconnect(),
@@ -330,13 +368,13 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
    * shows. Returns the reply's key. While llacer is still answering, the message waits its turn
    * (a queued bubble) and this resolves once it's sent, or with null if it's taken back.
    */
-  const send = useCallback(async (text: string, how: { voice?: boolean; fresh?: boolean; photos?: string[] } = {}): Promise<string | null> => {
+  const send = useCallback(async (text: string, how: { voice?: boolean; fresh?: boolean | string; photos?: string[] } = {}): Promise<string | null> => {
     text = text.trim();
     const photos = how.photos?.length ? how.photos : undefined;
     if (!text && !photos) return null;
     let id = currentRef.current;
-    if (how.fresh && threadsRef.current[id]?.items.length) {
-      id = newId();
+    if (how.fresh && (typeof how.fresh === "string" || threadsRef.current[id]?.items.length)) {
+      id = typeof how.fresh === "string" ? how.fresh : newId();
       show(id);
     } else if (cardRef.current) {
       text = withCardChanges(text, cardRef.current);
@@ -344,7 +382,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
     cardRef.current = "";
     if (busyRef.current.has(id)) {
       const mine = nextKey();
-      patch(id, (t) => ({ ...t, items: [...t.items, { role: "me", key: mine, text, voice: how.voice, photos, queued: true }] }));
+      patch(id, (t) => ({ ...t, items: [...t.items, { role: "me", key: mine, text, voice: how.voice, photos, at: new Date().toISOString(), queued: true }] }));
       return new Promise<string | null>((sent) => {
         const list = queuedRef.current.get(id) ?? [];
         list.push({ key: mine, text, voice: how.voice, photos, sent });
@@ -357,7 +395,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
       ...t,
       items: [
         ...t.items,
-        { role: "me", key: nextKey(), text, voice: how.voice, photos },
+        { role: "me", key: nextKey(), text, voice: how.voice, photos, at: new Date().toISOString() },
         { role: "llacer", key, ask: text, askPhotos: photos, voice: how.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
       ],
     }));
@@ -397,9 +435,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
    * sent until the user answers; the answer then goes to Claude with the question.
    */
   const openWith = useCallback((opening: Opening) => {
-    const id = newId();
-    show(id);
-    setThreads((all) => ({ ...untouched(all), [id]: { ...blank(id), items: [openingItem(opening)], opening } }));
+    begin({ ...blank(newId()), items: [openingItem(opening)], opening });
   }, []);
 
   /**
@@ -422,9 +458,10 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
       const items = itemsFromTurns(doc.turns);
       const pendingKey = doc.pending ? nextKey() : null;
       if (doc.pending && pendingKey) {
-        if (doc.pending.opening) items.push(openingItem(doc.pending.opening));
+        const at = new Date(doc.pending.created).toISOString();
+        if (doc.pending.opening) items.push(openingItem(doc.pending.opening, at));
         items.push(
-          { role: "me", key: nextKey(), text: doc.pending.text, voice: doc.pending.voice, photos: doc.pending.photos },
+          { role: "me", key: nextKey(), text: doc.pending.text, voice: doc.pending.voice, photos: doc.pending.photos, at },
           { role: "llacer", key: pendingKey, ask: doc.pending.text, askPhotos: doc.pending.photos, voice: doc.pending.voice, text: "", tools: [], changes: [], done: false, status: "Queued…" },
         );
       }
@@ -438,6 +475,8 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
       if (err instanceof NotSignedIn) callbacks.current.onSignedOut();
       // llacer's opening isn't answered yet, so the server hasn't the conversation: it stays as it is.
       if (err instanceof NotFound && threadsRef.current[id]?.opening) return patch(id, (t) => ({ ...t, state: "new", error: undefined }));
+      // Deleted since (from another device, say): its tab goes.
+      if (err instanceof NotFound && (callbacks.current.remember ?? true) && !busyRef.current.has(id)) return forgetRef.current(id);
       patch(id, (t) => ({ ...t, state: err instanceof Locked ? "locked" : "error", error: (err as Error).message }));
     }
   }, [followTurn]);
@@ -474,27 +513,60 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
 
   /** Shows a new, empty conversation. The one that was showing carries on in the background. */
   const newConversation = useCallback(() => {
-    const id = newId();
-    show(id);
-    setThreads((all) => ({ ...untouched(all), [id]: blank(id) }));
+    begin(blank(newId()));
   }, []);
 
-  /** A conversation was deleted: forget it, and show a new one if it was showing. */
-  const forget = useCallback((id: string) => {
-    setThreads((all) => {
-      const { [id]: _gone, ...rest } = all;
-      return rest;
-    });
-    for (const q of queuedRef.current.get(id) ?? []) q.sent(null);
-    queuedRef.current.delete(id);
-    if (currentRef.current === id) newConversation();
-  }, [newConversation]);
+  /** Closes a chat's tab and shows the next one, or a new chat after the last. An answer in progress carries on. */
+  const close = useCallback((id: string) => {
+    const at = tabsRef.current.indexOf(id);
+    const rest = tabsRef.current.filter((x) => x !== id);
+    putTabs(rest);
+    const t = threadsRef.current[id];
+    if (t && untouched(t)) drop([id]);
+    if (currentRef.current !== id) return;
+    if (rest.length) open(rest[Math.min(Math.max(at, 0), rest.length - 1)]);
+    else newConversation();
+  }, [open, newConversation]);
 
-  // After a reload, show the conversation this tab had open.
+  /** A conversation was deleted: forget it, and show the next one if it was showing. */
+  const forget = useCallback((id: string) => {
+    drop([id]);
+    close(id);
+  }, [close]);
+  const forgetRef = useRef(forget);
+  forgetRef.current = forget;
+
+  /** The next tab (1), or the one before (-1), around the ends. */
+  const cycle = useCallback((dir: 1 | -1) => {
+    const all = tabsRef.current;
+    const next = all[(all.indexOf(currentRef.current) + dir + all.length) % all.length];
+    if (next && next !== currentRef.current) open(next);
+  }, [open]);
+
+  /**
+   * The history as the server has it. Of the tabs kept from last time and not opened yet: ones
+   * deleted or archived since go, and ones llacer is answering in are followed.
+   */
+  const sync = useCallback((list: { id: string; archived?: boolean; running?: boolean }[]) => {
+    const known = new Map(list.map((c) => [c.id, c]));
+    const waiting = tabsRef.current.filter((id) => !threadsRef.current[id]);
+    const gone = waiting.filter((id) => !known.has(id) || known.get(id)!.archived);
+    if (gone.length) putTabs(tabsRef.current.filter((id) => !gone.includes(id)));
+    for (const id of waiting) if (known.get(id)?.running && !gone.includes(id)) void load(id);
+  }, [load]);
+
+  // After a reload, read back the chat that was showing.
   useEffect(() => {
-    const id = remember ? storedCurrent() : null;
-    if (id) open(id);
-  }, [open, remember]);
+    if (stored.current && !opts.id) void load(stored.current);
+  }, [load, stored]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Remember the open chats, except ones nothing was sent in.
+  const kept = remember ? JSON.stringify({ tabs: tabs.filter((id) => !threads[id] || !untouched(threads[id])), current: currentId } satisfies Chats) : "";
+  useEffect(() => { if (kept) storeChats(kept); }, [kept]);
+
+  // What's on screen has been seen.
+  const unseenHere = !opts.hidden && !!threads[currentId]?.unseen;
+  useEffect(() => { if (unseenHere) patch(currentId, (t) => ({ ...t, unseen: false })); }, [unseenHere, currentId]);
 
   /** Reads the conversation showing back from the server (one that was started elsewhere). */
   const reload = useCallback(() => load(currentRef.current), [load]);
@@ -502,11 +574,11 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
   const current = threads[currentId] ?? blank(currentId);
   const all = Object.values(threads);
   return {
-    current, currentId, items: useMemo(() => shownItems(current.sealed ? current.items.slice(current.sealed) : current.items), [current.items, current.sealed]), busy: current.busy,
+    current, currentId, tabs, threads, items: useMemo(() => shownItems(current.sealed ? current.items.slice(current.sealed) : current.items), [current.items, current.sealed]), busy: current.busy,
     /** Conversations with a turn in flight, and ones with a reply not yet seen. */
     busyIds: all.filter((t) => t.busy).map((t) => t.id),
     unseenIds: all.filter((t) => t.unseen).map((t) => t.id),
-    send, noteCard, cardPublic: publicRef.current, unqueue, answerApproval, open, seal, unseal, openWith, newConversation, forget,
+    send, noteCard, cardPublic: publicRef.current, unqueue, answerApproval, open, seal, unseal, openWith, newConversation, close, forget, cycle, sync,
     reload,
   };
 }

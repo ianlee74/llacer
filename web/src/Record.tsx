@@ -6,6 +6,7 @@ import { api, type ContactAddress, type ContactCard, type ContactDate, type Cont
 import { Chip, Markdown } from "./Markdown.tsx";
 import { TYPE_NAMES } from "./Dialogs.tsx";
 import { generationLabel } from "./Family.tsx";
+import { Lock } from "./JournalCard.tsx";
 import { VaultDot, VaultNames, useVaults } from "./Vaults.tsx";
 import type { Selection } from "./router.ts";
 
@@ -17,6 +18,13 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 export function dateLabel(d: string): string {
   if (/^\d{4}-\d{2}$/.test(d)) return `${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
   return d.slice(0, 10);
+}
+
+/** "Sep 26" this year, else "Sep 2024" (or as much of it as is known). */
+function shortDate(d: string): string {
+  if (d.length < 7) return d;
+  const month = MONTHS[Number(d.slice(5, 7)) - 1].slice(0, 3);
+  return d.length >= 10 && Number(d.slice(0, 4)) === new Date().getFullYear() ? `${month} ${Number(d.slice(8, 10))}` : `${month} ${d.slice(0, 4)}`;
 }
 
 function useLoad<T>(load: () => Promise<T>, deps: unknown[]): { data: T | null; error: string } {
@@ -42,11 +50,13 @@ export interface RecordActions {
   tag?(slug: string): void;
   /** A person's family tree. */
   family?(slug: string): void;
+  /** Asks the Assistant about it, in the chat that's open. */
+  ask?(title: string): void;
 }
 
 export function RecordPanel({ sel, path, reloadKey, actions }: { sel?: Selection; path?: PathResponse | null; reloadKey: string; actions: RecordActions }) {
   if (path) return <PathView path={path} actions={actions} />;
-  if (!sel) return <p className="muted ex-hint">Select something on the canvas, or type a name in the box below (<span className="kbd">Ctrl K</span>) to jump to a person, place, entry or date.</p>;
+  if (!sel) return <p className="muted ex-hint">Select something on the canvas, or type a name in the box at the top (<span className="kbd">Ctrl K</span>) to jump to a person, place, entry or date.</p>;
   if (sel.kind === "topic") return <TopicView key={sel.id} slug={sel.id} reloadKey={reloadKey} actions={actions} />;
   if (sel.kind === "entry") return <EntryView key={sel.id} id={sel.id} reloadKey={reloadKey} actions={actions} />;
   return <DateView key={sel.id} date={sel.id} reloadKey={reloadKey} actions={actions} />;
@@ -67,10 +77,11 @@ export function ItemRow({ item, actions }: { item: ExploreItem; actions: RecordA
 function TopicView({ slug, reloadKey, actions }: { slug: string; reloadKey: string; actions: RecordActions }) {
   /** Bumped when the contact card saves, so the record (and the relations it changed) reloads. */
   const [rev, setRev] = useState(0);
+  const [editing, setEditing] = useState(false);
   const { data: t, error } = useLoad(() => api.explore.topic(slug), [slug, reloadKey, rev]);
   if (error) return <p className="error">{error}</p>;
   if (!t) return <Loading />;
-  const sub = [TYPE_NAMES[t.type] ?? t.type, t.place, t.status].filter(Boolean).join(" · ");
+  const sub = [TYPE_NAMES[t.type] ?? t.type, t.place, t.status, t.last_mentioned && `last mentioned ${shortDate(t.last_mentioned.date)}`].filter(Boolean).join(" · ");
   // A person's family is under Family (three generations out) and their employers on the
   // contact card; the rest stay here.
   const others = t.relations.filter((r) => !(t.family && r.family) && !(t.contact && t.type === "people" && r.kind === "works-at"));
@@ -81,17 +92,18 @@ function TopicView({ slug, reloadKey, actions }: { slug: string; reloadKey: stri
       <Head title={t.title} type={t.type} sub={sub} />
       {t.vaults && t.vaults.length > 1 && <p className="fine vaults-line">In <VaultNames ids={t.vaults} /></p>}
       {t.aliases && <p className="fine">Also {t.aliases.join(", ")}</p>}
+      {t.records ? <VaultRecords records={t.records} /> : t.summary.trim() && <Markdown text={t.summary} />}
       <div className="record-actions">
+        {actions.ask && <button type="button" className="pill-btn ask" onClick={() => actions.ask!(t.title)}>Ask about {t.type === "people" ? t.title.split(" ")[0] : t.title}</button>}
         <button type="button" className="pill-btn" onClick={() => actions.pathFrom(t.slug)}>Path to…</button>
         {actions.timeline && (t.type === "people" || t.type === "places") && t.timeline_total > 0 && (
           <button type="button" className="pill-btn" onClick={() => actions.timeline!(t.slug, t.type)}>On the timeline</button>
         )}
-        {t.last_mentioned && <span className="fine">Last mentioned {t.last_mentioned.date.slice(0, 10)}</span>}
+        {t.contact && !editing && <button type="button" className="pill-btn" onClick={() => setEditing(true)}>Edit</button>}
       </div>
-      <PrivateBox p={t.private} unlock={actions.unlock} />
-      {t.records ? <VaultRecords records={t.records} /> : t.summary.trim() && <Markdown text={t.summary} />}
+      {t.private && !("locked" in t.private) && <PrivateBox p={t.private} />}
       {t.type === "people" && <GenderField key={t.slug} t={t} />}
-      {t.contact && <ContactSection key={`contact-${t.slug}`} t={t} unlock={actions.unlock} onSaved={() => setRev((n) => n + 1)} />}
+      {t.contact && <ContactSection key={`contact-${t.slug}`} t={t} editing={editing} setEditing={setEditing} unlock={actions.unlock} onSaved={() => setRev((n) => n + 1)} />}
       {facts.length > 0 && (
         <dl className="kv">
           {facts.map((f) => <div key={f.kind}><dt>{f.kind}</dt><dd>{f.value ?? (f.conflict ? "sources disagree" : "")}</dd></div>)}
@@ -127,7 +139,7 @@ function TopicView({ slug, reloadKey, actions }: { slug: string; reloadKey: stri
           : <p className="muted">No entries mention it yet.</p>}
         {t.timeline_total > t.timeline.length && <p className="fine">The latest {t.timeline.length} of {t.timeline_total}.</p>}
       </section>
-      {t.hidden_private > 0 && <LockedNote unlock={actions.unlock} />}
+      <RecordLocked own={!!t.private && "locked" in t.private} entries={t.hidden_private > 0} unlock={actions.unlock} />
     </article>
   );
 }
@@ -200,7 +212,7 @@ function EntryView({ id, reloadKey, actions }: { id: string; reloadKey: string; 
     return (
       <article className="record">
         <Head title="Private entry" type="private" sub="Encrypted" />
-        <div className="private-box"><span>◌ This entry is private.</span><button type="button" className="linkbtn" onClick={actions.unlock}>Unlock to read it</button></div>
+        <LockedRow unlock={actions.unlock} action="Unlock to read it">This entry is private.</LockedRow>
       </article>
     );
   }
@@ -294,11 +306,18 @@ function Head({ title, type, sub }: { title: string; type: string; sub: string }
   );
 }
 
-function PrivateBox({ p, unlock }: { p: TopicRecord["private"]; unlock(): void }) {
-  if (!p) return null;
-  if ("locked" in p) {
-    return <div className="private-box"><span>◌ ID numbers and private notes are locked.</span><button type="button" className="linkbtn" onClick={unlock}>Unlock</button></div>;
-  }
+/** What a record keeps back while locked, as far as the server says: its own private notes, and that private entries aren't counted. */
+function RecordLocked({ own, entries, unlock }: { own: boolean; entries: boolean; unlock(): void }) {
+  if (!own && !entries) return null;
+  return <LockedRow unlock={unlock}>{own ? (entries ? "ID numbers, private notes and private entries are hidden" : "ID numbers and private notes are hidden") : "Private entries aren't included"}</LockedRow>;
+}
+
+/** The rose row for what's hidden, and the way to unlock. */
+function LockedRow({ children, unlock, action = "Unlock" }: { children: ReactNode; unlock(): void; action?: string }) {
+  return <div className="locked-row"><Lock size={14} /><span>{children}</span><button type="button" className="linkbtn" onClick={unlock}>{action}</button></div>;
+}
+
+function PrivateBox({ p }: { p: Exclude<NonNullable<TopicRecord["private"]>, { locked: true }> }) {
   return (
     <div className="private-box open">
       <span className="section-label">Private</span>
@@ -313,7 +332,7 @@ function PrivateBox({ p, unlock }: { p: TopicRecord["private"]; unlock(): void }
 }
 
 function LockedNote({ unlock }: { unlock(): void }) {
-  return <div className="banner lock">◌ Private entries aren't included (locked). <button type="button" className="linkbtn" onClick={unlock}>Unlock</button></div>;
+  return <LockedRow unlock={unlock}>Private entries aren't included</LockedRow>;
 }
 
 function Loading() {
@@ -402,9 +421,8 @@ function anyDateLabel(d: string): string {
 }
 const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
-function ContactSection({ t, unlock, onSaved }: { t: TopicRecord; unlock(): void; onSaved(): void }) {
+function ContactSection({ t, editing, setEditing, unlock, onSaved }: { t: TopicRecord; editing: boolean; setEditing(on: boolean): void; unlock(): void; onSaved(): void }) {
   const c = t.contact!;
-  const [editing, setEditing] = useState(false);
   if (editing) return <ContactEditor t={t} unlock={unlock} onDone={(saved) => { setEditing(false); if (saved) onSaved(); }} />;
 
   const rows: { k: string; v: ReactNode }[] = [];
@@ -447,7 +465,7 @@ function ContactSection({ t, unlock, onSaved }: { t: TopicRecord; unlock(): void
     <section className="contact" aria-label="Contact details">
       <div className="section-row">
         <h4 className="section-label">Contact</h4>
-        <button type="button" className="linkbtn" onClick={() => setEditing(true)}>{rows.length ? "Edit" : "Add details"}</button>
+        {!rows.length && <button type="button" className="linkbtn" onClick={() => setEditing(true)}>Add details</button>}
       </div>
       {rows.length
         ? <dl className="kv contact-kv">{rows.map((r, i) => <div key={i}><dt>{r.k}</dt><dd>{r.v}</dd></div>)}</dl>
@@ -660,7 +678,7 @@ function ContactEditor({ t, unlock, onDone }: { t: TopicRecord; unlock(): void; 
           <textarea className="fin" rows={4} value={d.notes} placeholder="Private notes (Markdown)" aria-label="Private notes" onChange={(e) => setD((x) => ({ ...x, notes: e.target.value }))} />
         </fieldset>
       ) : (
-        <div className="private-box"><span>◌ ID numbers and private notes are locked.</span><button type="button" className="linkbtn" onClick={unlock}>Unlock to edit them</button></div>
+        <LockedRow unlock={unlock} action="Unlock to edit them">ID numbers and private notes are locked.</LockedRow>
       )}
       {Object.entries(COMMON_LABELS).map(([f, labels]) => labels.length > 0 && (
         <datalist key={f} id={`contact-labels-${f}`}>{labels.map((l) => <option key={l} value={l} />)}</datalist>

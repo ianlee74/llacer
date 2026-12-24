@@ -4,6 +4,8 @@
 // says it can't reach llacer, and nothing from the vault is ever stored on the device.
 const VERSION = "__LLACER_VERSION__";
 const SHELL = __LLACER_SHELL__;
+/** What only a wide window loads (lazyViews.ts): kept when one asks, so a phone doesn't fetch it. */
+const DESKTOP = __LLACER_DESKTOP__;
 const CACHE = `llacer-shell-${VERSION}`;
 
 self.addEventListener("install", (event) => {
@@ -16,6 +18,13 @@ self.addEventListener("activate", (event) => {
       .then((keys) => Promise.all(keys.filter((k) => k.startsWith("llacer-shell-") && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== "keep-desktop") return;
+  event.waitUntil(caches.open(CACHE).then((cache) => Promise.all(DESKTOP.map(async (f) => {
+    if (!(await cache.match(f))) await cache.add(f).catch(() => {}); // asked again on the next start
+  }))));
 });
 
 self.addEventListener("fetch", (event) => {

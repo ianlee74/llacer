@@ -9,8 +9,8 @@
 // With one vault read, requests pass straight through and answers are exactly as before.
 import { VaultSet, type Vault } from "../core/vaults.ts";
 import { compareTodos, TODO_SORTS, type TodoSort } from "../core/todos.ts";
-import { byMoment, byWhen, handleWork, type WorkReply, type WorkRequest } from "./work.ts";
-import type { Reminder, TemplateInfo, TodayResponse, WorkDraft, WorkEntry, WorkProject, WorkTodo } from "../shared/api.ts";
+import { byDayTime, byMoment, byWhen, handleWork, type WorkReply, type WorkRequest } from "./work.ts";
+import type { Reminder, TemplateInfo, TodayResponse, WorkDraft, WorkProject, WorkTodo } from "../shared/api.ts";
 import { addDays } from "../core/time.ts";
 import type { Calendar } from "./calendar.ts";
 
@@ -167,6 +167,15 @@ class Across {
       if (b) return this.to((await this.named()) ?? this.projectVault(b));
     }
 
+    // One in the trash is in no vault's list: the vault that has it there takes it back.
+    if (a === "entries" && b && c === "restore" && !(await this.named()) && !(await this.entryVault(b))) {
+      let r: WorkReply = fail(404, "Not found.");
+      for (const vault of this.picked) {
+        r = await this.to(vault);
+        if (r.status !== 404 && r.status !== 423) return r;
+      }
+      return r;
+    }
     if (a === "entries" && b) return this.to((await this.named()) ?? (await this.entryVault(b)));
 
     if (a === "drafts") {
@@ -239,7 +248,7 @@ class Across {
     const good = days.filter((d) => d.reply.status === 200);
     if (!good.length) return days[0].reply;
     const first = good[0].reply.data as TodayResponse;
-    const merged: TodayResponse = { date: first.date, entries: [], drafts: [], reminders: [], todos: [], more: [], later: [], locked: false, moments: [], unsplit: [] };
+    const merged: TodayResponse = { date: first.date, entries: [], drafts: [], reminders: [], todos: [], more: [], later: [], locked: false, has_private: false, moments: [], unsplit: [] };
     for (const { vault, reply } of good) {
       const d = reply.data as TodayResponse;
       merged.entries.push(...d.entries.map((e) => this.tag(vault, e)));
@@ -249,12 +258,13 @@ class Across {
       merged.more.push(...d.more.map((m) => this.tag(vault, m)));
       merged.later.push(...(d.later ?? []).map((t) => this.tag(vault, t)));
       merged.locked ||= d.locked;
+      merged.has_private ||= d.has_private === true; // yes or no for all of them, not whose (an older llacer elsewhere doesn't say)
       merged.moments.push(...(d.moments ?? []).map((x) => this.tag(vault, x)));
       merged.unsplit.push(...(d.unsplit ?? []).map((x) => this.tag(vault, x)));
     }
     merged.moments.sort(byMoment);
     merged.unsplit.sort((x, y) => x.occurred.localeCompare(y.occurred));
-    merged.entries.sort((x: WorkEntry, y: WorkEntry) => x.occurred.localeCompare(y.occurred));
+    merged.entries.sort(byDayTime(merged.date));
     merged.drafts.sort((x, y) => x.started.localeCompare(y.started));
     merged.reminders.sort(byWhen);
     merged.more.sort((x, y) => y.count - x.count);

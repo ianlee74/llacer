@@ -177,6 +177,11 @@ test("behind a proxy: passkeys, sessions, remote unlock and the API all work; th
     assert.equal(draft.status, 200, JSON.stringify(draft.data));
     assert.equal((await proxied("/api/work/drafts", { cookie, body: {}, csrf: false })).status, 403, "state changes need the CSRF header");
 
+    // Speech to text: another device may use it (here it isn't set up), and never download, choose or delete it.
+    assert.equal((await proxied("/api/voice", { cookie })).data.editable, false);
+    assert.equal((await proxied("/api/voice/transcribe", { cookie, body: {} })).status, 409);
+    for (const what of ["download", "use", "delete", "cancel"]) assert.equal((await proxied(`/api/voice/${what}`, { cookie, body: { model: "base.en" } })).status, 404, what);
+
     // A remote unlock: the passkey check is fresh from enrolling, then the passphrase.
     const unlocked = await proxied("/api/unlock", { cookie, body: { passphrase: PASSPHRASE } });
     assert.equal(unlocked.status, 200, JSON.stringify(unlocked.data));

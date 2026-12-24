@@ -1,13 +1,13 @@
 // The orb: the logo's stitched loop and clock hands, brought to life. Each state looks
 // different (listening breathes, thinking spins teal, speaking pulses), so you can tell what's
 // happening without reading. With reduced motion, states change color and dashes only.
-import { useEffect, useRef, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useRef, type PointerEvent } from "react";
 import { LONG_PRESS_MS } from "./voiceFollow.ts";
 
 export type OrbState = "idle" | "listening" | "thinking" | "speaking" | "muted";
 
 const LABELS: Record<OrbState, string> = {
-  idle: "Talk to llacer", listening: "Listening. Tap to send", thinking: "llacer is thinking", speaking: "Speaking. Tap to stop", muted: "Voice unavailable",
+  idle: "Talk to llacer", listening: "Listening. Tap when you're done", thinking: "llacer is thinking", speaking: "Speaking. Tap to stop", muted: "Voice unavailable",
 };
 
 /**
@@ -32,7 +32,7 @@ function swallowRelease() {
 }
 
 /** The idle orb's tooltip mentions the hold, which has no keyboard equivalent on the orb itself. */
-const IDLE_TIP = "Tap to talk · hold for voice mode";
+const IDLE_TIP = "Tap to dictate · hold for voice mode";
 
 /**
  * The composer's orb. Tap to start and stop listening; hold for voice mode (it opens once the
@@ -41,6 +41,8 @@ const IDLE_TIP = "Tap to talk · hold for voice mode";
 export function Orb(props: {
   state: OrbState; disabled?: boolean; title?: string;
   onTap(): void; onLongPress(): void;
+  /** A plain round button with a sound wave (a phone's), not the logo. It taps and holds the same. */
+  plain?: boolean;
 }) {
   // `held`: this press became a long-press, so the click that follows it isn't a tap.
   const hold = useRef<{ timer?: number; held: boolean }>({ held: false });
@@ -58,7 +60,7 @@ export function Orb(props: {
   useEffect(() => () => clearTimeout(hold.current.timer), []);
   const label = props.title ?? LABELS[props.state];
   return (
-    <button type="button" className="orb" data-state={props.state} disabled={props.disabled}
+    <button type="button" className={props.plain ? "orb wave" : "orb"} data-state={props.state} disabled={props.disabled}
       aria-label={label} title={props.title === undefined && props.state === "idle" ? IDLE_TIP : label}
       onPointerDown={down} onPointerUp={up} onPointerLeave={up} onPointerCancel={up}
       onClick={() => {
@@ -66,13 +68,13 @@ export function Orb(props: {
         else props.onTap();
       }}
       onContextMenu={(e) => e.preventDefault()}>
-      <svg viewBox="0 0 100 100" aria-hidden="true">
+      {props.plain ? <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6.5v3M5.5 4.5v7M8 2.5v11M10.5 4.5v7M13 6.5v3" /></svg> : <svg viewBox="0 0 100 100" aria-hidden="true">
         <circle className="halo" cx="50" cy="50" r="48" />
         <g className="ring"><circle cx="50" cy="50" r="42" fill="none" strokeWidth="4" strokeLinecap="round" strokeDasharray="9 6" /></g>
         <circle className="core" cx="50" cy="50" r="26" />
         <path className="hand" d="M50 50 V36 M50 50 L41 56" strokeWidth="3.5" strokeLinecap="round" fill="none" />
         <circle className="now" cx="50" cy="50" r="3" />
-      </svg>
+      </svg>}
     </button>
   );
 }
@@ -83,11 +85,7 @@ const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").match
  * Voice mode's big orb: 40 stitches running counter-clockwise, like the logo, whose radius
  * follows the voice. `energy` is bumped (to 1) on each word heard or spoken and decays.
  */
-export function LoopOrb({ state, energy, ring }: {
-  state: OrbState; energy: { current: number };
-  /** A thin ring that drains (silence confirms a save): `--from` (0–100 drained) and `--left` (its duration); a new `key` restarts it. */
-  ring?: { style: CSSProperties; key: number };
-}) {
+export function LoopOrb({ state, energy }: { state: OrbState; energy: { current: number } }) {
   const loop = useRef<SVGPathElement>(null);
   const hands = useRef<SVGPathElement>(null);
   const stateRef = useRef(state);
@@ -133,7 +131,6 @@ export function LoopOrb({ state, energy, ring }: {
         <circle className="face" cx="120" cy="120" r="54" />
         <path className="hands" ref={hands} d="M120 120 V88 M120 120 L98 134" />
         <circle className="nowdot" cx="120" cy="120" r="6" />
-        {ring && <circle key={ring.key} className="confirm" cx="120" cy="120" r="116" pathLength={100} style={ring.style} />}
       </svg>
     </div>
   );

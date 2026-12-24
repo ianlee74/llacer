@@ -92,8 +92,10 @@ describe("chat streaming", () => {
     expect(within(toolList()).getByText("Searching ✓")).toBeTruthy();
 
     feed(on, { t: "tool_result", name: "create_entry", ok: true, change: "created", ref: { kind: "entry", id: "2026-03-05-coffee", title: "Coffee with Maya" } });
-    expect(screen.getByText("✓ Saved entry")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Coffee with Maya" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Journal entry: Coffee with Maya" })).toBeTruthy(); // a card (journal.test.tsx)
+    feed(on, { t: "tool_result", name: "edit_entry", ok: true, change: "updated", ref: { kind: "entry", id: "2026-03-01-lunch", title: "Lunch with Theo" } });
+    expect(screen.getByText("✓ Updated entry")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lunch with Theo" })).toBeTruthy();
   });
 
   it("marks a tool line done when its result came first", async () => {

@@ -1,0 +1,45 @@
+/* The journal in the chats and on Today: a card for each entry a chat saved (JournalCard.tsx), a
+   private one's rose, and what a chat just added to the day. Loaded after shell.css. */
+.jcard { border: 1px solid var(--jc-line); background: var(--jc-bg); border-radius: 12px; overflow: hidden; color: var(--fg); font-size: 14px; line-height: 1.4; }
+.jcard.private { border: 1.5px solid var(--priv-line); background: var(--priv-bg); }
+.jcard.out { border: 1px dashed var(--line-strong); background: none; color: var(--fg-3); }
+.jc-band { display: flex; align-items: center; gap: 7px; padding: 4px 12px; background: var(--priv-line); color: var(--priv-on); font: 600 10.5px/1.5 var(--f-mono); letter-spacing: .08em; text-transform: uppercase; }
+.jc-row { display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
+.jc-when { flex: none; min-width: 68px; font: 12px/1.35 var(--f-mono); white-space: nowrap; }
+.jc-when b, .jc-when span { display: block; }
+.jc-when b { font-weight: 500; color: var(--jc-day); }
+.jcard.private .jc-when b { color: var(--priv-fg); }
+.jc-when span { color: var(--fg-3); }
+.jc-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.jc-kind { font: 500 10.5px/1.5 var(--f-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--fg-3); }
+.jc-title { font-weight: 600; }
+.jc-detail { font-size: 12px; color: var(--fg-2); }
+.jc-acts { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 12px; }
+.jc-acts button { border: 0; background: none; padding: 1px 0; font: inherit; color: var(--fg-2); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; cursor: pointer; }
+.jc-acts button:hover { color: var(--fg); }
+.jc-acts button:disabled { opacity: .5; cursor: default; }
+.jcard > .error { margin: 0; padding: 0 12px 8px; font-size: 12.5px; }
+@media (max-width: 767px), (hover: none) and (pointer: coarse) and (max-device-height: 499px), (hover: none) and (pointer: coarse) and (max-device-width: 499px) {
+  .jc-row { gap: 10px; }
+  .jc-acts { gap: 0; }
+  .jc-acts button { padding: 6px 0; } /* a finger */
+}
+/* Edit, from a card */
+.sheet.jc-editor { width: min(760px, 100%); }
+
+/* On Today */
+.from-chat { margin: 0; text-align: right; font: 12px/1.4 var(--f-mono); color: var(--jc-day); }
+.newtag { flex: none; padding: 1px 6px; border-radius: 6px; background: var(--jc-new); color: var(--jc-on-new); font: 500 10.5px/1.5 var(--f-mono); letter-spacing: .06em; text-transform: uppercase; }
+.blk.moment .newtag { justify-self: start; }
+.priv-band { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 6px; background: var(--priv-line); color: var(--priv-on); font: 600 10.5px/1.5 var(--f-mono); letter-spacing: .06em; text-transform: uppercase; }
+.blk.priv .body { border: 1.5px solid var(--priv-line); background: var(--priv-bg); }
+/* The day has private entries, while locked: one row for the day. */
+.priv-here { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 12px; padding: 10px 14px; border: 1.5px solid var(--priv-line); border-radius: 12px; background: var(--priv-bg); color: var(--fg); font: 500 14px/1.4 var(--f-body); text-align: left; cursor: pointer; }
+.priv-here svg { flex: none; color: var(--priv-fg); }
+.priv-here u { color: var(--priv-fg); text-underline-offset: 2px; }
+/* The day's last row: a new entry is told to llacer. */
+.nowrow { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; align-items: center; gap: 14px; width: 100%; min-height: 44px; margin-bottom: 20px; padding: 12px 0; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font: 400 15px/1.4 var(--f-body); color: var(--fg-3); cursor: pointer; }
+.nowrow:hover { color: var(--fg-2); }
+.nowrow .now { font: 13px/1.4 var(--f-mono); color: var(--jc-day); }
+/* An entry written this day about another. */
+.blk .babout { margin: 2px 0 0; font: 12px/1.4 var(--f-mono); color: var(--jc-day); }

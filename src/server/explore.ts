@@ -16,7 +16,7 @@ import { entryInterval, type TimelineItem } from "../core/vault.ts";
 import {
   EXPLORE_STREAMS, type MapTiles, type PlaceInfo, type PlacesResponse, type RoleHistory, type TagNode, type TagsResponse,
   type TimelineFacet, type TimelineLensItem, type TimelineResponse, type DateResponse, type EntryRecord, type ExploreItem, type ExploreStream, type GraphEdge, type GraphResponse,
-  type PathResponse, type PeopleCircle, type PeopleEntry, type PeoplePerson, type PeopleResponse, type RiverGapTodo, type RiverMilestone, type RiverResponse, type RiverSpan, type RiverYearResponse, type SearchHit, type SearchResponse, type StreamCounts, type TopicRecord,
+  type PathResponse, type PeopleCircle, type PeopleEntry, type PeoplePerson, type PeopleResponse, type RiverGapTodo, type RiverMilestone, type RiverResponse, type RiverSpan, type RiverYearResponse, type SearchHit, type SearchResponse, type SpineResponse, type SpineYear, type StreamCounts, type TopicRecord,
 } from "../shared/api.ts";
 
 const NAMED = new Set<string>(EXPLORE_STREAMS.filter((s) => s !== "other"));
@@ -229,6 +229,36 @@ export async function riverYear(vault: VaultReader, year: number, limit = 400): 
     bucket.items++;
   }
   return { year, months, undated, items: list.slice(0, limit).map(strip), total: list.length, hidden_private: await hiddenPrivate(vault) };
+}
+
+/** The most years the spine covers, so one stray date can't stretch it out of use. */
+const SPINE_YEARS = 200;
+
+/**
+ * Entries per month for the strip along the foot of the window, from the first entry's year through
+ * this one (empty years too). Only the entries' own dates count, not their events or contact
+ * records' dates: it's cheap (nothing is read or sorted), and a grandparent's birthday doesn't
+ * squeeze the journal into the last few pixels.
+ */
+export async function spine(vault: VaultReader, now = new Date()): Promise<SpineResponse> {
+  const byYear = new Map<number, SpineYear>();
+  const row = (year: number) => {
+    if (!byYear.has(year)) byYear.set(year, { year, months: Array(12).fill(0), undated: 0 });
+    return byYear.get(year)!;
+  };
+  for (const { meta } of vault.allEntries()) {
+    const { start, end } = interval(meta.occurred, meta.occurred_precision);
+    const y = row(Number(start.slice(0, 4)));
+    // Known to about the month: a week that straddles two counts in the first.
+    const rough = ROUGH.has(meta.occurred_precision ?? "") || daysOf({ start, end }) > 31;
+    if (rough) y.undated++;
+    else y.months[Number(start.slice(5, 7)) - 1]++;
+  }
+  const out: SpineResponse = { years: [], hidden_private: await hiddenPrivate(vault) };
+  if (!byYear.size) return out;
+  const last = Math.max(now.getFullYear(), ...byYear.keys());
+  for (let y = Math.max(Math.min(...byYear.keys()), last - SPINE_YEARS + 1); y <= last; y++) out.years.push(row(y));
+  return out;
 }
 
 /** What happened on a day, in a month or in a year. */

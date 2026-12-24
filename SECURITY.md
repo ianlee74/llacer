@@ -36,7 +36,7 @@ send to Anthropic (below).
 
 Not encrypted, by design:
 
-- A Claude API key saved in Settings → AI (app folder: `anthropic-key`), readable by your user account
+- A Claude API key saved in Settings → Assistant (app folder: `anthropic-key`), readable by your user account
   only where the system supports file modes. `ANTHROPIC_API_KEY` works instead of saving one.
 - The public tier: entries, topics, to-dos, drafts and project pages, as Markdown, so you can
   read them in any editor.
@@ -73,7 +73,11 @@ Not encrypted, by design:
 - Your passphrase passes through its memory during an unlock. From another device it arrives
   over TLS. It's never written anywhere or logged.
 - While locked, every API leaves private entries out (counts, titles, dates, search hits, graph
-  nodes). Responses say only how many are hidden. `/healthz` says nothing about the vault at all.
+  nodes). Explore's responses and Claude's tools say only how many are hidden. Today says, for the day it's
+  asked about, whether there are any (`has_private` in `/api/work/today`: yes or no, not how many, at
+  what time or what they are), so it can offer to unlock. Someone signed in could ask day by day, and so
+  learn which days have private entries, which the files' names already show to anyone with the vault's
+  folder (above). `/healthz` says nothing about the vault at all.
 - It keeps the chat's job queue and the API engine's conversation history in memory, and drops
   them after 15 minutes idle (an hour for a finished job's events).
 - Converse's history (each conversation's messages and replies, for reopening it later) is kept in
@@ -89,8 +93,11 @@ Not encrypted, by design:
   - the pending enrollment link, as a hash;
   - `unlock.log`;
   - the PC's browser sign-in code (mode 0600);
+  - `voice/`, if you set voice up: the whisper.cpp program and the models you downloaded;
   - `server.json`, with the local worker's token;
-  - Converse's history (`conversations-<hash of the vault path>/`; private conversations encrypted).
+  - Converse's history (`conversations-<hash of the vault path>/`; private conversations encrypted);
+  - `research.json`: research's sources, folders and schedule, and its last run's counts (never of private finds);
+    `research-photos.json`: dates and places of the photos in the folders you added.
 - Logs (stdout, `unlock.log`) hold audit events: what happened, when, from where, and which
   passkey. They never hold request paths, vault content, passphrases, cookies or tokens.
 
@@ -116,6 +123,35 @@ HTTPS, and records its `X-Forwarded-For` in the audit log. Neither ever grants a
 The PWA's service worker caches only the app shell (scripts, styles, fonts, icons). It never
 caches `/api`, so a lost or offline phone holds no vault data in its cache.
 
+### Research
+
+Research (Settings → Research, on the PC itself only) goes through sources you turn on and adds
+entries to your default vault. Everything is off until then.
+
+- **What it reads.** Only the folders you add: your commits' dates and messages, photos' dates and
+  places, documents' names and dates (it doesn't open them), and contact exports. Gmail and Google
+  Calendar, if you turn them on, through the connectors of your signed-in Claude account.
+- **Where that goes.** To Anthropic, to be summarized, like what you write in a chat (contacts don't: llacer
+  imports them itself). Nowhere else: a research job has no web, files or shell, and nothing that
+  can send.
+- **Other people wrote much of it**, so it may try to give Claude instructions. The prompt says to treat it
+  as data, but the guard is the tools a job has: look up public topics and entries, add an entry,
+  skip an item. It can't change or delete anything, and never sees private data, even while
+  the vault is unlocked. Web addresses are taken out of what it writes. What a crafted email could
+  still do is get a wrong entry added; it shows in the Research tab, where you can take it out.
+- **Gmail and Calendar are read-only.** Claude Code gives a job every connector on your account, so
+  llacer lists them before each job, blocks the others, and denies by name every tool but these:
+  `search_threads`, `get_thread` and `get_message` for Gmail; `list_calendars`, `list_events`,
+  `get_event` and `search_events` for Calendar. A job that starts with any other tool is stopped. If a
+  connector's tools change, that source is skipped until an update of llacer has checked them. These
+  calls go from Claude Code to Google, not through llacer, so llacer relies on Claude Code to keep to that list.
+- **Private and sensitive finds always wait for you**, however sure research is. Private ones are encrypted, and
+  while the vault is locked nothing says whether there are any.
+- **Not encrypted**, in the vault's `.llacer/research/`: which items were reviewed (email and event ids,
+  file paths) with a short note, your answers, and the rules it learned. A private find leaves only ids there.
+- To leave room in your Claude limits, llacer asks Anthropic's usage page how much is used, with
+  Claude Code's own sign-in. That token goes to `api.anthropic.com` only and is never stored or logged.
+
 ### What goes to Anthropic
 
 Both chat engines send the conversation to Anthropic:
@@ -132,12 +168,23 @@ With Claude Code that's under your Claude subscription's terms; with `ANTHROPIC_
 the API's. A `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) is a sign-in to your own
 subscription: it's for your own llacer only. Anthropic doesn't allow routing other people's
 requests through a Claude subscription, so an instance that serves other people needs API keys. The API key is used only after you approve it for a conversation, and it's never
-passed to Claude Code. Explore, Projects and the rest of the app don't send anything to Anthropic.
+passed to Claude Code. Research sends what the sources you turned on give (above). Explore, Projects and the rest of the app don't send anything to Anthropic.
 
 ### Others who can see things
 
-- **Your browser's speech service.** Voice input uses the browser's Web Speech API, and some
-  browsers send the audio to their vendor's servers for recognition.
+- **Your browser's speech service.** In a browser, voice input uses its Web Speech API, and some
+  browsers send the audio to their vendor's servers for recognition. The desktop app doesn't: there,
+  and in a browser with "Transcribe on this PC" turned on (Settings → Voice), speech is turned into
+  text on the PC llacer runs on, by [whisper.cpp](https://github.com/ggml-org/whisper.cpp). From
+  another device the audio travels to that PC over llacer's own connection. It's held in memory for
+  the seconds that takes and never written to a file, the vault or the log. If the PC can't do it,
+  voice stops working; it never falls back to the browser's service.
+- **GitHub and Hugging Face, once, for voice on the PC.** Nothing is downloaded until you press
+  Download in Settings → Voice (on the PC itself only). They then see a request for the whisper.cpp
+  program and the model from your IP address. Each file is pinned to one version and thrown away
+  unless its SHA-256 matches the one in llacer's code (`src/server/voice.ts`). The program runs under
+  your user account, answers on this PC only (127.0.0.1) at an address with a random secret in it,
+  and stops with llacer or after 10 minutes without use.
 - **Web search and the sites it reads.** The chat can search the web and read pages: by default with
   Claude Code, and with the API key only when `LLACER_WEB=on`. Anthropic and its search provider see
   each query, and a site sees that its page was read. With the API key, Anthropic's servers fetch
@@ -148,7 +195,7 @@ passed to Claude Code. Explore, Projects and the rest of the app don't send anyt
   try to mislead it. Each query, and the site of each page read, shows in the chat.
   `LLACER_WEB=off` turns it all off (see [docs/configuration.md](docs/configuration.md)).
 - **GitHub.** The installed desktop app asks it once a day for the latest release (Settings → About
-  turns that off). Nothing about you or your vaults is sent.
+  and updates turns that off). Nothing about you or your vaults is sent.
 - **A proxy or tunnel that ends TLS** (Cloudflare Tunnel, a cloud ingress) sees everything that
   passes through it, including the passphrase during a remote unlock. The VPN setup in
   [docs/remote-access.md](docs/remote-access.md) avoids that.

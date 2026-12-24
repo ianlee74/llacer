@@ -1,7 +1,7 @@
 // The browser side of the llacer API (src/server/server.ts).
 import {
   CSRF_HEADER, FIX_CLAUDE_CODE, type AuthState, type VaultsResponse, type LinkCreated, type LinksResponse, type UnlockResponse, type ContextResponse, type ConversationDoc, type ConversationInfo, type DateResponse, type EntryRecord, type FamilyTreeResponse, type GraphResponse, type JobCreated, type JobEvent, type JobState,
-  type JobRequest, type PasskeyLink, type PathResponse, type PeopleResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type Suggestion, type TopicRecord,
+  type JobRequest, type PasskeyLink, type PathResponse, type PeopleResponse, type Peek, type PlacesResponse, type TagMerge, type TagsResponse, type TimelineResponse, type RefsResponse, type RiverResponse, type RiverYearResponse, type SearchResponse, type SpineResponse, type Suggestion, type TopicRecord,
   type ProjectHub, type ProjectPageDoc, type PageInfo, type TemplateInfo, type TodayResponse, type VersionInfo, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo,
   type ContactPatch, type ContactUpdate, type PasskeySetupStep, type PasskeyUnlockState,
   type FoodDetailResponse, type FoodListItem, type FoodPatch, type HealthDayResponse, type HealthGoalsResponse, type HealthTrendsResponse,
@@ -11,16 +11,18 @@ import { startAuthentication, startRegistration } from "@simplewebauthn/browser"
 
 export type { ContactAddress, ContactCard, ContactDate, ContactIdNumber, ContactPatch, ContactRelation, ContactUpdate, ContactValue, Employment } from "../../src/shared/api.ts";
 export type {
-  Access, AuthState, VaultStatus, VaultsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
-  Opening, Peek, PeopleCircle, PeopleEntry, PeoplePerson, PeopleResponse, RiverGapTodo, RiverMilestone, RiverResponse, RiverSpan, RiverYearResponse, SearchHit, SearchResponse, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
+  Access, AuthState, EntryFacts, RefsResponse, VaultStatus, VaultsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
+  Opening, Peek, PeopleCircle, PeopleEntry, PeoplePerson, PeopleResponse, RiverGapTodo, RiverMilestone, RiverResponse, RiverSpan, RiverYearResponse, SearchHit, SearchResponse, SpineResponse, SpineYear, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
   MapTiles, PasskeyUnlockState, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
 export { EXPLORE_STREAMS, PEOPLE_CIRCLES, PRIORITIES } from "../../src/shared/api.ts";
 export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthPhoto, HealthPlan, HealthPlansResponse, HealthTarget, HealthTrendsResponse, HealthWater, PhotoUploaded, PlanCheckBody, PlanDueItem, PlanDueResponse, PlanInputBody, PlanKind, PlanWeekday } from "../../src/shared/api.ts";
 import type { HealthPlan, HealthPlansResponse, HealthWater, PlanCheckBody, PlanDueResponse, PlanInputBody } from "../../src/shared/api.ts";
-import type { AboutResponse, AiSettings, AiSettingsPatch } from "../../src/shared/api.ts";
-export type { AboutResponse, AiField, AiSetting, AiSettings, AiSettingsPatch } from "../../src/shared/api.ts";
-import type { CaptureResponse } from "../../src/shared/api.ts";
+import type { AboutResponse, AiSettings, AiSettingsPatch, DevicesResponse, ReminderSettings, StartupSettings, VoiceSettings } from "../../src/shared/api.ts";
+export type { VoiceModel, VoiceSettings } from "../../src/shared/api.ts";
+export type { AboutResponse, AiField, AiSetting, AiSettings, AiSettingsPatch, DevicesResponse, ReminderSettings, StartupSettings } from "../../src/shared/api.ts";
+import type { CaptureResponse, ResearchPatch, ResearchView } from "../../src/shared/api.ts";
+export type { ResearchFinding, ResearchPatch, ResearchRunSummary, ResearchSchedule, ResearchSource, ResearchSourceId, ResearchView } from "../../src/shared/api.ts";
 export type {
   CaptureResponse, DayMoment, Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../../src/shared/api.ts";
@@ -74,7 +76,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       ...init,
       credentials: "same-origin",
       headers: {
-        "Content-Type": "application/json",
+        "Content-Type": init.body instanceof Int16Array ? "application/octet-stream" : "application/json",
         ...(init.method && init.method !== "GET" ? { [CSRF_HEADER]: "1" } : {}),
         ...(vaultSelection ? { "x-llacer-vaults": vaultSelection.join(",") } : {}),
       },
@@ -137,7 +139,7 @@ export const api = {
   /** A turn the server still has; null when it doesn't (it restarted, or the turn ended over an hour ago). */
   job: (id: string) => call<JobState>(`/api/jobs/${enc(id)}`).catch((err) => (err instanceof NotFound ? null : Promise.reject(err))),
   suggestions: () => call<{ items: Suggestion[] }>("/api/suggestions"),
-  /** Converse's history (archived ones included; the list filters). */
+  /** The Assistant's history (archived ones included; the list filters). */
   conversations: () => call<{ items: ConversationInfo[] }>("/api/conversations"),
   /** One conversation's turns. Throws Locked for a private one while locked. */
   conversation: (id: string) => call<ConversationDoc>(`/api/conversations/${encodeURIComponent(id)}`),
@@ -199,6 +201,10 @@ export const api = {
     stopTagging: (id: string) => send<{ stopped: boolean }>("DELETE", `/api/work/entries/${enc(id)}/tagging`),
     /** Moves it to the vault's trash (recoverable). */
     deleteEntry: (id: string) => send<{ trashed: string }>("DELETE", `/api/work/entries/${enc(id)}`),
+    /** Brings a deleted entry back from the trash; with `file` (and `rev`), undoes removeAddendum. */
+    restoreEntry: (id: string, version?: { file: string; rev?: string }) => send<unknown>("POST", `/api/work/entries/${enc(id)}/restore`, version ? { file: version.file, expected_rev: version.rev } : {}),
+    /** Takes one addendum (named by when it was added) back out of an entry. `undo`: the version restoreEntry puts back. */
+    removeAddendum: (id: string, at: string) => send<{ entry: WorkEntry; undo: string }>("DELETE", `/api/work/entries/${enc(id)}/addenda/${enc(at)}`),
     entryHistory: (id: string) => call<{ versions: VersionInfo[] }>(`/api/work/entries/${enc(id)}/history`),
     drafts: () => call<{ items: WorkDraft[] }>("/api/work/drafts"),
     newDraft: (d: { template?: string; project?: string; type?: string; title?: string; view?: WorkDraft["view"] }) => send<WorkDraft>("POST", "/api/work/drafts", d),
@@ -240,6 +246,8 @@ export const api = {
   explore: {
     river: () => call<RiverResponse>("/api/explore/river"),
     year: (year: number) => call<RiverYearResponse>(`/api/explore/river/${year}`),
+    /** Entries per month, for the strip along the foot of the window. */
+    spine: () => call<SpineResponse>("/api/explore/spine"),
     date: (d: string) => call<DateResponse>(`/api/explore/date?d=${encodeURIComponent(d)}`),
     graph: (focus?: string) => call<GraphResponse>(`/api/explore/graph${focus ? `?focus=${encodeURIComponent(focus)}` : ""}`),
     path: (from: string, to: string) => call<PathResponse>(`/api/explore/path?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
@@ -274,11 +282,54 @@ export const api = {
     /** This PC only. null puts a setting back to its default. */
     save: (patch: AiSettingsPatch) => send<AiSettings>("PATCH", "/api/settings/ai", patch),
   },
+  /** When the journal nudge comes (null: never). */
+  reminders: {
+    get: () => call<ReminderSettings>("/api/settings/reminders"),
+    /** This PC only. */
+    save: (hours: number | null) => send<ReminderSettings>("PATCH", "/api/settings/reminders", { hours }),
+  },
+  /** This PC only. Each answers with how things stand after it. */
+  research: {
+    get: () => call<ResearchView>("/api/research"),
+    save: (patch: ResearchPatch) => send<ResearchView>("PATCH", "/api/research", patch),
+    run: () => send<ResearchView>("POST", "/api/research/run", {}),
+    pause: () => send<ResearchView>("POST", "/api/research/pause", {}),
+    resume: () => send<ResearchView>("POST", "/api/research/resume", {}),
+    stop: () => send<ResearchView>("POST", "/api/research/stop", {}),
+    keep: (id: string) => send<ResearchView>("POST", `/api/research/entries/${enc(id)}/keep`, {}),
+    reject: (id: string) => send<ResearchView>("POST", `/api/research/entries/${enc(id)}/reject`, {}),
+    undo: (id: string) => send<ResearchView>("POST", `/api/research/entries/${enc(id)}/undo`, {}),
+    /** Why it was rejected, for research to remember. */
+    why: (id: string, reason: string) => send<ResearchView>("POST", `/api/research/entries/${enc(id)}/why`, { reason }),
+    /** The system's folder picker (the desktop app). Null: cancelled. */
+    pickFolder: () => send<{ folder: string | null }>("POST", "/api/research/pick-folder", {}),
+  },
+  /** Starting at sign-in to the computer. This PC only. */
+  startup: {
+    get: () => call<StartupSettings>("/api/startup"),
+    save: (on: boolean) => send<StartupSettings>("PATCH", "/api/startup", { on }),
+  },
+  /** The devices that can sign in. This PC only. */
+  devices: () => call<DevicesResponse>("/api/passkeys"),
   about: {
     get: () => call<AboutResponse>("/api/about"),
     check: () => send<AboutResponse>("POST", "/api/about/check", {}),
     install: () => send<AboutResponse>("POST", "/api/about/install", {}),
     autoCheck: (auto_check: boolean) => send<AboutResponse>("PATCH", "/api/about", { auto_check }),
+  },
+  /** Speech to text on the PC (speech.ts, voiceSetup.ts). */
+  voice: {
+    get: () => call<VoiceSettings>("/api/voice"),
+    /** Gets Whisper going before the first words. */
+    warm: () => post<{ ok: true }>("/api/voice/warm"),
+    /** 16 kHz, 16-bit, mono sound to words. */
+    transcribe: (pcm: Int16Array<ArrayBuffer>, lang: string, signal: AbortSignal) =>
+      call<{ text: string }>(`/api/voice/transcribe?lang=${lang}`, { method: "POST", body: pcm, signal }).then((r) => r.text),
+    // Setting it up: this PC only.
+    download: (model: string) => post<VoiceSettings>("/api/voice/download", { model }),
+    cancel: () => post<VoiceSettings>("/api/voice/cancel"),
+    use: (model: string) => post<VoiceSettings>("/api/voice/use", { model }),
+    remove: (model: string) => post<VoiceSettings>("/api/voice/delete", { model }),
   },
   signOut: () => call<{ ok: true }>("/api/auth/signout", { method: "POST" }),
 };

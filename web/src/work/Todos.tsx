@@ -82,7 +82,7 @@ export function TodoRow({ t, projects, onChange, drag, gutter, onMove, onJournal
           ? <span className="qmark" title="A question llacer has for you" aria-hidden="true">?</span>
           : <input type="checkbox" aria-label={`Done: ${t.title}`} disabled={busy} onChange={() => void patch({ status: "done" })} />}
         {onJournal
-          ? <button type="button" className="todo-main" title="Write a journal entry about this" onClick={() => onJournal(t)}>{label}</button>
+          ? <button type="button" className="todo-main" title="Tell llacer about this" onClick={() => onJournal(t)}>{label}</button>
           : <button type="button" className="todo-main" aria-expanded={open} title={open ? "Close" : "Open this to-do"} onClick={toggle}>{label}</button>}
         <span className="todo-acts">
           {flags.length > 0 && (
@@ -473,7 +473,7 @@ export function NextReminder({ items, now, date, onJournal }: { items: Reminder[
     <div className={`rem next${isEvent(next) ? " event" : ""}`}>
       <time>{when}</time>
       {onJournal
-        ? <button type="button" className="todo-main" title="Write a journal entry about this" onClick={() => onJournal(next)}><span>{label}</span></button>
+        ? <button type="button" className="todo-main" title="Tell llacer about this" onClick={() => onJournal(next)}><span>{label}</span></button>
         : <span>{label}</span>}
     </div>
   );

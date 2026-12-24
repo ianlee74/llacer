@@ -3,6 +3,7 @@
 // opens the timeline filtered to it. Merge folds one tag into another: its entries take the
 // other tag and its name becomes an alias.
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { LensHead } from "./LensHead.tsx";
 import { api, type TagNode, type TagsResponse } from "./api.ts";
 
 export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(t: TagNode): void; onUnlock(): void }) {
@@ -128,10 +129,9 @@ export function Tags({ reloadKey, onTag, onUnlock }: { reloadKey: string; onTag(
 
   return (
     <div className="tags">
-      <div className="rv-filters">
+      <LensHead title="Tags" over={`${unique} tag${unique === 1 ? "" : "s"} · ${data.untagged} untagged entr${data.untagged === 1 ? "y" : "ies"}`}>
         <input className="tag-find" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a tag" aria-label="Find a tag" />
-        <span className="fine mono">{unique} tag{unique === 1 ? "" : "s"} · {data.untagged} untagged entr{data.untagged === 1 ? "y" : "ies"}</span>
-      </div>
+      </LensHead>
       {done && <p className="banner ok" role="status">{done} <button type="button" className="linkbtn" onClick={() => setDone("")}>Dismiss</button></p>}
       {data.hidden_private > 0 && (
         <div className="banner lock">◌ Private entries aren't counted (locked), and tags only they use aren't shown. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>

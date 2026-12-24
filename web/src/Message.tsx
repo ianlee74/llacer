@@ -1,8 +1,11 @@
 // One message in a conversation with llacer: the user's bubble, or llacer's reply as it streams
-// in (tool activity, Markdown with chips and draft cards, what it changed, and the asks for an
-// unlock or API credits). Converse shows these, and so does a draft reviewed on Today.
+// in (tool activity, a card for each entry it put in the journal, Markdown with chips and draft
+// cards, what else it changed, and the asks for an unlock or API credits). The Assistant shows these,
+// and so does a draft reviewed on Today.
 import { FIX_CLAUDE_CODE, type TurnUsage } from "./api.ts";
 import { toolWords, type Change, type Item, type Reply } from "./chat.ts";
+import { cardsOf } from "./journal.ts";
+import { JournalCard } from "./JournalCard.tsx";
 import { Chip, Markdown } from "./Markdown.tsx";
 import { uploadUrl } from "./photos.ts";
 
@@ -12,8 +15,10 @@ const CHANGE_WORDS: Record<string, Record<Change["change"], string>> = {
   todo: { created: "Added to-do", updated: "Updated to-do", resolved: "Closed to-do" },
 };
 
-export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, onCardChanges, wasPublic, onUnlock, onRecheck, onApproval, onUnqueue, onReadAloud }: {
+export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onChange, onCardChanges, wasPublic, onUnlock, onRecheck, onApproval, onUnqueue, onReadAloud, stamp = when }: {
   item: Item; last: boolean; busy: boolean; unlockedNow: boolean;
+  /** How a message's time reads. Default: with its date. */
+  stamp?: (iso: string) => string;
   /** "Journal this" under the user's message (left out where it wouldn't make sense). */
   onJournal?: (text: string) => void; onSave(r: Reply, message?: string): void; onChange(): void;
   /** The latest draft card's unsaved changes (Markdown.tsx DraftActions.report). */
@@ -24,6 +29,7 @@ export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onCh
 }) {
   if (item.role === "me") {
     return (
+      <div className="mine">
       <div className={`msg-me${item.queued ? " queued" : ""}`}>
         {item.photos?.length ? (
           <span className="msg-photos">
@@ -35,10 +41,12 @@ export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onCh
           </span>
         ) : null}
         {item.text}
+      </div>
         <span className="via">
-          {item.voice && <>🎙 spoken · </>}
+          {item.at && <time dateTime={item.at} title={when(item.at)}>{stamp(item.at)}</time>}
+          {item.voice && <span>🎙 spoken</span>}
           {item.queued
-            ? <>sends when llacer is done · <button type="button" className="linkbtn" onClick={() => onUnqueue(item.key)}>Take back</button></>
+            ? <span>sends when llacer is done · <button type="button" className="linkbtn" onClick={() => onUnqueue(item.key)}>Take back</button></span>
             : onJournal && item.text && <button type="button" className="linkbtn" onClick={() => onJournal(item.text)}>Journal this</button>}
         </span>
       </div>
@@ -46,6 +54,7 @@ export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onCh
   }
   const r = item;
   const draftActive = last && r.done && !busy;
+  const { cards, rest } = cardsOf(r);
   return (
     <div className="answer">
       <div className="who"><i />llacer</div>
@@ -58,15 +67,16 @@ export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onCh
           ))}
         </ul>
       )}
+      {cards.map((c) => <JournalCard key={c.key} card={c} />)}
       {(r.text || !r.done) && (
         <div className={r.done ? "" : "streaming"}>
           <Markdown text={r.text} draft={{ active: draftActive, save: (message) => onSave(r, message), change: onChange, report: onCardChanges, wasPublic }} />
           {!r.done && !r.text && <span className="cursor" aria-hidden="true" />}
         </div>
       )}
-      {r.changes.length > 0 && (
+      {rest.length > 0 && (
         <div className="changes">
-          {r.changes.map((c, j) => (
+          {rest.map((c, j) => (
             <div key={j} className="change">
               <span className="k">✓ {CHANGE_WORDS[c.ref.kind][c.change]}</span>
               {c.ref.kind === "todo" ? <span>{c.ref.title}</span> : <Chip target={{ kind: c.ref.kind, id: c.ref.id }} label={c.ref.title ?? c.ref.id} />}
@@ -102,7 +112,7 @@ export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onCh
       {r.status && <div className="status">{r.status}</div>}
       {r.error && <div className="error">{r.error}</div>}
       {r.usage && <UsageLine usage={r.usage} />}
-      {r.done && r.sent && <time className="sent" dateTime={r.sent}>{when(r.sent)}</time>}
+      {r.done && r.sent && <time className="sent" dateTime={r.sent} title={when(r.sent)}>{stamp(r.sent)}</time>}
       {r.done && r.text && onReadAloud && (
         <div className="answer-actions"><button type="button" className="linkbtn" onClick={() => onReadAloud(r)}>▶ Read aloud</button></div>
       )}
@@ -110,7 +120,7 @@ export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onCh
   );
 }
 
-/** "Oct 13, 2026, 3:42 PM": when a conversation started, or a reply was sent. */
+/** "Oct 13, 2026, 3:42 PM": when a message or a reply was sent. */
 export const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 const tokens = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));

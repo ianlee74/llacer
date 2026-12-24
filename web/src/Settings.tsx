@@ -1,199 +1,278 @@
-// The Settings dialog, from the masthead's gear: AI (which Claude the chat uses, how hard it thinks,
-// the web, the API key) and About (this copy's version, and updating it). Both belong to the computer
-// llacer runs on, so other devices can look but not change them.
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { api, Unreachable, type AboutResponse, type AiField, type AiSettings, type AiSettingsPatch, type ContextResponse } from "./api.ts";
-import { Modal } from "./Dialogs.tsx";
+// Settings: a list of categories, and the picked one's page beside it (SettingsPages.tsx). In the
+// desktop app it's a window of its own (SettingsWindow.tsx); in a browser it takes the app's place at
+// /settings/<category> (App.tsx). In a narrow window the list comes first and a page covers it. A
+// phone gets a short list: what's about the PC is set there.
+//
+// Adding a category is an entry in CATEGORIES: a page, who sees it, and a few words on how it
+// stands for the list. A summary only ever says something true: none is better than a guess.
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { api, type AiSettings, type ContextResponse, type DevicesResponse, type ReminderSettings, type ResearchView } from "./api.ts";
+import { inDesktopApp } from "./desktop.ts";
+import { PHONE, useMedia } from "./hooks.ts";
+import { OnDesktop } from "./phone/OnDesktop.tsx";
+import { needsVoiceSetup, useListensWith } from "./speech.ts";
+import { tellOthers } from "./sync.ts";
+import { useThemeChoice } from "./theme.ts";
+import { AboutPage, AppearancePage, AssistantPage, DevicesPage, GeneralPage, modelName, NotificationsPage, PrivacyPage, ResearchPage, VaultsPage, VoicePage, type PageProps } from "./SettingsPages.tsx";
 
-export type SettingsTab = "ai" | "about";
-type Choice = [value: string, label: string];
+/** What the app, or the Settings window, gives it. */
+export interface SettingsProps {
+  ctx: ContextResponse | null;
+  /** This device's journal reminders (usePush). */
+  notifications: { available: boolean; on: boolean; busy: boolean; toggle(): unknown };
+  paneWidth: number;
+  setPaneWidth(width: number): void;
+  /** Something kept on the PC changed: ask again. */
+  onChanged(): void;
+  signOut(): void;
+}
+/** What a page gets: that, and what the list's summaries need too. */
+export interface Host extends Omit<SettingsProps, "onChanged"> {
+  local: boolean;
+  /** Another device, with a phone's width. */
+  phone: boolean;
+  /** onChanged, here and in llacer's other windows. */
+  changed(): void;
+  data: Data;
+  /** For the summaries. */
+  theme: string;
+  listens: string | undefined;
+}
 
-const MODELS: Choice[] = [
-  ["claude-fable-5-2", "Fable 5.2: most capable"],
-  ["claude-opus-5-6", "Opus 5.6"],
-  ["claude-sonnet-5-6", "Sonnet 5.6"],
-  ["claude-sonnet-5-5", "Sonnet 5.5"],
-  ["claude-haiku-5-5", "Haiku 5.5: fastest"],
+interface Category {
+  id: string;
+  label: string;
+  /** Under "This device", under the PC's name, or at the foot of the list. */
+  group: "device" | "pc" | "foot";
+  /** The line under the page's title. */
+  lead(h: Host): ReactNode;
+  /** Left out where it returns false. */
+  shown?(h: Host): boolean;
+  /** On a phone's short list too. */
+  phone?: boolean;
+  /** A few words on how it stands, at the right of the list. */
+  summary?(h: Host): string | undefined;
+  Page(p: PageProps): ReactNode;
+}
+
+const pc = (h: Host) => (h.local ? "this PC" : "the PC llacer runs on");
+const onPc = (h: Host, rest: string) => (h.local ? rest : `${rest} They can only be changed on the PC llacer runs on.`);
+
+/** In the order they're listed. */
+export const CATEGORIES: Category[] = [
+  { id: "general", label: "General", group: "device", Page: GeneralPage, lead: () => "How llacer starts." },
+  {
+    id: "appearance", label: "Appearance", group: "device", phone: true, Page: AppearancePage, summary: (h) => h.theme,
+    lead: () => `How llacer looks in this ${inDesktopApp() ? "app" : "browser"}. Other devices keep their own choice.`,
+  },
+  {
+    id: "notifications", label: "Notifications", group: "device", phone: true, Page: NotificationsPage, lead: () => "A nudge when you haven't journaled for a while.",
+    summary: (h) => {
+      if (!h.data.reminders) return undefined;
+      if (h.data.reminders.hours === null) return "Off";
+      return inDesktopApp() ? "On" : h.notifications.available ? (h.notifications.on ? "On" : "Off") : undefined;
+    },
+  },
+  { id: "voice", label: "Voice", group: "device", phone: true, Page: VoicePage, lead: () => "Talking to llacer, and hearing it answer.", summary: (h) => h.listens },
+  {
+    id: "vaults", label: "Vaults", group: "pc", Page: VaultsPage, shown: (h) => h.local, summary: (h) => h.ctx?.vaults && String(h.ctx.vaults.length),
+    lead: () => "Separate vaults (personal, work, demo…). Enabled vaults are read together unless a tab picks others; new entries go to the default vault (★).",
+  },
+  {
+    id: "privacy", label: "Privacy and lock", group: "pc", phone: true, Page: PrivacyPage, lead: (h) => `Private data is encrypted in the vault on ${pc(h)}.`,
+    summary: (h) => (h.ctx?.private_tier === "unlocked" ? "Unlocked" : h.ctx?.private_tier === "locked" ? "Locked" : undefined),
+  },
+  {
+    id: "assistant", label: "Assistant", group: "pc", Page: AssistantPage, lead: (h) => onPc(h, "Which Claude answers, and how."),
+    summary: (h) => h.data.ai && modelName(h.data.ai.claude_model.value),
+  },
+  {
+    id: "research", label: "Research", group: "pc", Page: ResearchPage, shown: (h) => h.local,
+    lead: () => "Goes through the sources you add, on this PC, and journals what's worth remembering. It reads nothing you haven't added.",
+    summary: (h) => h.data.research && !h.data.research.unavailable ? (!h.data.research.sources.some((s) => s.on) ? "Off" : { nightly: "Nightly", idle: "Hourly", manual: "Manual" }[h.data.research.schedule]) : undefined,
+  },
+  {
+    id: "devices", label: "Devices", group: "pc", Page: DevicesPage, lead: () => "The phones and laptops that can use this llacer.",
+    summary: (h) => (h.data.devices?.length ? String(h.data.devices.length) : undefined),
+  },
+  {
+    id: "about", label: "About and updates", group: "foot", Page: AboutPage, lead: (h) => `The version on ${pc(h)}, and newer ones.`,
+    summary: (h) => h.ctx?.update && `${h.ctx.update} is out`,
+  },
 ];
-const EFFORTS: Choice[] = [["low", "Low: quickest"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max: thinks hardest"]];
-const CLI_DEFAULT: Choice = ["default", "Claude Code's own default"];
-const WEB: Choice[] = [["auto", "With my subscription only"], ["on", "Always (API searches are billed)"], ["off", "Never"]];
-const OTHER = "\0other";
 
-export function SettingsDialog({ tab, onTab, engine, onClose }: {
-  tab: SettingsTab; onTab(tab: SettingsTab): void; engine?: ContextResponse["engine"]; onClose(): void;
-}) {
-  return (
-    <Modal label="Settings" onClose={onClose} className="settings-dialog">
-      <h2>Settings</h2>
-      <div className="seg" role="group" aria-label="Settings section">
-        <button type="button" aria-pressed={tab === "ai"} onClick={() => onTab("ai")}>AI</button>
-        <button type="button" aria-pressed={tab === "about"} onClick={() => onTab("about")}>About</button>
-      </div>
-      {tab === "ai" ? <Ai engine={engine} /> : <About />}
-      <div className="row"><button type="button" className="btn-ghost" onClick={onClose}>Close</button></div>
-    </Modal>
-  );
+interface Data {
+  ai?: AiSettings;
+  setAi(ai: AiSettings): void;
+  reminders?: ReminderSettings;
+  setReminders(r: ReminderSettings): void;
+  /** This PC only. */
+  research?: ResearchView;
+  setResearch(r: ResearchView): void;
+  /** This PC only. */
+  devices?: DevicesResponse["devices"];
+  reloadDevices(): void;
+  /** Where other devices reach llacer, once remote access is set up. */
+  origin?: string;
+  /** The last thing that couldn't be read. */
+  error: string;
 }
 
-function Ai({ engine }: { engine?: ContextResponse["engine"] }) {
-  const [ai, setAi] = useState<AiSettings | null>(null);
+/** What more than one part of Settings shows, asked for once. */
+function useData(ready: boolean, local: boolean, phone: boolean): Data {
+  const [ai, setAi] = useState<AiSettings>();
+  const [reminders, setReminders] = useState<ReminderSettings>();
+  const [devices, setDevices] = useState<DevicesResponse["devices"]>();
+  const [research, setResearch] = useState<ResearchView>();
+  const [origin, setOrigin] = useState<string>();
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState("");
-  const [key, setKey] = useState("");
-  useEffect(() => { api.ai.get().then(setAi, (err) => setError(err.message)); }, []);
-
-  async function save(patch: AiSettingsPatch, done = "Saved. New conversations use it."): Promise<boolean> {
-    setBusy(true);
-    setError("");
-    setNote("");
-    try {
-      setAi(await api.ai.save(patch));
-      setNote(done);
-      return true;
-    } catch (err) {
-      setError((err as Error).message);
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function saveKey(e: FormEvent) {
-    e.preventDefault();
-    if (key.trim() && await save({ api_key: key.trim() }, "Key saved on this PC.")) setKey("");
-  }
-
-  if (!ai) return error ? <p className="error" role="alert">{error}</p> : <p>Loading…</p>;
-  const pick = (field: AiField, label: string, choices: Choice[], custom = false) => (
-    <Pick key={field} label={label} setting={ai[field]} choices={choices} custom={custom} disabled={busy || !ai.editable} onSave={(v) => void save({ [field]: v })} />
-  );
-  return (
-    <div className="settings-pane">
-      {!ai.editable && <p>These can only be changed on the PC llacer runs on.</p>}
-      <h3>Claude Code (your subscription)</h3>
-      {engine && <p>{engine.ok ? `Ready${engine.reason ? `: ${engine.reason}` : "."}` : `Not available: ${engine.reason ?? "llacer's worker isn't running."}`}</p>}
-      <div className="pair">
-        {pick("claude_model", "Model", [CLI_DEFAULT, ...MODELS], true)}
-        {pick("claude_effort", "Effort", [CLI_DEFAULT, ...EFFORTS])}
-      </div>
-      {pick("web", "Search the web", WEB)}
-      <h3>API key (fallback)</h3>
-      <p>Used only while Claude Code isn't available. It spends API credits, so llacer asks first in each conversation.</p>
-      {ai.api_key === "env" && <p>The key is set by the <code>ANTHROPIC_API_KEY</code> environment variable.</p>}
-      {ai.api_key === "saved" && (
-        <p>A key is saved on this PC. {ai.editable && <button type="button" className="linkbtn" disabled={busy} onClick={() => void save({ api_key: null }, "Key removed.")}>Remove it</button>}</p>
-      )}
-      {ai.api_key === "none" && !ai.editable && <p>No key is set.</p>}
-      {ai.api_key !== "env" && ai.editable && (
-        <form className="inline-form" onSubmit={saveKey}>
-          <label className="field">{ai.api_key === "saved" ? "Replace the key" : "API key"}
-            <input type="password" autoComplete="off" spellCheck={false} placeholder="sk-ant-…" value={key} onChange={(e) => setKey(e.target.value)} />
-          </label>
-          <div className="row"><button type="submit" className="btn-primary" disabled={busy || !key.trim()}>Save key</button></div>
-        </form>
-      )}
-      {ai.api_key !== "none" && (
-        <div className="pair">
-          {pick("api_model", "API model", MODELS, true)}
-          {pick("api_effort", "API effort", EFFORTS)}
-        </div>
-      )}
-      {error && <p className="error" role="alert">{error}</p>}
-      <p role="status">{note}</p>
-    </div>
-  );
-}
-
-/** One setting as a list: its default first, then the choices, then (for models) one typed in. */
-function Pick({ label, setting, choices, custom, disabled, onSave }: {
-  label: string; setting: AiSettings[AiField]; choices: Choice[]; custom: boolean; disabled: boolean; onSave(value: string | null): void;
-}) {
-  const [typing, setTyping] = useState(false);
-  const [text, setText] = useState("");
-  const fixed = setting.source === "env" || setting.source === "flag";
-  const nameOf = (v: string) => choices.find(([c]) => c === v)?.[1] ?? v;
-  const rest = choices.filter(([v]) => v !== setting.default);
-  const isDefault = setting.value === setting.default;
-  if (!isDefault && !rest.some(([v]) => v === setting.value)) rest.push([setting.value, setting.value]);
-  return (
-    <div className="field">
-      <label className="field">{label}
-        <select value={typing ? OTHER : isDefault ? "" : setting.value} disabled={disabled || fixed}
-          onChange={(e) => {
-            const v = e.target.value;
-            setTyping(v === OTHER);
-            if (v !== OTHER) onSave(v || null);
-          }}>
-          <option value="">{nameOf(setting.default)} (default)</option>
-          {rest.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
-          {custom && <option value={OTHER}>Another model…</option>}
-        </select>
-      </label>
-      {typing && (
-        <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) { onSave(text.trim()); setTyping(false); } }}>
-          <input aria-label={`${label} id`} placeholder="Model id, then Enter" value={text} onChange={(e) => setText(e.target.value)} autoFocus spellCheck={false} />
-        </form>
-      )}
-      {fixed && <span className="fine">Set by {setting.source === "flag" ? "the --model option" : setting.variable}</span>}
-    </div>
-  );
-}
-
-/** How often About asks while llacer checks, downloads or restarts. */
-const POLL_MS = 1000;
-
-function About() {
-  const [about, setAbout] = useState<AboutResponse | null>(null);
-  const [error, setError] = useState("");
-  const [restarting, setRestarting] = useState(false);
-  const working = !!about && about.phase !== "idle";
-
-  useEffect(() => { api.about.get().then(setAbout, (err) => setError(err.message)); }, []);
-  // The server goes away while the new version is installed; once it's back, the page is from the old one.
+  const failed = useCallback((err: Error) => setError(err.message || "That couldn't be read."), []);
+  const reloadDevices = useCallback(() => { api.devices().then((r) => setDevices(r.devices), failed); }, [failed]);
+  useEffect(() => { if (ready) api.reminders.get().then(setReminders, failed); }, [ready, failed]);
+  useEffect(() => { if (ready && !phone) api.ai.get().then(setAi, failed); }, [ready, phone, failed]);
   useEffect(() => {
-    if (!working && !restarting) return;
-    const t = setInterval(() => {
-      api.about.get().then((a) => {
-        if (restarting && a.phase === "idle") location.reload();
-        else setAbout(a);
-      }, (err) => { if (err instanceof Unreachable) setRestarting(true); });
-    }, POLL_MS);
-    return () => clearInterval(t);
-  }, [working, restarting]);
+    if (!ready || !local) return;
+    reloadDevices();
+    api.research.get().then(setResearch, failed);
+    api.auth().then((a) => setOrigin(a.remote_origin), failed);
+  }, [ready, local, reloadDevices, failed]);
+  return { ai, setAi, reminders, setReminders, research, setResearch, devices, reloadDevices, origin, error };
+}
 
-  const run = (what: Promise<AboutResponse>) => { setError(""); what.then(setAbout, (err) => setError(err.message)); };
-  function check() {
-    setAbout((a) => a && { ...a, phase: "checking", error: undefined });
-    run(api.about.check());
+const THEME_NAMES = { system: "System", dark: "Dark", light: "Light" };
+
+export function Settings({ category, onCategory, onClose, inWindow, banner, onChanged, ...props }: SettingsProps & {
+  category?: string;
+  /** None: the list, in a narrow window. `replace`: not a step to go back through. */
+  onCategory(id: string | undefined, replace?: boolean): void;
+  onClose(): void;
+  /** It has a window of its own, whose buttons close it. */
+  inWindow?: boolean;
+  banner?: ReactNode;
+}) {
+  const { ctx } = props;
+  const local = ctx?.access.where === "local";
+  const narrow = useMedia(PHONE);
+  const phone = narrow && ctx?.access.where === "remote";
+  const theme = THEME_NAMES[useThemeChoice()];
+  const how = useListensWith();
+  const listens = how === "pc" ? "Whisper" : how === "browser" ? "Browser" : needsVoiceSetup() ? "Not set up" : undefined;
+  const changed = useCallback(() => { onChanged(); tellOthers("context"); }, [onChanged]);
+  const host: Host = { ...props, changed, local, phone, theme, listens, data: useData(!!ctx, local, phone) };
+
+  const list = CATEGORIES.filter((c) => (!phone || c.phone) && (c.shown?.(host) ?? true));
+  const current = list.find((c) => c.id === category) ?? (narrow ? undefined : list[0]);
+  /** One a phone leaves out, from an old link. */
+  const elsewhere = phone && !current ? CATEGORIES.find((c) => c.id === category) : undefined;
+  const nav = useRef<HTMLElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+
+  /** A new vault's recovery passphrase shows once: leaving the page loses it. */
+  const losing = () => !!document.querySelector(".recovery");
+  const mayLeave = () => !losing() || confirm("The recovery passphrase won't be shown again. Have you saved it?");
+  const pick = (id: string | undefined) => { if ((id !== current?.id || elsewhere) && mayLeave()) onCategory(id, !narrow); };
+  const leaving = useRef(false);
+  const close = () => { if (mayLeave()) { leaving.current = true; onClose(); } };
+  // The window's own close button, or a reload. (In the desktop app main.ts asks.)
+  useEffect(() => {
+    const ask = (e: BeforeUnloadEvent) => { if (losing() && !leaving.current) e.preventDefault(); };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, []);
+
+  useEffect(() => {
+    const before = document.title;
+    return () => { document.title = before; };
+  }, []);
+  useEffect(() => { document.title = current ? `${current.label} · llacer settings` : "llacer settings"; }, [current]);
+
+  // The keyboard starts on the picked category; in a narrow window it follows to the page, and back.
+  const last = useRef<string | undefined>(undefined);
+  const loaded = !!ctx;
+  useLayoutEffect(() => {
+    if (!loaded) return;
+    if (narrow && current) title.current?.focus();
+    else if (!nav.current?.contains(document.activeElement)) nav.current?.querySelector<HTMLElement>(`[data-id="${(narrow ? last.current : current?.id) ?? list[0].id}"]`)?.focus();
+    last.current = current?.id;
+  }, [loaded, narrow, narrow && current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Beside a page the keyboard's place in the list is the picked one, also when the menu or tray picked it.
+  useLayoutEffect(() => {
+    if (!narrow && nav.current?.contains(document.activeElement)) nav.current.querySelector<HTMLElement>("[aria-current]")?.focus();
+  }, [narrow, current?.id]);
+
+  const escape = useRef(() => {});
+  escape.current = () => (narrow && (current || elsewhere) ? pick(undefined) : close());
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+      const el = e.target as HTMLInputElement;
+      if (el.matches?.("textarea, input:not([type=checkbox], [type=radio])") && el.value) return; // don't lose what's typed
+      escape.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  /** Up and down go through the list, across its groups; beside a page they show it too. */
+  function arrows(e: KeyboardEvent) {
+    const items = [...nav.current!.querySelectorAll<HTMLButtonElement>("[data-id]")];
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : null;
+    if (to === null) return;
+    e.preventDefault();
+    const next = items[(to + items.length) % items.length];
+    if (!narrow) {
+      if (!mayLeave()) return;
+      onCategory(next.dataset.id, true);
+    }
+    next.focus();
   }
 
-  if (!about) return error ? <p className="error" role="alert">{error}</p> : <p>Loading…</p>;
-  let status: ReactNode = null;
-  if (restarting || about.phase === "installing") status = "Installing. llacer closes and opens again by itself…";
-  else if (about.phase === "downloading") status = `Downloading llacer ${about.latest?.version}…`;
-  else if (about.phase === "checking") status = "Checking for updates…";
-  else if (about.newer) status = `llacer ${about.latest!.version} is available.`;
-  else if (about.latest && about.version) status = "You have the latest version.";
+  const item = (c: Category) => {
+    const summary = c.summary?.(host);
+    return (
+      <button key={c.id} type="button" data-id={c.id} aria-current={c.id === current?.id ? "page" : undefined}
+        tabIndex={c.id === (current ?? list[0]).id ? 0 : -1} onClick={() => pick(c.id)}>
+        {c.label}{summary && <span>{summary}</span>}
+      </button>
+    );
+  };
+  const group = (name: string, id: Category["group"]) => {
+    const items = list.filter((c) => c.group === id);
+    return items.length > 0 && <div role="group" aria-label={name}><p className="section-label" aria-hidden="true">{name}</p>{items.map(item)}</div>;
+  };
   return (
-    <div className="settings-pane">
-      <dl>
-        <dt>Version</dt><dd>{about.version ?? "unknown"}{about.build === "source" && " (run from source)"}</dd>
-        {about.latest && <><dt>Latest</dt><dd>{about.latest.version}{about.latest.published && `, ${new Date(about.latest.published).toLocaleDateString()}`} · <a href={about.latest.url} target="_blank" rel="noreferrer">What's new</a></dd></>}
-        {about.checked_at && <><dt>Checked</dt><dd>{new Date(about.checked_at).toLocaleString()}</dd></>}
-      </dl>
-      <p role="status">{status}</p>
-      {about.phase === "downloading" && <progress value={about.progress ?? 0} max={1} aria-label="Download" />}
-      {(error || about.error) && <p className="error" role="alert">{error || about.error}</p>}
-      {about.newer && about.build === "source" && <p>This copy runs from source: update it with <code>git pull</code> (or a new container image).</p>}
-      {about.editable && (
-        <div className="row">
-          <button type="button" className="btn-ghost" disabled={working || restarting} onClick={check}>Check for updates</button>
-          {about.newer && about.can_install && <button type="button" className="btn-primary" disabled={working || restarting} onClick={() => run(api.about.install())}>Update and restart</button>}
+    <div className="set">
+      <header className="set-top">
+        {narrow && (current || elsewhere)
+          ? <button type="button" className="set-back" onClick={() => pick(undefined)}>‹ Settings</button>
+          : !inWindow && <button type="button" className="set-back" onClick={close}>‹ Back to llacer</button>}
+        {!(narrow && (current || elsewhere)) && <span className="set-title">Settings</span>}
+      </header>
+      {banner}
+      {elsewhere && <OnDesktop what={`Settings › ${elsewhere.label}`} toLabel="All settings here" onGo={() => pick(undefined)} />}
+      {ctx && !elsewhere && (
+        <div className="set-body">
+          {!(narrow && current) && (
+            <nav className="set-nav" aria-label="Settings" ref={nav} onKeyDown={arrows}>
+              {group("This device", "device")}
+              {group(local ? "This PC" : "The PC llacer runs on", "pc")}
+              <div className="set-foot">
+                {list.filter((c) => c.group === "foot").map(item)}
+                {phone && <button type="button" onClick={props.signOut}>Sign out</button>}
+              </div>
+            </nav>
+          )}
+          {current && (
+            <main className="set-page" key={current.id} aria-labelledby="set-page-title">
+              <h1 id="set-page-title" ref={title} tabIndex={-1}>{current.label}</h1>
+              <p className="set-lead">{current.lead(host)}</p>
+              <div className="settings-pane"><current.Page host={host} /></div>
+            </main>
+          )}
         </div>
-      )}
-      {about.editable && about.build === "app" && (
-        <label className="check"><input type="checkbox" checked={about.auto_check} onChange={(e) => run(api.about.autoCheck(e.target.checked))} /> Check for updates once a day</label>
       )}
     </div>
   );

@@ -5,6 +5,7 @@
 // Drag to move around, scroll or pinch to zoom (as in the constellation); picking someone opens
 // their record and re-centers the tree on them.
 import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } from "react";
+import { LensHead } from "./LensHead.tsx";
 import { api, type FamilyLinkView, type FamilyPerson, type FamilyTreeResponse, type SearchHit } from "./api.ts";
 import { H, ROW, W, layoutTree, type Layout } from "./familyLayout.ts";
 import { usePanZoom } from "./panzoom.ts";
@@ -140,12 +141,17 @@ export function Family({ slug, reloadKey, onSelect, onChanged }: {
 
   return (
     <div className="fam-wrap">
-      {focus && (
-        <div className="fam-bar">
-          <span className="fam-title">{focus.title}'s family</span>
-          <button type="button" className={`pill-btn${edit ? " on" : ""}`} aria-pressed={edit} onClick={() => setEdit((e) => !e)}>Edit family</button>
-        </div>
-      )}
+      <LensHead title={focus ? `${focus.title}'s family` : "Family"} over={tree ? `${tree.people.length} ${tree.people.length === 1 ? "person" : "people"}` : undefined}>
+        {tree && lay && (
+          <div className="pills" role="group" aria-label="Move">
+            <button type="button" className="pill-btn" aria-label="Zoom out" onClick={() => pz.zoomBy(1 / 1.4)}>−</button>
+            <button type="button" className="pill-btn" aria-label="Zoom in" onClick={() => pz.zoomBy(1.4)}>+</button>
+            <button type="button" className="pill-btn" onClick={() => fitAll()}>Fit</button>
+            {focus && <button type="button" className="pill-btn" title={`Center on ${focus.title}`} onClick={() => pz.center(lay.at.get(focus.slug)!, Math.max(view.k, 0.9))}>{focus.title.split(" ")[0]}</button>}
+          </div>
+        )}
+        {focus && <button type="button" className={`pill-btn${edit ? " on" : ""}`} aria-pressed={edit} onClick={() => setEdit((e) => !e)}>Edit family</button>}
+      </LensHead>
       <div className="fam-stage">
         {edit && tree && <FamilyEditor tree={tree} onChanged={changed} onClose={() => setEdit(false)} />}
         <div className="fam-box" ref={box} {...pz.handlers}>
@@ -181,14 +187,6 @@ export function Family({ slug, reloadKey, onSelect, onChanged }: {
             const top = view.y + (r.y - H / 2) * view.k - 15;
             return top > -20 && top < size.h ? <span key={r.generation} className={`fam-gen-tag${flying ? " fly" : ""}`} style={{ top }}>{generationLabel(r.generation)}</span> : null;
           })}
-          {tree && lay && (
-            <div className="graph-tools" onPointerDown={(e) => e.stopPropagation()}>
-              <button type="button" className="pill-btn" onClick={() => fitAll()}>Fit</button>
-              <button type="button" className="pill-btn" aria-label="Zoom in" onClick={() => pz.zoomBy(1.4)}>+</button>
-              <button type="button" className="pill-btn" aria-label="Zoom out" onClick={() => pz.zoomBy(1 / 1.4)}>−</button>
-              {focus && <button type="button" className="pill-btn" title={`Center on ${focus.title}`} onClick={() => pz.center(lay.at.get(focus.slug)!, Math.max(view.k, 0.9))}>{focus.title.split(" ")[0]}</button>}
-            </div>
-          )}
         </div>
       </div>
       <p className="fine fam-legend">Drag to move, scroll or pinch to zoom · solid: parents and children · dashed: step, ex or skipped generations · dotted: parents with no marriage recorded.</p>

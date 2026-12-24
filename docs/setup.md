@@ -61,17 +61,17 @@ llacer init "D:\Work\llacer" --name Work
 
 That creates the vault (with its own private-tier passphrase; using the same one as another vault
 lets one unlock open both) and registers it. A generated passphrase is remembered under the default
-vault's key, and the passkeys you unlock with open the new vault too. *Manage vaults → A folder on
+vault's key, and the passkeys you unlock with open the new vault too. *Settings → Vaults → A folder on
 this one → Create a new, empty vault there* in the web app does the same, and shows the generated
 recovery passphrase once. `llacer vaults add <folder>` registers an existing
 vault; `llacer vaults default work` sends new entries there; `llacer vaults disable demo` leaves a
 vault out of reads unless a tab picks it. In the web app, the masthead's vault picker chooses what
-each tab reads, and **Manage vaults** does the rest. See *Vaults* in
+each tab reads, and **Settings → Vaults** does the rest. See *Vaults* in
 [configuration.md](configuration.md).
 
 A vault on another computer (a work laptop running its own `llacer serve`): set
 `LLACER_LINK_LISTEN=4824` there, make a connection code with `llacer link add --name "Home PC"`
-(or **Manage vaults → Let another computer connect**), then on this computer:
+(or **Settings → Vaults → Let another computer connect**), then on this computer:
 
 ```bash
 llacer vaults connect "http://192.168.1.30:4824#llk1.…"

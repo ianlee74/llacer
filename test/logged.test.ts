@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { amountText, convertQty, loggedChanges, parseLogged, qtyText, stepQty, type LoggedDraft } from "../src/shared/logged.ts";
-import { systemPrompt } from "../src/agent/prompts.ts";
+import { GUIDES } from "../src/agent/prompts.ts";
 import { tempVault } from "./helpers.ts";
 
 const BIG_MAC = {
@@ -170,8 +170,8 @@ test("logged: recent foods are the ones logged lately, latest first", async () =
   assert.deepEqual((r.data as any).items.map((f: any) => f.slug), ["mcdonalds-big-mac", "whole-milk", "mcdonalds-french-fries"], "never-logged foods aren't recent; ties go to the most used");
 });
 
-test("logged: the converse prompt asks for the block and reads the changes", () => {
-  const p = systemPrompt();
+test("logged: the drafts guide asks for the block and reads the changes", () => {
+  const p = GUIDES.drafts();
   assert.match(p, /### The Logged list on the card/);
   assert.match(p, /~~~logged \(three tildes, then logged\)/);
   assert.match(p, /"save" followed by "Logged changes:"/);

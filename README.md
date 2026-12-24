@@ -107,15 +107,15 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   Central, Open Food Facts, or the brand's own page) and kept in a food library under
   `foods/`, so the next Big Mac needs no lookup; every value says where it came from, and a
   correction updates every day that logged it. Exercise calories come from how hard the
-  activity is and your weight. In the web app's chat, the draft's **Logged** list is tappable:
-  change a food's amount or swap it for another before saving, with the day's totals updating
-  as you go. The web app's **Health** view shows each day's meals and every nutrient against
+  activity is and your weight. Say what was wrong and it's corrected; when llacer reviews a draft
+  with you in the web app, its **Logged** list is tappable: change a food's amount or swap it for
+  another before saving, with the day's totals updating as you go. The web app's **Health** view shows each day's meals and every nutrient against
   its Daily Value, the day's water (a tap per glass or bottle), trends (weight with a smoothed
   trend line, calories, water, any nutrient), and the food library. Meals, nutrients and weight are public; medications and
   health issues stay private.
 - **Food photos.** Send a photo instead of typing: a Nutrition Facts label goes into the food
   library at label accuracy (the Foods tab's **Scan label** does the same), and a plate of food
-  is logged as estimated amounts you can correct in the draft. The web app's camera button
+  is logged as estimated amounts you can correct afterwards. The web app's camera button
   shrinks a photo and strips its location before it leaves the phone; kept photos live in the
   vault's `media/` folder and show with the day's meals and on the food's page. Other chat apps
   can read photos you drop in the vault's `inbox/` folder.
@@ -128,6 +128,9 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   applied without your yes. The Health view's **Goals** tab shows them, the "day so far" line
   counts toward them, and the evening check-in adds a tip when you're short. See
   [docs/health-tracking.md](docs/health-tracking.md).
+- **The Assistant.** The web app's chat is a pane beside every view: drag its edge, hide it (Ctrl J) or
+  let it fill the window. Each chat is a tab, and a few can answer at once. Its clock lists earlier
+  ones, archived too.
 - **Web look-ups.** Ask in the web app's chat ("is the ferry strike over?") and llacer searches the
   web, links its sources, and says what came from the web and what from your vault. It also looks
   things up on its own when an answer needs current facts. Nothing it finds is saved unless you say
@@ -203,6 +206,12 @@ background task at Windows sign-in), see [docs/remote-access.md](docs/remote-acc
 in a container instead (a `Dockerfile`, usually behind a TLS-ending proxy), see
 [docs/container.md](docs/container.md). What's encrypted, what the server sees and what goes to
 Anthropic: [SECURITY.md](SECURITY.md).
+On a phone the web app is a shorter one of its own: Today, the Assistant, People, Health, and the rest under
+More ([what it leaves out](docs/decisions/design-d4-phone.md)).
+**Research** (its tab, on the PC itself) goes through the sources you add in Settings → Research: folders with
+repositories, photos, documents or contacts, and Gmail and Google Calendar through your Claude account.
+It adds what it's at least 80% sure of, asks about the rest, and learns from your answers
+([how, and what it can't do](docs/decisions/design-d4-research.md)).
 Settings are in [docs/configuration.md](docs/configuration.md); the plan is in
 [docs/ui-build-plan.md](docs/ui-build-plan.md).
 ```bash

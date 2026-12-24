@@ -1,9 +1,11 @@
 // Explore: one canvas with seven lenses (the river, the zoomable timeline, the constellation,
-// people over time, places, tags and the family tree) and a record panel for whatever is selected, running the page's
-// height (the ask box sits at the foot of the canvas). On a phone the record panel is a bottom sheet. Everything is in the address bar (router.ts), so chips, Back and reloads land
+// people over time, places, tags and the family tree) and a record tile for whatever is selected. How
+// they're laid out goes by the room there is, not the window's (shell.css): with plenty, the lenses are a list on the
+// left and the record is on the right; with less (the Assistant's pane open), the lenses are a row on top, then the
+// record goes under the drawing. In a narrow window the record panel is a bottom sheet. Everything is in the address bar (router.ts), so chips, Back and reloads land
 // in the same place.
 import { useEffect, useState, type ReactNode } from "react";
-import { api, type ExploreItem, type PathResponse, type TagNode } from "./api.ts";
+import type { ExploreItem, TagNode } from "./api.ts";
 import { RefsProvider } from "./Markdown.tsx";
 import { Graph } from "./Graph.tsx";
 import { River } from "./River.tsx";
@@ -13,6 +15,7 @@ import { Tags } from "./Tags.tsx";
 import { Family } from "./Family.tsx";
 import { People } from "./People.tsx";
 import { RecordPanel, type RecordActions } from "./Record.tsx";
+import { usePath } from "./usePath.ts";
 import { lensOf, type ExploreRoute, type Lens, type Route, type Selection, type TimelineFilter } from "./router.ts";
 
 const LENS_TABS: { lens: Lens; label: string; short?: string }[] = [
@@ -27,34 +30,28 @@ const LENS_TABS: { lens: Lens; label: string; short?: string }[] = [
 /** Lenses that stay put when something is selected (the river and graph pick their own). */
 const KEEPS = new Set<Lens>(["timeline", "people", "places", "tags", "family"]);
 
-export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, onInterview, dock }: {
+export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, onInterview, onAsk }: {
   route: ExploreRoute;
   go(r: Route, opts?: { replace?: boolean }): void;
   /** Changes when the private tier locks or unlocks, so everything reloads. */
   reloadKey: string;
   onPathFrom(slug: string): void;
   onUnlock(): void;
-  /** "Interview me about these years", from a gap on the river: opens Converse. */
+  /** "Interview me about these years", from a gap on the river: opens the Assistant. */
   onInterview(from: number, to: number): void;
-  /** The ask box, at the foot of the canvas (on a phone it's at the top of the page instead). */
-  dock?: ReactNode;
+  /** "Ask about Maya", on her record: asks in the Assistant's open chat. */
+  onAsk(text: string): void;
 }) {
   const lens = lensOf(route);
   const [entryDate, setEntryDate] = useState<string | undefined>();
-  const [path, setPath] = useState<PathResponse | null>(null);
   const [sheet, setSheet] = useState<"half" | "full">("half");
   /** Bumped by the family editor, so the record panel shows the new relatives. */
   const [edits, setEdits] = useState(0);
   const sel = route.sel;
-  const [pa, pb] = route.path ?? [];
+  const pa = route.path?.[0];
+  const path = usePath(route.path, reloadKey);
 
   useEffect(() => { setEntryDate(undefined); }, [sel?.kind, sel?.id]);
-  useEffect(() => {
-    if (!pa || !pb) { setPath(null); return; }
-    let live = true;
-    api.explore.path(pa, pb).then((p) => live && setPath(p), () => live && setPath({ from: pa, to: pb, paths: [], hidden_private: 0 }));
-    return () => { live = false; };
-  }, [pa, pb, reloadKey]);
 
   const timelineOf = (filter: TimelineFilter, extra: Partial<ExploreRoute> = {}) => go({ view: "explore", lens: "timeline", filter, ...extra });
   const open = (s: Selection) => go(KEEPS.has(lens) ? { ...route, lens, path: undefined, sel: s } : { view: "explore", sel: s });
@@ -66,6 +63,7 @@ export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, onIntervie
     timeline: (slug, type) => timelineOf(type === "places" ? { places: [slug] } : { people: [slug] }, { sel }),
     tag: (slug) => timelineOf({ tags: [slug] }, { sel }),
     family: (slug) => go({ view: "explore", lens: "family", sel: { kind: "topic", id: slug } }),
+    ask: (title) => onAsk(`Tell me about ${title}.`),
   };
   const panel = !!sel || !!route.path;
   const closePanel = () => go(lens === "river" ? { view: "explore", lens, year }
@@ -117,8 +115,10 @@ export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, onIntervie
 
   return (
     <RefsProvider onOpen={(t) => open({ kind: t.kind, id: t.id })}>
+      <div className="explore-box">
       <div className="explore-view">
         <div className="ex-bar">
+          <span className="eyeline" aria-hidden="true">Lenses</span>
           <div className="lenses" role="tablist" aria-label="Lens">
             {LENS_TABS.map((t) => (
               <button key={t.lens} type="button" role="tab" aria-selected={lens === t.lens} onClick={() => setLens(t.lens)} aria-label={t.short ? t.label : undefined}>
@@ -130,7 +130,6 @@ export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, onIntervie
         <div className={`stage${panel ? " has-panel" : ""}`}>
           <div className="ex-main">
             <div className="canvas">{canvas}</div>
-            {dock}
           </div>
           <aside className={`side sheet-${sheet}`} aria-label="Record">
             {panel && (
@@ -143,6 +142,7 @@ export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, onIntervie
             <RecordPanel sel={sel} path={route.path ? path : undefined} reloadKey={`${reloadKey}:${edits}`} actions={actions} />
           </aside>
         </div>
+      </div>
       </div>
     </RefsProvider>
   );
