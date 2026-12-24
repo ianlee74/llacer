@@ -105,7 +105,7 @@ async function setup() {
 test("worker: chats answer side by side up to the lane's number, and reviews never take their place", async () => {
   const { server, running, names, close } = await setup();
   try {
-    assert.deepEqual(LANES, { chat: 3, background: 1 });
+    assert.deepEqual(LANES, { chat: 3, background: 1, research: 1 });
     for (const c of ["r1", "r2"]) server.jobs.add({ conversation: c, text: "review" }, "background");
     for (const c of ["a", "a", "b", "c", "d"]) server.jobs.add({ conversation: c, text: "0" });
     await until("three chats and one review", () => running.size === 4);

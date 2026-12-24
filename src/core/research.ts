@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readFile, readdir, rm } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +12,8 @@ import { localIso } from "./time.ts";
 import { scanContacts } from "./contacts.ts";
 import { cacheDir } from "./app-config.ts";
 import type { LocalVault } from "./vault.ts";
+import type { EntryMeta } from "./types.ts";
+import { DEFAULT_LINE, MIN_PINNED, confidencePct, reviewFor, reviewLine, validPct, type ReviewDecision, type ReviewLine, type ReviewSettings } from "./review-line.ts";
 
 const run = promisify(execFile);
 const LIST_FILES = fileURLToPath(new URL("./ps/list-files.ps1", import.meta.url));
@@ -116,10 +118,35 @@ function defaultSources() {
   };
 }
 
-type SourcesConfig = ReturnType<typeof defaultSources>;
+export type SourcesConfig = ReturnType<typeof defaultSources>;
+
+/** A run nobody has reported on for this long has crashed. */
+const LOCK_STALE_MS = 180 * 60_000;
+
+/** `lock.json`: who is researching this vault. */
+export interface ResearchLock {
+  run_id: string;
+  started: string;
+  pid: number;
+  /** Research inside llacer (src/server/research.ts); absent: a session outside it. */
+  owner?: "app";
+  host?: string;
+  /** The last sign of life, from a run that gives them. */
+  beat?: string;
+}
+
+/** Another run holds the lock. */
+export class ResearchBusy extends Error {
+  lock: ResearchLock;
+  constructor(lock: ResearchLock) {
+    const ageMin = (Date.now() - Date.parse(lock.started)) / 60000;
+    super(`Another research run (${lock.run_id}) started ${Math.round(ageMin)} min ago is still active. Pass force=true only if it crashed.`);
+    this.lock = lock;
+  }
+}
 
 export class Research {
-  private ledgers = new Map<string, Set<string>>();
+  private ledgers = new Map<string, { refs: Set<string>; size: number; cut: boolean }>();
   private vault: LocalVault;
   constructor(vault: LocalVault) {
     this.vault = vault;
@@ -157,6 +184,80 @@ export class Research {
     await atomicWrite(this.file("rules.md"), `${rules.trimEnd()}\n- ${example.replace(/\s+/g, " ").trim()}\n`);
   }
 
+  // --- What it may add by itself (review-line.ts) -------------------------------
+  private async reviewSettings(): Promise<ReviewSettings> {
+    const s = await readFile(this.file("review.json"), "utf8").then(JSON.parse, () => ({}));
+    const line = validPct(s?.line);
+    return { line: line !== undefined && line >= MIN_PINNED ? line : DEFAULT_LINE, tune: s?.tune !== false, since: typeof s?.since === "string" ? s.since : undefined };
+  }
+
+  private async decisions(): Promise<ReviewDecision[]> {
+    const text = await readFile(this.file("decisions.jsonl"), "utf8").catch(() => "");
+    return text.split("\n").flatMap((l) => { try { return l.trim() ? [JSON.parse(l) as ReviewDecision] : []; } catch { return []; } }); // a line cut off by a crash
+  }
+
+  /** How sure research must be to add something by itself now, and why. */
+  async reviewLine(): Promise<ReviewLine> {
+    return reviewLine(await this.reviewSettings(), await this.decisions());
+  }
+
+  /** Sets the line, and whether it moves by itself from there. Earlier answers no longer move it. */
+  async setReviewLine(patch: { line?: number; tune?: boolean }): Promise<ReviewLine> {
+    const now = await this.reviewLine();
+    if (patch.line !== undefined && (validPct(patch.line) !== patch.line || patch.line < MIN_PINNED)) throw new Error(`The line must be a whole number from ${MIN_PINNED} to 100.`);
+    if (patch.tune !== undefined && typeof patch.tune !== "boolean") throw new Error("tune must be true or false.");
+    await this.ensureFiles();
+    const next: ReviewSettings = { line: patch.line ?? now.line, tune: patch.tune ?? now.tune, since: new Date().toISOString() };
+    await atomicWrite(this.file("review.json"), JSON.stringify(next, null, 2) + "\n");
+    return this.reviewLine();
+  }
+
+  /** The review an entry with this confidence gets; the caller's own `review: "pending"` stands. */
+  async reviewOf(x: { confidence_pct: number; private?: boolean; sensitive?: boolean; review?: "pending" | "approved" }): Promise<{ review: "pending" | "approved"; review_held?: true }> {
+    const { line } = await this.reviewLine();
+    const r = reviewFor({ pct: x.confidence_pct, private: x.private, sensitive: x.sensitive, line });
+    return { review: x.review === "pending" ? "pending" : r.review, review_held: r.held };
+  }
+
+  /**
+   * The user kept or rejected something research made: that moves the line, and a reason for
+   * rejecting becomes a rule. Does nothing for an entry research didn't make. Call it before the
+   * entry changes. A private entry leaves only its id: this log and rules.md aren't encrypted.
+   */
+  async answered(meta: EntryMeta, did: "keep" | "reject", reason?: string): Promise<void> {
+    if (meta.author !== "agent" || !(meta.research_run || meta.review)) return;
+    const before = (await this.decisions()).findLast((d) => d.entry === meta.id);
+    if (did === "keep" && meta.review !== "pending") return;
+    const held = !!meta.private || !!meta.review_held || (before?.did === "keep" && !!before.held) || Object.keys(meta.private_parts ?? {}).length > 0;
+    await this.log({
+      at: new Date().toISOString(), entry: meta.id, did, asked: meta.review === "pending" || (before?.did === "keep" && before.asked), held: held || undefined,
+      pct: held ? undefined : confidencePct(meta), run: meta.research_run,
+    });
+    if (did === "reject" && reason?.trim() && !meta.private) await this.addRejectionExample(`"${meta.title}" — ${reason}`);
+  }
+
+  /** Entries research asked about and the user kept. */
+  async keptEntries(): Promise<Set<string>> {
+    return new Set((await this.decisions()).filter((d) => d.did === "keep" && d.asked).map((d) => d.entry));
+  }
+
+  /** A rejected entry was brought back: that answer no longer counts, and its rule goes. */
+  async unrejected(id: string, title?: string): Promise<void> {
+    const last = (await this.decisions()).findLast((d) => d.entry === id);
+    if (last?.did !== "reject") return;
+    await this.log({ at: new Date().toISOString(), entry: id, did: "undo", asked: last.asked });
+    if (!title) return;
+    const rules = await this.rules();
+    const start = `- "${title.replace(/\s+/g, " ").trim()}" — `;
+    const kept = rules.split("\n").filter((l) => !l.startsWith(start)).join("\n");
+    if (kept !== rules) await atomicWrite(this.file("rules.md"), kept);
+  }
+
+  private async log(d: ReviewDecision): Promise<void> {
+    await this.ensureFiles();
+    await appendFile(this.file("decisions.jsonl"), JSON.stringify(d) + "\n");
+  }
+
   async cursors(): Promise<Record<string, Cursor>> {
     await this.ensureFiles();
     return JSON.parse(await readFile(this.file("cursors.json"), "utf8"));
@@ -170,18 +271,23 @@ export class Research {
   }
 
   private async ledger(source: string): Promise<Set<string>> {
-    let set = this.ledgers.get(source);
-    if (set) return set;
-    set = new Set();
-    try {
-      for (const line of (await readFile(this.file("ledger", `${source}.jsonl`), "utf8")).split("\n")) {
-        if (line.trim()) set.add(JSON.parse(line).ref);
+    const file = this.file("ledger", `${source}.jsonl`);
+    const size = await stat(file).then((s) => s.size, () => 0);
+    const known = this.ledgers.get(source);
+    if (known && known.size === size) return known.refs; // else a run in another process added to it
+    const refs = new Set<string>();
+    let cut = false;
+    if (size) {
+      const text = await readFile(file, "utf8");
+      cut = !text.endsWith("\n");
+      for (const line of text.split("\n")) {
+        try {
+          if (line.trim()) refs.add(JSON.parse(line).ref);
+        } catch { /* cut off by a crash: that item is reviewed again */ }
       }
-    } catch (err: any) {
-      if (err.code !== "ENOENT") throw err;
     }
-    this.ledgers.set(source, set);
-    return set;
+    this.ledgers.set(source, { refs, size, cut });
+    return refs;
   }
 
   async seen(source: string, refs: string[]): Promise<{ unseen: string[]; seen: string[] }> {
@@ -191,27 +297,63 @@ export class Research {
 
   async record(runId: string, source: string, items: LedgerItem[]): Promise<number> {
     await this.ensureFiles();
-    const l = await this.ledger(source);
+    const file = this.file("ledger", `${source}.jsonl`);
+    const refs = await this.ledger(source);
+    const known = this.ledgers.get(source)!;
     const lines = items.map((i) => JSON.stringify({ ...i, reviewed_at: localIso(), run: runId })).join("\n");
-    if (lines) await appendFile(this.file("ledger", `${source}.jsonl`), lines + "\n");
-    for (const i of items) l.add(i.ref);
+    if (!lines) return 0;
+    const text = `${known.cut ? "\n" : ""}${lines}\n`;
+    await appendFile(file, text);
+    // Unless another process wrote to it in between (the sizes then differ, and it's read again).
+    known.size += Buffer.byteLength(text);
+    known.cut = false;
+    for (const i of items) refs.add(i.ref);
     return items.length;
   }
 
   // --- Runs & lock ------------------------------------------------------------
-  async begin(opts: { force?: boolean; mode?: "interactive" | "unattended" } = {}) {
+  /** Who is researching this vault now, or null (nobody, or a run that crashed long ago). */
+  async lock(): Promise<ResearchLock | null> {
+    const lock: ResearchLock | null = await readFile(this.file("lock.json"), "utf8").then(JSON.parse, () => null);
+    if (!lock?.run_id) return null;
+    return Date.now() - Date.parse(lock.beat ?? lock.started) < LOCK_STALE_MS ? lock : null;
+  }
+
+  /** Takes the lock for a run, or throws ResearchBusy. Two that ask at once can't both get it. */
+  async take(lock: ResearchLock, force = false): Promise<void> {
     await this.ensureFiles();
-    const lockFile = this.file("lock.json");
-    if (existsSync(lockFile) && !opts.force) {
-      const lock = JSON.parse(await readFile(lockFile, "utf8"));
-      const ageMin = (Date.now() - Date.parse(lock.started)) / 60000;
-      if (ageMin < 180) {
-        throw new Error(`Another research run (${lock.run_id}) started ${Math.round(ageMin)} min ago is still active. Pass force=true only if it crashed.`);
+    const file = this.file("lock.json");
+    for (let tries = 0; ; tries++) {
+      try {
+        await writeFile(file, JSON.stringify(lock), { flag: "wx" });
+        return;
+      } catch (err: any) {
+        if (err.code !== "EEXIST") throw err;
       }
+      const held = await this.lock();
+      if (held && !force && held.run_id !== lock.run_id) throw new ResearchBusy(held);
+      if (tries > 3) throw new Error("Couldn't take the research lock (.llacer/research/lock.json).");
+      await rm(file, { force: true }); // crashed, forced, or this run's own
     }
+  }
+
+  /** The run is still going. False when the lock is no longer its own (someone forced theirs). */
+  async beat(runId: string): Promise<boolean> {
+    const lock = await this.lock();
+    if (lock?.run_id !== runId) return false;
+    await atomicWrite(this.file("lock.json"), JSON.stringify({ ...lock, beat: localIso() }));
+    return true;
+  }
+
+  /** Lets go of the lock, if it's this run's. */
+  async release(runId: string): Promise<void> {
+    if ((await this.lock())?.run_id === runId) await rm(this.file("lock.json"), { force: true });
+  }
+
+  async begin(opts: { force?: boolean; mode?: "interactive" | "unattended"; owner?: "app" } = {}) {
     const runId = `r${ulid()}`;
     const started = localIso();
-    await atomicWrite(lockFile, JSON.stringify({ run_id: runId, started, pid: process.pid }));
+    await this.take({ run_id: runId, started, pid: process.pid, ...(opts.owner ? { owner: opts.owner, host: os.hostname(), beat: started } : {}) }, opts.force);
     await atomicWrite(this.file("runs", `${runId}.json`), JSON.stringify({ run_id: runId, started, mode: opts.mode ?? "interactive" }, null, 2));
 
     const cfg = await this.sources();
@@ -236,18 +378,15 @@ export class Research {
       else backfill = { from: localIso(new Date(Date.parse(c.backfill!) - 30 * 86400_000)), to: c.backfill, done: false, newest_first: true };
       windows[s] = { forward: { from: c.forward, to: started }, backfill, cursor: c };
     }
-    return { run_id: runId, started, windows, rules: await this.rules(), sources: cfg };
+    const review = await this.reviewLine();
+    return { run_id: runId, started, windows, rules: await this.rules(), sources: cfg, review: { auto_add_at: review.line, why: review.reason } };
   }
 
   async end(runId: string, summary: Record<string, any>) {
     const f = this.file("runs", `${runId}.json`);
     const prev = existsSync(f) ? JSON.parse(await readFile(f, "utf8")) : { run_id: runId };
     await atomicWrite(f, JSON.stringify({ ...prev, ...summary, ended: localIso() }, null, 2));
-    const lockFile = this.file("lock.json");
-    if (existsSync(lockFile)) {
-      const lock = JSON.parse(await readFile(lockFile, "utf8"));
-      if (lock.run_id === runId) await rm(lockFile, { force: true });
-    }
+    await this.release(runId);
     return { run_id: runId, ended: true };
   }
 
@@ -271,6 +410,7 @@ export class Research {
       cursors,
       reviewed_items: counts,
       lock,
+      review: await this.reviewLine(),
       recent_runs: recent.reverse(),
       pending_review: this.vault.listEntries({ review: "pending", limit: 100000 }).length,
     };
@@ -281,8 +421,8 @@ export class Research {
    * Scans one local source for a window and returns compact candidates that are
    * not yet in the ledger. Raw data stays here; only summaries go to the agent.
    */
-  async scan(source: LocalSource, opts: { direction?: "forward" | "backfill"; budget?: number } = {}) {
-    const cfg = await this.sources();
+  async scan(source: LocalSource, opts: { direction?: "forward" | "backfill"; budget?: number; config?: SourcesConfig; photoCache?: string } = {}) {
+    const cfg = opts.config ?? await this.sources();
     if (source === "contacts") return this.scanContacts(cfg.contacts, opts.budget ?? 40);
     const cursors = await this.cursors();
     const c = cursors[source];
@@ -306,7 +446,7 @@ export class Research {
     if (source === "git") candidates = await scanGit(cfg.git, from, to);
     else if (source === "files") candidates = await scanFiles(cfg.files, from, to);
     else {
-      const res = await scanPhotos(this.vault, cfg.photos, from, to);
+      const res = await scanPhotos(this.vault, cfg.photos, from, to, opts.photoCache);
       if (!res.ready) {
         return { source, direction, done: false, indexing: res.indexing, candidates: [], advice: "Photo metadata index is still being built. Call scan_local again (or run `llacer index-photos`). Do not checkpoint yet." };
       }
@@ -337,6 +477,13 @@ export class Research {
       ...(direction === "backfill" ? { done: !truncated, remaining: Math.max(0, fresh.size - list.length) } : {}),
       checkpoint_after_recording: checkpoint, ...extra,
     };
+  }
+
+  /** A source's first cursors: everything until now is backfill. */
+  async startCursor(source: string): Promise<Cursor> {
+    const c = (await this.cursors())[source];
+    const now = localIso();
+    return c?.forward ? c : this.checkpoint(source, { forward: now, backfill: now });
   }
 
   /** Contacts not yet reviewed in their current form, most significant first. */
@@ -506,11 +653,10 @@ function localStamp(d: Date): string {
 let photoIndexing = false;
 
 /** Incrementally indexes photo metadata (EXIF / Takeout sidecars) into a local cache. */
-export async function indexPhotos(cfg: SourcesConfig["photos"], maxNew = 3000, onProgress?: (done: number, total: number) => void) {
+export async function indexPhotos(cfg: SourcesConfig["photos"], maxNew = 3000, onProgress?: (done: number, total: number) => void, cacheFile = photoCachePath()) {
   if (photoIndexing) return { total: 0, indexed: 0, remaining: -1, busy: true };
   photoIndexing = true;
   try {
-    const cacheFile = photoCachePath();
     let cache: Record<string, PhotoMeta> = {};
     try { cache = JSON.parse(await readFile(cacheFile, "utf8")); } catch {}
     const photos = await listFiles(cfg.roots, PHOTO_EXTS);
@@ -562,8 +708,8 @@ export async function indexPhotos(cfg: SourcesConfig["photos"], maxNew = 3000, o
   }
 }
 
-async function scanPhotos(vault: LocalVault, cfg: SourcesConfig["photos"], from: Date, to: Date) {
-  const res = await indexPhotos(cfg, 3000);
+async function scanPhotos(vault: LocalVault, cfg: SourcesConfig["photos"], from: Date, to: Date, cacheFile?: string) {
+  const res = await indexPhotos(cfg, 3000, undefined, cacheFile);
   if (res.busy) return { ready: false, indexing: { busy: true }, candidates: [] as Candidate[] };
   const indexing = { total: res.total, indexed_now: res.indexed, remaining: res.remaining };
   if (res.remaining > 0) return { ready: false, indexing, candidates: [] as Candidate[] };

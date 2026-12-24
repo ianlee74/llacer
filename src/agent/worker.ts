@@ -15,7 +15,7 @@ import type { Engine, EngineJob } from "./engine.ts";
  * A new kind of work gets a lane of its own: its name in LANE_NAMES (src/shared/api.ts), its number
  * here, and `jobs.add(…, "<lane>")` where its turns are queued.
  */
-export const LANES: Record<Lane, number> = { chat: 3, background: 1 };
+export const LANES: Record<Lane, number> = { chat: 3, background: 1, research: 1 };
 
 export interface WorkerOptions {
   /** The server's origin, e.g. http://127.0.0.1:4823 */

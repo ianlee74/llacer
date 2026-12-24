@@ -72,6 +72,8 @@ interface Conversation {
   tools: BetaToolUnion[];
   /** What the chat may use the web for. Unless "none", the server's web tools are among `tools`. */
   web: WebScope;
+  /** A research job's own prompt, instead of the chat's. */
+  prompt?: string;
   history: BetaMessageParam[];
   idle?: NodeJS.Timeout;
 }
@@ -145,6 +147,7 @@ export class ApiEngine implements Engine {
   }
 
   async run(job: EngineJob, emit: (e: JobEvent) => void, signal: AbortSignal): Promise<void> {
+    if (job.research?.connector) throw new Error("Gmail and Google Calendar can only be read through Claude Code, not with an API key.");
     const started = Date.now();
     const conv = await this.conversation(job, signal);
     clearTimeout(conv.idle);
@@ -184,7 +187,8 @@ export class ApiEngine implements Engine {
       if (tally.usage.requests) emit({ t: "usage", usage: tally.usage });
       throw signal.aborted ? new Error("Stopped.") : new Error(describe(err));
     } finally {
-      if (this.conversations.get(job.conversation) === conv) {
+      if (job.research) this.close(job.conversation); // one message, and nothing kept
+      else if (this.conversations.get(job.conversation) === conv) {
         conv.idle = setTimeout(() => this.close(job.conversation), this.opts.idleMs);
         conv.idle.unref();
       }
@@ -195,7 +199,7 @@ export class ApiEngine implements Engine {
   private async request(conv: Conversation, emit: (e: JobEvent) => void, signal: AbortSignal, turn: Turn): Promise<BetaMessage> {
     // Haiku has no server-side fallback (the parameter is pointless there).
     const fallbacks = /^claude-haiku-/.test(conv.model) ? {} : { fallbacks: "default" as const, betas: [FALLBACK_BETA] };
-    const system: BetaTextBlockParam[] = [{ type: "text", text: systemPrompt({ web: conv.web }), cache_control: { type: "ephemeral" } }];
+    const system: BetaTextBlockParam[] = [{ type: "text", text: conv.prompt ?? systemPrompt({ web: conv.web }), cache_control: { type: "ephemeral" } }];
     const stream = this.sdk().beta.messages.stream({
       model: conv.model,
       max_tokens: MAX_TOKENS,
@@ -275,9 +279,9 @@ export class ApiEngine implements Engine {
       return existing;
     }
     const { tools } = await mcp.listTools(undefined, { signal });
-    const web = webFor("api");
+    const web = job.research ? "none" : webFor("api");
     const conv: Conversation = {
-      token: job.mcp.token, model: this.model, effort: this.effort, mcp, history: [], web,
+      token: job.mcp.token, model: this.model, effort: this.effort, mcp, history: [], web, prompt: job.research?.prompt,
       tools: [...(web !== "none" ? webTools(this.model) : []), ...tools.map((t, i): BetaTool => ({
         name: t.name,
         description: t.description ?? "",

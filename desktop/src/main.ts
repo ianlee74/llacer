@@ -100,7 +100,7 @@ async function main(): Promise<void> {
     // LLACER_VAULT, which setup used to leave set, would limit the app to that one vault.
     const pinned = await unpinRegisteredVault(process.env, { adopt: true });
     if (pinned) say(`LLACER_VAULT names ${pinned}, which isn't a registered vault, so llacer uses only that folder. Unset it to use the registered vaults.`);
-    serving = await startServing({ notifier, write, updates, startup: app.isPackaged ? { on: () => app.getLoginItemSettings(loginArgs()).openAtLogin, set: startAtSignIn } : undefined });
+    serving = await startServing({ notifier, write, updates, pickFolder, startup: app.isPackaged ? { on: () => app.getLoginItemSettings(loginArgs()).openAtLogin, set: startAtSignIn } : undefined });
   } catch (err: any) {
     const busy = err?.code === "EADDRINUSE";
     say(`Couldn't start: ${err?.stack ?? err}`);
@@ -412,6 +412,14 @@ async function signedIn(apiPath: string, init: RequestInit): Promise<Response> {
 // ── start at sign-in ────────────────────────────────────────────────────────
 
 const loginArgs = () => ({ path: process.execPath, args: ["--hidden"] });
+
+/** Settings → Research, "Add a folder…": the system's folder picker, over the window it was asked from. */
+async function pickFolder(): Promise<string | null> {
+  const opts = { title: "Choose a folder for research", buttonLabel: "Add", properties: ["openDirectory" as const] };
+  const over = BrowserWindow.getFocusedWindow();
+  const { canceled, filePaths } = await (over ? dialog.showOpenDialog(over, opts) : dialog.showOpenDialog(opts));
+  return canceled ? null : filePaths[0] ?? null;
+}
 
 async function startAtSignIn(on: boolean): Promise<void> {
   if (!app.isPackaged) return; // from the checkout it would start a bare electron.exe

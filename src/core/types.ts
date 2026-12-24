@@ -97,7 +97,13 @@ export interface EntryMeta {
   energy?: number;
   author?: "me" | "agent";
   confidence?: "high" | "medium" | "low";
+  /** How sure research is, 0-100 (review-line.ts); `confidence` is the word that goes with it. */
+  confidence_pct?: number;
   review?: "pending" | "approved";
+  /** While it waits for the user: the one thing research asks about it. */
+  review_question?: string;
+  /** It waits whatever its confidence: private or sensitive. */
+  review_held?: true;
   research_run?: string;
   follow_ups?: string[];
   /** What llacer would like to ask or suggest about the entry (new people or places, questions); cleared once talked through. */

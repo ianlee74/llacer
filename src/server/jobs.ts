@@ -74,6 +74,7 @@ export class JobQueue {
   private streams = new Map<string, Set<ServerResponse>>();
   /** Conversations the user agreed may use API credits. Memory only, one conversation at a time. */
   private apiApproved = new Set<string>();
+  private waiting = new Map<string, ((job: Job) => void)[]>();
   workerSeen = 0;
   /** Told about every finished turn (the server stores it in the conversation's history). */
   onFinish: ((job: Job) => void) | null = null;
@@ -245,17 +246,26 @@ export class JobQueue {
     for (const res of this.streams.get(id) ?? []) res.end("event: end\ndata: {}\n\n");
     this.streams.delete(id);
     this.onFinish?.(job);
+    for (const tell of this.waiting.get(id) ?? []) tell(job);
+    this.waiting.delete(id);
     this.dispatch(); // the conversation's next turn may start
   }
 
   /**
    * The user is waiting for a reply: a turn is running, or queued for a worker that's online,
-   * and it hasn't stalled. (Keeps an unlock open while it lasts.)
+   * and it hasn't stalled. (Keeps an unlock open while it lasts.) Research doesn't count: nobody waits for it.
    */
   get active(): boolean {
     const now = Date.now();
-    return [...this.jobs.values()].some((j) =>
+    return [...this.jobs.values()].some((j) => j.lane !== "research" &&
       (j.status === "running" || (j.status === "queued" && this.workerOnline)) && now - (j.touched ?? j.created) < STALLED_MS);
+  }
+
+  /** The job, once it's over. */
+  async over(id: string): Promise<Job> {
+    const job = this.mustGet(id);
+    if (job.status === "done" || job.status === "error") return job;
+    return new Promise((resolve) => this.waiting.set(id, [...(this.waiting.get(id) ?? []), resolve]));
   }
 
   /** The conversation's turn that's queued or running, if any. */

@@ -12,6 +12,7 @@ import type { Availability, JobEvent } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
 import { TurnTimer } from "./timing.ts";
 import { systemPrompt, toolPolicy, userContent, webFor } from "./prompts.ts";
+import { CONNECTORS, RESEARCH_ENV, listServers, planConnector, researchFlags, wrongTools, type ConnectorPlan, type ResearchFlags } from "./connectors.ts";
 
 export interface ClaudeCodeOptions {
   /** The Claude Code command; a list adds leading arguments (tests use a fake). */
@@ -34,6 +35,7 @@ interface Conversation {
   token: string;
   configFile: string;
   promptFile: string;
+  settingsFile?: string;
   idle?: NodeJS.Timeout;
   /** Handles stdout lines for the turn in progress. */
   onLine?: (msg: any) => void;
@@ -133,7 +135,9 @@ export class ClaudeCodeEngine implements Engine {
   }
 
   async run(job: EngineJob, emit: (e: JobEvent) => void, signal: AbortSignal): Promise<void> {
-    const conv = this.conversation(job, emit);
+    const research = job.research ? await this.researchProfile(job.research) : undefined;
+    if (signal.aborted) throw new Error("Stopped.");
+    const conv = this.conversation(job, emit, research);
     clearTimeout(conv.idle);
     try {
       await new Promise<void>((resolve, reject) => {
@@ -144,6 +148,13 @@ export class ClaudeCodeEngine implements Engine {
         const turn: TurnState = {};
         const timer = new TurnTimer();
         conv.onLine = (msg) => {
+          // Before anything it does counts: a research job runs with exactly its own tools, or not at all.
+          const wrong = research && msg.type === "system" && msg.subtype === "init" ? wrongTools(msg.tools, research.expected) : null;
+          if (wrong) {
+            signal.removeEventListener("abort", abort);
+            conv.proc.kill();
+            return reject(new Error(`${wrong}, so llacer stopped it.`));
+          }
           if ((msg.type === "system" && msg.subtype === "api_retry" && msg.error_status === 401)
             || (msg.type === "result" && msg.is_error && AUTH_ERROR.test(String(msg.result)))) {
             this.authFailure = signInHelp();
@@ -160,6 +171,7 @@ export class ClaudeCodeEngine implements Engine {
       });
     } finally {
       conv.onLine = conv.onExit = undefined;
+      if (research) this.close(job.conversation); // one message, and nothing kept
     }
     if (this.conversations.get(job.conversation) === conv) {
       conv.idle = setTimeout(() => this.close(job.conversation), this.opts.idleMs);
@@ -167,8 +179,26 @@ export class ClaudeCodeEngine implements Engine {
     }
   }
 
+  /** A research job's flags. For a connector the account is looked at first, every time; anything unexpected throws. */
+  private async researchProfile(r: NonNullable<EngineJob["research"]>): Promise<ResearchFlags> {
+    if (!r.connector) return researchFlags();
+    const plan = await this.checkConnector(r.connector);
+    if (!plan.ok) throw new Error(plan.reason);
+    return researchFlags(plan);
+  }
+
+  /** Whether research can read this connector, and with what. No model call. */
+  async checkConnector(id: NonNullable<NonNullable<EngineJob["research"]>["connector"]>): Promise<ConnectorPlan> {
+    const [command, pre] = this.command;
+    try {
+      return planConnector(id, await listServers({ command, pre, cwd: this.opts.workDir, env: researchEnv() }));
+    } catch (err: any) {
+      return { ok: false, reason: `llacer couldn't check ${CONNECTORS[id].label}: ${err.code === "ENOENT" ? notFound(command) : err.message}` };
+    }
+  }
+
   /** The conversation's Claude process, started on its first message (or when its token changed). */
-  private conversation(job: EngineJob, emit: (e: JobEvent) => void): Conversation {
+  private conversation(job: EngineJob, emit: (e: JobEvent) => void, research?: ResearchFlags): Conversation {
     if (!/^[\w-]{1,100}$/.test(job.conversation)) throw new Error("Bad conversation id.");
     const existing = this.conversations.get(job.conversation);
     if (existing && existing.token === job.mcp.token) return existing;
@@ -183,11 +213,19 @@ export class ClaudeCodeEngine implements Engine {
     const promptFile = path.join(this.opts.workDir, `prompt-${job.conversation}.md`);
     const scope = webFor("claude-code");
     const web = scope !== "none";
-    writeFileSync(promptFile, systemPrompt({ web: scope }), { mode: 0o600 });
+    writeFileSync(promptFile, job.research?.prompt ?? systemPrompt({ web: scope }), { mode: 0o600 });
+    const settingsFile = research ? path.join(this.opts.workDir, `settings-${job.conversation}.json`) : undefined;
+    if (research) writeFileSync(settingsFile!, JSON.stringify(research.settings), { mode: 0o600 });
 
     const flags = cliToolFlags({ web });
-    const { model, effort } = claudeSettings(this.opts);
-    const args = [
+    const { model, effort } = { ...claudeSettings(this.opts), ...(job.research?.model ? { model: job.research.model } : {}), ...(job.research?.effort ? { effort: job.research.effort } : {}) };
+    const args = research ? [
+      "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+      "--no-session-persistence", "--mcp-config", configFile, "--settings", settingsFile!, ...research.args,
+      ...(model !== "default" ? ["--model", model] : []),
+      ...(effort !== "default" ? ["--effort", effort] : []),
+      "--append-system-prompt-file", promptFile,
+    ] : [
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
       "--no-session-persistence", "--permission-mode", "dontAsk",
       "--strict-mcp-config", "--mcp-config", configFile,
@@ -202,8 +240,8 @@ export class ClaudeCodeEngine implements Engine {
     ];
     const [cmd, pre] = this.command;
     emit({ t: "status", text: "Starting Claude…" });
-    const proc = spawn(cmd, [...pre, ...args], { cwd: this.opts.workDir, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-    const conv: Conversation = { proc, token: job.mcp.token, configFile, promptFile, stderr: "" };
+    const proc = spawn(cmd, [...pre, ...args], { cwd: this.opts.workDir, env: research ? { ...researchEnv(), ...RESEARCH_ENV } : childEnv(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const conv: Conversation = { proc, token: job.mcp.token, configFile, promptFile, settingsFile, stderr: "" };
     this.conversations.set(job.conversation, conv);
     proc.stdin!.on("error", () => {}); // a write after the process died surfaces through "exit"
     proc.stderr!.on("data", (d) => { conv.stderr = (conv.stderr + d).slice(-2000); });
@@ -233,6 +271,7 @@ export class ClaudeCodeEngine implements Engine {
     clearTimeout(conv.idle);
     rmSync(conv.configFile, { force: true });
     rmSync(conv.promptFile, { force: true });
+    if (conv.settingsFile) rmSync(conv.settingsFile, { force: true });
     if (this.conversations.get(conversation) !== conv) return;
     this.conversations.delete(conversation);
     this.opts.onClose?.(conversation);
@@ -291,6 +330,11 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
     (!nested && k === "CLAUDE_CODE_OAUTH_TOKEN")
     || !(k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_") || k.startsWith("CLAUDE_AGENT_SDK_")
       || k === "ANTHROPIC_API_KEY" || k === "ANTHROPIC_AUTH_TOKEN" || (nested && k === "ANTHROPIC_BASE_URL"))));
+}
+
+/** childEnv() for research, which also has no use for llacer's own settings and keys (LLACER_*). */
+export function researchEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(childEnv(env)).filter(([k]) => !k.startsWith("LLACER_")));
 }
 
 /** How to sign Claude Code in again: a new setup-token when it runs on one, else /login. */

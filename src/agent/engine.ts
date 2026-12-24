@@ -2,7 +2,7 @@
 // ClaudeCodeEngine (claude -p, the user's subscription) is preferred; ApiEngine (an API key)
 // is the fallback, and EngineRouter picks between them. Both reach llacer's tools through the
 // server's /mcp endpoint with the conversation's token, so they see the same tools and policy.
-import type { Availability, EngineId, JobEvent, Opening } from "../shared/api.ts";
+import type { Availability, ConnectorId, EngineId, JobEvent, Opening } from "../shared/api.ts";
 
 /** One turn, as the worker receives it from the server. */
 export interface EngineJob {
@@ -29,6 +29,11 @@ export interface EngineJob {
    * was private and locked then). It holds every turn since.
    */
   history_earlier?: boolean;
+  /**
+   * A research job (src/server/research.ts), not a chat: one message with its own prompt and tools,
+   * and nothing kept afterwards. `connector`: it reads the account's Gmail or calendar (Claude Code only).
+   */
+  research?: { prompt: string; connector?: ConnectorId; model?: string; effort?: string };
   /** An earlier attempt at this turn was cut off mid-answer: some of its tool calls may have run. */
   interrupted?: boolean;
 }

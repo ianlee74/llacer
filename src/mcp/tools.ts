@@ -421,7 +421,9 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     energy: z.number().int().min(1).max(5).optional(),
     author: z.enum(["me", "agent"]).optional(),
     confidence: z.enum(["high", "medium", "low"]).optional(),
+    confidence_pct: z.number().min(0).max(100).optional().describe("Research only: how sure you are, 0-100. llacer then sets `review` itself: at or above research_begin's review.auto_add_at it's approved, below it (or private) it's pending. \"pending\" still holds it back."),
     review: z.enum(["pending", "approved"]).optional(),
+    review_question: z.string().optional().describe("With confidence_pct, when it will be pending: the one question the user answers"),
     research_run: z.string().optional(),
     follow_ups: z.array(z.string()).optional().describe("Shortcut: each becomes a To Do task linked to this entry (see todos_created). Use add_todo for gaps, questions or due dates."),
     flags: z.array(z.string()).optional().describe("Flags the entry for the user to talk through with you: one short line per question or suggestion (a person or place not in the vault yet, something unclear). Shown as ⚑ on Today; replaces the list, [] clears it once discussed."),
@@ -465,7 +467,11 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
   // --- Journal --------------------------------------------------------------------
   tool("create_entry", "Create a journal entry. Put dated facts mentioned in the text into `events`; places visited into `itinerary`. `private: true` encrypts it (works while locked).", { ...entryFields, private: z.boolean().optional().describe("Encrypt: the user's own health or finances, or sensitive matters about others they chose to keep private"), ...writeVault }, async ({ private: isPrivate, vault, ...args }) => {
     const b = await targetOf({ vault, runId: args.research_run });
-    return tagged(b, await b.local.createEntry(args as any, isPrivate ? { private: true } : {}));
+    // Research's own number decides whether it's added by itself (review-line.ts).
+    const review = args.research_run && args.confidence_pct !== undefined
+      ? await ctx.researchFor(b.def.id).reviewOf({ confidence_pct: args.confidence_pct, private: isPrivate || /<private\b/i.test(args.body ?? ""), review: args.review }) : {};
+    const saved = await b.local.createEntry({ ...args, ...review } as any, isPrivate ? { private: true } : {});
+    return tagged(b, { ...saved, ...("review" in review ? { review: review.review } : {}) });
   });
 
   tool("read_entry", "Read one entry (private entries and private parts need unlock).", { id: z.string() }, async ({ id }) => {
@@ -514,7 +520,14 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     "update_entry_meta",
     "Change an entry's metadata (tags, review status, itinerary, events, people...). Does not change the body. A new occurred/end is refused if the end comes before the start (send both to move an entry); end \"\" clears the end. A time change keeps the earlier version in the entry's history.",
     { id: z.string(), ...Object.fromEntries(Object.entries(entryFields).filter(([k]) => k !== "body").map(([k, s]) => [k, (s as any).optional()])), add_tags: z.array(z.string()).optional(), remove_tags: z.array(z.string()).optional(), add_intake: z.array(intakeItem).optional().describe("Foods to add to the entry's intake"), add_activity: z.array(activityItem).optional(), add_photos: z.array(photoItem).optional().describe("Meal photos to add") },
-    async ({ id, ...patch }: any) => (await targetOf({ entryId: id })).local.updateEntryMeta(id, patch),
+    async ({ id, ...patch }: any) => {
+      const b = await targetOf({ entryId: id });
+      const before = b.local.getEntry(id)?.meta;
+      const was = before && patch.review === "approved" ? structuredClone(before) : undefined;
+      const saved = await b.local.updateEntryMeta(id, patch);
+      if (was) await ctx.researchFor(b.def.id).answered(was, "keep");
+      return saved;
+    },
   );
 
   tool("add_event", "Add a dated fact to an existing entry.", { entry_id: z.string(), event }, async ({ entry_id, event: ev }) => (await targetOf({ entryId: entry_id })).local.addEvent(entry_id, ev as any));
@@ -560,7 +573,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     const v = b.local;
     const e = v.getEntry(id);
     const moved = await v.trashEntry(id); // a private one too, while locked: it's moved unread
-    if (reason && e) await ctx.researchFor(b.def.id).addRejectionExample(`"${e.meta.title}" — ${reason}`);
+    if (e) await ctx.researchFor(b.def.id).answered(e.meta, "reject", reason);
     return { trashed: moved };
   });
 

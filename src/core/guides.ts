@@ -370,7 +370,8 @@ colons (\`2026-10-04T143200-0500\`, or \`T000000\` for a date). The name never c
 id, kind: journal, title, occurred (date or timestamp), occurred_precision, end, created, updated,
 type, tags, people (slugs), topics (every topic it's about), project, events (dated facts mentioned:
 [{id, date, summary, people, place}]), written_at / itinerary (places), sources, author (me|agent),
-confidence, review (pending|approved), intake / activity / weight / photos (health).
+confidence, confidence_pct (0-100: how sure research is), review_question (what the user is asked while
+it's pending), review (pending|approved), intake / activity / weight / photos (health).
 
 ## Body
 The entry in the owner's voice. Additions are appended as \`## Addendum <timestamp>\`. The block

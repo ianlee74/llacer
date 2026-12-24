@@ -8,6 +8,7 @@ import { captureEntry, ConflictError } from "../core/work.ts";
 import { addDays, aheadOfNow, endKey, localIso, normalizeDate, startKey } from "../core/time.ts";
 import { TODO_SORTS, TODO_STATUSES, type TodoMeta } from "../core/todos.ts";
 import { slugify } from "../core/util.ts";
+import { Research } from "../core/research.ts";
 import { plainParts } from "../shared/private-parts.ts";
 import type {
   CaptureResponse, DayMoment, ProjectHub, ProjectPageDoc, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, WorkDraft, WorkEntry, WorkProject, WorkTodo,
@@ -492,7 +493,12 @@ async function route(vault: LocalVault, req: WorkRequest): Promise<unknown> {
     // Undo of a delete ("Don't journal" in the chat), or with a version's `file`, of an addendum taken out.
     if (POST && c === "restore" && !d) {
       const { file, expected_rev } = (await req.body()) ?? {};
-      if (!file) return { restored: await vault.restoreEntry(b) };
+      if (!file) {
+        const restored = await vault.restoreEntry(b);
+        const back = vault.getEntry(b)?.meta;
+        await new Research(vault).unrejected(b, back?.private ? undefined : back?.title);
+        return { restored };
+      }
       return await shownEntry(vault, await vault.restoreVersion(b, String(file), str(expected_rev)));
     }
     // "Don't journal" on a private entry saved while locked: it goes to the trash unread.
@@ -514,7 +520,13 @@ async function route(vault: LocalVault, req: WorkRequest): Promise<unknown> {
       return { entry: await shownEntry(vault, await vault.loadEntry(b)), todos_created: r.todos_created, reminders_created: r.reminders_created, warnings: r.warnings } satisfies CaptureResponse;
     }
     // Deleted: moved to .llacer/trash, where it can be recovered.
-    if (DELETE && !c) return { trashed: await vault.trashEntry(b) };
+    // One research made: it learns from that.
+    if (DELETE && !c) {
+      const { meta } = vault.getEntry(b)!;
+      const trashed = await vault.trashEntry(b);
+      await new Research(vault).answered(meta, "reject");
+      return { trashed };
+    }
     // "Don't journal" on what the chat added to an entry: only that goes.
     if (DELETE && c === "addenda" && d) {
       const r = await vault.removeAddendum(b, d);

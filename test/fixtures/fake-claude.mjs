@@ -18,7 +18,7 @@
 //   anything else        calls get_context and echoes the message and some of its flags
 // Spoken messages ("[voice] …") run the same commands.
 // `--version` and `auth status` answer too (FAKE_CLAUDE_SIGNED_OUT=1: signed out).
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -42,7 +42,7 @@ const block = (index, text) => {
   out({ type: "stream_event", event: { type: "content_block_stop", index } });
 };
 
-const config = JSON.parse(readFileSync(flag("--mcp-config"), "utf8")).mcpServers.llacer;
+const config = args.includes("--mcp-config") ? JSON.parse(readFileSync(flag("--mcp-config"), "utf8")).mcpServers.llacer : undefined; // none: only asked what connectors there are
 let client;
 async function mcp() {
   if (!client) {
@@ -57,19 +57,73 @@ async function call(name, input) {
   return res.isError ? `error: ${res.content[0].text}` : res.content[0].text;
 }
 
+// A research job (src/agent/connectors.ts): it says at the start which tools it has, as the real
+// one does. FAKE_CONNECTORS: the account's connectors ([{name, status, tools: [names]}]); they load
+// unless --strict-mcp-config is given. FAKE_EXTRA_TOOL: one more tool nothing accounted for.
+const settings = args.includes("--settings") ? (flag("--settings").startsWith("{") ? JSON.parse(flag("--settings")) : JSON.parse(readFileSync(flag("--settings"), "utf8"))) : undefined;
+const connectors = args.includes("--strict-mcp-config") ? [] : JSON.parse(process.env.FAKE_CONNECTORS ?? "[]");
+const fullName = (server, tool) => `mcp__${server.replace(/[^\w-]/g, "_")}__${tool}`;
+async function startTools() {
+  const own = (await (await mcp()).listTools()).tools.map((t) => fullName("llacer", t.name));
+  const blocked = new Set((settings.deniedMcpServers ?? []).map((s) => s.serverName));
+  const theirs = connectors.filter((s) => !blocked.has(s.name)).flatMap((s) => s.tools.map((t) => fullName(s.name, t)));
+  const denied = new Set(settings.permissions?.deny ?? []);
+  return [...[...own, ...theirs].filter((t) => !denied.has(t)), ...(process.env.FAKE_EXTRA_TOOL ? [process.env.FAKE_EXTRA_TOOL] : [])];
+}
+/**
+ * Its answer to a batch: by the item's text, "sure N" adds it at that confidence, "private" adds it
+ * encrypted, "leave" says nothing about it, "hang" stops there, and anything else is skipped.
+ */
+async function research(message) {
+  const at = message.indexOf("\n[");
+  if (at < 0) {
+    await call("research_skip", { refs: ["gmail:thread0001"], note: "newsletter" });
+    await call("research_done", { complete: true, nothing_older: true });
+    return say("Done.");
+  }
+  for (const item of JSON.parse(message.slice(at))) {
+    const text = JSON.stringify(item);
+    if (/hang/.test(text)) { say("working…"); return new Promise(() => {}); }
+    if (/leave/.test(text)) continue;
+    const sure = /sure (\d+)/.exec(text)?.[1];
+    if (!sure) { await call("research_skip", { refs: [item.ref], note: "routine" }); continue; }
+    await call("research_add", {
+      refs: [item.ref], title: item.subjects?.[0] ?? item.title, body: `From ${item.title}.`, occurred: item.date.slice(0, 10), type: "event", confidence: Number(sure),
+      question: "Did this happen?", ...(/private/.test(text) ? { private: true } : {}),
+    });
+  }
+  say("Done.");
+}
+
 let turns = 0;
 /** The images that came with the message being answered. */
 let images = [];
 let queue = Promise.resolve();
-out({ type: "system", subtype: "init", session_id: "fake" });
+if (!settings) out({ type: "system", subtype: "init", session_id: "fake" });
 createInterface({ input: process.stdin }).on("line", (line) => {
-  const content = JSON.parse(line).message.content;
+  const msg = JSON.parse(line);
+  if (msg.type === "control_request") {
+    if (process.env.FAKE_NO_STATUS) return;
+    const mcpServers = connectors.map((s) => ({ ...s, tools: s.tools.map((name) => ({ name })) }));
+    return out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: msg.request.subtype === "mcp_status" ? { mcpServers } : {} } });
+  }
+  const content = msg.message.content;
   images = content.filter((c) => c.type === "image");
   queue = queue.then(() => turn(content.find((c) => c.type === "text").text));
 });
 
 async function turn(message) {
   turns++;
+  if (settings) {
+    try {
+      out({ type: "system", subtype: "init", session_id: "fake", tools: await startTools() });
+      if (process.env.FAKE_ARGV_LOG) appendFileSync(process.env.FAKE_ARGV_LOG, JSON.stringify({ args, settings, env: Object.keys(process.env), cwd: process.cwd() }) + "\n");
+      await research(message);
+      return out({ type: "result", subtype: "success", is_error: false, num_turns: 2, duration_ms: 5, result: "ok" });
+    } catch (err) {
+      return out({ type: "result", subtype: "error_during_execution", is_error: true, num_turns: 1, duration_ms: 5, result: String(err.message ?? err) });
+    }
+  }
   // Spoken messages arrive marked "[voice] "; commands work spoken too. The echo keeps the mark.
   const text = message.replace(/^\[voice\] /, "");
   if (text === "crash") process.exit(3);

@@ -1,3 +1,4 @@
+import { bandOf, validPct } from "./review-line.ts";
 import { readFile, rename, stat, mkdir, unlink } from "node:fs/promises";
 import { existsSync, readdirSync, renameSync } from "node:fs";
 import path from "node:path";
@@ -76,7 +77,11 @@ export interface EntryInput {
   energy?: number;
   author?: "me" | "agent";
   confidence?: "high" | "medium" | "low";
+  /** 0-100, for what research writes; `confidence` follows it unless given. */
+  confidence_pct?: number;
   review?: "pending" | "approved";
+  review_question?: string;
+  review_held?: true;
   research_run?: string;
   /** Each becomes a To Do task linked to the entry (kept encrypted on private entries). */
   follow_ups?: string[];
@@ -486,8 +491,11 @@ export class LocalVault {
       mood: input.mood,
       energy: input.energy,
       author: input.author ?? "me",
-      confidence: input.confidence,
+      confidence: input.confidence ?? (validPct(input.confidence_pct) !== undefined ? bandOf(input.confidence_pct!) : undefined),
+      confidence_pct: validPct(input.confidence_pct),
       review: input.review,
+      review_question: input.review === "pending" ? input.review_question?.trim() || undefined : undefined,
+      review_held: input.review === "pending" ? input.review_held : undefined,
       research_run: input.research_run,
       follow_ups: opts.private ? input.follow_ups : undefined, // public: tracked as to-dos instead
       flags: cleanFlags(input.flags),
@@ -1000,6 +1008,15 @@ export class LocalVault {
       m.project = patch.project || undefined;
       // A move to another project takes the old one out of the entry's topics (unless the text links it).
       if (oldProject && oldProject !== m.project && !wikilinks(entry.body).includes(oldProject)) m.topics = m.topics.filter((t) => t !== oldProject);
+    }
+    if (patch.confidence_pct !== undefined) {
+      m.confidence_pct = validPct(patch.confidence_pct);
+      if (patch.confidence === undefined && m.confidence_pct !== undefined) m.confidence = bandOf(m.confidence_pct);
+    }
+    if (patch.review_question !== undefined) m.review_question = patch.review_question.trim() || undefined;
+    if (m.review !== "pending") { // answered: nothing is asked any more
+      delete m.review_question;
+      delete m.review_held;
     }
     if (patch.flags !== undefined) m.flags = cleanFlags(patch.flags);
     if (timesChanged) {

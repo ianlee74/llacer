@@ -39,6 +39,8 @@ export interface ServeOptions {
   updates?: Updates;
   /** Starting at sign-in (the installed desktop app's). Default: none, so Settings doesn't offer it. */
   startup?: Startup;
+  /** Shows a folder picker on this computer (the desktop app's); null: cancelled. */
+  pickFolder?: () => Promise<string | null>;
   /** Where log lines go (default stdout). */
   write?: (line: string) => void;
 }
@@ -75,7 +77,7 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
   const nudge = new JournalNudge(v, { hours: nudgeHours, notifier, log }); // off: it waits for Settings → Notifications
   // Calendar events among the reminders: off unless calendar_ics / LLACER_CALENDAR_ICS is set.
   const calendar = Calendar.fromConfig({ log: (msg) => log(msg, { level: "warn" }) });
-  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push, androidFingerprints: androidFingerprints(), calendar, updates: opts.updates, startup: opts.startup, claudeModel: opts.model });
+  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push, androidFingerprints: androidFingerprints(), calendar, updates: opts.updates, startup: opts.startup, claudeModel: opts.model, research: { pickFolder: opts.pickFolder, checkConnector: opts.noWorker ? undefined : (id) => new ClaudeCodeEngine({ claude: opts.claude }).checkConnector(id) } });
   try {
     await server.start(opts.port ?? (Number(process.env.PORT) || 4823));
   } catch (err) {
@@ -83,6 +85,7 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
     throw err;
   }
   nudge.start();
+  server.research.start(); // does nothing until a source is turned on in Settings → Research
   if (remote?.proxy) {
     // No browser on this machine (a container): the launch link only works from inside it.
     log(`llacer: ${remote.origin} through a TLS-ending proxy, which reaches llacer over HTTP on ${remote.proxy.host}:${server.proxyPort}. Signing in with a passkey. Remote unlocks last ${remote.unlockMinutes} minute${remote.unlockMinutes === 1 ? "" : "s"}.`,
@@ -103,6 +106,7 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
 
   let stopped: Promise<void> | undefined;
   const stop = () => stopped ??= (async () => {
+    await server.research.stop(); // before the worker: it ends its job itself, and goes on at the next start
     worker?.stop();
     server.updates.stop();
     await nudge.stop();

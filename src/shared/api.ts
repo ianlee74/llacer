@@ -300,6 +300,8 @@ export interface ContextResponse {
   access: Access;
   /** Active nudges (src/server/nudges.ts): at most one of each kind. */
   nudges: Nudge[];
+  /** On the PC itself: how many of research's finds wait for the user (private ones only while unlocked). */
+  research?: { waiting: number };
   /** Every registered vault; counts and topics above are across the selected ones. */
   vaults?: VaultStatus[];
   default_vault?: string;
@@ -468,8 +470,9 @@ export interface UnlockRequest {
  * What a turn waits behind: the worker runs each lane's turns separately (LANES in
  * src/agent/worker.ts says how many at once), so none holds up another. `chat`: a conversation the
  * user is having. `background`: llacer's own reviews of what was just saved (src/server/tagging.ts).
+ * `research`: going through the user's sources (src/server/research.ts).
  */
-export const LANE_NAMES = ["chat", "background"] as const;
+export const LANE_NAMES = ["chat", "background", "research"] as const;
 export type Lane = (typeof LANE_NAMES)[number];
 
 export interface JobCreated {
@@ -1614,3 +1617,111 @@ export interface PlanInputBody {
 
 /** POST /api/health/plans/check: done, skipped, or null to undo. */
 export interface PlanCheckBody { plan: string; day: string; slot: string; status: "done" | "skipped" | null }
+
+// --- Research (src/server/research.ts): this PC only -----------------------------------------
+
+export const CONNECTOR_IDS = ["gmail", "calendar"] as const;
+/** Sources read through the signed-in Claude account's connectors. */
+export type ConnectorId = (typeof CONNECTOR_IDS)[number];
+export const RESEARCH_SOURCES = [...CONNECTOR_IDS, "git", "photos", "files", "contacts"] as const;
+export type ResearchSourceId = (typeof RESEARCH_SOURCES)[number];
+
+/** nightly: once a night, at `at`. idle: about hourly, while nobody is using Claude or llacer. */
+export const RESEARCH_SCHEDULES = ["manual", "nightly", "idle"] as const;
+export type ResearchSchedule = (typeof RESEARCH_SCHEDULES)[number];
+
+export interface ResearchSource {
+  id: ResearchSourceId;
+  /** Read through Claude's connectors, not from this PC. */
+  connector?: true;
+  on: boolean;
+  /** Folders on this PC the user added (vCard exports: files too). Nothing else is ever scanned. */
+  folders: string[];
+  scanning?: true;
+  /** Why it isn't being read: it can't be, or the last try failed. */
+  problem?: string;
+  /** How many of its items have been reviewed, ever. */
+  reviewed: number;
+  /** The last time something of it was reviewed. */
+  last?: string;
+  /** How far back it has been reviewed (YYYY-MM-DD). */
+  reached?: string;
+  /** Nothing older is left. */
+  finished?: true;
+}
+
+/** Something research found: an entry it made. */
+export interface ResearchFinding {
+  id: string;
+  title: string;
+  occurred: string;
+  private?: true;
+  facts: EntryFacts;
+  excerpt?: string;
+  /** "3 emails", "1 day of commits": what it comes from. */
+  from?: string;
+  confidence?: number;
+  /** While it waits: what research asks. */
+  question?: string;
+  /** Why it waits whatever its confidence. */
+  held?: string;
+}
+
+export interface ResearchRunSummary {
+  started: string;
+  ended: string;
+  added: number;
+  asked: number;
+  skipped: number;
+  /** Why it ended before going through everything. */
+  stopped?: string;
+  /** It ended because something went wrong. */
+  failed?: true;
+}
+
+export interface ResearchView {
+  /** Why research can't run at all here (the default vault is on another computer, no Claude…). */
+  unavailable?: string;
+  state: "running" | "paused" | "idle";
+  /** What it's on now: "Reading your photos". */
+  now?: string;
+  progress?: { done: number; total?: number; unit: string };
+  /** A scheduled run that's due but waiting: why. */
+  waiting_for?: string;
+  /** This run so far. */
+  run?: Omit<ResearchRunSummary, "ended">;
+  last?: ResearchRunSummary;
+  schedule: ResearchSchedule;
+  /** HH:MM, for nightly. */
+  at: string;
+  line: { line: number; tune: boolean; reason: string };
+  /** Waiting for the user, newest first; `ask_total` counts them all. */
+  ask: ResearchFinding[];
+  ask_total: number;
+  /** Added by itself in this run, or the last one. */
+  added: ResearchFinding[];
+  added_total: number;
+  /** The vault is locked, so private finds (if there are any) aren't shown. */
+  locked: boolean;
+  sources: ResearchSource[];
+  model?: string;
+  effort?: string;
+  /** Use API credits when Claude Code isn't available (never for connectors). */
+  use_api: boolean;
+  /** Only the API key is there: Gmail and Calendar can't be read. */
+  api_only?: true;
+  /** The desktop app can show a folder picker. */
+  can_pick: boolean;
+}
+
+/** PATCH /api/research: what it names changes. */
+export interface ResearchPatch {
+  schedule?: ResearchSchedule;
+  at?: string;
+  line?: number;
+  tune?: boolean;
+  model?: string | null;
+  effort?: string | null;
+  use_api?: boolean;
+  sources?: Partial<Record<ResearchSourceId, { on?: boolean; folders?: string[] }>>;
+}

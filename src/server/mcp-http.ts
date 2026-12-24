@@ -9,6 +9,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpServer, type McpContext, type McpServerOptions } from "../mcp/tools.ts";
 import { GUIDES, toolPolicy } from "../agent/prompts.ts";
+import { researchMcpServer, type ResearchBatch } from "./research-mcp.ts";
 
 export interface Grant {
   token: string;
@@ -16,6 +17,8 @@ export interface Grant {
   lastUsed: number;
   /** The vaults the conversation's latest turn reads (the web app's selection); absent: the enabled ones. */
   vaults?: string[];
+  /** A research job's (src/server/research.ts): it gets that job's tools and none of the chat's. */
+  research?: true;
 }
 
 /** Per-conversation MCP tokens. In memory only: a restart signs every conversation out. */
@@ -28,15 +31,15 @@ export class McpTokens {
   }
 
   /** The conversation's token, issued on first use; `vaults` is what its tools read from now on. */
-  issue(conversation: string, vaults?: string[]): string {
+  issue(conversation: string, vaults?: string[], research?: true): string {
     const now = Date.now();
     const existing = this.byConversation.get(conversation);
-    if (existing && now - existing.lastUsed < this.idleMs) {
+    if (existing && existing.research === research && now - existing.lastUsed < this.idleMs) {
       existing.lastUsed = now;
       existing.vaults = vaults;
       return existing.token;
     }
-    const grant: Grant = { token: randomBytes(32).toString("hex"), conversation, lastUsed: now, vaults };
+    const grant: Grant = { token: randomBytes(32).toString("hex"), conversation, lastUsed: now, vaults, research };
     this.byConversation.set(conversation, grant);
     return grant.token;
   }
@@ -69,6 +72,7 @@ export class McpTokens {
 export async function handleMcp(
   req: IncomingMessage, res: ServerResponse, tokens: McpTokens, context: McpContext,
   options?: (grant: Grant) => Pick<McpServerOptions, "unlock" | "onResult">,
+  batchOf?: (conversation: string) => ResearchBatch | undefined,
 ): Promise<void> {
   const grant = tokens.check(/^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1]);
   if (!grant) {
@@ -76,7 +80,12 @@ export async function handleMcp(
       .end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: "Missing or expired llacer MCP token." }, id: null }));
     return;
   }
-  const server = createMcpServer(context.vaults, { policy: toolPolicy(), guides: GUIDES, context, selection: grant.vaults, ...options?.(grant) });
+  const batch = grant.research ? batchOf?.(grant.conversation) : undefined;
+  if (grant.research && !batch) { // the job is over; its token never opens the chat's tools
+    res.writeHead(403, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32001, message: "This research job is over." }, id: null }));
+    return;
+  }
+  const server = batch ? researchMcpServer(batch) : createMcpServer(context.vaults, { policy: toolPolicy(), guides: GUIDES, context, selection: grant.vaults, ...options?.(grant) });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on("close", () => {
     void transport.close();

@@ -12,7 +12,7 @@ import type { EngineJob } from "./engine.ts";
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "skills");
 
 /** A skill's instructions without its frontmatter. */
-function skill(name: string): string {
+export function skill(name: string): string {
   return readFileSync(path.join(SKILLS, name, "SKILL.md"), "utf8").replace(/\r\n/g, "\n").replace(/^---[\s\S]*?\n---\n/, "").trim();
 }
 
@@ -37,7 +37,7 @@ function adapt(text: string, changes: [from: string, to: string][]): string {
   return text;
 }
 /** A skill's lines from `from` up to `to`, for adapt. */
-function span(text: string, from: string, to: string): string {
+export function span(text: string, from: string, to: string): string {
   const a = text.indexOf(from), b = text.indexOf(to, a);
   if (a < 0 || b < 0) throw new Error(`A skill changed: "${from}" … "${to}" isn't there (src/agent/prompts.ts)`);
   return text.slice(a, b);
@@ -181,6 +181,7 @@ ${marks}` : `${marks} (sent without a message)`;
 
 /** The user's turn as content blocks: the photos it came with (images Claude sees), then the text. */
 export function userContent(job: EngineJob): ({ type: "text"; text: string } | { type: "image"; source: { type: "base64"; media_type: "image/jpeg" | "image/png" | "image/webp"; data: string } })[] {
+  if (job.research) return [{ type: "text", text: job.text }]; // other people's text: nothing in it may bring in a guide
   const ids = job.photos?.map((p) => p.id);
   const text = userMessage(withPhotos(job.text, ids), job.voice, job.history, job.opening, job.history_earlier, job.interrupted);
   return [
@@ -331,7 +332,7 @@ Every chat is also the user's journal: they never have to say "journal", and nev
 - "save" on its own: a draft shown earlier in this chat is saved as it stands; otherwise say it's already saved.
 - A message that says nobody is reading (a background review) is about an entry that exists: never create one from it.
 - "Journal today" (also what the UI's journal nudge sends) starts the daily check-in: follow the "journal-today" skill (it comes with that message; if you don't have it, call read_guide), which saves through the journal flow. During the check-in, its checklist of every open question replaces the journal skill's one-question-at-a-time interview.
-- Imports (contacts, local files) and research runs aren't part of this conversation: they need files and connectors (Gmail, Calendar) that you don't have here. Say so, and that they run from a Claude Code session with llacer's research skill (or the "llacer: research" scheduled task).
+- Imports (contacts, local files) and research runs aren't part of this conversation: they need files and connectors (Gmail, Calendar) that you don't have here. Say so, and that research is in llacer's Research tab on the PC (its sources and schedule are in Settings → Research).
 - A topic filed under the wrong type (an "orgs" topic that's really a group of people by role, a "people" record for a business or a fake identity): retype_topic keeps its slug and everything that points at it, so a clear instruction you just do. Never recreate it under a new slug to change its type.
 
 ### Merges and deletes: always confirm first
