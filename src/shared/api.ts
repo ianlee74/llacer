@@ -1698,7 +1698,7 @@ export interface ResearchView {
   /** Waiting for the user, newest first; `ask_total` counts them all. */
   ask: ResearchFinding[];
   ask_total: number;
-  /** Added by itself in this run, or the last one. */
+  /** Added by itself: the newest, and what came within a day before it. */
   added: ResearchFinding[];
   added_total: number;
   /** The vault is locked, so private finds (if there are any) aren't shown. */

@@ -38,6 +38,7 @@ import { ConversationContext } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
 import { Shell } from "./Shell.tsx";
 import { LockButton, MOD, SettingsMenu, TopBar } from "./TopBar.tsx";
+import { Research } from "./Research.tsx";
 import { Spine } from "./Spine.tsx";
 import { inDesktopApp, openSettingsWindow, usePageCommands } from "./desktop.ts";
 import { PHONE, useKeepUnlocked, useMedia } from "./hooks.ts";
@@ -119,6 +120,12 @@ export function App() {
   const loadConversations = useCallback(() => {
     api.conversations().then((r) => setConversations(r.items), () => {});
   }, []);
+
+  // Research is this PC's: it reads folders here, and a phone has no room for it.
+  const canResearch = !phone && !!ctx?.research;
+  useEffect(() => {
+    if (ctx && !canResearch && route.view === "research") go({ view: "today" }, { replace: true });
+  }, [ctx, canResearch, route.view, go]);
 
   const journalRef = useRef<Journal | null>(null);
   const chat = useChat({
@@ -627,7 +634,7 @@ export function App() {
       <Shell view={route.view}
         top={(
           <TopBar route={route} go={go} covered={covered} onUncover={() => setPane({ maximized: false })}
-            assistant={phone ? { unseen: chat.unseenIds.length > 0 } : undefined} ask={!phone && askBox}>
+            assistant={phone ? { unseen: chat.unseenIds.length > 0 } : undefined} research={canResearch ? ctx.research!.waiting : undefined} ask={!phone && askBox}>
             <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={isLocal && (ctx?.vaults?.length ?? 0) > 0 ? () => openSettings("vaults") : undefined} />
             {nudgeUi}
             <LockButton ctx={ctx} onToggle={() => void toggleLock()} />
@@ -658,6 +665,11 @@ export function App() {
       )}
       {route.view === "projects" && (
         <Work project={route.project} tab={route.tab} week={route.week} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} />
+      )}
+      {route.view === "research" && canResearch && (
+        <Research reloadKey={`${ctx.private_tier}:${editing ? "editing" : ""}`} onChanged={() => void refresh()} onSettings={() => openSettings("research")}
+          onEdit={(f) => setEditing({ card: { key: f.id, id: f.id, title: f.title, facts: f.facts, private: f.private }, n: 0 })}
+          onUnlock={() => setUnlockAsk({ reason: "Research shows private finds while they're unlocked." })} />
       )}
       {route.view === "health" && (
         <Health tab={route.tab} date={route.date} food={route.food} range={route.range} go={go} reloadKey={reloadKey}

@@ -2,12 +2,13 @@
 // "This device" ones are kept by the browser or the desktop app's window; the others belong to the
 // computer llacer runs on, so other devices can look but not change them.
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { api, passkeys, passkeyUnlock, Unreachable, type AboutResponse, type AiField, type AiSettings, type AiSettingsPatch, type PasskeyUnlockState, type StartupSettings } from "./api.ts";
+import { api, passkeys, passkeyUnlock, Unreachable, type AboutResponse, type AiField, type AiSettings, type AiSettingsPatch, type PasskeyUnlockState, type ResearchPatch, type ResearchSchedule, type ResearchSource, type StartupSettings } from "./api.ts";
 import { AddDeviceDialog, UnlockDialog } from "./Dialogs.tsx";
 import { inDesktopApp } from "./desktop.ts";
 import { DEFAULT_WIDTH } from "./pane.ts";
 import { startView, timeStrip } from "./prefs.ts";
 import { useMedia } from "./hooks.ts";
+import { scheduleName, SOURCE_NAMES } from "./Research.tsx";
 import type { Host } from "./Settings.tsx";
 import { canSpeak, useReadPrivate } from "./speech.ts";
 import { setChoice, useThemeChoice, type ThemeChoice } from "./theme.ts";
@@ -258,6 +259,121 @@ const EFFORTS: Choice[] = [["low", "Low: quickest"], ["medium", "Medium"], ["hig
 const CLI_DEFAULT: Choice = ["default", "Claude Code's own default"];
 const WEB: Choice[] = [["auto", "With my subscription only"], ["on", "Always (API searches are billed)"], ["off", "Never"]];
 const OTHER = "\0other";
+
+const SOURCE_NOTES: Record<ResearchSource["id"], string> = {
+  gmail: "Read-only, through your Claude account's Gmail connector. Research can search and read email; it can't send, label or delete anything.",
+  calendar: "Read-only, through your Claude account's Google Calendar connector. Research can't create, change or answer events.",
+  git: "Your own commits: dates and messages, not code.",
+  photos: "Dates and places from the photos' own data. The pictures aren't sent anywhere.",
+  files: "File names, folders and dates. The files aren't opened.",
+  contacts: "A Google Contacts export (Export → vCard). It goes into your contact records without Claude reading it.",
+};
+
+export function ResearchPage({ host }: PageProps) {
+  const { research: r, setResearch, ai } = host.data;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [line, setLine] = useState("");
+  async function save(patch: ResearchPatch): Promise<boolean> {
+    setBusy(true);
+    setError("");
+    try {
+      setResearch(await api.research.save(patch));
+      host.changed();
+      return true;
+    } catch (err) {
+      setError((err as Error).message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!r) return <Waiting host={host} />;
+  if (r.unavailable) return <p>{r.unavailable}</p>;
+  const pinned = Number(line);
+  return (
+    <>
+      <h3 className="section-label">Sources</h3>
+      {r.sources.map((s) => <SourceRow key={s.id} s={s} apiOnly={!!r.api_only} canPick={r.can_pick} busy={busy} save={(v) => save({ sources: { [s.id]: v } })} onError={setError} />)}
+      {error && <p className="error" role="alert">{error}</p>}
+      <p className="fine">What a source gives (as listed above) goes to Claude to be summarized, like what you write in a chat, and nowhere else.</p>
+
+      <h3 className="section-label">When it runs</h3>
+      <Row name="Schedule" note="A scheduled run waits while you're using Claude or llacer, and stops at 80% of your Claude limits, so there's room left for your chats.">
+        <select aria-label="Schedule" value={r.schedule} disabled={busy} onChange={(e) => void save({ schedule: e.target.value as ResearchSchedule })}>
+          {(["nightly", "idle", "manual"] as const).map((x) => <option key={x} value={x}>{x === "nightly" ? "Every night" : scheduleName(x, r.at)}</option>)}
+        </select>
+        {r.schedule === "nightly" && <input type="time" aria-label="Time" defaultValue={r.at} key={r.at} disabled={busy} onBlur={(e) => { if (e.target.value && e.target.value !== r.at) void save({ at: e.target.value }); }} />}
+      </Row>
+
+      <h3 className="section-label">What it adds by itself</h3>
+      <Row name={`Adds what it's at least ${r.line.line}% sure of`} note={<>Below that, it asks you. Private and sensitive finds always wait for you.{r.line.tune && ` Now: ${r.line.reason}.`}</>}>
+        <form className="set-control" onSubmit={(e) => { e.preventDefault(); void save({ line: pinned, tune: false }).then((ok) => { if (ok) setLine(""); }); }}>
+          <input type="number" aria-label="How sure, in percent" min={50} max={100} step={1} placeholder={String(r.line.line)} value={line} disabled={busy} onChange={(e) => setLine(e.target.value)} />
+          <button type="submit" className="btn-ghost" disabled={busy || !line || pinned < 50 || pinned > 100}>Set</button>
+        </form>
+      </Row>
+      <SwitchRow name="Tune by itself" note="Keeping most of what it asks about makes it ask less; taking out something it added makes it ask more. Setting the number yourself turns this off."
+        on={r.line.tune} disabled={busy} onChange={(tune) => void save({ tune })} />
+
+      <h3 className="section-label">Claude</h3>
+      <Row name="Model" note="For research only.">
+        <select aria-label="Research model" value={r.model ?? ""} disabled={busy} onChange={(e) => void save({ model: e.target.value || null })}>
+          <option value="">Same as the Assistant</option>
+          {MODELS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </Row>
+      <Row name="Effort">
+        <select aria-label="Research effort" value={r.effort ?? ""} disabled={busy} onChange={(e) => void save({ effort: e.target.value || null })}>
+          <option value="">Same as the Assistant</option>
+          {EFFORTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </Row>
+      {(r.use_api || (ai && ai.api_key !== "none")) && (
+        <SwitchRow name="Use API credits without Claude Code" note="While Claude Code isn't available, research goes on with your API key, which costs credits. Gmail and Calendar still need Claude Code."
+          on={r.use_api} disabled={busy} onChange={(use_api) => void save({ use_api })} />
+      )}
+    </>
+  );
+}
+
+function SourceRow({ s, apiOnly, canPick, busy, save, onError }: {
+  s: ResearchSource; apiOnly: boolean; canPick: boolean; busy: boolean;
+  save(v: { on?: boolean; folders?: string[] }): Promise<boolean>;
+  onError(message: string): void;
+}) {
+  const [typed, setTyped] = useState("");
+  const name = SOURCE_NAMES[s.id];
+  const cant = s.connector && apiOnly ? "Not available: it needs Claude Code, and can't be read with an API key." : s.problem;
+  const add = (folder: string) => save({ folders: [...s.folders, folder] });
+  const pick = () => api.research.pickFolder().then(({ folder }) => { if (folder) void add(folder); }, (err: Error) => onError(err.message));
+  return (
+    <div className="set-row" role="group" aria-label={name}>
+      <div>
+        <b>{name}</b>
+        <p>{SOURCE_NOTES[s.id]}</p>
+        {cant && <p className="warn">{cant}</p>}
+        {s.folders.length > 0 && (
+          <ul className="set-folders">
+            {s.folders.map((f) => <li key={f}><span>{f}</span><button type="button" className="linkbtn" disabled={busy} aria-label={`Remove ${f}`} onClick={() => void save({ folders: s.folders.filter((x) => x !== f) })}>Remove</button></li>)}
+          </ul>
+        )}
+        {!s.connector && !canPick && (
+          <form className="set-addfolder" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) void add(typed.trim()).then((ok) => { if (ok) setTyped(""); }); }}>
+            <input aria-label={`A folder for ${name}`} placeholder={s.id === "contacts" ? "The folder or .vcf file, with its whole path" : "The folder, with its whole path"} spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
+            <button type="submit" className="btn-ghost" disabled={busy || !typed.trim()}>Add</button>
+          </form>
+        )}
+      </div>
+      <div className="set-control">
+        {!s.connector && canPick && <button type="button" className="btn-ghost" disabled={busy} aria-label={`Add a folder to ${name}`} onClick={() => void pick()}>Add a folder…</button>}
+        {(s.connector || s.folders.length > 0) && (
+          <input type="checkbox" role="switch" className="switch" aria-label={`Read ${name}`} checked={s.on} disabled={busy || (s.connector && apiOnly && !s.on)} onChange={(e) => void save({ on: e.target.checked })} />
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function AssistantPage({ host }: PageProps) {
   const { ai, setAi } = host.data;

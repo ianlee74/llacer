@@ -6,13 +6,13 @@
 // Adding a category is an entry in CATEGORIES: a page, who sees it, and a few words on how it
 // stands for the list. A summary only ever says something true: none is better than a guess.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, type AiSettings, type ContextResponse, type DevicesResponse, type ReminderSettings } from "./api.ts";
+import { api, type AiSettings, type ContextResponse, type DevicesResponse, type ReminderSettings, type ResearchView } from "./api.ts";
 import { inDesktopApp } from "./desktop.ts";
 import { PHONE, useMedia } from "./hooks.ts";
 import { needsVoiceSetup, useListensWith } from "./speech.ts";
 import { tellOthers } from "./sync.ts";
 import { useThemeChoice } from "./theme.ts";
-import { AboutPage, AppearancePage, AssistantPage, DevicesPage, GeneralPage, modelName, NotificationsPage, PrivacyPage, VaultsPage, VoicePage, type PageProps } from "./SettingsPages.tsx";
+import { AboutPage, AppearancePage, AssistantPage, DevicesPage, GeneralPage, modelName, NotificationsPage, PrivacyPage, ResearchPage, VaultsPage, VoicePage, type PageProps } from "./SettingsPages.tsx";
 
 /** What the app, or the Settings window, gives it. */
 export interface SettingsProps {
@@ -86,6 +86,11 @@ export const CATEGORIES: Category[] = [
     summary: (h) => h.data.ai && modelName(h.data.ai.claude_model.value),
   },
   {
+    id: "research", label: "Research", group: "pc", Page: ResearchPage, shown: (h) => h.local,
+    lead: () => "Goes through the sources you add, on this PC, and journals what's worth remembering. It reads nothing you haven't added.",
+    summary: (h) => h.data.research && !h.data.research.unavailable ? (!h.data.research.sources.some((s) => s.on) ? "Off" : { nightly: "Nightly", idle: "Hourly", manual: "Manual" }[h.data.research.schedule]) : undefined,
+  },
+  {
     id: "devices", label: "Devices", group: "pc", Page: DevicesPage, lead: () => "The phones and laptops that can use this llacer.",
     summary: (h) => (h.data.devices?.length ? String(h.data.devices.length) : undefined),
   },
@@ -101,6 +106,9 @@ interface Data {
   reminders?: ReminderSettings;
   setReminders(r: ReminderSettings): void;
   /** This PC only. */
+  research?: ResearchView;
+  setResearch(r: ResearchView): void;
+  /** This PC only. */
   devices?: DevicesResponse["devices"];
   reloadDevices(): void;
   /** Where other devices reach llacer, once remote access is set up. */
@@ -114,6 +122,7 @@ function useData(ready: boolean, local: boolean, phone: boolean): Data {
   const [ai, setAi] = useState<AiSettings>();
   const [reminders, setReminders] = useState<ReminderSettings>();
   const [devices, setDevices] = useState<DevicesResponse["devices"]>();
+  const [research, setResearch] = useState<ResearchView>();
   const [origin, setOrigin] = useState<string>();
   const [error, setError] = useState("");
   const failed = useCallback((err: Error) => setError(err.message || "That couldn't be read."), []);
@@ -123,9 +132,10 @@ function useData(ready: boolean, local: boolean, phone: boolean): Data {
   useEffect(() => {
     if (!ready || !local) return;
     reloadDevices();
+    api.research.get().then(setResearch, failed);
     api.auth().then((a) => setOrigin(a.remote_origin), failed);
   }, [ready, local, reloadDevices, failed]);
-  return { ai, setAi, reminders, setReminders, devices, reloadDevices, origin, error };
+  return { ai, setAi, reminders, setReminders, research, setResearch, devices, reloadDevices, origin, error };
 }
 
 const THEME_NAMES = { system: "System", dark: "Dark", light: "Light" };

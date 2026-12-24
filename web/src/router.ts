@@ -29,6 +29,7 @@
 //   /health/trends[?range=N]   trends over the last N days (7, 30, 90 or 365)
 //   /health/foods[/<slug>]     the food library, a food opened
 //   /health/goals              goals and how they're going
+//   /research                  Research: what it's doing, and what waits for an answer (this PC only)
 //   /settings[/<category>]     Settings (Settings.tsx); in the desktop app, a window of its own
 //   /health/plan               plans: meals, vitamins, medications and workouts on a schedule
 import { useCallback, useEffect, useState } from "react";
@@ -54,6 +55,7 @@ export const HEALTH_RANGES = [7, 30, 90, 365] as const;
 
 export type Route =
   | { view: "assistant" }
+  | { view: "research" }
   | { view: "today"; date?: string }
   | { view: "settings"; category?: string }
   | { view: "projects"; project?: string; tab?: WorkTab; week?: string }
@@ -93,6 +95,7 @@ export function parseRoute(pathname: string, search = ""): Route {
     return { view: "health" };
   }
   if (parts[0] === "assistant") return { view: "assistant" };
+  if (parts[0] === "research") return { view: "research" };
   if (parts[0] === "settings") return { view: "settings", category: parts[1] };
   if (parts[0] !== "explore") return { view: "today" };
   const q = new URLSearchParams(search);
@@ -144,6 +147,7 @@ export function selectIn(r: ExploreRoute, sel: Selection): ExploreRoute {
 
 export function formatRoute(r: Route): string {
   if (r.view === "assistant") return "/assistant";
+  if (r.view === "research") return "/research";
   if (r.view === "settings") return r.category ? `/settings/${encodeURIComponent(r.category)}` : "/settings";
   if (r.view === "today") return r.date ? `/today/${r.date}` : "/today";
   if (r.view === "projects") {

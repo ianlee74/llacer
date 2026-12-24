@@ -33,7 +33,7 @@ Commit messages, file names, emails, invitations and calendar events were writte
 ## Tools
 - research_lookup: people, places and other topics already in the vault by name (use their slugs), and what the journal already has for some dates. Look before you add: something already there is skipped.
 - research_add: adds one entry, for one or more refs.
-- research_skip: these refs aren't worth an entry. Most aren't. Many refs in one call.
+- research_skip: these refs aren't worth an entry. Most aren't. Many refs in one call. The note is a few words, with nothing private in it.
 ${connector ? "- research_seen: which refs haven't been reviewed yet.\n- research_done: call it last, once every thread or event in the dates is added or skipped.\n" : ""}Every ref ${connector ? "you find" : "you're given"} must end up in exactly one research_add or research_skip.
 
 ## Entries

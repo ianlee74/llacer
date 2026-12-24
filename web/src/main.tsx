@@ -12,6 +12,7 @@ import "./theme.css";
 import "./app.css";
 import "./shell.css";
 import "./journal.css";
+import "./research.css";
 import "./settings.css";
 import { App } from "./App.tsx";
 import { inDesktopApp } from "./desktop.ts";

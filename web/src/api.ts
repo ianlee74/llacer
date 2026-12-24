@@ -21,7 +21,8 @@ import type { HealthPlan, HealthPlansResponse, HealthWater, PlanCheckBody, PlanD
 import type { AboutResponse, AiSettings, AiSettingsPatch, DevicesResponse, ReminderSettings, StartupSettings, VoiceSettings } from "../../src/shared/api.ts";
 export type { VoiceModel, VoiceSettings } from "../../src/shared/api.ts";
 export type { AboutResponse, AiField, AiSetting, AiSettings, AiSettingsPatch, DevicesResponse, ReminderSettings, StartupSettings } from "../../src/shared/api.ts";
-import type { CaptureResponse } from "../../src/shared/api.ts";
+import type { CaptureResponse, ResearchPatch, ResearchView } from "../../src/shared/api.ts";
+export type { ResearchFinding, ResearchPatch, ResearchRunSummary, ResearchSchedule, ResearchSource, ResearchSourceId, ResearchView } from "../../src/shared/api.ts";
 export type {
   CaptureResponse, DayMoment, Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../../src/shared/api.ts";
@@ -286,6 +287,22 @@ export const api = {
     get: () => call<ReminderSettings>("/api/settings/reminders"),
     /** This PC only. */
     save: (hours: number | null) => send<ReminderSettings>("PATCH", "/api/settings/reminders", { hours }),
+  },
+  /** This PC only. Each answers with how things stand after it. */
+  research: {
+    get: () => call<ResearchView>("/api/research"),
+    save: (patch: ResearchPatch) => send<ResearchView>("PATCH", "/api/research", patch),
+    run: () => send<ResearchView>("POST", "/api/research/run", {}),
+    pause: () => send<ResearchView>("POST", "/api/research/pause", {}),
+    resume: () => send<ResearchView>("POST", "/api/research/resume", {}),
+    stop: () => send<ResearchView>("POST", "/api/research/stop", {}),
+    keep: (id: string) => send<ResearchView>("POST", `/api/research/entries/${enc(id)}/keep`, {}),
+    reject: (id: string) => send<ResearchView>("POST", `/api/research/entries/${enc(id)}/reject`, {}),
+    undo: (id: string) => send<ResearchView>("POST", `/api/research/entries/${enc(id)}/undo`, {}),
+    /** Why it was rejected, for research to remember. */
+    why: (id: string, reason: string) => send<ResearchView>("POST", `/api/research/entries/${enc(id)}/why`, { reason }),
+    /** The system's folder picker (the desktop app). Null: cancelled. */
+    pickFolder: () => send<{ folder: string | null }>("POST", "/api/research/pick-folder", {}),
   },
   /** Starting at sign-in to the computer. This PC only. */
   startup: {

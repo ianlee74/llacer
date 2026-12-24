@@ -147,6 +147,8 @@ export class ResearchRunner {
   private usageRead: { at: number; usage: Usage | null } | null = null;
   private changes: Promise<unknown> = Promise.resolve();
   private counter = 0;
+  /** Titles of what was rejected since the start, for a reason given afterwards. */
+  private rejected = new Map<string, string>();
 
   constructor(o: ResearchRunnerOptions) {
     this.o = o;
@@ -500,13 +502,15 @@ export class ResearchRunner {
   private async config(id: ResearchSourceId, s: Saved, research: Research): Promise<SourcesConfig> {
     const cfg = await research.sources();
     const only = (x: ResearchSourceId) => (x === id ? s.sources?.[x]?.folders ?? [] : []);
+    // Folders to pass over (AppData, node_modules…) inside what was added, not above it: adding one is asking for it.
+    const passOver = (names: string[] | undefined, roots: string[]) => (names ?? []).filter((n) => !roots.some((r) => path.resolve(r).split(path.sep).includes(n)));
     const missing = only(id).filter((f) => !existsSync(f));
     if (missing.length) throw new Error(`This folder isn't there now: ${missing[0]}`); // a drive that's unplugged isn't an empty one
     return {
       ...cfg,
       git: { ...cfg.git, roots: only("git") },
       photos: { ...cfg.photos, roots: only("photos"), takeout_roots: [] },
-      files: { ...cfg.files, roots: only("files") },
+      files: { ...cfg.files, roots: only("files"), exclude: passOver(cfg.files.exclude, only("files")) },
       contacts: { ...cfg.contacts, paths: only("contacts") },
     };
   }
@@ -737,7 +741,26 @@ export class ResearchRunner {
   async reject(id: string, reason?: string): Promise<void> {
     const meta = await this.found(id);
     await this.vault.trashEntry(id);
+    if (!meta.private) this.rejected.set(id, meta.title);
     await this.research.answered(meta, "reject", reason);
+  }
+
+  /** Takes a reject back. */
+  async undo(id: string): Promise<void> {
+    const no = this.unavailable();
+    if (no) throw new ResearchError(409, no);
+    const { vault, research } = this;
+    await vault.restoreEntry(id).catch((err) => { throw new ResearchError(404, err.message); });
+    const meta = vault.getEntry(id)?.meta;
+    await research.unrejected(id, meta?.private ? undefined : meta?.title);
+    this.rejected.delete(id);
+  }
+
+  /** Why it was rejected: a rule for next time. Not for a private one: rules.md isn't encrypted. */
+  async why(id: string, reason: string): Promise<void> {
+    const title = this.rejected.get(id);
+    if (!title) throw new ResearchError(404, "That was too long ago. Tell llacer in a chat instead.");
+    await this.research.addRejectionExample(`"${title}" — ${reason}`);
   }
 
   async view(): Promise<ResearchView> {
@@ -752,11 +775,12 @@ export class ResearchRunner {
     const metas = vault.allEntries().map((e) => e.meta).filter((m) => m.author === "agent" && (m.research_run || m.review));
     const newest = (a: EntryMeta, b: EntryMeta) => b.created.localeCompare(a.created);
     const ask = metas.filter((m) => m.review === "pending").sort(newest);
-    const shownRun = s.run?.id ?? s.last?.id;
-    // Of this run; one the user said yes to was asked about, not added by itself.
     const line = status.review;
     const kept = await research.keptEntries();
-    const added = metas.filter((m) => shownRun && m.research_run === shownRun && m.review === "approved" && !kept.has(m.id)).sort(newest);
+    // One the user said yes to was asked about, not added by itself. A day's worth, up to the
+    // newest: a later run that finds nothing mustn't hide them.
+    const byItself = metas.filter((m) => m.research_run && m.review === "approved" && !kept.has(m.id)).sort(newest);
+    const added = byItself.filter((m) => Date.parse(m.created) > Date.parse(byItself[0].created) - DAY_MS);
     const engine = this.o.jobs.engine;
     return {
       ...base,

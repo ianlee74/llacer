@@ -1505,11 +1505,15 @@ export class LlacerServer {
         return await view();
       }
       if (POST && p === "/api/research/pick-folder") return send(res, 200, { folder: await r.pickFolder() });
-      const m = /^\/api\/research\/entries\/([0-9A-Z]{26})\/(keep|reject)$/.exec(p);
+      const m = /^\/api\/research\/entries\/([0-9A-Z]{26})\/(keep|reject|undo|why)$/.exec(p);
       if (POST && m) {
         const { reason } = (await body(req)) ?? {};
         if (m[2] === "keep") await r.keep(m[1]);
-        else await r.reject(m[1], typeof reason === "string" ? reason.slice(0, 300) : undefined);
+        else if (m[2] === "undo") await r.undo(m[1]);
+        else if (m[2] === "why") {
+          if (typeof reason !== "string" || !reason.trim()) throw new HttpError(400, "Give a reason.");
+          await r.why(m[1], reason.trim().slice(0, 300));
+        } else await r.reject(m[1], typeof reason === "string" ? reason.slice(0, 300) : undefined);
         return await view();
       }
     } catch (err) {

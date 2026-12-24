@@ -256,6 +256,7 @@ test("research: only folders the user added, and never llacer's own", async () =
     assert.deepEqual((await s.view()).sources.flatMap((x) => x.folders), []);
     const cfg = await (s.server.research as any).config("files", { sources: { files: { on: true, folders: [os.tmpdir()] } } }, new Research(s.v));
     assert.deepEqual([cfg.git.roots, cfg.photos.roots, cfg.photos.takeout_roots, cfg.files.roots, cfg.contacts.paths], [[], [], [], [os.tmpdir()], []]);
+    assert.equal(cfg.files.exclude.includes("AppData"), !os.tmpdir().split(path.sep).includes("AppData"), "a folder that was added is read, wherever it is");
   } finally { await s.close(); }
 });
 

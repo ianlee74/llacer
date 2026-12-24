@@ -9,7 +9,7 @@ const { api, passkeyUnlock } = vi.hoisted(() => ({
   api: {
     ai: { get: vi.fn(), save: vi.fn() }, about: { get: vi.fn(), check: vi.fn(), install: vi.fn(), autoCheck: vi.fn() },
     voice: { get: vi.fn(), download: vi.fn(), cancel: vi.fn(), use: vi.fn(), remove: vi.fn(), warm: vi.fn(), transcribe: vi.fn() },
-    reminders: { get: vi.fn(), save: vi.fn() }, startup: { get: vi.fn(), save: vi.fn() }, devices: vi.fn(), vaults: { list: vi.fn() }, auth: vi.fn(), lock: vi.fn(),
+    reminders: { get: vi.fn(), save: vi.fn() }, startup: { get: vi.fn(), save: vi.fn() }, devices: vi.fn(), research: { get: vi.fn(), save: vi.fn() }, vaults: { list: vi.fn() }, auth: vi.fn(), lock: vi.fn(),
   },
   passkeyUnlock: { state: vi.fn() },
 }));
@@ -56,6 +56,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   vi.resetAllMocks();
   api.ai.get.mockResolvedValue(ai());
+  api.research.get.mockResolvedValue({ unavailable: "Not here.", sources: [] });
   api.ai.save.mockResolvedValue(ai());
   api.about.get.mockResolvedValue(about());
   api.voice.get.mockResolvedValue(voice());
@@ -70,7 +71,7 @@ beforeEach(() => {
 describe("Settings", () => {
   it("lists every category on the PC, with how each stands, and opens on the first", async () => {
     open();
-    expect(names()).toEqual(["General", "Appearance", "Notifications", "Voice", "Vaults", "Privacy and lock", "Assistant", "Devices", "About and updates"]);
+    expect(names()).toEqual(["General", "Appearance", "Notifications", "Voice", "Vaults", "Privacy and lock", "Assistant", "Research", "Devices", "About and updates"]);
     screen.getByRole("group", { name: "This device" });
     screen.getByRole("group", { name: "This PC" });
     expect(title()).toBe("General");
@@ -158,7 +159,7 @@ describe("Settings", () => {
   it("a narrow window on the PC still has everything, and a wide one elsewhere all but the vaults", () => {
     media(PHONE);
     const { unmount } = open();
-    expect(names()).toHaveLength(9);
+    expect(names()).toHaveLength(10);
     unmount();
     vi.restoreAllMocks();
     open(undefined, { ctx: REMOTE });
