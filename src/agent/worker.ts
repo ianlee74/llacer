@@ -69,6 +69,12 @@ export class Worker {
     this.opts.engine.stop();
   }
 
+  /** Settings → AI changed: the engines read it again, and the web app hears what's ready now. */
+  async reload(): Promise<void> {
+    this.opts.engine.reload?.();
+    await this.report();
+  }
+
   /** Tells the server whether the engine can run (shown in the UI). */
   private async report(): Promise<void> {
     const a = await this.opts.engine.availability();

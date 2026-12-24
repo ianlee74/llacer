@@ -7,7 +7,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { appDataDir } from "../core/app-config.ts";
+import { appDataDir, readAppConfig, type AppConfig } from "../core/app-config.ts";
 import type { Availability, JobEvent } from "../shared/api.ts";
 import type { Engine, EngineJob } from "./engine.ts";
 import { TurnTimer } from "./timing.ts";
@@ -43,12 +43,16 @@ interface Conversation {
 
 export const DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5";
 export const DEFAULT_CLAUDE_EFFORT = "medium";
-const CLAUDE_EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"];
+export const CLAUDE_EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"];
 
-/** The chat's model and effort, checked. They don't follow the user's own Claude Code settings. */
-export function claudeSettings(opts: { model?: string; effort?: string } = {}, env: NodeJS.ProcessEnv = process.env): { model: string; effort: string } {
-  const model = (opts.model ?? env.LLACER_CLAUDE_MODEL ?? "").trim() || DEFAULT_CLAUDE_MODEL;
-  const effort = (opts.effort ?? env.LLACER_CLAUDE_EFFORT ?? "").trim().toLowerCase() || DEFAULT_CLAUDE_EFFORT;
+/**
+ * The chat's model and effort, checked: the options, else the environment, else Settings → AI
+ * (config.json). They don't follow the user's own Claude Code settings.
+ */
+export function claudeSettings(opts: { model?: string; effort?: string } = {}, env: NodeJS.ProcessEnv = process.env, config: AppConfig = env === process.env ? readAppConfig() : {}): { model: string; effort: string } {
+  const model = (opts.model ?? env.LLACER_CLAUDE_MODEL ?? "").trim() || config.claude_model || DEFAULT_CLAUDE_MODEL;
+  const saved = CLAUDE_EFFORTS.includes(config.claude_effort ?? "") ? config.claude_effort : undefined;
+  const effort = (opts.effort ?? env.LLACER_CLAUDE_EFFORT ?? "").trim().toLowerCase() || saved || DEFAULT_CLAUDE_EFFORT;
   if (!CLAUDE_EFFORTS.includes(effort)) throw new Error(`LLACER_CLAUDE_EFFORT must be one of ${CLAUDE_EFFORTS.join(", ")} (got "${effort}").`);
   return { model, effort };
 }

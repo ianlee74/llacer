@@ -9,12 +9,13 @@
 //   … --lock                        lock private data in the running app
 //   desktop/dist/…                  the installed app (npm --prefix desktop run dist)
 import { app, BrowserWindow, Menu, Notification, Tray, dialog, nativeImage, nativeTheme, powerMonitor, session, shell } from "electron";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, renameSync, type WriteStream } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { appDataDir } from "../../src/core/app-config.ts";
+import { appDataDir, unpinRegisteredVault } from "../../src/core/app-config.ts";
 import { startServing, type Serving } from "../../src/server/run.ts";
+import { Updates } from "../../src/server/updates.ts";
 import type { Notifier } from "../../src/server/nudges.ts";
 import { TASK_NAME, removeService } from "../../src/cli/service.ts";
 import { CSRF_HEADER } from "../../src/shared/api.ts";
@@ -69,6 +70,15 @@ app.on("second-instance", (_e, argv) => {
   else if (argv.includes("--lock")) void lock();
   else show();
 });
+
+/** Only the installed Windows app updates itself: that's the one installer released. */
+const updates = new Updates({
+  version: app.isPackaged ? app.getVersion() : undefined,
+  build: app.isPackaged ? "app" : "source",
+  install: app.isPackaged && WIN ? installUpdate : undefined,
+  dir: path.join(desktopDir, "updates"),
+  log: say,
+});
 void main();
 
 let serving: Serving | null = null;
@@ -82,7 +92,10 @@ const ours = (url: string) => { try { return new URL(url).origin === origin(); }
 async function main(): Promise<void> {
   await app.whenReady();
   try {
-    serving = await startServing({ notifier, write });
+    // LLACER_VAULT, which setup used to leave set, would limit the app to that one vault.
+    const pinned = await unpinRegisteredVault(process.env, { adopt: true });
+    if (pinned) say(`LLACER_VAULT names ${pinned}, which isn't a registered vault, so llacer uses only that folder. Unset it to use the registered vaults.`);
+    serving = await startServing({ notifier, write, updates });
   } catch (err: any) {
     const busy = err?.code === "EADDRINUSE";
     say(`Couldn't start: ${err?.stack ?? err}`);
@@ -96,6 +109,7 @@ async function main(): Promise<void> {
   followTheme();
   watchSessionEnd();
   tray = makeTray();
+  if (app.isPackaged && WIN) updates.start();
   if (!hidden) show();
 }
 
@@ -225,6 +239,7 @@ function menu(): Menu {
     },
     // Voice input uses the browser's speech service, which Electron hasn't got: speak in the browser.
     { label: "Open in browser", click: () => void shell.openExternal(serving!.server.launchUrl) },
+    { label: "About and updates…", click: () => show(`${origin()}/?settings=about`) },
     { label: "Show log", click: () => shell.showItemInFolder(LOG) },
     { type: "separator" },
     { label: "Quit llacer", click: () => void quit() },
@@ -299,18 +314,35 @@ function notifier(openUrl: () => string): Notifier {
 // ── quitting ────────────────────────────────────────────────────────────────
 
 let stopping: Promise<void> | undefined;
-/** Stops the server cleanly (closing the vaults), then exits. */
-function quit(code = 0): Promise<void> {
+/** Stops the server cleanly (closing the vaults), runs `last` if given, then exits. */
+function quit(code = 0, last?: () => Promise<void>): Promise<void> {
   return stopping ??= (async () => {
     quitting = true;
     say("Stopping…");
     const timeout = new Promise<void>((resolve) => setTimeout(() => { say("The server didn't stop in time; exiting anyway."); resolve(); }, STOP_GRACE_MS));
     await Promise.race([serving?.stop() ?? Promise.resolve(), timeout]).catch((err) => say(`Stopping failed: ${err?.message ?? err}`));
     say("Stopped.");
+    await last?.();
     tray?.destroy();
     logFile?.end();
     app.exit(code);
   })();
+}
+
+/**
+ * Runs a new version's installer once the vaults are closed. It's silent, keeps the install folder,
+ * waits for this process to be gone and opens llacer again. If it can't start, this version does.
+ */
+function installUpdate(file: string): Promise<void> {
+  return quit(0, () => new Promise((resolve) => {
+    const installer = spawn(file, ["--updated", "/S", "--force-run"], { detached: true, stdio: "ignore" });
+    installer.once("spawn", () => { installer.unref(); resolve(); });
+    installer.once("error", (err) => {
+      say(`The installer didn't start: ${err.message}`);
+      app.relaunch();
+      resolve();
+    });
+  }));
 }
 
 // Every other way out goes through quit() too: the OS asking (macOS menu, an installer updating

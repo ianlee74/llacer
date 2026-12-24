@@ -18,6 +18,8 @@ export type {
 export { EXPLORE_STREAMS, PEOPLE_CIRCLES, PRIORITIES } from "../../src/shared/api.ts";
 export type { FoodDetailResponse, FoodListItem, FoodPatch, HealthActivity, HealthDayResponse, HealthGoal, HealthGoalsResponse, HealthItem, HealthPhoto, HealthPlan, HealthPlansResponse, HealthTarget, HealthTrendsResponse, HealthWater, PhotoUploaded, PlanCheckBody, PlanDueItem, PlanDueResponse, PlanInputBody, PlanKind, PlanWeekday } from "../../src/shared/api.ts";
 import type { HealthPlan, HealthPlansResponse, HealthWater, PlanCheckBody, PlanDueResponse, PlanInputBody } from "../../src/shared/api.ts";
+import type { AboutResponse, AiSettings, AiSettingsPatch } from "../../src/shared/api.ts";
+export type { AboutResponse, AiField, AiSetting, AiSettings, AiSettingsPatch } from "../../src/shared/api.ts";
 import type { CaptureResponse } from "../../src/shared/api.ts";
 export type {
   CaptureResponse, DayMoment, Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
@@ -266,6 +268,17 @@ export const api = {
   contact: {
     /** Changes a contact record's card: each key given replaces that field. */
     update: (slug: string, patch: ContactPatch) => send<ContactUpdate>("PUT", `/api/contacts/${enc(slug)}`, patch),
+  },
+  ai: {
+    get: () => call<AiSettings>("/api/settings/ai"),
+    /** This PC only. null puts a setting back to its default. */
+    save: (patch: AiSettingsPatch) => send<AiSettings>("PATCH", "/api/settings/ai", patch),
+  },
+  about: {
+    get: () => call<AboutResponse>("/api/about"),
+    check: () => send<AboutResponse>("POST", "/api/about/check", {}),
+    install: () => send<AboutResponse>("POST", "/api/about/install", {}),
+    autoCheck: (auto_check: boolean) => send<AboutResponse>("PATCH", "/api/about", { auto_check }),
   },
   signOut: () => call<{ ok: true }>("/api/auth/signout", { method: "POST" }),
 };

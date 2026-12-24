@@ -36,6 +36,8 @@ send to Anthropic (below).
 
 Not encrypted, by design:
 
+- A Claude API key saved in Settings → AI (app folder: `anthropic-key`), readable by your user account
+  only where the system supports file modes. `ANTHROPIC_API_KEY` works instead of saving one.
 - The public tier: entries, topics, to-dos, drafts and project pages, as Markdown, so you can
   read them in any editor.
 - The search index (a cache outside the vault). It covers the public tier only. Private entries
@@ -145,6 +147,8 @@ passed to Claude Code. Explore, Projects and the rest of the app don't send anyt
   instructions. Those are instructions to the model: nothing enforces them, and a page could still
   try to mislead it. Each query, and the site of each page read, shows in the chat.
   `LLACER_WEB=off` turns it all off (see [docs/configuration.md](docs/configuration.md)).
+- **GitHub.** The installed desktop app asks it once a day for the latest release (Settings → About
+  turns that off). Nothing about you or your vaults is sent.
 - **A proxy or tunnel that ends TLS** (Cloudflare Tunnel, a cloud ingress) sees everything that
   passes through it, including the passphrase during a remote unlock. The VPN setup in
   [docs/remote-access.md](docs/remote-access.md) avoids that.

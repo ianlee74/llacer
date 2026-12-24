@@ -205,6 +205,23 @@ test("host check: only 127.0.0.1, localhost and the public name; local-only rout
   }
 });
 
+test("Settings and About: another device reads them, and changes nothing", async () => {
+  const t = await setup();
+  try {
+    const { cookie } = await t.enroll();
+    for (const p of ["/api/settings/ai", "/api/about"]) {
+      assert.equal((await t.remote(p)).status, 401);
+      const seen = await t.remote(p, { cookie });
+      assert.deepEqual([seen.status, seen.data.editable], [200, false]);
+    }
+    assert.equal((await t.remote("/api/settings/ai", { method: "PATCH", body: { web: "off" }, cookie })).status, 404);
+    assert.equal((await t.remote("/api/about", { method: "PATCH", body: { auto_check: false }, cookie })).status, 404);
+    for (const p of ["/api/about/check", "/api/about/install"]) assert.equal((await t.remote(p, { body: {}, cookie })).status, 404);
+  } finally {
+    await t.close();
+  }
+});
+
 test("enrollment link from the PC's web app: local and signed in only, never remote, never logged", async () => {
   const t = await setup();
   try {

@@ -194,7 +194,43 @@ export interface VaultsResponse {
   remembered?: boolean;
 }
 
+/** One AI setting: its value, and what set it. "env" and "flag" win over Settings, so it's fixed there. */
+export interface AiSetting { value: string; source: "env" | "flag" | "saved" | "default"; default: string; variable: string }
+export type AiField = "claude_model" | "claude_effort" | "api_model" | "api_effort" | "web";
+export interface AiSettings extends Record<AiField, AiSetting> {
+  /** Whether there's an API key, and from where. The key itself is never sent. */
+  api_key: "env" | "saved" | "none";
+  /** This PC only. */
+  editable: boolean;
+}
+/** null: back to the default (or, for the key, forget it). */
+export type AiSettingsPatch = Partial<Record<AiField | "api_key", string | null>>;
+
+/** This copy of llacer and its updates (src/server/updates.ts). */
+export interface AboutResponse {
+  /** "0.2.0"; for a copy run from source, what git describes ("0.1.9-3-g5178729"), when it can. */
+  version?: string;
+  /** "app": the installed desktop app. "source": a checkout or a container. */
+  build: "app" | "source";
+  /** The last release found. */
+  latest?: { version: string; published?: string; url: string };
+  /** `latest` is newer than this copy. */
+  newer: boolean;
+  /** This copy can update itself. */
+  can_install: boolean;
+  phase: "idle" | "checking" | "downloading" | "installing";
+  /** Of the download, 0 to 1. */
+  progress?: number;
+  checked_at?: string;
+  error?: string;
+  /** Looks once a day (the installed app). */
+  auto_check: boolean;
+  editable: boolean;
+}
+
 export interface ContextResponse {
+  /** A newer version of llacer is out (this PC only). */
+  update?: string;
   now: string;
   /** Across the vaults read: "locked" while any of them is. */
   private_tier: "unlocked" | "locked" | "not set up";
@@ -420,7 +456,7 @@ export interface ConversationDoc {
 /** What to do when Claude Code isn't available (the router's error, and the chat after a "no" to API credits). */
 export const FIX_CLAUDE_CODE = [
   "To use your Claude subscription, install Claude Code (https://claude.com/claude-code), run `claude` in a terminal and sign in with /login, then send the message again. If it's installed somewhere else, start `llacer serve --claude <path>`.",
-  "Or set ANTHROPIC_API_KEY before starting `llacer serve` to use API credits instead; llacer asks before using them.",
+  "Or add an API key in Settings → AI (or set ANTHROPIC_API_KEY before starting llacer) to use API credits instead; llacer asks before using them.",
 ].join("\n\n");
 
 /** State-changing API calls must carry this header (on top of the SameSite cookie). */

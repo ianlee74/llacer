@@ -57,6 +57,14 @@ export interface AppConfig {
   calendar_ics?: string | string[];
   /** How often the calendar is read again, at most (minutes; default 15, at least 5). */
   calendar_refresh_minutes?: number;
+  /** The chat's Claude, set in Settings → AI (src/server/ai-settings.ts). A bad value reads as not set. */
+  claude_model?: string;
+  claude_effort?: string;
+  api_model?: string;
+  api_effort?: string;
+  web?: string;
+  /** The desktop app looks for a new version once a day unless this is false (src/server/updates.ts). */
+  update_check?: boolean;
 }
 
 /** A calendar to read: a feed's address (https) or a local .ics file. */
@@ -246,6 +254,22 @@ export function readRegistry(cfg: AppConfig = readAppConfig()): Registry {
   const fallback = vaults.find((b) => b.enabled) ?? vaults[0];
   const default_vault = vaults.some((b) => b.id === cfg.default_vault) ? cfg.default_vault! : fallback.id;
   return { vaults, default_vault };
+}
+
+/**
+ * $LLACER_VAULT pins llacer to one folder, like --vault, which turns off managing vaults. Setup used
+ * to leave it set, so the desktop app and `Start llacer.cmd` drop it from `env` when that folder is a
+ * registered vault, and serve them all. With nothing registered yet, `adopt` registers the folder
+ * first. Returns the folder llacer stays pinned to (one outside the registry), if any.
+ */
+export async function unpinRegisteredVault(env: NodeJS.ProcessEnv, opts: { adopt?: boolean } = {}): Promise<string | undefined> {
+  const pinned = env.LLACER_VAULT;
+  if (!pinned) return undefined;
+  const cfg = readAppConfig();
+  if (opts.adopt && !cfg.vault && !cfg.vaults?.length) await writeAppConfig({ vault: path.resolve(pinned) });
+  if (!readRegistry().vaults.some((v) => v.path && samePath(v.path, pinned))) return pinned;
+  delete env.LLACER_VAULT;
+  return undefined;
 }
 
 export function validateRegistry(reg: Registry): void {

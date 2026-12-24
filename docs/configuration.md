@@ -7,7 +7,7 @@ in the app folder. Nothing here lives in the vault.
 
 | Variable | Used by | Default | What it does |
 |---|---|---|---|
-| `LLACER_VAULT` | everything | not set: the registered vaults (below) | One vault folder to use instead of the registered vaults (a single vault, nothing saved). `--vault <path>` wins over it. `Start llacer.cmd` (`npm start`) ignores it when it names a registered vault, so vault management stays on. |
+| `LLACER_VAULT` | everything | not set: the registered vaults (below) | One vault folder to use instead of the registered vaults (a single vault, nothing saved). `--vault <path>` wins over it. `Start llacer.cmd` (`npm start`) and the desktop app ignore it when it names a registered vault, so vault management stays on. |
 | `LLACER_DATA` | everything | `%USERPROFILE%\.llacer` (Windows), `~/.config/llacer` (Linux), `~/Library/Application Support/llacer` (macOS) | The app folder: `config.json`, the browser sign-in code, `server.json`, the worker's empty folder, photos sent from the web app (`uploads/`, kept 7 days), and remote access's files (below). |
 | `LLACER_INDEX` | everything | the app folder (Windows), `~/.cache/llacer` elsewhere | The search index file (a cache; safe to delete). With several vaults open, each gets its own file next to it (`<name>-<hash>.sqlite`). |
 | `PORT` | `llacer serve` | `4823` (`8080` in the container image) | The plain-HTTP port on 127.0.0.1 (this PC only), when `--port` isn't given. With `LLACER_BEHIND_PROXY`, the port the proxy forwards to instead (127.0.0.1 then gets a free port for the worker). |
@@ -206,6 +206,12 @@ variables (handy for the background task); an environment variable wins over its
 | `link_listen` | `LLACER_LINK_LISTEN` |
 | `calendar_ics` (a string or a list) | `LLACER_CALENDAR_ICS` (space-separated) |
 | `calendar_refresh_minutes` | `LLACER_CALENDAR_REFRESH_MINUTES` |
+| `claude_model` | `LLACER_CLAUDE_MODEL` |
+| `claude_effort` | `LLACER_CLAUDE_EFFORT` |
+| `api_model` | `LLACER_API_MODEL` |
+| `api_effort` | `LLACER_API_EFFORT` |
+| `web` | `LLACER_WEB` |
+| `update_check` (`false`: the desktop app doesn't look for updates once a day) | none |
 
 ```json
 {
@@ -221,6 +227,16 @@ variables (handy for the background task); an environment variable wins over its
   "tls_key": "C:\\ProgramData\\llacer-tls\\llacer.example.com-key.pem"
 }
 ```
+
+The last six are what the web app's **Settings** (the gear) saves on the PC:
+
+- **AI**: the models, effort and web use, for new conversations, without a restart. One that a
+  variable (or `--model`) sets shows as fixed. A separate `llacer worker` needs a restart for the
+  API settings.
+- The **API key** saved there goes in its own file, `anthropic-key` in the app folder.
+  `ANTHROPIC_API_KEY` wins over it. The key is never shown again, logged or returned by the API.
+- **About**: this copy's version, *Check for updates*, and (the installed Windows app) *Update and
+  restart*. See [desktop/README.md](../desktop/README.md#updates).
 
 ## Calendar
 
@@ -314,7 +330,7 @@ Chat turns run in one of two engines:
    found, when it isn't signed in (`claude auth status`), or after a run failed to authenticate
    (with a token, because it was revoked or expired; `claude auth status` can't tell, since it
    doesn't check the token). Those checks never make a model call.
-2. **The Claude API**, with `ANTHROPIC_API_KEY`. This spends API credits, so it's only a
+2. **The Claude API**, with `ANTHROPIC_API_KEY` or a key saved in Settings → AI. This spends API credits, so it's only a
    fallback:
    - It's used only while Claude Code is unavailable.
    - The first message of a conversation doesn't run. The chat says why Claude Code isn't

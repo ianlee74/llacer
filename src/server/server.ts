@@ -28,7 +28,7 @@ import { UnlockPrompt } from "../core/unlock.ts";
 import { localIso } from "../core/time.ts";
 import { atomicWrite } from "../core/util.ts";
 import { GuideKeeper } from "../core/guides.ts";
-import { appDataDir } from "../core/app-config.ts";
+import { appDataDir, writeAppConfig } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
 import { CSRF_HEADER, type AuthState, type VaultStatus, type VaultsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse, type WorkTodo } from "../shared/api.ts";
 import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from "./links.ts";
@@ -50,6 +50,8 @@ import { certProblems, readTls, watchTls } from "./tls.ts";
 import { logger, type Log } from "./log.ts";
 import type { JournalNudge } from "./nudges.ts";
 import type { PushService } from "./push.ts";
+import { AiSettingsError, aiSettings, saveAiSettings } from "./ai-settings.ts";
+import { Updates } from "./updates.ts";
 import { assetLinks } from "./android.ts";
 import type { EngineJob } from "../agent/engine.ts";
 import { withPhotos } from "../agent/prompts.ts";
@@ -194,6 +196,10 @@ export interface LlacerServerOptions {
   androidFingerprints?: string[];
   /** Calendar events among the reminders (`llacer serve` reads them from the app folder's config; default: none). */
   calendar?: Calendar;
+  /** This copy's version and its updates (updates.ts; default: a copy run from source). */
+  updates?: Updates;
+  /** `llacer serve --model`: it wins over Settings → AI, which then shows it as fixed. */
+  claudeModel?: string;
 }
 
 export class LlacerServer {
@@ -209,6 +215,9 @@ export class LlacerServer {
   readonly conversations: ConversationStore;
   /** Calendar events for the reminders (calendar.ts): this server's own, not a vault's. */
   readonly calendar: Calendar;
+  readonly updates: Updates;
+  /** Told when Settings → AI changed (the worker reads it again). */
+  onAiChanged: (() => void) | null = null;
   /** Conversations whose engine state (Claude's process or history) is alive in the worker. */
   private live = new Set<string>();
   /**
@@ -281,6 +290,7 @@ export class LlacerServer {
     // Conversations are kept with the default vault (a folder on this computer).
     this.conversations = new ConversationStore(this.vault, opts.conversationsDir);
     this.calendar = opts.calendar ?? new Calendar([]);
+    this.updates = opts.updates ?? new Updates();
     // Today's background review of an entry appended as written (tagging.ts).
     this.tagging = new BackgroundTagging(this.jobs, {
       opened: async (c, title) => { await this.conversations.begin(c, title); await this.conversations.setArchived(c, true); },
@@ -659,8 +669,44 @@ export class LlacerServer {
         vaults: this.vaultStatuses(read, who),
         default_vault: this.vaults.defaultId,
         selection: read,
+        ...(who.where === "local" && this.updates.available ? { update: this.updates.available } : {}),
       };
       return send(res, 200, ctx);
+    }
+    // Settings → AI and About: any signed-in browser reads them, this PC changes them.
+    if (p === "/api/settings/ai") {
+      const local = who.where === "local";
+      if (req.method === "PATCH" && local) {
+        try {
+          await saveAiSettings(await body(req), this.opts.claudeModel);
+        } catch (err: any) {
+          throw err instanceof AiSettingsError ? new HttpError(400, err.message) : err;
+        }
+        this.onAiChanged?.();
+      } else if (!GET) throw new HttpError(404, "Not found.");
+      return send(res, 200, { ...aiSettings(this.opts.claudeModel), editable: local });
+    }
+    if (p === "/api/about" || p.startsWith("/api/about/")) {
+      const local = who.where === "local";
+      const about = () => ({ ...this.updates.about(), editable: local });
+      if (GET && p === "/api/about") return send(res, 200, about());
+      if (!local) throw new HttpError(404, "Not found.");
+      if (req.method === "PATCH" && p === "/api/about") {
+        const { auto_check } = await body(req);
+        if (typeof auto_check !== "boolean") throw new HttpError(400, "auto_check must be true or false.");
+        await writeAppConfig({ update_check: auto_check ? undefined : false });
+        return send(res, 200, about());
+      }
+      if (POST && p === "/api/about/check") {
+        await this.updates.check();
+        return send(res, 200, about());
+      }
+      if (POST && p === "/api/about/install") {
+        const refused = this.updates.startInstall();
+        if (refused) throw new HttpError(409, refused);
+        return send(res, 200, about());
+      }
+      throw new HttpError(404, "Not found.");
     }
     // The vault registry: list (any signed-in browser), change (this PC only).
     if (p === "/api/vaults" || p.startsWith("/api/vaults/")) return this.handleVaults(req, res, p, who, selection);
@@ -1129,7 +1175,7 @@ export class LlacerServer {
     };
     if (req.method === "GET" && p === "/api/vaults") return send(res, 200, list());
     if (who.where !== "local") throw new HttpError(404, "Not found.");
-    if (this.vaults.ephemeral) throw new HttpError(409, "llacer was started with --vault (or LLACER_VAULT), so it uses that one folder. Restart it without to manage vaults.");
+    if (this.vaults.ephemeral) throw new HttpError(409, "llacer was started with --vault (or LLACER_VAULT names a folder that isn't registered), so it uses that one folder. Restart it without to manage vaults.");
     const change = async (f: () => Promise<unknown>, after?: () => Promise<unknown>, extra: object = {}) => {
       try {
         await f();

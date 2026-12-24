@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readAppConfig, type AppConfig } from "../core/app-config.ts";
 import type { ToolPolicy } from "../mcp/policy.ts";
 import type { Opening } from "../shared/api.ts";
 import type { EngineJob } from "./engine.ts";
@@ -36,7 +37,7 @@ export function toolPolicy(): ToolPolicy {
 }
 
 /**
- * LLACER_WEB: whether the chat may search the web and read pages.
+ * LLACER_WEB, else `web` in config.json (Settings → AI): whether the chat may search the web and read pages.
  * auto (the default): in Claude Code mode (the subscription); the API engine bills each search.
  * on: both engines. off: neither.
  * LLACER_FOOD_WEB is the older name, from when the web was for food look-ups only. It counts only
@@ -49,15 +50,16 @@ export type WebMode = (typeof WEB_MODES)[number];
 /** What a chat may use the web for: anything, only a food's nutrition facts, or nothing. */
 export type WebScope = "any" | "food" | "none";
 
-/** Both variables, checked: a bad value in either throws. Undefined: not set. */
-export function webSettings(env: NodeJS.ProcessEnv = process.env): { web?: WebMode; food?: WebMode } {
+/** Both variables, checked: a bad value in either throws. Undefined: not set. A bad saved `web` reads as not set. */
+export function webSettings(env: NodeJS.ProcessEnv = process.env, config: AppConfig = env === process.env ? readAppConfig() : {}): { web?: WebMode; food?: WebMode } {
   const read = (name: "LLACER_WEB" | "LLACER_FOOD_WEB"): WebMode | undefined => {
     const v = (env[name] ?? "").trim().toLowerCase();
     if (!v) return undefined;
     if (!(WEB_MODES as readonly string[]).includes(v)) throw new Error(`${name} must be one of ${WEB_MODES.join(", ")} (got "${v}").`);
     return v as WebMode;
   };
-  return { web: read("LLACER_WEB"), food: read("LLACER_FOOD_WEB") };
+  const saved = WEB_MODES.find((m) => m === config.web);
+  return { web: read("LLACER_WEB") ?? saved, food: read("LLACER_FOOD_WEB") };
 }
 
 /** What an engine's chat may use the web for. */
