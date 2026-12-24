@@ -206,6 +206,10 @@ background task at Windows sign-in), see [docs/remote-access.md](docs/remote-acc
 in a container instead (a `Dockerfile`, usually behind a TLS-ending proxy), see
 [docs/container.md](docs/container.md). What's encrypted, what the server sees and what goes to
 Anthropic: [SECURITY.md](SECURITY.md).
+**Research** (its tab, on the PC itself) goes through the sources you add in Settings → Research: folders with
+repositories, photos, documents or contacts, and Gmail and Google Calendar through your Claude account.
+It adds what it's at least 80% sure of, asks about the rest, and learns from your answers
+([how, and what it can't do](docs/decisions/design-d4-research.md)).
 Settings are in [docs/configuration.md](docs/configuration.md); the plan is in
 [docs/ui-build-plan.md](docs/ui-build-plan.md).
 ```bash

@@ -59,8 +59,7 @@ Follow the `llacer:research` skill exactly, in **unattended** mode, using the `l
    - For photos, if `scan_local` returns `indexing`, skip photos this run without checkpointing.
    - Stop early and go to step 6 if the run is clearly consuming the budget faster than expected (e.g. re-check `get_usage` between sources; if the 5-hour window passes 95% used, or Ian has started a session, wrap up). Runs are resumable, so stopping early is fine.
 4. For each candidate:
-   - **Auto-save** (`review: "approved"`, `author: "agent"`) only items that are high-confidence, not sensitive, and clearly match rules.md "Always capture".
-   - Save everything else with `review: "pending"`.
+   - Give each entry `author: "agent"`, `research_run` and an honest `confidence_pct` (0-100). llacer adds it at or above the line `research_begin` returned (`review.auto_add_at`), and keeps the rest for Ian; give those a `review_question`.
    - Ian's own health or finances, and sensitive matters about other people, always go through `create_private_entry` with `review: "pending"`. Writing doesn't need an unlock. Never call `request_unlock` in this task.
    - Work (SavvyFi) items: high-level only. No code, numbers, or customer names.
    - Never copy files, email bodies, or photos into the vault. Summarize and link via `sources`.

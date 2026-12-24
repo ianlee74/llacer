@@ -23,7 +23,8 @@ Only the Claude plumbing, not its page:
 
 - **Worker pattern.** Jobs go on an in-memory queue. The worker long-polls it (`/worker/next`), so the
   worker only makes outbound HTTP calls. It costs nothing while idle, and runs a few chats at once, one turn per conversation
-  (lanes: [decision](decisions/design-d4-assistant.md)). Keep this:
+  (lanes: [decision](decisions/design-d4-assistant.md); research has one, with its own tools:
+  [decision](decisions/design-d4-research.md)). Keep this:
   it also lets a worker run on another machine later.
 - **One `claude` process per conversation**, with stream-json in and out:
   `-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages

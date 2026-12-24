@@ -15,9 +15,11 @@ email bodies, documents or photos into the vault. Summarize, then put pointers i
   - The user approves, edits or skips them, then you write them.
 - **Unattended** (scheduled):
   - Ask nothing; write as you go.
-  - **Auto-save** (`review: "approved"`, `author: "agent"`) only when all three hold:
-    high confidence, not sensitive, and clearly matches rules.md "Always capture".
-  - Everything else is saved with `review: "pending"`, `author: "agent"`.
+  - Give every entry `author: "agent"`, `research_run` and `confidence_pct`: how sure you are, 0 to
+    100, that it's accurate and worth keeping. llacer sets `review` from it: at or above the
+    line in `research_begin`'s `review.auto_add_at` it's added, below that it waits for the user.
+  - Under the line, add `review_question`: the one question that would settle it.
+  - Not covered by rules.md "Always capture", or something the user should see first? Pass `review: "pending"`; that stands.
   - Sensitive items (the user's health or finances, or sensitive matters about others) are
     **always** saved with `create_entry({private: true})`, `review: "pending"`.
   - Respect a budget: about 40 items per source per run, and for enrichment (see
@@ -102,7 +104,7 @@ day's totals rest on them, so they come before everything else, and they don't n
      and photos the same day at that place → one entry with several `sources`.
    - Entry shape:
      - `occurred` = when it happened (not now)
-     - `author: "agent"`, `confidence`, `research_run: run_id`, `sources: [{type, ref, title}]`
+     - `author: "agent"`, `confidence_pct`, `research_run: run_id`, `sources: [{type, ref, title}]`
      - `itinerary` from calendar locations, booking emails and photo clusters
      - people → `find_topic` (create person topics only when clearly significant).
        A person or organization record you **create** here goes through enrichment
@@ -226,8 +228,8 @@ day's totals rest on them, so they come before everything else, and they don't n
      guess and don't drop it. Typical cases: who an unnamed person is, which of two people,
      whether a booking actually happened, the real date or place, or whether it's worth
      keeping.
-     1. Write the best-effort entry with `review: "pending"` and `confidence: "low"`, leaving
-        out the uncertain part (or marking it `estimated`).
+     1. Write the best-effort entry with `review: "pending"`, a low `confidence_pct` and
+        `review_question`, leaving out the uncertain part (or marking it `estimated`).
      2. `add_todo({todo_type: "question", author: "agent", origin: "research", research_run,
         about_entries: [id], about_events?, about_topics?, title, details, options?})`.
         - **title**: one specific question with enough context to answer it cold

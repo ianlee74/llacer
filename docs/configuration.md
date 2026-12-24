@@ -259,6 +259,12 @@ has its own:
 - **Assistant**: the models, effort and web use, for new conversations, without a restart. One that a
   variable (or `--model`) sets shows as fixed. A separate `llacer worker` needs a restart for the
   API settings.
+- **Research**: what it reads (folders on this PC, Gmail, Google Calendar), when it runs (every night at a time you
+  pick, hourly while idle, or only when you start it: the default), how sure it must be to add something
+  without asking, and its model and effort. On this PC only. Sources, schedule and model are in the app
+  folder's `research.json`, for each vault; how sure is in the vault's `.llacer/research/review.json`. Research inside
+  llacer doesn't scan the folders in the vault's `sources.yaml`; that file still says whose commits count
+  (`git.author_patterns`) and which folders are work.
 - The **API key** saved there goes in its own file, `anthropic-key` in the app folder.
   `ANTHROPIC_API_KEY` wins over it. The key is never shown again, logged or returned by the API.
 - **About and updates**: this copy's version, *Check for updates*, and (the installed Windows app) *Update and
@@ -391,6 +397,8 @@ turns in the app folder so it can be reopened from the history (encrypted once i
 private data; see [SECURITY.md](../SECURITY.md)). When Claude no longer holds a conversation (15
 minutes without a message, or a restart), carrying it on sends the transcript so far (the most
 recent 40,000 characters) with the next message.
+
+[Research](../SECURITY.md#research) sends what the sources you turned on give, except contacts.
 
 The calendar (above) sends nothing to Anthropic: its feed is fetched only from the calendar's own
 host, by the server.

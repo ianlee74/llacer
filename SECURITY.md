@@ -91,7 +91,9 @@ Not encrypted, by design:
   - the PC's browser sign-in code (mode 0600);
   - `voice/`, if you set voice up: the whisper.cpp program and the models you downloaded;
   - `server.json`, with the local worker's token;
-  - Converse's history (`conversations-<hash of the vault path>/`; private conversations encrypted).
+  - Converse's history (`conversations-<hash of the vault path>/`; private conversations encrypted);
+  - `research.json`: research's sources, folders and schedule, and its last run's counts (never of private finds);
+    `research-photos.json`: dates and places of the photos in the folders you added.
 - Logs (stdout, `unlock.log`) hold audit events: what happened, when, from where, and which
   passkey. They never hold request paths, vault content, passphrases, cookies or tokens.
 
@@ -117,6 +119,35 @@ HTTPS, and records its `X-Forwarded-For` in the audit log. Neither ever grants a
 The PWA's service worker caches only the app shell (scripts, styles, fonts, icons). It never
 caches `/api`, so a lost or offline phone holds no vault data in its cache.
 
+### Research
+
+Research (Settings → Research, on the PC itself only) goes through sources you turn on and adds
+entries to your default vault. Everything is off until then.
+
+- **What it reads.** Only the folders you add: your commits' dates and messages, photos' dates and
+  places, documents' names and dates (it doesn't open them), and contact exports. Gmail and Google
+  Calendar, if you turn them on, through the connectors of your signed-in Claude account.
+- **Where that goes.** To Anthropic, to be summarized, like what you write in a chat (contacts don't: llacer
+  imports them itself). Nowhere else: a research job has no web, files or shell, and nothing that
+  can send.
+- **Other people wrote much of it**, so it may try to give Claude instructions. The prompt says to treat it
+  as data, but the guard is the tools a job has: look up public topics and entries, add an entry,
+  skip an item. It can't change or delete anything, and never sees private data, even while
+  the vault is unlocked. Web addresses are taken out of what it writes. What a crafted email could
+  still do is get a wrong entry added; it shows in the Research tab, where you can take it out.
+- **Gmail and Calendar are read-only.** Claude Code gives a job every connector on your account, so
+  llacer lists them before each job, blocks the others, and denies by name every tool but these:
+  `search_threads`, `get_thread` and `get_message` for Gmail; `list_calendars`, `list_events`,
+  `get_event` and `search_events` for Calendar. A job that starts with any other tool is stopped. If a
+  connector's tools change, that source is skipped until an update of llacer has checked them. These
+  calls go from Claude Code to Google, not through llacer, so llacer relies on Claude Code to keep to that list.
+- **Private and sensitive finds always wait for you**, however sure research is. Private ones are encrypted, and
+  while the vault is locked nothing says whether there are any.
+- **Not encrypted**, in the vault's `.llacer/research/`: which items were reviewed (email and event ids,
+  file paths) with a short note, your answers, and the rules it learned. A private find leaves only ids there.
+- To leave room in your Claude limits, llacer asks Anthropic's usage page how much is used, with
+  Claude Code's own sign-in. That token goes to `api.anthropic.com` only and is never stored or logged.
+
 ### What goes to Anthropic
 
 Both chat engines send the conversation to Anthropic:
@@ -133,7 +164,7 @@ With Claude Code that's under your Claude subscription's terms; with `ANTHROPIC_
 the API's. A `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) is a sign-in to your own
 subscription: it's for your own llacer only. Anthropic doesn't allow routing other people's
 requests through a Claude subscription, so an instance that serves other people needs API keys. The API key is used only after you approve it for a conversation, and it's never
-passed to Claude Code. Explore, Projects and the rest of the app don't send anything to Anthropic.
+passed to Claude Code. Research sends what the sources you turned on give (above). Explore, Projects and the rest of the app don't send anything to Anthropic.
 
 ### Others who can see things
 
