@@ -13,7 +13,7 @@ Status: draft, 2026-10-07. The visual design lives in the published design doc
 | Private tier | Unlockable remotely, but only right after a fresh passkey check, with a shorter unlock window. |
 | AI engine | Claude Code (`claude -p`) on the user's subscription, as in the PoC. Fallback: the Claude API with an API key, only when Claude Code is unavailable, and only after the user approves it for that conversation. |
 | Frontend | React + Vite + TypeScript. |
-| First view | Converse (chat + voice), then API fallback, remote access, Explore, Work. |
+| First view | Converse (chat + voice), then API fallback, remote access, Explore, Work. Since the desktop redesign the app opens on Today, and Converse is the Assistant, a pane beside every view ([decision](decisions/design-d4-assistant.md)). |
 | Run mode | Background task at Windows sign-in. |
 | License | MIT (already in `package.json`/`LICENSE`). |
 
@@ -22,7 +22,8 @@ Status: draft, 2026-10-07. The visual design lives in the published design doc
 Only the Claude plumbing, not its page:
 
 - **Worker pattern.** Jobs go on an in-memory queue. The worker long-polls it (`/worker/next`), so the
-  worker only makes outbound HTTP calls. It runs one job at a time and costs nothing while idle. Keep this:
+  worker only makes outbound HTTP calls. It costs nothing while idle, and runs a few chats at once, one turn per conversation
+  (lanes: [decision](decisions/design-d4-assistant.md)). Keep this:
   it also lets a worker run on another machine later.
 - **One `claude` process per conversation**, with stream-json in and out:
   `-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
@@ -258,7 +259,8 @@ Built. Notes from building it:
   unlocks the chat's tools (the same `Vault`).
 
 ### Phase 1: Converse + voice
-Built. Notes from building it:
+Built. Converse has since become the Assistant pane ([decision](decisions/design-d4-assistant.md)), which replaces
+what's said here about its layout, rail and voice mode pill. Notes from building it:
 - **What tools did comes from the server, not the engine.** `/mcp` reports each finished call
   (`createMcpServer`'s `onResult` hook), and the server adds `tool_result` (with the entry, topic
   or to-do written), `unlock_needed` and `private_read` events to the conversation's running job. Both engines
@@ -466,8 +468,8 @@ Built. Notes from building it:
   lens isn't the selection's own. The server answers anything under `/explore/` with the app,
   dots included (a slug like `st.-louis`).
 - **Chips:** a topic or entry chip still opens the peek sheet, which gains "Open in Explore"; a
-  date chip opens Explore at that date. Ctrl K (⌘K) works from Converse too.
-- **Layout:** at 1180 px and up, Converse docks in a 380 px column beside Explore (its header now
+  date chip opens Explore at that date. Ctrl K (⌘K) works from every view.
+- **Layout** (before the Assistant pane): at 1180 px and up, Converse docks in a 380 px column beside Explore (its header now
   uses container queries). Below that, Converse and Explore are tabs; under 900 px the record panel
   is a bottom sheet (half or full height).
 - **Libraries:** `d3-shape` 3.2.0 (stack, silhouette offset, monotone areas) and `d3-force` 3.0.0.

@@ -30,7 +30,7 @@ import { atomicWrite } from "../core/util.ts";
 import { GuideKeeper } from "../core/guides.ts";
 import { appDataDir, writeAppConfig } from "../core/app-config.ts";
 import { McpContext, type McpServerOptions } from "../mcp/tools.ts";
-import { CSRF_HEADER, type AuthState, type VaultStatus, type VaultsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse, type WorkTodo } from "../shared/api.ts";
+import { CSRF_HEADER, LANE_NAMES, type AuthState, type VaultStatus, type VaultsResponse, type ContextResponse, type ConversationDoc, type EngineId, type JobCreated, type JobEvent, type JobState, type LinkCreated, type LinksResponse, type MapTiles, type PasskeySetupStep, type PhotoUploaded, type PasskeyUnlockState, type UnlockResponse, type WorkTodo } from "../shared/api.ts";
 import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from "./links.ts";
 import { JobQueue, type Job } from "./jobs.ts";
 import { ConversationLocked, ConversationStore, compactEvents } from "./conversations.ts";
@@ -178,7 +178,7 @@ export interface LlacerServerOptions {
   tlsPollMs?: number;
   /** Where passkeys and sign-ins live (default: the app folder). */
   authDir?: string;
-  /** Converse's history (default: the app folder, per vault). */
+  /** The Assistant's history (default: the app folder, per vault). */
   conversationsDir?: string;
   /** The passkey sessions' clock (tests). */
   clock?: () => number;
@@ -494,7 +494,7 @@ export class LlacerServer {
       return send(res, 200, assetLinks(this.opts.androidFingerprints));
     }
     if (p === "/mcp") return handleMcp(req, res, this.mcpTokens, this.context, (grant) => this.mcpHooks(grant));
-    if (p.startsWith("/worker/")) return this.handleWorker(req, res, p);
+    if (p.startsWith("/worker/")) return this.handleWorker(req, res, p, url);
     if (p === "/signin" && req.method === "GET") {
       const t = url.searchParams.get("t")?.trim().toLowerCase() ?? "";
       if (t && same(t, this.browserToken)) {
@@ -1015,7 +1015,7 @@ export class LlacerServer {
       return send(res, 200, created);
     }
 
-    // Converse's history: the list, one conversation's turns, archive, delete.
+    // The Assistant's history: the list, one conversation's turns, archive, delete.
     if (GET && p === "/api/conversations") {
       const items = (await this.conversations.list())
         .map((c) => (this.jobs.pending(c.id) ? { ...c, running: true } : c))
@@ -1383,15 +1383,20 @@ export class LlacerServer {
   }
 
   // --- Worker API: the worker long-polls for jobs and posts back what Claude does ----
-  private async handleWorker(req: IncomingMessage, res: ServerResponse, p: string): Promise<void> {
+  private async handleWorker(req: IncomingMessage, res: ServerResponse, p: string, url: URL): Promise<void> {
     const auth = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
     if (!auth || !same(auth, this.workerToken)) throw new HttpError(401, "Bad worker token.");
     let m: RegExpExecArray | null;
+    const id = req.headers["x-llacer-worker"];
+    const workerId = typeof id === "string" ? id : undefined;
     if (req.method === "GET" && p === "/worker/next") {
-      let gone = false;
-      res.on("close", () => { gone = !res.writableEnded; });
-      const job = await this.jobs.next();
-      if (gone && job) return this.jobs.requeue(job); // the worker hung up while we waited
+      const gone = new AbortController();
+      res.on("close", () => { if (!res.writableEnded) gone.abort(); });
+      const asked = url.searchParams.get("lane");
+      const lane = LANE_NAMES.find((l) => l === (asked ?? "chat"));
+      if (!lane) throw new HttpError(400, `No lane "${asked}".`);
+      const job = await this.jobs.next(lane, { worker: workerId, gone: gone.signal });
+      if (gone.signal.aborted && job) return this.jobs.requeue(job); // the worker hung up while we waited
       if (!job) { res.writeHead(204).end(); return; }
       const mcp = { url: this.mcpUrl, token: this.mcpTokens.issue(job.conversation, job.vaults) };
       // Claude no longer holds this conversation (it went idle, or the server restarted): send what was said.
@@ -1447,6 +1452,7 @@ export class LlacerServer {
     // The worker is stopping mid-turn: the turn goes back in the queue, and Claude's state for
     // every conversation went with the worker, so each is sent its history next time.
     if (req.method === "POST" && (m = /^\/worker\/jobs\/([^/]+)\/interrupted$/.exec(p))) {
+      if (workerId) this.jobs.leave(workerId);
       this.jobs.interrupt(m[1]);
       this.live.clear();
       this.missing.clear();

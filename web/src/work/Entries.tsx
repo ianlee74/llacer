@@ -521,7 +521,7 @@ export function DraftCard({ draft, projects, onChanged, onAppended, onDiscarded,
       setBusy(false);
     }
   }
-  /** Back to writing: the review's conversation is archived (still in Converse's history). */
+  /** Back to writing: the review's conversation is archived (still in the Assistant's history). */
   async function stopReview() {
     const was = draft.conversation;
     try {

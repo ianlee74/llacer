@@ -27,17 +27,15 @@ const LENS_TABS: { lens: Lens; label: string; short?: string }[] = [
 /** Lenses that stay put when something is selected (the river and graph pick their own). */
 const KEEPS = new Set<Lens>(["timeline", "people", "places", "tags", "family"]);
 
-export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, onInterview, dock }: {
+export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, onInterview }: {
   route: ExploreRoute;
   go(r: Route, opts?: { replace?: boolean }): void;
   /** Changes when the private tier locks or unlocks, so everything reloads. */
   reloadKey: string;
   onPathFrom(slug: string): void;
   onUnlock(): void;
-  /** "Interview me about these years", from a gap on the river: opens Converse. */
+  /** "Interview me about these years", from a gap on the river: opens the Assistant. */
   onInterview(from: number, to: number): void;
-  /** The ask box, at the foot of the canvas (on a phone it's at the top of the page instead). */
-  dock?: ReactNode;
 }) {
   const lens = lensOf(route);
   const [entryDate, setEntryDate] = useState<string | undefined>();
@@ -130,7 +128,6 @@ export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, onIntervie
         <div className={`stage${panel ? " has-panel" : ""}`}>
           <div className="ex-main">
             <div className="canvas">{canvas}</div>
-            {dock}
           </div>
           <aside className={`side sheet-${sheet}`} aria-label="Record">
             {panel && (

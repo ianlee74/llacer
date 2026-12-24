@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { tempVault } from "./helpers.ts";
-import { FakeAnthropic, FAKE_USAGE } from "./fixtures/fake-anthropic.ts";
+import { defaultScript, FakeAnthropic, FAKE_USAGE } from "./fixtures/fake-anthropic.ts";
 import { LlacerServer } from "../src/server/server.ts";
 import { ClaudeCodeEngine, childEnv } from "../src/agent/claude-code.ts";
 import { ApiEngine, apiSettings, echo } from "../src/agent/api.ts";
@@ -272,6 +272,26 @@ test("the web tools each engine offers: LLACER_WEB, and food only with the older
   } finally {
     delete process.env.LLACER_WEB;
     delete process.env.LLACER_FOOD_WEB;
+    await close();
+  }
+});
+
+test("two conversations on the API at once: each keeps its own history and counts its own usage", async () => {
+  // Each conversation makes one tool call; the second's requests cost ten times the first's.
+  const fake = new FakeAnthropic((params) => {
+    const big = JSON.stringify(params.messages[0]).includes("big");
+    return { ...defaultScript(params), usage: { input_tokens: big ? 1000 : 100 } };
+  });
+  const { chat, close } = await setup({ fake });
+  try {
+    const say = (name: string) => chat(`call search {"query":"${name}"}`, name, { approve_api: true });
+    const [small, big] = await Promise.all([say("small"), say("big")]);
+    const usage = (t: typeof small) => t.events.find((e) => e.t === "usage").usage;
+    assert.deepEqual([usage(small).requests, usage(small).input_tokens], [2, 200]);
+    assert.deepEqual([usage(big).requests, usage(big).input_tokens], [2, 2000]);
+    const more = await Promise.all([chat("and?", "small"), chat("and?", "big")]);
+    assert.deepEqual(more.map((t) => t.text), Array(2).fill("echo: and? | messages=5"));
+  } finally {
     await close();
   }
 });

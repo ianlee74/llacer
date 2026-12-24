@@ -403,6 +403,14 @@ export interface UnlockRequest {
   passphrase?: string;
 }
 
+/**
+ * What a turn waits behind: the worker runs each lane's turns separately (LANES in
+ * src/agent/worker.ts says how many at once), so none holds up another. `chat`: a conversation the
+ * user is having. `background`: llacer's own reviews of what was just saved (src/server/tagging.ts).
+ */
+export const LANE_NAMES = ["chat", "background"] as const;
+export type Lane = (typeof LANE_NAMES)[number];
+
 export interface JobCreated {
   id: string;
   conversation: string;

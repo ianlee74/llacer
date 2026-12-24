@@ -1,12 +1,9 @@
-// Beside Converse on a wide screen: everything the conversation has touched (what llacer cited
-// and what it changed), and the whole record of whatever is opened from it, in place of the peek
-// sheet. On the widest screens a rail on the other side holds the conversations so far, ideas to
-// ask and the vault's counts.
+// Beside a maximized Assistant, with the room for it: everything the conversation has touched (what
+// llacer cited and what it changed), and the whole record of whatever is opened from it, in place of
+// the peek sheet.
 import { useMemo } from "react";
-import type { ContextResponse, Suggestion } from "./api.ts";
 import type { Item } from "./chat.ts";
 import { Chip, llacerLinks, type LinkTarget } from "./Markdown.tsx";
-import { ConversationList, type ConversationListProps } from "./Conversations.tsx";
 import { RecordPanel, type RecordActions } from "./Record.tsx";
 
 type Ref = LinkTarget & { label: string };
@@ -29,7 +26,7 @@ function touched(items: Item[]): { changed: Ref[]; topics: Ref[]; entries: Ref[]
   return out;
 }
 
-export function ConverseContext({ items, open, reloadKey, actions, onBack, onExplore }: {
+export function ConversationContext({ items, open, reloadKey, actions, onBack, onExplore }: {
   items: Item[];
   /** What's opened in the panel, if anything. */
   open: LinkTarget | null;
@@ -63,60 +60,6 @@ export function ConverseContext({ items, open, reloadKey, actions, onBack, onExp
           ))}
         </>
       )}
-    </aside>
-  );
-}
-
-export function ConverseRail({ ctx, suggestions, showIdeas, busy, history, onNew, onSuggestion, onSearch, onVoice }: {
-  ctx: ContextResponse | null;
-  /** The conversations so far. */
-  history: ConversationListProps;
-  onNew(): void;
-  suggestions: Suggestion[];
-  /** Ideas sit here once a conversation is going (an empty one shows them in the middle). */
-  showIdeas: boolean;
-  busy: boolean;
-  onSuggestion(s: Suggestion): void;
-  onSearch(): void;
-  onVoice?: () => void;
-}) {
-  const todos = ctx?.todos.open ?? 0;
-  return (
-    <aside className="conv-rail" aria-label="Conversations, ideas and shortcuts">
-      <section className="cr-group cr-history">
-        <div className="cr-h">
-          <h2 className="eyebrow">Conversations</h2>
-          <button type="button" className="linkbtn" onClick={onNew}>+ New</button>
-        </div>
-        <ConversationList {...history} />
-      </section>
-      {showIdeas && suggestions.length > 0 && (
-        <section className="cr-group">
-          <h2 className="eyebrow">Ideas</h2>
-          <div className="cr-suggest">
-            {suggestions.map((s, i) => (
-              <button key={i} type="button" disabled={busy} onClick={() => onSuggestion(s)}><small>{s.label}</small>{s.title}</button>
-            ))}
-          </div>
-        </section>
-      )}
-      {ctx && (
-        <section className="cr-group">
-          <h2 className="eyebrow">Your vault</h2>
-          <dl className="cr-stats">
-            <div><dt>Entries</dt><dd className="mono">{ctx.counts.entries}</dd></div>
-            <div><dt>Topics</dt><dd className="mono">{ctx.counts.topics}</dd></div>
-            <div><dt>Tags</dt><dd className="mono">{ctx.counts.tags}</dd></div>
-            {todos > 0 && <div><dt>Open to-dos</dt><dd className="mono">{todos}</dd></div>}
-          </dl>
-        </section>
-      )}
-      <section className="cr-group">
-        <h2 className="eyebrow">Shortcuts</h2>
-        <button type="button" className="cr-key" onClick={onSearch}><span>Jump to anything</span><span className="kbd">Ctrl K</span></button>
-        <div className="cr-key"><span>New line</span><span className="kbd">Shift Enter</span></div>
-        {onVoice && <button type="button" className="cr-key" onClick={onVoice}><span>Talk hands-free</span><span className="kbd">◉ Voice</span></button>}
-      </section>
     </aside>
   );
 }

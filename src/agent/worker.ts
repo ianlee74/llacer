@@ -1,10 +1,21 @@
 // The worker: long-polls the server for chat turns and runs each with an engine. It only makes
 // outbound HTTP calls, so it can run in `llacer serve`'s process or elsewhere (`llacer worker`).
-// One turn at a time, so a burst of messages can't flood the user's usage limits. Idle, it
-// costs nothing: polling is plain HTTP, no model calls.
-import type { JobEvent } from "../shared/api.ts";
+// Several conversations are answered at once, each in a turn of its own; how many is capped per
+// lane (LANES), so a burst of messages can't flood the user's usage limits. The server never hands
+// out two turns of the same conversation (src/server/jobs.ts). Idle, it costs nothing: polling is
+// plain HTTP, no model calls.
+import { randomUUID } from "node:crypto";
+import type { JobEvent, Lane } from "../shared/api.ts";
 import { timingLine } from "./timing.ts";
 import type { Engine, EngineJob } from "./engine.ts";
+
+/**
+ * How many turns of each lane run at once. The lanes don't share these, so whatever fills one, the
+ * others go on. Background reviews go one at a time: two might each add the same new person.
+ * A new kind of work gets a lane of its own: its name in LANE_NAMES (src/shared/api.ts), its number
+ * here, and `jobs.add(…, "<lane>")` where its turns are queued.
+ */
+export const LANES: Record<Lane, number> = { chat: 3, background: 1 };
 
 export interface WorkerOptions {
   /** The server's origin, e.g. http://127.0.0.1:4823 */
@@ -13,6 +24,8 @@ export interface WorkerOptions {
   token: string;
   engine: Engine;
   log?: (msg: string) => void;
+  /** Default: LANES. */
+  lanes?: Partial<Record<Lane, number>>;
   /**
    * Where the server is now, asked while it can't be reached or turns the token down: a
    * restarted server has a new token (and maybe a new port). Null: not known yet.
@@ -23,7 +36,13 @@ export interface WorkerOptions {
 export class Worker {
   private opts: WorkerOptions & { log: (msg: string) => void };
   private stopped = false;
+  /** Tells the server which polls are this worker's. */
+  private id = randomUUID();
   private abort = new AbortController();
+  /** The wait for a server that can't be reached, shared by everyone polling. */
+  private recovery: Promise<void> | null = null;
+  /** The turn each conversation is in: one stopped by the server may still be winding down here. */
+  private turns = new Map<string, Promise<void>>();
 
   constructor(opts: WorkerOptions) {
     this.opts = { ...opts, log: opts.log ?? (() => {}) };
@@ -32,25 +51,43 @@ export class Worker {
   async run(): Promise<void> {
     this.opts.log(`Worker polling ${this.opts.url} (${this.opts.engine.id})`);
     await this.report();
+    const lanes = Object.entries({ ...LANES, ...this.opts.lanes }) as [Lane, number][];
+    await Promise.all(lanes.flatMap(([lane, n]) => Array.from({ length: n }, () => this.poll(lane))));
+  }
+
+  /** Takes one of the lane's turns after another, until the worker stops. */
+  private async poll(lane: Lane): Promise<void> {
     while (!this.stopped) {
       let job: EngineJob | null = null;
       try {
-        const res = await fetch(`${this.opts.url}/worker/next`, { headers: this.headers(), signal: this.abort.signal });
+        const res = await fetch(`${this.opts.url}/worker/next?lane=${lane}`, { headers: this.headers(), signal: this.abort.signal });
         if (res.status === 401) throw new Error("The server rejected the worker token (was it restarted?).");
         if (res.status === 200) job = await res.json();
         else if (res.status !== 204) throw new Error(`Server answered ${res.status}`);
       } catch (err: any) {
         if (this.stopped) break;
-        this.opts.log(`Can't reach the server: ${err.message}. Retrying in 5s.`);
-        await new Promise((r) => setTimeout(r, 5_000));
-        await this.relocate();
+        await (this.recovery ??= this.recover(err.message).finally(() => { this.recovery = null; }));
         continue;
       }
       if (job) {
-        await this.handle(job);
+        await this.turn(job);
         await this.report();
       }
     }
+  }
+
+  private async recover(why: string): Promise<void> {
+    this.opts.log(`Can't reach the server: ${why}. Retrying in 5s.`);
+    await new Promise((r) => setTimeout(r, 5_000));
+    await this.relocate();
+  }
+
+  /** Runs the turn, once the conversation's previous one is really over. */
+  private async turn(job: EngineJob): Promise<void> {
+    const run = (this.turns.get(job.conversation) ?? Promise.resolve()).then(() => this.handle(job));
+    this.turns.set(job.conversation, run);
+    await run;
+    if (this.turns.get(job.conversation) === run) this.turns.delete(job.conversation);
   }
 
   /** Follows a restarted server to its new address and token. */
@@ -87,7 +124,7 @@ export class Worker {
   }
 
   private headers(): Record<string, string> {
-    return { Authorization: `Bearer ${this.opts.token}`, "Content-Type": "application/json" };
+    return { Authorization: `Bearer ${this.opts.token}`, "Content-Type": "application/json", "x-llacer-worker": this.id };
   }
 
   /** The server's answer, when it's JSON. */

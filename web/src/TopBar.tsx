@@ -1,4 +1,4 @@
-// The top bar: the views as text tabs, the way to the ask box, the lock, and the gear's menu. In
+// The top bar: the views as text tabs, "Jump or ask" (AskBox.tsx), the lock, and the gear's menu. In
 // the desktop app it's also the window's title bar (see .desktop in shell.css). The class is still
 // `masthead`: the desktop styles and menus hang off it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -13,16 +13,20 @@ const VIEWS: { view: Route["view"]; label: string }[] = [
   { view: "explore", label: "Explore" },
   { view: "projects", label: "Projects" },
   { view: "health", label: "Health" },
-  { view: "converse", label: "Converse" },
 ];
 
 const icon = { viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": true, fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
-export function TopBar({ route, go, onJump, children }: {
+export function TopBar({ route, go, covered, onUncover, assistant, ask, children }: {
   route: Route;
   go(r: Route): void;
-  /** Puts the cursor in the ask box, as Ctrl K does. */
-  onJump(): void;
+  /** The Assistant is maximized over the view, and the way back: a tab shows its view again. */
+  covered?: boolean;
+  onUncover?(): void;
+  /** On a phone the Assistant is a view, so it has a tab; `unseen`: with an answer not seen yet. */
+  assistant?: { unseen: boolean };
+  /** The "Jump or ask" box. */
+  ask?: ReactNode;
   /** What sits at the right end. */
   children?: ReactNode;
 }) {
@@ -32,16 +36,16 @@ export function TopBar({ route, go, onJump, children }: {
       <nav className="views" aria-label="View">
         {VIEWS.map(({ view, label }) => (
           // The one showing keeps its place (a date, a lens) when its tab is clicked.
-          <button key={view} type="button" aria-current={route.view === view ? "page" : undefined}
-            onClick={() => { if (route.view !== view) go({ view }); }}>{label}</button>
+          <button key={view} type="button" aria-current={route.view === view && !covered ? "page" : undefined}
+            onClick={() => { if (route.view !== view) go({ view }); else if (covered) onUncover?.(); }}>{label}</button>
         ))}
+        {assistant && (
+          <button type="button" aria-current={route.view === "assistant" ? "page" : undefined} onClick={() => { if (route.view !== "assistant") go({ view: "assistant" }); }}>
+            Assistant{assistant.unseen && <span className="conv-dot" role="img" aria-label="New reply" />}
+          </button>
+        )}
       </nav>
-      <div className="jump-wrap">
-        <button type="button" className="jump" onClick={onJump} aria-label="Jump or ask" title={`Ask llacer, or jump to a person, place, entry or date (${MOD} K)`}>
-          <svg {...icon}><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14" /></svg>
-          <span>Jump or ask…</span><span className="kbd">{MOD} K</span>
-        </button>
-      </div>
+      <div className="jump-wrap">{ask}</div>
       <div className="top-right">{children}</div>
     </header>
   );
@@ -68,7 +72,7 @@ export function LockButton({ ctx, onToggle }: { ctx: ContextResponse | null; onT
 }
 
 const IS_MAC = typeof navigator !== "undefined" && /mac/i.test((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || "");
-const MOD = IS_MAC ? "⌘" : "Ctrl";
+export const MOD = IS_MAC ? "⌘" : "Ctrl";
 const pct = (level: number) => `${level} %`;
 const THEMES: [ThemeChoice, string][] = [["system", "System"], ["dark", "Dark"], ["light", "Light"]];
 

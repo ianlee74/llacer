@@ -13,6 +13,7 @@
   /* the shell: the window's backdrop, and the tiles the views sit in (shell.css) */
   --shell: #080A1A;
   --tile: #101329;
+  --pane: #0C0F22;         /* the Assistant's header and tab row */
   --tile-2: #171A38;       /* a control's track, a bubble */
   --tile-3: #2A2E5C;       /* the picked part of a control */
   --tile-line: rgba(170, 176, 255, .1);
@@ -53,7 +54,7 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     --bg: #F4F1EC; --bg-2: #ECE8F2; --surface: rgba(255, 255, 255, .7); --surface-solid: #FFFFFF;
-    --shell: #ECE9E3; --tile: #FFFFFF; --tile-2: #F0EDF5; --tile-3: #DCD8EE; --tile-line: rgba(35, 38, 79, .1);
+    --shell: #ECE9E3; --tile: #FFFFFF; --pane: #F7F5F0; --tile-2: #F0EDF5; --tile-3: #DCD8EE; --tile-line: rgba(35, 38, 79, .1);
     --line: rgba(35, 38, 79, .12); --line-strong: rgba(35, 38, 79, .24);
     --fg: #1C1F44; --fg-2: #4E5179; --fg-3: #6A6C8C;
     --accent: #C9365F; --accent-soft: rgba(201, 54, 95, .1); --live: #17877A; --danger: #B5501F; --flag: #CC2B2B;
@@ -64,7 +65,7 @@
 
 :root[data-theme="light"] {
   --bg: #F4F1EC; --bg-2: #ECE8F2; --surface: rgba(255, 255, 255, .7); --surface-solid: #FFFFFF;
-  --shell: #ECE9E3; --tile: #FFFFFF; --tile-2: #F0EDF5; --tile-3: #DCD8EE; --tile-line: rgba(35, 38, 79, .1);
+  --shell: #ECE9E3; --tile: #FFFFFF; --pane: #F7F5F0; --tile-2: #F0EDF5; --tile-3: #DCD8EE; --tile-line: rgba(35, 38, 79, .1);
   --line: rgba(35, 38, 79, .12); --line-strong: rgba(35, 38, 79, .24);
   --fg: #1C1F44; --fg-2: #4E5179; --fg-3: #6A6C8C;
   --accent: #C9365F; --accent-soft: rgba(201, 54, 95, .1); --live: #17877A; --danger: #B5501F; --flag: #CC2B2B;

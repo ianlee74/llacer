@@ -84,7 +84,7 @@ const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateStri
 const PAGE = 30;
 const shift = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return localNow(d).slice(0, 10); };
 
-export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSignedOut, onCheckIn, onDiscuss, checkIn, onConverse, onCloseCheckIn, onTurnDone, dock }: {
+export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSignedOut, onCheckIn, onDiscuss, checkIn, onAssistant, onCloseCheckIn, onTurnDone }: {
   date?: string; go(r: Route): void; reloadKey: string; onUnlock(): void;
   /** The private tier is unlocked (a review's private data shows). */
   unlocked: boolean; onSignedOut(): void;
@@ -94,13 +94,11 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   onDiscuss(opening: Opening, title: string): void;
   /** The check-in (or a talk about a flagged entry, with its heading) showing in the side panel: its conversation, and its first message when it starts now. */
   checkIn?: OpenCheckIn | null;
-  /** Carries the check-in on in Converse. */
-  onConverse(id: string): void;
+  /** Carries the check-in on in the Assistant. */
+  onAssistant(id: string): void;
   onCloseCheckIn(): void;
   /** A check-in reply finished (the nudge may be gone). */
   onTurnDone(): void;
-  /** The ask box, at the foot of the journal (or of the side panel when it's full width). */
-  dock?: ReactNode;
 }) {
   const todayDate = localNow().slice(0, 10);
   const date = asked && asked < todayDate ? asked : todayDate;
@@ -437,7 +435,6 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
               )}
             </div>
           </div>
-          {focusMode !== "full" && dock}
         </div>
 
         <aside className="wtoday" aria-label="Reminder, plan and to-dos">
@@ -468,7 +465,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
             )}
             {showCheckIn && (
               <CheckIn key={checkIn!.id} id={checkIn!.id} seed={checkIn!.seed} title={checkIn!.title} opening={checkIn!.opening} fresh={checkIn!.fresh} unlockedNow={unlocked} onUnlock={onUnlock} onSignedOut={onSignedOut}
-                onTurnDone={() => { onTurnDone(); void loadDay(); }} onConverse={() => onConverse(checkIn!.id)} onClose={onCloseCheckIn} />
+                onTurnDone={() => { onTurnDone(); void loadDay(); }} onAssistant={() => onAssistant(checkIn!.id)} onClose={onCloseCheckIn} />
             )}
             {panelDraft && (
               <DraftCard key={panelDraft.id} draft={panelDraft} projects={projects} panel={panelDraft.view as "panel" | "full"} review={review(panelDraft.id)} onChanged={setDraft}
@@ -485,7 +482,6 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
                 <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} onCaptured={captured} onClosed={closedEntry} onDeleted={() => dropEntry(panelEntry.id)} tagging={tagging(panelEntry)} startEditing focused onUnlock={onUnlock} /></div>
               </div>
             )}
-            {focusMode === "full" && dock}
           </section>
         )}
       </div>

@@ -9,7 +9,7 @@ No issue: the numbers here are issue numbers, and this came from the approved de
 - **The ask box centered on the screen** in Today and Explore: it's centered in its tile, since a pane will sit beside the view.
 
 **Decisions and why**
-- **The Assistant's slot is `Shell`'s `pane`**, a column of `--pane-w` beside the view, never over it. Nothing fills it yet; Converse and the ask box work as before. The bar's "Jump or ask…" puts the cursor in the ask box, as Ctrl K does.
+- **The Assistant's slot is `Shell`'s `pane`**, a column of `--pane-w` beside the view, never over it. [Phase 2](design-d4-assistant.md) fills it, and makes the bar's "Jump or ask…" the ask box itself.
 - **Tiles are the views' own columns**, styled from `shell.css`, so no view was rewritten. Their headers sit on the backdrop.
 - **The spine counts entries only**, not their events or contact records' dates: a grandparent's birthday would squeeze the journal into the last few pixels. The river shows those. It covers 200 years at most, runs through this year, and an entry known only to its year counts only when bars are years.
 - **An endpoint of its own**, because the river's has years only and works out milestones, family and gaps, too much to fetch on every view.

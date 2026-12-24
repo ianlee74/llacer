@@ -137,7 +137,7 @@ export const api = {
   /** A turn the server still has; null when it doesn't (it restarted, or the turn ended over an hour ago). */
   job: (id: string) => call<JobState>(`/api/jobs/${enc(id)}`).catch((err) => (err instanceof NotFound ? null : Promise.reject(err))),
   suggestions: () => call<{ items: Suggestion[] }>("/api/suggestions"),
-  /** Converse's history (archived ones included; the list filters). */
+  /** The Assistant's history (archived ones included; the list filters). */
   conversations: () => call<{ items: ConversationInfo[] }>("/api/conversations"),
   /** One conversation's turns. Throws Locked for a private one while locked. */
   conversation: (id: string) => call<ConversationDoc>(`/api/conversations/${encodeURIComponent(id)}`),

@@ -8,7 +8,7 @@
 // After llacer reads back a journal entry it will save, 3 s of silence saves it ("no" changes it).
 // Private vault data isn't read aloud unless the user allows it: it's on screen instead.
 // The screen stays on (wake lock) and goes to pocket mode (black, a dim ring)
-// after 20 seconds without a touch. Everything said lands in the Converse thread, and ending
+// after 20 seconds without a touch. Everything said lands in the chat the Assistant has open, and ending
 // shows what llacer did, from the job's tool results.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { noteActivity } from "./api.ts";
@@ -532,7 +532,7 @@ function Summary({ replies, ms, onClose, onOpen, float }: { replies: Reply[]; ms
             <div className="chips">{mentioned.map((m) => <Chip key={`${m.kind}/${m.id}`} target={m} label={m.label} />)}</div>
           </div>
         )}
-        <p className="muted fine">The whole conversation is in the Converse thread.</p>
+        <p className="muted fine">The whole conversation is in the assistant.</p>
         <div className="sum-actions">
           {firstEntry && <button type="button" onClick={() => onOpen({ kind: "entry", id: firstEntry.ref.id }, firstEntry.ref.title ?? "Entry")}>Review entry</button>}
           <button type="button" className="primary" onClick={onClose}>Done</button>

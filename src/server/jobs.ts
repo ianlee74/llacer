@@ -1,9 +1,14 @@
 // The in-memory job queue between the web UI and the worker (src/agent/worker.ts). Nothing
 // here is written to disk; a finished turn goes to the conversation's history (onFinish, and
 // src/server/conversations.ts), encrypted once the conversation has touched private data.
+//
+// Every turn belongs to a lane (Lane in src/shared/api.ts), and the worker polls for each lane
+// separately, so a full lane never holds up another. Within a lane, turns start in the order they
+// were sent, except that a conversation has one turn at a time: its next one waits, and turns of
+// other conversations pass it.
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import type { EngineStatus, JobEvent, Opening } from "../shared/api.ts";
+import type { EngineStatus, JobEvent, Lane, Opening } from "../shared/api.ts";
 import { PHOTO_ID } from "../core/photos.ts";
 
 /** Photos with one message. */
@@ -14,6 +19,7 @@ export type { JobEvent };
 export interface Job {
   id: string;
   conversation: string;
+  lane: Lane;
   text: string;
   /** Spoken; the reply will be read aloud. */
   voice?: boolean;
@@ -34,6 +40,8 @@ export interface Job {
   finished?: number;
   /** When it last showed signs of life (queued, or an event from the worker). */
   touched?: number;
+  /** While running: when the worker last reported on it, with or without events. */
+  seen?: number;
   events: JobEvent[];
 }
 
@@ -53,11 +61,16 @@ function opening(raw: unknown): Opening | undefined {
 const POLL_WAIT_MS = 25_000;
 /** A turn that's said nothing for this long isn't counted as "waiting for a reply" (it may be stuck). */
 const STALLED_MS = 10 * 60_000;
+/** The worker reports on a running turn every 2 s. Silent for this long, it's gone, and the turn no longer holds up its conversation. */
+const LOST_MS = 30_000;
+
+/** A worker waiting for a turn of its lane. */
+interface Poller { lane: Lane; worker?: string; take(job: Job | null): void }
 
 export class JobQueue {
   private jobs = new Map<string, Job>();
   private queue: string[] = [];
-  private pollers: ((job: Job | null) => void)[] = [];
+  private pollers: Poller[] = [];
   private streams = new Map<string, Set<ServerResponse>>();
   /** Conversations the user agreed may use API credits. Memory only, one conversation at a time. */
   private apiApproved = new Set<string>();
@@ -81,7 +94,7 @@ export class JobQueue {
    * Queues a message. `approve_api` records the
    * user's yes to API credits for this conversation (and only this one).
    */
-  add(input: { conversation?: string; text?: string; voice?: boolean; opening?: unknown; approve_api?: boolean; vaults?: unknown; interrupted?: unknown; photos?: unknown }): Job {
+  add(input: { conversation?: string; text?: string; voice?: boolean; opening?: unknown; approve_api?: boolean; vaults?: unknown; interrupted?: unknown; photos?: unknown }, lane: Lane = "chat"): Job {
     const photos = input.photos === undefined || input.photos === null ? undefined : input.photos;
     if (photos !== undefined && (!Array.isArray(photos) || photos.length > MAX_PHOTOS || photos.some((p) => typeof p !== "string" || !PHOTO_ID.test(p)))) {
       throw new Error(`photos: at most ${MAX_PHOTOS} upload ids.`);
@@ -91,7 +104,7 @@ export class JobQueue {
     const conversation = input.conversation || randomUUID();
     if (input.approve_api === true) this.apiApproved.add(conversation);
     const job: Job = {
-      id: randomUUID(), conversation, text: (input.text ?? "").trim(), voice: input.voice === true || undefined,
+      id: randomUUID(), conversation, lane, text: (input.text ?? "").trim(), voice: input.voice === true || undefined,
       photos: (photos as string[] | undefined)?.length ? [...new Set(photos as string[])] : undefined,
       opening: opening(input.opening),
       api_approved: this.apiApproved.has(conversation) || undefined, interrupted: input.interrupted === true || undefined,
@@ -100,9 +113,8 @@ export class JobQueue {
     };
     this.jobs.set(job.id, job);
     this.prune();
-    const poller = this.pollers.shift();
-    if (poller) this.start(job, poller);
-    else this.queue.push(job.id);
+    this.queue.push(job.id);
+    this.dispatch();
     return job;
   }
 
@@ -110,32 +122,61 @@ export class JobQueue {
     return this.jobs.get(id);
   }
 
-  /** The worker's long poll: the next queued job, or null after `waitMs`. */
-  next(waitMs = POLL_WAIT_MS): Promise<Job | null> {
+  /**
+   * The worker's long poll: the lane's next turn that may start, or null after a while.
+   * `worker`: which worker asks (see leave). `gone`: aborted when it hangs up.
+   */
+  next(lane: Lane = "chat", { worker, gone, waitMs = POLL_WAIT_MS }: { worker?: string; gone?: AbortSignal; waitMs?: number } = {}): Promise<Job | null> {
     this.workerSeen = Date.now();
-    const id = this.queue.shift();
-    if (id) {
-      const job = this.jobs.get(id)!;
-      job.status = "running";
-      return Promise.resolve(job);
-    }
     return new Promise((resolve) => {
-      const done = (job: Job | null) => { clearTimeout(timer); this.workerSeen = Date.now(); resolve(job); };
-      const timer = setTimeout(() => {
-        this.pollers = this.pollers.filter((p) => p !== done);
-        done(null);
-      }, waitMs);
+      const poller: Poller = { lane, worker, take: (job) => { clearTimeout(timer); this.workerSeen = Date.now(); resolve(job); } };
+      const giveUp = () => {
+        this.pollers = this.pollers.filter((p) => p !== poller);
+        poller.take(null);
+      };
+      const timer = setTimeout(giveUp, waitMs);
       timer.unref();
-      this.pollers.push(done);
+      gone?.addEventListener("abort", giveUp, { once: true });
+      this.pollers.push(poller);
+      this.dispatch();
     });
+  }
+
+  /** The worker is stopping: its polls for the other lanes are over too, even if the server hasn't heard them close yet. */
+  leave(worker: string): void {
+    const left = this.pollers.filter((p) => p.worker === worker);
+    this.pollers = this.pollers.filter((p) => p.worker !== worker);
+    for (const p of left) p.take(null);
   }
 
   /** Puts a job handed to a worker that hung up back at the front of the queue. */
   requeue(job: Job): void {
     job.status = "queued";
-    const poller = this.pollers.shift();
-    if (poller) this.start(job, poller);
-    else this.queue.unshift(job.id);
+    this.queue.unshift(job.id);
+    this.dispatch();
+  }
+
+  /**
+   * Hands queued turns to the pollers waiting for their lane. Called whenever a turn may have become
+   * free to start: one was added, a poller came, or a conversation's running turn ended.
+   */
+  private dispatch(): void {
+    for (const id of [...this.queue]) {
+      if (!this.pollers.length) return;
+      const job = this.jobs.get(id)!;
+      const i = this.pollers.findIndex((p) => p.lane === job.lane);
+      if (i < 0 || this.held(job.conversation)) continue;
+      const [poller] = this.pollers.splice(i, 1);
+      this.queue = this.queue.filter((q) => q !== id);
+      job.status = "running";
+      job.seen = Date.now();
+      poller.take(job);
+    }
+  }
+
+  /** The conversation has a turn running, in a worker that's still there. */
+  private held(conversation: string): boolean {
+    return [...this.jobs.values()].some((j) => j.conversation === conversation && j.status === "running" && Date.now() - (j.seen ?? 0) < LOST_MS);
   }
 
   /**
@@ -155,15 +196,10 @@ export class JobQueue {
     this.requeue(job);
   }
 
-  private start(job: Job, poller: (job: Job) => void): void {
-    job.status = "running";
-    poller(job);
-  }
-
   /** The worker's events. False once the job is over (it was stopped): the worker should stop it too. */
   push(id: string, events: JobEvent[]): boolean {
     const job = this.mustGet(id);
-    this.workerSeen = Date.now();
+    this.workerSeen = job.seen = Date.now();
     if (job.status === "done" || job.status === "error") return false;
     for (const e of events) this.emit(job, e);
     return true;
@@ -209,6 +245,7 @@ export class JobQueue {
     for (const res of this.streams.get(id) ?? []) res.end("event: end\ndata: {}\n\n");
     this.streams.delete(id);
     this.onFinish?.(job);
+    this.dispatch(); // the conversation's next turn may start
   }
 
   /**
@@ -243,7 +280,7 @@ export class JobQueue {
 
   /** Answers any waiting worker poll, so the server can shut down. */
   close(): void {
-    for (const p of this.pollers.splice(0)) p(null);
+    for (const p of this.pollers.splice(0)) p.take(null);
   }
 
   /** Drops finished jobs after an hour so private conversations don't linger in memory. */

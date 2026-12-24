@@ -1,28 +1,25 @@
-// Converse: the chat with llacer, by voice or by typing. Replies stream in as Markdown with
-// citation chips; tool activity shows as it happens; journal drafts get Save/Change buttons.
-// A conversation is for everything: ask, tell llacer what happened (it drafts an entry to
-// approve), or tell it what to fix (it just does it, or asks when unsure). Several can be going at
-// once; the history (rail on a wide screen, a sheet otherwise) reopens, archives and deletes them.
-// "Journal this" starts a new one (the journal nudge's check-in opens on Today); an idea starts one with llacer's
-// question as the first bubble, and sends nothing until it's answered.
-// Voice mode (hold the orb, or the "◉ Voice mode" pill) is for hands-free talk: it takes over a
-// narrow screen, and on a wide one floats over Explore, which follows what llacer mentions. The shell
-// (Shell.tsx) is the same around every view: the top bar, the view's tiles and the time spine. On a
-// wide screen Converse gets a panel for what the conversation touched (and the records opened from
-// it) and, wider still, a rail of ideas. The ask box is on every view (at
-// the foot of Converse's column, or the top on a phone): Enter asks, and its jump-to list opens
-// things in Explore. Ctrl K focuses it.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+// The app: the shell around every view (Shell.tsx), and what the views share: the chats, what's
+// typed in them, the voice, the lock and the dialogs. The Assistant (Assistant.tsx) is a pane beside
+// the view, to resize, hide or maximize (pane.ts), or a view of its own on a phone. "Jump or ask" in
+// the top bar (AskBox.tsx) opens things in Explore and asks in the chat that's open there.
+// "Journal this" starts a new chat (the journal nudge's check-in opens on Today); an idea starts one
+// with llacer's question as the first bubble, and sends nothing until it's answered.
+// Voice mode (hold the orb, or the wave button) is for hands-free talk: it takes over a narrow
+// screen, and on a wide one floats over Explore, which follows what llacer mentions.
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, noteActivity, NotSignedIn, type ContextResponse, type ConversationInfo, type Opening, type SearchHit, type Suggestion } from "./api.ts";
 import { newId, useChat, type Reply } from "./chat.ts";
-import { Message, when } from "./Message.tsx";
+import { Assistant, AssistantStrip, PaneIcon } from "./Assistant.tsx";
+import { AskBox } from "./AskBox.tsx";
+import { useDrafts } from "./drafts.ts";
+import { usePane } from "./pane.ts";
 import { AddDeviceDialog, ManageVaultsDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { VaultPicker, VaultsProvider } from "./Vaults.tsx";
-import { ConversationsSheet, type ConversationListProps } from "./Conversations.tsx";
+import type { ConversationListProps } from "./Conversations.tsx";
 import { SettingsDialog, type SettingsTab } from "./Settings.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { RefsProvider, type LinkTarget } from "./Markdown.tsx";
-import { Orb, type OrbState } from "./Orb.tsx";
+import type { OrbState } from "./Orb.tsx";
 import { canListen, canSpeak, Listener, listenProblem, speakLimit, useReadAloud, useReadPrivate } from "./speech.ts";
 import { VoiceMode } from "./VoiceMode.tsx";
 import { Explore } from "./Explore.tsx";
@@ -31,15 +28,12 @@ import { newCheckIn, newDiscussion, storeCheckIn, storedCheckIn, type OpenCheckI
 import { Work } from "./work/Work.tsx";
 import { Health } from "./Health.tsx";
 import { SearchPalette } from "./Search.tsx";
-import { Omnibox } from "./Omnibox.tsx";
-import { useWaiting } from "./work/waiting.ts";
-import { imageFiles, MAX_PHOTOS, uploadPhoto, type Attachment } from "./photos.ts";
 import { closeStaleNudges, takeShared, usePush } from "./push.ts";
-import { selectIn, useRoute, type Route, type Selection } from "./router.ts";
-import { ConverseContext, ConverseRail } from "./Context.tsx";
+import { selectIn, useRoute, type ExploreRoute, type Route, type Selection } from "./router.ts";
+import { ConversationContext } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
 import { Shell } from "./Shell.tsx";
-import { LockButton, SettingsMenu, TopBar } from "./TopBar.tsx";
+import { LockButton, MOD, SettingsMenu, TopBar } from "./TopBar.tsx";
 import { Spine } from "./Spine.tsx";
 import { usePageCommands } from "./desktop.ts";
 import { keyAction, onZoomWheel, zoomBy } from "./zoom.ts";
@@ -56,14 +50,12 @@ function useMedia(query: string): boolean {
   }, [query]);
   return on;
 }
-/** Converse's context panel shows from this width (keep in step with app.css). */
+/** Voice mode floats over Explore from this width, and a maximized Assistant shows what it touched beside the chat (shell.css). */
 const WIDE = "(min-width: 1100px)";
-/** A phone: the ask box sits at the top of every view (keep in step with app.css). */
-const PHONE = "(max-width: 760px)";
+/** A phone: no room for a pane, so the Assistant is a view (keep in step with shell.css). */
+const PHONE = "(max-width: 767px)";
 /** The time spine shows from this size; a phone, or a very low window, needs the room for the view. */
 const SPINE = "(min-width: 768px) and (min-height: 600px)";
-
-const PLACEHOLDER = "Ask, tell me what happened, or what to fix…";
 
 interface UnlockAsk {
   reason?: string;
@@ -76,12 +68,7 @@ export function App() {
   const [signedIn, setSignedIn] = useState(true);
   const [offline, setOffline] = useState(false);
   const [notice, setNotice] = useState("");
-  const [draft, setDraft] = useState("");
-  /** Photos picked for the next message (uploaded as soon as they're picked). */
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const photoInput = useRef<HTMLInputElement>(null);
-  const cameraInput = useRef<HTMLInputElement>(null);
-  const [placeholder, setPlaceholder] = useState<string | null>(null);
+  const drafts = useDrafts((err) => { if (err instanceof NotSignedIn) setSignedIn(false); });
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [unlockAsk, setUnlockAsk] = useState<UnlockAsk | null>(null);
   const [peek, setPeek] = useState<{ target: LinkTarget; label: string; n?: number } | null>(null);
@@ -91,8 +78,9 @@ export function App() {
   const [voiceError, setVoiceError] = useState("");
   const [aloud, setAloud] = useState<{ key: string; n: number } | null>(null);
   const listener = useRef(new Listener());
-  const thread = useRef<HTMLElement>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
+  /** The Assistant's composer, and "Jump or ask" in the top bar. */
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const askInput = useRef<HTMLTextAreaElement>(null);
   const autoOpened = useRef(new Set<string>());
   const [route, go] = useRoute();
   /** Picking the other end of a path from this topic. */
@@ -101,24 +89,20 @@ export function App() {
   const [remoteOrigin, setRemoteOrigin] = useState<string | null>(null);
   const [addDevice, setAddDevice] = useState(false);
   const [manageVaults, setManageVaults] = useState(false);
-  /** Wide Converse: what's opened in the context panel. */
+  /** A maximized Assistant: what's opened beside the chat. */
   const [aside, setAside] = useState<LinkTarget | null>(null);
-  /** The history (null until loaded), and whether its sheet is open. */
+  /** The history (null until loaded). */
   const [conversations, setConversations] = useState<ConversationInfo[] | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
   /** Made private here, before the history says so (a new conversation isn't listed until its first message). */
   const [madePrivate, setMadePrivate] = useState<Set<string>>(() => new Set());
   /** The daily check-in open in Today's side panel. */
   const [checkIn, setCheckIn] = useState<OpenCheckIn | null>(storedCheckIn);
-  /** A conversation on Today waiting for the user's answer: the ask box steps back to a pill. */
-  const waiting = useWaiting();
-  /** The ask box opened out of its pill (Ctrl K, /, a click). */
-  const [askOpen, setAskOpen] = useState(false);
-  /** Enter in the ask box while llacer waits: asking whether that was the answer. */
-  const [catching, setCatching] = useState(false);
   const wide = useMedia(WIDE);
   const phone = useMedia(PHONE);
   const roomForSpine = useMedia(SPINE);
+  const [pane, setPane] = usePane();
+  /** The Assistant is on screen. */
+  const assistantShown = phone ? route.view === "assistant" : pane.open;
 
   const refresh = useCallback(async () => {
     try {
@@ -138,8 +122,37 @@ export function App() {
     api.conversations().then((r) => setConversations(r.items), () => {});
   }, []);
 
-  const chat = useChat({ onSignedOut: () => setSignedIn(false), onTurnDone: () => { void refresh(); loadSuggestions(); loadConversations(); } });
+  const chat = useChat({
+    onSignedOut: () => setSignedIn(false), onTurnDone: () => { void refresh(); loadSuggestions(); loadConversations(); },
+    hidden: !assistantShown && !voiceOpen, keep: drafts.has,
+  });
   const { items, busy } = chat;
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
+  useEffect(() => { if (conversations) chat.sync(conversations); }, [conversations, chat.sync]);
+
+  /** Brings the Assistant up: opens its pane, or goes to it on a phone. `focus`: to type in it. */
+  const showAssistant = useCallback((focus = false) => {
+    if (phone) go({ view: "assistant" });
+    else setPane({ open: true });
+    if (!focus) return;
+    if (composer.current) composer.current.focus();
+    else requestAnimationFrame(() => composer.current?.focus()); // once it's there
+  }, [phone, go, setPane]);
+  // A phone's address for it, on a wide screen (a link, or the window got wider): the pane, beside Today.
+  useEffect(() => {
+    if (phone || route.view !== "assistant") return;
+    setPane({ open: true });
+    go({ view: "today" }, { replace: true });
+  }, [phone, route.view, go, setPane]);
+  // Going somewhere uncovers it.
+  const covered = !phone && pane.open && pane.maximized;
+  const lastRoute = useRef(route);
+  useEffect(() => {
+    if (lastRoute.current === route) return;
+    lastRoute.current = route;
+    if (covered) setPane({ maximized: false });
+  }, [route, covered, setPane]);
 
   // Locking or unlocking changes what the history can show: private titles, a private conversation's turns.
   const tier = ctx?.private_tier;
@@ -184,12 +197,9 @@ export function App() {
     if (isLocal) api.auth().then((a) => setRemoteOrigin(a.remote_origin ?? null), () => {});
   }, [isLocal]);
 
-  /** To the ask box, out of its pill if it's in one. */
-  const focusAsk = useCallback(() => {
-    setAskOpen(true);
-    input.current?.focus();
-  }, []);
-  // Ctrl K (⌘K on a Mac), or / when not typing, goes to the ask box, from any view.
+  // Ctrl K (⌘K on a Mac), or / when not typing, goes to "Jump or ask", from any view. Ctrl J hides
+  // the Assistant or brings it back, Ctrl T starts a chat, and Ctrl Tab goes to the next one (a
+  // browser keeps those two for its own tabs; the desktop app's menu has Ctrl T).
   // Ctrl (⌘) + = / + / − / 0 zooms the app, also while typing, as browser zoom does (#142).
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -202,8 +212,16 @@ export function App() {
       const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName));
       if (((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") || (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
         e.preventDefault();
-        focusAsk();
+        (askInput.current ?? composer.current)?.focus();
+        return;
       }
+      if (e.altKey || document.querySelector('[aria-modal="true"]')) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && e.key.toLowerCase() === "j") keys.current.toggle();
+      else if (mod && !e.shiftKey && e.key.toLowerCase() === "t" && !document.documentElement.classList.contains("desktop")) keys.current.newChat();
+      else if (e.ctrlKey && e.key === "Tab") keys.current.cycle(e.shiftKey ? -1 : 1);
+      else return;
+      e.preventDefault();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -241,17 +259,17 @@ export function App() {
   }
   /** Picked from the ask box's jump-to list: selected in the lens on screen, if Explore is. */
   function jumped(hit: SearchHit) {
-    setDraft("");
     const sel: Selection = { kind: hit.kind, id: hit.id };
     explore(route.view === "explore" ? selectIn(route, sel) : { view: "explore", sel });
   }
-  /** A chip in voice mode, or in Converse without room for the context panel: a peek (dates go to Explore). */
+  /** A chip in voice mode, or in the Assistant beside another view: a peek (dates go to Explore). */
   const peekChip = useCallback((target: LinkTarget, label: string) => {
     if (target.kind === "date") explore({ view: "explore", sel: { kind: "date", id: target.id } });
     else setPeek({ target, label });
   }, [explore]);
-  /** A chip in Converse on a wide screen opens in the context panel, beside the conversation. */
-  const sideBySide = wide && route.view === "converse";
+  /** A chip in a maximized Assistant opens beside the conversation; one beside Explore is selected there. */
+  const sideBySide = wide && covered;
+  const besideExplore = !phone && !covered && route.view === "explore";
   const openChip = useCallback((target: LinkTarget, label: string) => {
     if (floatingCall) {
       // A chip clicked during a floating call: selected in Explore (a history entry of its own), and the call goes on.
@@ -261,21 +279,9 @@ export function App() {
       go(r.view === "explore" ? selectIn(r, sel) : { view: "explore", sel });
       followedThisCall.current = false; // the next follow pushes, so Back still reaches this pick
     } else if (sideBySide) setAside(target);
+    else if (besideExplore) explore(selectIn(routeRef.current as ExploreRoute, { kind: target.kind, id: target.id }));
     else peekChip(target, label);
-  }, [floatingCall, sideBySide, peekChip, go]);
-
-  // Keep the newest message in view.
-  useLayoutEffect(() => {
-    thread.current?.scrollTo({ top: thread.current.scrollHeight });
-  }, [items]);
-
-  // Grow the composer with what's typed.
-  useLayoutEffect(() => {
-    const el = input.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
-  }, [draft]);
+  }, [floatingCall, sideBySide, besideExplore, peekChip, explore, go]);
 
   const lastReply = [...items].reverse().find((i): i is Reply => i.role === "llacer");
 
@@ -287,7 +293,7 @@ export function App() {
     }
   }, [lastReply?.waiting, lastReply?.key]);
 
-  // Spoken questions get spoken answers (in Converse; voice mode reads its own).
+  // Spoken questions get spoken answers (voice mode reads its own).
   const aloudReply = aloud ? items.find((i): i is Reply => i.role === "llacer" && i.key === aloud.key) : undefined;
   // Private vault data isn't read aloud unless the user allowed it (the reply is on screen anyway).
   const [readPrivate] = useReadPrivate();
@@ -296,24 +302,28 @@ export function App() {
 
   /** Sends a message: in the conversation showing, or (`fresh`) in a new one. */
   const sendText = useCallback(async (text: string, opts: { voice?: boolean; fresh?: boolean; photos?: string[] } = {}) => {
-    setPlaceholder(null);
+    drafts.setPlaceholder(chatRef.current.currentId, undefined);
     if (opts.fresh) setAside(null);
     const key = await chat.send(text, opts);
     if (key && opts.voice && canSpeak) setAloud({ key, n: 0 });
     return key;
-  }, [chat.send]);
+  }, [chat.send, drafts.setPlaceholder]);
+
+  /** llacer asks first: a new chat with its question, in the Assistant. */
+  const openWith = useCallback((opening: Opening) => {
+    setAside(null);
+    chat.openWith(opening);
+    showAssistant(true);
+  }, [chat.openWith, showAssistant]);
 
   /**
-   * An idea from the rail (or the empty conversation). llacer's question opens a new conversation
-   * as its own bubble; the ask box waits for the answer, which is the first thing sent.
+   * An idea from the empty chat. llacer's question opens a new conversation
+   * as its own bubble; the composer waits for the answer, which is the first thing sent.
    */
   const startIdea = useCallback((s: Suggestion) => {
     if (!s.ask) { void sendText(s.text, { fresh: true }); return; }
-    setAside(null);
-    chat.openWith({ ask: s.ask, context: s.text });
-    setPlaceholder("Your answer…");
-    input.current?.focus();
-  }, [chat.openWith, sendText]);
+    openWith({ ask: s.ask, context: s.text });
+  }, [openWith, sendText]);
 
   /**
    * "Interview me about these years", from an empty stretch of the Explore river: like an idea, a
@@ -322,15 +332,11 @@ export function App() {
   const interviewAbout = useCallback((from: number, to: number) => {
     const span = from === to ? `in ${from}` : `from ${from} to ${to}`;
     const range = from === to ? String(from) : `${from}–${to}`;
-    setAside(null);
-    chat.openWith({
+    openWith({
       ask: `Nothing's recorded ${span}. What was going on for you ${from === to ? "that year" : "then"}? Where were you living, and what filled your days?`,
       context: `The user tapped the empty stretch ${range} on the Explore river and asked to be interviewed about it. Follow the interview-me skill for this period only: ask for the outline first (home, work, who was around), then the big moments. Journal each answer with an honest occurred_precision. If they only fill part of it, add a gap to-do for the rest.`,
     });
-    setPlaceholder("Your answer…");
-    go({ view: "converse" });
-    input.current?.focus();
-  }, [chat.openWith, go]);
+  }, [openWith]);
 
   /**
    * The daily check-in (journal-today), from the journal nudge's indicator, its toast or Today's
@@ -408,68 +414,17 @@ export function App() {
     }, (err) => setNotice((err as Error).message));
   }, [ctx, isLocal]);
 
-  // Out of its pill, the ask box goes back once llacer waits on something else.
-  useEffect(() => {
-    setCatching(false);
-    if (document.activeElement !== input.current) setAskOpen(false);
-  }, [waiting]);
-  useEffect(() => { if (askOpen) input.current?.focus(); }, [askOpen]);
-  const pill = !!waiting && route.view !== "converse" && !askOpen && !draft && !attachments.length && !listening;
-
-  /** The ask box's text, sent as the answer llacer is waiting for. */
-  function replyThere() {
-    if (!waiting) return;
-    const text = draft.trim();
-    setDraft("");
-    setCatching(false);
-    setAskOpen(false);
-    waiting.focus();
-    waiting.send(text);
+  /** The composer's Enter. While llacer answers, the message waits its turn (a queued bubble). */
+  function submit() {
+    const { text, photos } = drafts.of(chat.currentId);
+    if (photos.some((a) => !a.id && !a.error)) return; // a photo is still uploading
+    const ids = photos.flatMap((a) => (a.id ? [a.id] : []));
+    if (!text.trim() && !ids.length) return;
+    drafts.clear(chat.currentId);
+    void sendText(text, { photos: ids });
   }
 
-  /** Enter in the ask box. Outside Converse a new conversation starts, in Converse. While a
-   *  conversation on Today waits for an answer, it asks first whether this is that answer (`asking`: it isn't). */
-  function submit(asking = false) {
-    if (attachments.some((a) => !a.id && !a.error)) return; // a photo is still uploading
-    const photos = attachments.flatMap((a) => (a.id ? [a.id] : []));
-    if (!draft.trim() && !photos.length) return; // while llacer answers, it waits its turn (a queued bubble)
-    if (waiting && route.view !== "converse" && !photos.length && !asking) {
-      if (catching) replyThere();
-      else setCatching(true);
-      return;
-    }
-    setCatching(false);
-    const text = draft;
-    setDraft("");
-    for (const a of attachments) URL.revokeObjectURL(a.preview);
-    setAttachments([]);
-    if (route.view === "converse") { void sendText(text, { photos }); return; }
-    go({ view: "converse" });
-    void sendText(text, { fresh: true, photos });
-  }
-
-  // --- Photos with a message: picked, pasted or dropped; shrunk and uploaded right away ------
-  function addPhotos(files: File[]) {
-    const room = MAX_PHOTOS - attachments.length;
-    if (room <= 0) return;
-    for (const file of files.slice(0, room)) {
-      const a: Attachment = { key: `${Date.now()}-${Math.random()}`, preview: URL.createObjectURL(file) };
-      setAttachments((xs) => [...xs, a]);
-      const set = (patch: Partial<Attachment>) => setAttachments((xs) => xs.map((x) => (x.key === a.key ? { ...x, ...patch } : x)));
-      uploadPhoto(file).then((r) => set({ id: r.id }), (err) => {
-        if (err instanceof NotSignedIn) setSignedIn(false);
-        set({ error: (err as Error).message });
-      });
-    }
-    input.current?.focus();
-  }
-  function dropPhoto(key: string) {
-    setAttachments((xs) => xs.filter((x) => { if (x.key === key) URL.revokeObjectURL(x.preview); return x.key !== key; }));
-  }
-  const uploading = attachments.some((a) => !a.id && !a.error);
-  const canSend = !!draft.trim() || attachments.some((a) => a.id);
-
-  // --- Talking in Converse: tap the orb to talk, or hold it for voice mode ------------------
+  // --- Talking: tap the composer's orb to talk, or hold it for voice mode ---------------------
   function listen() {
     const problem = listenProblem();
     if (problem) { setVoiceError(problem); return; }
@@ -489,7 +444,7 @@ export function App() {
     });
   }
   /**
-   * Voice mode, from the orb's long-press, the "◉ Voice mode" pill or the rail. A tap's
+   * Voice mode, from the orb's long-press or the header's wave button. A tap's
    * listening is dropped (nothing heard is sent) and reading aloud stops. On a wide screen the
    * call floats over Explore, so it goes there.
    */
@@ -505,6 +460,7 @@ export function App() {
     setVoiceOpen(true);
     if (wide) {
       setPeek(null);
+      setPane({ maximized: false });
       if (route.view !== "explore") go({ view: "explore" });
     }
   }
@@ -543,8 +499,8 @@ export function App() {
   const notifications = usePush(setNotice, !!ctx);
   // A pushed nudge that's over (journaled since) shouldn't stay in the phone's notifications.
   useEffect(() => { if (ctx) void closeStaleNudges(!!ctx.nudges?.some((n) => n.kind === "journal")).catch(() => {}); }, [ctx]);
-  // Shared to llacer from another app (Android's share sheet): its text and photos into the ask
-  // box. Looked for on every start, not only at /?share, in case a sign-in came in between.
+  // Shared to llacer from another app (Android's share sheet): its text and photos into the
+  // composer. Looked for on every start, not only at /?share, in case a sign-in came in between.
   const shareChecked = useRef(false);
   useEffect(() => {
     if (shareChecked.current || !ctx) return;
@@ -552,16 +508,27 @@ export function App() {
     if (new URLSearchParams(location.search).has("share")) history.replaceState(history.state, "", location.pathname);
     void takeShared().then((shared) => {
       if (!shared) return;
-      if (shared.text) setDraft((d) => (d ? `${d}\n${shared.text}` : shared.text));
-      if (shared.photos.length) addPhotos(shared.photos);
-      input.current?.focus();
+      const id = chatRef.current.currentId, typed = drafts.of(id).text;
+      if (shared.text) drafts.setText(id, typed ? `${typed}\n${shared.text}` : shared.text);
+      if (shared.photos.length) drafts.addPhotos(id, shared.photos);
+      showAssistant(true);
     }).catch((err) => setNotice((err as Error).message));
-  }, [ctx]);
+  }, [ctx]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** What the shortcuts do, as of this render. */
+  const keys = useRef({ toggle() {}, newChat() {}, cycle(_dir: 1 | -1) {} });
+  keys.current = {
+    toggle: () => {
+      if (phone) { if (!assistantShown) showAssistant(true); }
+      else if (pane.open) setPane({ open: false, maximized: false });
+      else showAssistant(true);
+    },
+    newChat,
+    cycle: (dir) => { setAside(null); chat.cycle(dir); showAssistant(true); },
+  };
   if (!signedIn) return <SignIn />;
   const engine = ctx?.engine;
   const isUnlocked = ctx?.private_tier === "unlocked";
-  const showSuggestions = !busy && suggestions.length > 0;
-  const transcript = listening ? heard || "Listening…" : voiceError || (busy && lastReply?.status) || "";
+  const transcript = listening ? heard || "Listening…" : voiceError;
   const journalNudge = ctx?.nudges?.find((n) => n.kind === "journal");
   const nudgeUi = journalNudge && (
     <button type="button" className="lockchip nudge" onClick={journalToday}
@@ -569,85 +536,27 @@ export function App() {
       ✎ <span className="wide-only">journal · </span>{journalNudge.since ? ago(journalNudge.since) : "now"}
     </button>
   );
-  /**
-   * The transcript line and the ask box: in Converse's column on Converse, at the foot of Today's
-   * journal and of Explore's canvas, centered under the other views at the same width, and at the top of every view on a phone.
-   */
-  const dock = voiceOpen ? null : (
-    <div className="dock" onBlur={(e) => { if (!draft.trim() && !e.currentTarget.contains(e.relatedTarget as Node | null)) setAskOpen(false); }}>
-      {(route.view === "converse" || transcript) && (
-        <div className="transcript-row">
-          <div className={`transcript${listening ? " live" : ""}`} aria-live="polite">{transcript}</div>
-          {canListen && route.view === "converse" && (
-            <button type="button" className="pill-btn" title="Talk hands-free (or hold the orb)" onClick={openVoice}>
-              ◉ Voice mode
-            </button>
-          )}
-        </div>
-      )}
-      {catching && waiting && (
-        <div className="ask-catch" role="alert">
-          <span>llacer is waiting for your answer in <b>{waiting.title}</b>. Is this it?</span>
-          <button type="button" className="btn-primary" onClick={replyThere}>Reply there <span className="kbd">Enter</span></button>
-          <button type="button" className="btn-ghost" onClick={() => submit(true)}>Ask separately</button>
-        </div>
-      )}
-      {pill ? (
-        <button type="button" className="ask-pill" onClick={() => setAskOpen(true)} title="Ask llacer something else, or jump to a person, place, entry or date (Ctrl K)">
-          <span aria-hidden="true">⌕</span> Ask or jump <span className="kbd">/</span>
-        </button>
-      ) : (
-      <Omnibox value={draft} onChange={(v) => { setDraft(v); setCatching(false); }} onAsk={() => submit()} onJump={jumped} inputRef={input}
-        below={phone} placeholder={placeholder ?? (route.view === "converse" ? PLACEHOLDER : "Ask, or jump to a person, place, entry or date…")}
-        onUnlock={() => setUnlockAsk({})} onFiles={addPhotos}
-        attached={attachments.length > 0 && (
-          <ul className="attached" aria-label="Photos to send">
-            {attachments.map((a) => (
-              <li key={a.key} className={a.error ? "failed" : a.id ? "" : "uploading"} title={a.error}>
-                <img src={a.preview} alt="" />
-                {a.error && <span className="why">✗</span>}
-                <button type="button" aria-label="Remove photo" onClick={() => dropPhoto(a.key)}>×</button>
-              </li>
-            ))}
-            {attachments.some((a) => a.error) && <li className="fine">{attachments.find((a) => a.error)!.error}</li>}
-          </ul>
-        )}>
-        <input ref={photoInput} type="file" accept="image/*" multiple hidden
-          onChange={(e) => { addPhotos(imageFiles(e.target.files)); e.target.value = ""; }} />
-        {/* On a phone: straight to the camera, for a plate or a label, besides picking from the gallery. */}
-        <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden
-          onChange={(e) => { addPhotos(imageFiles(e.target.files)); e.target.value = ""; }} />
-        {phone && (
-          <button type="button" className="attach" aria-label="Take a photo (a label or a plate)" title="Take a photo: a nutrition label or a plate of food"
-            disabled={attachments.length >= MAX_PHOTOS} onClick={() => cameraInput.current?.click()}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>
-          </button>
-        )}
-        <button type="button" className="attach" aria-label="Add a photo (a label or a plate)" title="Add a photo: a nutrition label or a plate of food"
-          disabled={attachments.length >= MAX_PHOTOS} onClick={() => photoInput.current?.click()}>
-          {phone
-            ? <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="1.5" /><circle cx="9" cy="10" r="1.6" /><path d="M5 17l5-4.5 3.5 3 2.5-2 3 3.5" /></svg>
-            : <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>}
-        </button>
-        {canSend || uploading
-          ? <button className="send" disabled={uploading} aria-label={uploading ? "Uploading the photo" : busy ? "Send when llacer is done" : "Send"} title={uploading ? "Uploading the photo…" : busy ? "Goes as soon as llacer finishes this answer" : undefined}>Send</button>
-          : <Orb state={orbState} title={canListen ? undefined : listenProblem() ?? undefined}
-              onTap={tapOrb} onLongPress={openVoice} />}
-      </Omnibox>
-      )}
-    </div>
-  );
-
-  function newConversation() { chat.newConversation(); setAside(null); setPlaceholder(null); }
   function newChat() {
-    newConversation();
-    go({ view: "converse" });
-    requestAnimationFrame(focusAsk); // the ask box moves with the view
+    chat.newConversation();
+    setAside(null);
+    showAssistant(true);
+  }
+  function openChat(id: string) {
+    if (id !== chat.currentId) setAside(null);
+    if (checkIn?.id === id) closeCheckIn(); // it carries on here, not in both places
+    chat.open(id);
+    showAssistant();
+  }
+  /** Asked outside the Assistant: in the chat that's open there, or (`fresh`) a new one. */
+  function askThere(text: string, opts: { fresh?: boolean; photos?: string[] } = {}) {
+    void sendText(text, opts);
+    showAssistant();
   }
   const convList: ConversationListProps = {
     items: conversations, currentId: chat.currentId, busyIds: chat.busyIds, unseenIds: chat.unseenIds,
-    onOpen: (id) => { if (id !== chat.currentId) { setAside(null); setPlaceholder(null); } chat.open(id); go({ view: "converse" }); },
+    onOpen: openChat,
     onArchive: (id, archived) => {
+      if (archived) chat.close(id);
       setConversations((all) => all?.map((c) => (c.id === id ? { ...c, archived: archived || undefined } : c)) ?? all);
       api.archiveConversation(id, archived).catch((err) => setNotice(err.message)).finally(loadConversations);
     },
@@ -664,12 +573,6 @@ export function App() {
       setNotice(err.message);
     });
   }
-  const current = chat.current;
-  const title = conversations?.find((c) => c.id === chat.currentId);
-  /** The latest reply's time: from this thread, or the history's (older turns didn't keep one). */
-  const lastSent = items.reduce<string | undefined>((at, m) => (m.role === "llacer" && m.sent && (!at || m.sent > at) ? m.sent : at), undefined)
-    ?? (title && title.turns > 0 && !busy ? title.updated : undefined);
-  const currentPrivate = !!title?.private || madePrivate.has(chat.currentId);
   const recordActions: RecordActions = {
     open: (s) => setAside(s),
     pathFrom: (slug) => setSearch({ pathFrom: slug }),
@@ -679,119 +582,72 @@ export function App() {
   /** The vaults read changed (picker, default vault, registry): reload what depends on them. */
   const vaultsChanged = () => { void refresh(); loadSuggestions(); };
 
+  const askBox = (
+    <AskBox inputRef={askInput} hint={phone ? undefined : `${MOD} K`} onAsk={(text) => askThere(text)} onJump={jumped} onUnlock={() => setUnlockAsk({})} />
+  );
+  const chatId = chat.currentId;
+  const assistant = (
+    <Assistant chat={chat} history={convList} onRefreshHistory={loadConversations} madePrivate={madePrivate}
+      phone={phone} maximized={pane.maximized} onMaximize={(maximized) => setPane({ maximized })} onHide={() => setPane({ open: false, maximized: false })} onNew={newChat}
+      onVoice={openVoice} orb={{ state: orbState, title: canListen ? undefined : listenProblem() ?? undefined, onTap: tapOrb }} transcript={transcript} listening={listening}
+      draft={drafts.of(chatId)} onDraft={(text) => drafts.setText(chatId, text)} onSend={submit}
+      onFiles={(files) => drafts.addPhotos(chatId, files)} onDropPhoto={(key) => drafts.dropPhoto(chatId, key)} inputRef={composer}
+      suggestions={suggestions} onSuggestion={startIdea} unlockedNow={isUnlocked} onUnlock={(reason) => setUnlockAsk({ reason })}
+      banner={engine && !engine.ok && !offline && (engine.api
+        ? <div className="banner off" role="status">⚠ Claude Code isn't available: {engine.reason} llacer can use API credits instead ({engine.api.model}); it asks first, in each conversation.</div>
+        : <div className="banner off" role="status">⚠ Claude isn't available: {engine.reason}</div>
+      )}
+      aside={sideBySide && (
+        <ConversationContext items={items} open={aside} reloadKey={reloadKey} actions={recordActions}
+          onBack={() => setAside(null)} onExplore={(t) => explore({ view: "explore", sel: { kind: t.kind, id: t.id } })} />
+      )}
+      message={{
+        onJournal: (text) => void sendText(`Journal this: ${text}`, { fresh: true }),
+        onSave: (_r, message) => void sendText(message ?? "save"),
+        onChange: () => { drafts.setPlaceholder(chatId, "What should change?"); composer.current?.focus(); },
+        onUnlock: (r) => setUnlockAsk(r.waiting
+          ? { reason: "llacer asked to read your private data to answer this." } // the waiting tool carries on by itself
+          : { reason: "Private entries weren't included in this answer. Unlocking lets llacer check again.", then: recheck(r) }),
+        onRecheck: (r) => recheck(r)(),
+        onReadAloud: canSpeak ? (r) => setAloud((a) => ({ key: r.key, n: (a?.n ?? 0) + 1 })) : undefined,
+      }} />
+  );
+
   return (
     <VaultsProvider ctx={ctx}>
     <RefsProvider onOpen={openChip}>
       <Shell view={route.view}
         top={(
-          <TopBar route={route} go={go} onJump={focusAsk}>
+          <TopBar route={route} go={go} covered={covered} onUncover={() => setPane({ maximized: false })}
+            assistant={phone ? { unseen: chat.unseenIds.length > 0 } : undefined} ask={!phone && askBox}>
             <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={isLocal && (ctx?.vaults?.length ?? 0) > 0 ? () => setManageVaults(true) : undefined} />
             {nudgeUi}
             <LockButton ctx={ctx} onToggle={() => void toggleLock()} />
             <SettingsMenu update={ctx?.update} onOpen={setSettings} notifications={notifications}
               onAddDevice={isLocal && remoteOrigin ? () => setAddDevice(true) : undefined}
               onSignOut={ctx?.access.where === "remote" ? () => void signOut() : undefined} passkey={ctx?.access.where === "remote" ? ctx.access.passkey : undefined} />
+            {!phone && (
+              <button type="button" className="bar-btn pane-toggle" onClick={keys.current.toggle} aria-pressed={pane.open} aria-label="Assistant pane"
+                title={`${pane.open ? "Hide" : "Show"} the assistant (${MOD} J)`}><PaneIcon /></button>
+            )}
           </TopBar>
         )}
-        above={phone && dock}
-        foot={!phone && route.view !== "converse" && route.view !== "today" && route.view !== "explore" && dock}
+        above={(
+          <>
+            {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is the PC on and <code>llacer serve</code> running? Away from home, check the VPN is connected.</div>}
+            {notice && <div className="banner err" role="alert">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
+            {phone && route.view !== "assistant" && askBox}
+          </>
+        )}
+        pane={!phone && pane.open && assistant} paneWidth={pane.width} maximized={pane.maximized} onPaneWidth={(width) => setPane({ width })}
+        strip={!phone && <AssistantStrip chats={chat.tabs.length} unseen={chat.unseenIds.length > 0} busy={chat.busyIds.length > 0} onShow={() => showAssistant(true)} />}
         spine={roomForSpine && <Spine reloadKey={reloadKey} route={route} go={go} />}>
-      <div className="app">
-        <ConverseRail ctx={ctx} suggestions={suggestions} showIdeas={items.length > 0} busy={busy}
-          history={convList} onNew={newConversation}
-          onSuggestion={startIdea} onSearch={() => input.current?.focus()}
-          onVoice={canListen ? openVoice : undefined} />
-        <div className="conv-main">
-        <div className="conv-bar">
-          <button type="button" className="pill-btn conv-history-btn" onClick={() => { loadConversations(); setHistoryOpen(true); }} title="Conversations">
-            ☰ <span className="wide-only">Conversations</span>
-            {chat.busyIds.some((id) => id !== chat.currentId) && <span className="conv-dot live" title="llacer is answering in another conversation" />}
-            {chat.unseenIds.length > 0 && <span className="conv-dot" title="A new reply in another conversation" />}
-          </button>
-          <span className="conv-bar-title">
-            {title && (title.title ?? (title.private ? "Private conversation" : ""))}
-          </span>
-          {currentPrivate
-            ? <span className="lockchip conv-private" title="This conversation's history is encrypted; reading it later needs an unlock">◌ <span className="wide-only">Private</span></span>
-            : convList.onMakePrivate && (
-              <button type="button" className="pill-btn" onClick={() => makePrivate(chat.currentId)}
-                title="Keep this conversation encrypted: what's been said and everything after. Reading it later needs an unlock. It can't be made public again.">
-                ◌ <span className="wide-only">Make private</span>
-              </button>
-            )}
-          {(items.length > 0 || current.state !== "new") && (
-            <button type="button" className="pill-btn" onClick={newConversation} title="New conversation">+ <span className="wide-only">New conversation</span></button>
-          )}
-        </div>
-        {title && (
-          <div className="conv-times">
-            Started <time dateTime={title.created}>{when(title.created)}</time>
-            {lastSent && <> · Last reply <time dateTime={lastSent}>{when(lastSent)}</time></>}
-          </div>
-        )}
-
-        {offline && <div className="banner off" role="alert">⚠ Can't reach llacer. Is the PC on and <code>llacer serve</code> running? Away from home, check the VPN is connected.</div>}
-        {notice && <div className="banner err" role="alert">{notice} <button type="button" className="linkbtn" onClick={() => setNotice("")}>Dismiss</button></div>}
-        {engine && !engine.ok && !offline && (engine.api
-          ? <div className="banner off" role="status">⚠ Claude Code isn't available: {engine.reason} llacer can use API credits instead ({engine.api.model}); it asks first, in each conversation.</div>
-          : <div className="banner off" role="status">⚠ Claude isn't available: {engine.reason}</div>
-        )}
-
-        <main className="thread" ref={thread}>
-          {current.state === "loading" && items.length === 0 && <div className="empty"><p className="fine">Opening the conversation…</p></div>}
-          {current.sealed !== undefined && current.state !== "locked" && (
-            <div className="banner lock">◌ The vault locked, so this private conversation is hidden. <button type="button" className="linkbtn" onClick={() => setUnlockAsk({ reason: "This conversation is private; unlocking shows it again." })}>Unlock</button> to see it.{items.length > 0 && " What's said meanwhile shows below."}</div>
-          )}
-          {current.state === "locked" && (
-            <div className="banner lock">◌ This conversation is private. <button type="button" className="linkbtn" onClick={() => setUnlockAsk({ reason: "This conversation touched private data, so it's kept encrypted." })}>Unlock</button> to read it.</div>
-          )}
-          {current.state === "error" && (
-            <div className="banner err" role="alert">{current.error} <button type="button" className="linkbtn" onClick={() => chat.open(chat.currentId)}>Try again</button></div>
-          )}
-          {items.length === 0 && current.state === "new" && (
-            <div className="empty">
-              <h1>What's on your mind?</h1>
-              <p>Ask a question, tell me what happened, or tell me what to fix.</p>
-              <p className="fine">{ctx ? `${ctx.counts.entries} entries · ${ctx.counts.topics} topics` : " "}</p>
-            </div>
-          )}
-          {items.map((m) => (
-            <Message key={m.key} item={m} last={m === lastReply} busy={busy} unlockedNow={isUnlocked}
-              onJournal={(text) => void sendText(`Journal this: ${text}`, { fresh: true })}
-              onSave={(_r, message) => void sendText(message ?? "save")} onCardChanges={chat.noteCard} wasPublic={chat.cardPublic}
-              onChange={() => { setPlaceholder("What should change?"); input.current?.focus(); }}
-              onUnlock={(r) => setUnlockAsk(r.waiting
-                ? { reason: "llacer asked to read your private data to answer this." } // the waiting tool carries on by itself
-                : { reason: "Private entries weren't included in this answer. Unlocking lets llacer check again.", then: recheck(r) })}
-              onRecheck={(r) => recheck(r)()}
-              onApproval={(r, yes) => void chat.answerApproval(r, yes)}
-              onUnqueue={chat.unqueue}
-              onReadAloud={canSpeak ? (r) => setAloud((a) => ({ key: r.key, n: (a?.n ?? 0) + 1 })) : undefined} />
-          ))}
-        </main>
-
-        {showSuggestions && (
-          <div className={`suggest${items.length === 0 ? " big" : ""}`} aria-label="Suggestions">
-            {suggestions.map((s, i) => (
-              <button key={i} type="button" onClick={() => startIdea(s)}>
-                <small>{s.label}</small>{s.title}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {!phone && route.view === "converse" && dock}
-        </div>
-        {sideBySide && (
-          <ConverseContext items={items} open={aside} reloadKey={reloadKey} actions={recordActions}
-            onBack={() => setAside(null)} onExplore={(t) => explore({ view: "explore", sel: { kind: t.kind, id: t.id } })} />
-        )}
-      </div>
+      {phone && route.view === "assistant" && assistant}
       {route.view === "today" && (
         <Today date={route.date} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} onCheckIn={journalToday} onDiscuss={discuss}
           checkIn={checkIn} onCloseCheckIn={closeCheckIn} onTurnDone={() => { void refresh(); loadConversations(); }}
-          onConverse={(id) => { setAside(null); setPlaceholder(null); chat.open(id); closeCheckIn(); go({ view: "converse" }); }}
-          unlocked={isUnlocked} onSignedOut={() => setSignedIn(false)} dock={phone ? undefined : dock}
+          onAssistant={openChat}
+          unlocked={isUnlocked} onSignedOut={() => setSignedIn(false)}
           onUnlock={() => setUnlockAsk({ reason: "Today leaves private entries out while they're locked." })} />
       )}
       {route.view === "projects" && (
@@ -799,10 +655,10 @@ export function App() {
       )}
       {route.view === "health" && (
         <Health tab={route.tab} date={route.date} food={route.food} range={route.range} go={go} reloadKey={reloadKey}
-          onAsk={(text, photos) => { go({ view: "converse" }); void sendText(text, { fresh: true, photos }); }} />
+          onAsk={(text, photos) => askThere(text, { fresh: true, photos })} />
       )}
       {route.view === "explore" && (
-        <Explore route={route} go={go} reloadKey={reloadKey} dock={phone ? undefined : dock}
+        <Explore route={route} go={go} reloadKey={reloadKey}
           onPathFrom={(slug) => setSearch({ pathFrom: slug })}
           onInterview={interviewAbout}
           onUnlock={() => setUnlockAsk({ reason: "Explore leaves private entries out while they're locked." })} />
@@ -823,7 +679,6 @@ export function App() {
         <SearchPalette title="Path to… (a person, place or other topic)" topicsOnly
           onPick={picked} onClose={() => setSearch(null)} onUnlock={() => { setSearch(null); setUnlockAsk({}); }} />
       )}
-      {historyOpen && <ConversationsSheet {...convList} onNew={newConversation} onClose={() => setHistoryOpen(false)} />}
       {addDevice && remoteOrigin && <AddDeviceDialog origin={remoteOrigin} onClose={() => setAddDevice(false)} />}
       {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} vaults={ctx?.vaults} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} onProgress={() => void refresh()} />}
       {settings && <SettingsDialog tab={settings} onTab={setSettings} engine={engine} onClose={() => { setSettings(null); void refresh(); }} />}

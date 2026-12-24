@@ -1,4 +1,4 @@
-// Converse's history: every conversation's turns, on disk in the app folder, so the list survives
+// The Assistant's history: every conversation's turns, on disk in the app folder, so the list survives
 // a restart and is the same on the PC and a phone. A conversation that touched private data (a
 // tool ran while unlocked, or wrote something private) is encrypted to the vault's key from then
 // on, its earlier turns and title included: it's listed by date, and reading it needs an unlock.

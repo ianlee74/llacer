@@ -128,6 +128,9 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   applied without your yes. The Health view's **Goals** tab shows them, the "day so far" line
   counts toward them, and the evening check-in adds a tip when you're short. See
   [docs/health-tracking.md](docs/health-tracking.md).
+- **The Assistant.** The web app's chat is a pane beside every view: drag its edge, hide it (Ctrl J) or
+  let it fill the window. Each chat is a tab, and a few can answer at once. Its clock lists earlier
+  ones, archived too.
 - **Web look-ups.** Ask in the web app's chat ("is the ferry strike over?") and llacer searches the
   web, links its sources, and says what came from the web and what from your vault. It also looks
   things up on its own when an answer needs current facts. Nothing it finds is saved unless you say

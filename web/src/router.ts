@@ -2,7 +2,8 @@
 // lands in the same place. `llacer serve` answers every path without a file extension, and
 // anything under /explore/, with index.html.
 //
-//   /                          Converse
+//   /                          Today
+//   /assistant                 the Assistant, on a phone (on a wide screen it's a pane beside every view)
 //   /explore                   Explore: the river
 //   /explore/river[/<year>]    the river, a year opened
 //   /explore/timeline          the zoomable timeline (?z=decades|years|months|days&at=<date>
@@ -50,7 +51,7 @@ export type HealthTab = "day" | "trends" | "foods" | "goals" | "plan";
 export const HEALTH_RANGES = [7, 30, 90, 365] as const;
 
 export type Route =
-  | { view: "converse" }
+  | { view: "assistant" }
   | { view: "today"; date?: string }
   | { view: "projects"; project?: string; tab?: WorkTab; week?: string }
   | { view: "health"; tab?: HealthTab; date?: string; food?: string; range?: number }
@@ -88,7 +89,8 @@ export function parseRoute(pathname: string, search = ""): Route {
     if (tab === "plan") return { view: "health", tab: "plan" };
     return { view: "health" };
   }
-  if (parts[0] !== "explore") return { view: "converse" };
+  if (parts[0] === "assistant") return { view: "assistant" };
+  if (parts[0] !== "explore") return { view: "today" };
   const q = new URLSearchParams(search);
   const lensQ = q.get("lens") as Lens | null;
   const lens = lensQ && LENSES.includes(lensQ) ? lensQ : undefined;
@@ -137,7 +139,7 @@ export function selectIn(r: ExploreRoute, sel: Selection): ExploreRoute {
 }
 
 export function formatRoute(r: Route): string {
-  if (r.view === "converse") return "/";
+  if (r.view === "assistant") return "/assistant";
   if (r.view === "today") return r.date ? `/today/${r.date}` : "/today";
   if (r.view === "projects") {
     if (!r.project) return "/projects";

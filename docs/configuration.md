@@ -103,7 +103,7 @@ tags and index.
   together; the others are asked for by name.
 - **The Today and Projects views** show the day's journal, projects, drafts and to-dos from every vault read, each with
   its vault's dot. Something new goes to its project's vault (a new project to the vault picked
-  beside its name); a draft given a project in another vault moves there. **Converse's
+  beside its name); a draft given a project in another vault moves there. **The Assistant's
   suggestions** come from the default vault's agenda plus the other vaults' to-dos, and **the
   journal nudge** watches the default vault.
 - **On another computer:** a vault can be one that another computer's llacer serves (below).

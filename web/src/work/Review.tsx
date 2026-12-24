@@ -69,7 +69,7 @@ export function DraftReview({ draft, seed, unlockedNow, onUnlock, onSaved, onBac
   unlockedNow: boolean; onUnlock(): void;
   /** llacer saved the entry: the review is over. */
   onSaved(entry: VaultRef): void;
-  /** Back to writing the draft (the conversation stays in Converse's history, archived). */
+  /** Back to writing the draft (the conversation stays in the Assistant's history, archived). */
   onBack(): void;
   onSignedOut?: () => void;
 }) {

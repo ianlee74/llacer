@@ -1,4 +1,4 @@
-// What Claude is told in Converse, and which llacer tools it may use there.
+// What Claude is told in the Assistant's chats, and which llacer tools it may use there.
 // The policy is enforced twice: by the /mcp endpoint (src/server/mcp-http.ts), which only
 // registers the allowed tools, and by the engine (e.g. Claude Code's --allowedTools).
 import { readFileSync } from "node:fs";

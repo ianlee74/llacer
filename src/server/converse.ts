@@ -1,4 +1,4 @@
-// Read-only helpers behind the Converse view: suggested prompts, and what `llacer:` links in
+// Read-only helpers behind the Assistant: suggested prompts, and what `llacer:` links in
 // a reply point to (for citation chips). None of this calls the model.
 import type { LocalVault } from "../core/vault.ts";
 import type { MemberVault, VaultReader } from "../core/union.ts";

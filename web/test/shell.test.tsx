@@ -11,6 +11,7 @@ import { barsOf, monthsPerBar, periodOf, Spine, spineJump } from "../src/Spine.t
 import { LockButton, SettingsMenu, TopBar } from "../src/TopBar.tsx";
 import { Shell } from "../src/Shell.tsx";
 import { Timeline } from "../src/Timeline.tsx";
+import { DEFAULT_WIDTH, MIN_WIDTH } from "../src/pane.ts";
 import { parseRoute, type Route } from "../src/router.ts";
 import { KEY, setChoice } from "../src/theme.ts";
 
@@ -28,16 +29,34 @@ const spine = (...years: SpineYear[]): SpineResponse => ({ years, hidden_private
 describe("TopBar", () => {
   it("marks the view showing, and goes to the others", () => {
     const go = vi.fn();
-    render(<TopBar route={{ view: "health", date: "2026-02-03" }} go={go} onJump={() => {}} />);
+    render(<TopBar route={{ view: "health", date: "2026-02-03" }} go={go} />);
     const tab = (name: string) => screen.getByRole("button", { name });
     expect(tab("Health").getAttribute("aria-current")).toBe("page");
     expect(tab("Today").getAttribute("aria-current")).toBeNull();
     fireEvent.click(tab("Health"));
     expect(go).not.toHaveBeenCalled(); // it would lose the day
-    for (const [name, view] of [["Today", "today"], ["Explore", "explore"], ["Projects", "projects"], ["Converse", "converse"]]) {
+    for (const [name, view] of [["Today", "today"], ["Explore", "explore"], ["Projects", "projects"]]) {
       fireEvent.click(tab(name));
       expect(go).toHaveBeenLastCalledWith({ view });
     }
+    expect(screen.queryByRole("button", { name: /Assistant/ })).toBeNull(); // it's a pane, not a view
+  });
+
+  it("on a phone the Assistant is a view, with a dot for an answer not seen", () => {
+    const go = vi.fn();
+    render(<TopBar route={{ view: "today" }} go={go} assistant={{ unseen: true }} />);
+    fireEvent.click(screen.getByRole("button", { name: /Assistant.*New reply/ }));
+    expect(go).toHaveBeenCalledWith({ view: "assistant" });
+  });
+
+  it("under a maximized Assistant no view is showing, and its tab brings it back", () => {
+    const go = vi.fn(), onUncover = vi.fn();
+    render(<TopBar route={{ view: "health", date: "2026-02-03" }} go={go} covered onUncover={onUncover} />);
+    const tab = screen.getByRole("button", { name: "Health" });
+    expect(tab.getAttribute("aria-current")).toBeNull();
+    fireEvent.click(tab);
+    expect(onUncover).toHaveBeenCalled();
+    expect(go).not.toHaveBeenCalled();
   });
 
   it("the lock says which way it goes, and isn't there without a private tier", () => {
@@ -162,5 +181,38 @@ describe("Shell", () => {
     expect(container.querySelector(".shell-body > .shell-main")!.textContent).toBe("View");
     rerender(<Shell view="today" top={<header />}><p>View</p></Shell>);
     expect(container.querySelector(".shell-pane")).toBeNull();
+  });
+
+  it("puts the strip in a hidden pane's place, and keeps the view under a maximized one", () => {
+    const { container, rerender } = render(<Shell view="today" top={<header />} strip={<p>Strip</p>}><p>View</p></Shell>);
+    expect(screen.getByText("Strip")).toBeTruthy();
+    rerender(<Shell view="today" top={<header />} strip={<p>Strip</p>} pane={<p>Assistant</p>} maximized onPaneWidth={() => {}}><p>View</p></Shell>);
+    expect(screen.queryByText("Strip")).toBeNull();
+    expect(screen.getByText("View")).toBeTruthy();
+    expect(container.querySelector(".shell-body")!.className).toContain("maximized");
+    expect(screen.queryByRole("separator")).toBeNull(); // nothing to resize
+  });
+
+  it("drags the pane's edge between its narrowest and half the window, and says so once, at the end", () => {
+    const onPaneWidth = vi.fn();
+    const { container } = render(<Shell view="today" top={<header />} pane={<p>Assistant</p>} paneWidth={400} onPaneWidth={onPaneWidth}><p>View</p></Shell>);
+    const edge = screen.getByRole("separator", { name: "Resize the assistant" });
+    const drag = (to: number) => {
+      fireEvent.pointerDown(edge, { button: 0, clientX: 560 });
+      fireEvent.pointerMove(edge, { clientX: to });
+    };
+    drag(520);
+    expect(container.querySelector<HTMLElement>(".shell-body")!.style.getPropertyValue("--pane-w")).toBe("440px");
+    expect(onPaneWidth).not.toHaveBeenCalled();
+    fireEvent.pointerUp(edge);
+    expect(onPaneWidth.mock.calls).toEqual([[440]]);
+    drag(20); fireEvent.pointerUp(edge);
+    expect(onPaneWidth).toHaveBeenLastCalledWith(WIDTH / 2);
+    drag(900); fireEvent.pointerUp(edge);
+    expect(onPaneWidth).toHaveBeenLastCalledWith(MIN_WIDTH);
+    fireEvent.keyDown(edge, { key: "ArrowLeft" });
+    expect(onPaneWidth).toHaveBeenLastCalledWith(424);
+    fireEvent.doubleClick(edge);
+    expect(onPaneWidth).toHaveBeenLastCalledWith(DEFAULT_WIDTH);
   });
 });
