@@ -12,7 +12,7 @@ import type { Engine, EngineJob } from "./engine.ts";
 
 export interface RouterOptions {
   claudeCode: Engine;
-  /** Only when ANTHROPIC_API_KEY is set. */
+  /** Used only while it has a key. */
   api?: ApiEngine;
 }
 
@@ -55,6 +55,11 @@ export class EngineRouter implements Engine {
   close(conversation: string): void {
     this.claudeCode.close(conversation);
     this.api?.close(conversation);
+  }
+
+  reload(): void {
+    this.claudeCode.reload?.();
+    this.api?.reload();
   }
 
   stop(): void {

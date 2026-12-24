@@ -5,6 +5,7 @@ import { VaultSet } from "../core/vaults.ts";
 import { ClaudeCodeEngine, claudeSettings } from "../agent/claude-code.ts";
 import { ApiEngine, apiSettings } from "../agent/api.ts";
 import { webSettings } from "../agent/prompts.ts";
+import { readApiKey } from "../core/api-key.ts";
 import { EngineRouter } from "../agent/router.ts";
 import { Worker, type WorkerOptions } from "../agent/worker.ts";
 import { LlacerServer, browserToken, type ServerInfo } from "./server.ts";
@@ -13,6 +14,7 @@ import { Calendar } from "./calendar.ts";
 import { JournalNudge, journalNudgeHours, windowsToasts, type Notifier } from "./nudges.ts";
 import { PushService, allNotifiers } from "./push.ts";
 import { listPasskeys } from "./auth.ts";
+import { Updates } from "./updates.ts";
 import { androidFingerprints } from "./android.ts";
 import { logFormat, logger, type LogFormat } from "./log.ts";
 
@@ -33,6 +35,8 @@ export interface ServeOptions {
    * Windows). `openUrl` is the page a click should open.
    */
   notifier?: (openUrl: () => string) => Notifier | null;
+  /** This copy's version, and how it updates (the desktop app's). Default: a copy run from source. */
+  updates?: Updates;
   /** Where log lines go (default stdout). */
   write?: (line: string) => void;
 }
@@ -69,7 +73,7 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
   const nudge = nudgeHours ? new JournalNudge(v, { hours: nudgeHours, notifier, log }) : null;
   // Calendar events among the reminders: off unless calendar_ics / LLACER_CALENDAR_ICS is set.
   const calendar = Calendar.fromConfig({ log: (msg) => log(msg, { level: "warn" }) });
-  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push, androidFingerprints: androidFingerprints(), calendar });
+  const server = new LlacerServer(vaults, { browserToken: await browserToken(opts.newToken), remote, log, mapTiles: tiles, nudge, linkListen: lan, push, androidFingerprints: androidFingerprints(), calendar, updates: opts.updates, claudeModel: opts.model });
   try {
     await server.start(opts.port ?? (Number(process.env.PORT) || 4823));
   } catch (err) {
@@ -93,9 +97,12 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
   for (const [id, why] of vaults.problems) log(`llacer: vault "${id}" isn't available: ${why}`, { level: "warn" });
   const worker = opts.noWorker ? null : startWorker({ url: server.origin, worker_token: server.workerToken, pid: process.pid }, format, opts);
 
+  server.onAiChanged = () => void worker?.reload().catch((err) => log(`Couldn't apply the AI settings: ${err.message}`, { level: "warn" }));
+
   let stopped: Promise<void> | undefined;
   const stop = () => stopped ??= (async () => {
     worker?.stop();
+    server.updates.stop();
     await nudge?.stop();
     await server.stop();
     vaults.close();
@@ -105,7 +112,7 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
 
 /**
  * A worker running chat turns with Claude Code (the user's subscription), falling back to the
- * Claude API when ANTHROPIC_API_KEY is set, Claude Code isn't available and the user says yes.
+ * Claude API when there is a key (ANTHROPIC_API_KEY, or Settings → AI), Claude Code isn't available and the user says yes.
  */
 export function startWorker(info: ServerInfo, format: LogFormat, opts: Pick<ServeOptions, "claude" | "model" | "write"> = {}, locate?: WorkerOptions["locate"]): Worker {
   let worker: Worker | undefined = undefined;
@@ -113,8 +120,8 @@ export function startWorker(info: ServerInfo, format: LogFormat, opts: Pick<Serv
   const log = (msg: string) => out(format === "json" ? msg : `[worker] ${msg}`);
   const onClose = (conversation: string) => worker?.conversationClosed(conversation);
   const claudeCode = new ClaudeCodeEngine({ claude: opts.claude, model: opts.model, onClose, log });
-  const api = process.env.ANTHROPIC_API_KEY?.trim() ? new ApiEngine({ onClose, log }) : undefined;
-  if (api) log(`API fallback ready (${api.model}, effort ${api.effort}); used only after you approve it in a conversation.`);
+  const api = new ApiEngine({ onClose, log });
+  if (readApiKey()) log(`API fallback ready (${api.model}, effort ${api.effort}); used only after you approve it in a conversation.`);
   const engine = new EngineRouter({ claudeCode, api });
   worker = new Worker({ url: info.url, token: info.worker_token, engine, log, locate });
   void worker.run();
