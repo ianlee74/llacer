@@ -19,7 +19,10 @@ Thanks for helping with llacer. A few things keep it healthy:
 - **Settings.** Every new environment variable or `config.json` key goes into
   [docs/configuration.md](docs/configuration.md).
 - **Security.** Private entries must never leak while the vault is locked: not through an API
-  response, a count, a log line or `/healthz`. Add a test when you touch that. Every `/api` route
+  response, a count, a log line or `/healthz`. Add a test when you touch that. The one exception for a
+  day, approved by the owner on 2026-12-24: `GET /api/work/today` may tell a signed-in client whether the
+  day it asks for has private entries (`has_private`, yes or no), so Today can nudge you to unlock. Never
+  how many, when, or anything about them, and nowhere else. Every `/api` route
   sits behind the sign-in, and anything that changes state also needs the `x-llacer` header. The
   service worker never caches `/api`. Report vulnerabilities privately (see [SECURITY.md](SECURITY.md)).
 - **No personal data, ever.** llacer handles people's lives, so the repository must not contain

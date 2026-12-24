@@ -1239,6 +1239,11 @@ export interface TodayResponse {
   later: WorkTodo[];
   /** The private tier is locked: private entries aren't shown. */
   locked: boolean;
+  /**
+   * While locked: the day has private entries. Only ever yes or no, never how many, when or what
+   * (the one exception in CONTRIBUTING.md's rule). False while unlocked: they're in `entries`.
+   */
+  has_private: boolean;
   /** What happened that day, from entries written then or later, in time order. */
   moments: DayMoment[];
   /** Entries that may tell of the day but aren't picked apart yet (their moments above are a stand-in). */

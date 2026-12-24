@@ -29,9 +29,11 @@ Follows [phase 2, the Assistant pane](design-d4-assistant.md). **Built:** every 
 **Today**
 - **By entry** is what's about the day, plus what the user wrote that day about another (it says which). What research wrote is left out of the second group, or a backfill would fill the day. **By when it happened** has only the day's own.
 - **"new"** marks what a chat added since the page opened, and "2 new from your chat" counts what shows. Both clear when you leave the day, or Today. They aren't kept across a reload.
-- **Private entries while locked:** a rose "Private entry · hidden while locked · Unlock", only for one a chat saved in this page. The server still says nothing about private entries while locked (CONTRIBUTING.md's rule), so after a reload it isn't listed.
-
-**Open question:** whether Today may say, while locked, that a day has private entries (no titles). It would mean changing that rule. The rows come from one list (`sealed` in `Today.tsx`), so a list from the server could feed them.
+- **Private entries while locked** (changed in phase 7): one rose row for the day, "Private entries here. Unlock to see them.", the same before and after a reload. The owner approved it on 2026-12-24 as the one exception to CONTRIBUTING.md's rule.
+  - The server says one yes or no per day asked for (`has_private` in `GET /api/work/today`): not how many, when, what kind, or in which vault.
+  - It goes by the day the entry is about, which its file's name has. An entry written today about last Tuesday marks last Tuesday. One dated only to a month or a year marks that period's first day, since a file name doesn't say how sure the date is.
+  - It takes the place of the row for a private entry just saved in this page, and of the "Private entries aren't shown while locked" line that showed on every day.
+  - The time spine and Explore are as they were: they don't say which days.
 
 **Known differences**
 - **The skills used outside the app** (`skills/journal`, `journal-private`, `journal-today`) still show a draft and wait. The app adapts their text for its chat (`chatSkill` in `prompts.ts`, which fails loudly if the lines it replaces change).

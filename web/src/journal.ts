@@ -76,9 +76,6 @@ export function cardWhen(f: Pick<EntryFacts, "occurred" | "precision">, now = ne
   return { day: on.toLocaleDateString([], { weekday: "long" }), at: short, time };
 }
 
-/** A private entry a chat saved in this page, for Today while it's locked. */
-export interface SealedEntry { id: string; occurred: string; created: string }
-
 type Live = RefsResponse["entries"][string];
 /** "gone": taken out. Undefined: not known (not looked up yet, or private and locked). */
 export type Status = "there" | "gone" | undefined;
@@ -98,8 +95,6 @@ export interface Journal {
   fresh: ReadonlySet<string>;
   /** Today showed these, and has moved on. */
   shown(ids: string[]): void;
-  /** Private entries saved in this page that are still in the journal. */
-  sealed: SealedEntry[];
   /** A chat changed an entry or a to-do (called as it happens). */
   noted(change: { tool: string; change: Change["change"]; ref: VaultRef }): void;
   /** Goes up when the journal changed from here: what shows entries loads them again. */
@@ -110,7 +105,7 @@ export interface Journal {
 
 const NONE: Journal = {
   status: () => undefined, live: () => undefined, watch: () => () => {}, remove: async () => {}, undo: async () => {}, canUndo: () => false,
-  fresh: new Set(), shown() {}, sealed: [], noted() {}, version: 0, refresh() {},
+  fresh: new Set(), shown() {}, noted() {}, version: 0, refresh() {},
 };
 export const JournalContext = createContext<Journal>(NONE);
 export const useJournal = () => useContext(JournalContext);
@@ -124,7 +119,6 @@ export function useJournalState(opts: { reloadKey: string; onEdit(card: Card): v
   /** What undoes a removed addition: the version to put back, and the entry as the removal left it. */
   const undos = useRef(new Map<string, { file: string; rev?: string }>());
   const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set());
-  const [sealed, setSealed] = useState<SealedEntry[]>([]);
   const [version, setVersion] = useState(0);
   const timer = useRef<number | undefined>(undefined);
 
@@ -205,11 +199,7 @@ export function useJournalState(opts: { reloadKey: string; onEdit(card: Card): v
   const noted = useCallback((c: { tool: string; change: Change["change"]; ref: VaultRef }) => {
     if (c.ref.kind === "todo") setVersion((v) => v + 1); // Today lists those too
     if (c.ref.kind !== "entry") return;
-    const facts = c.ref.card;
     if (c.change === "created" || c.tool === "append_to_entry") setFresh((f) => new Set(f).add(c.ref.id));
-    if (c.change === "created" && c.ref.private && facts) {
-      setSealed((s) => [...s.filter((x) => x.id !== c.ref.id), { id: c.ref.id, occurred: facts.occurred, created: facts.created }]);
-    }
     setVersion((v) => v + 1);
   }, []);
   const shown = useCallback((ids: string[]) => setFresh((f) => (ids.some((id) => f.has(id)) ? new Set([...f].filter((id) => !ids.includes(id))) : f)), []);
@@ -220,6 +210,6 @@ export function useJournalState(opts: { reloadKey: string; onEdit(card: Card): v
     live: (id) => known.live[id],
     // A whole entry comes back from the trash whenever; an addition only while its removal is remembered.
     canUndo: (card) => card.key === card.id || undos.current.has(card.key),
-    watch, remove, undo, edit, fresh, shown, sealed: sealed.filter((s) => known.status[s.id] !== "gone"), noted, version, refresh,
-  }), [known, watch, remove, undo, edit, fresh, shown, sealed, noted, version, refresh]);
+    watch, remove, undo, edit, fresh, shown, noted, version, refresh,
+  }), [known, watch, remove, undo, edit, fresh, shown, noted, version, refresh]);
 }

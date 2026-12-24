@@ -73,7 +73,11 @@ Not encrypted, by design:
 - Your passphrase passes through its memory during an unlock. From another device it arrives
   over TLS. It's never written anywhere or logged.
 - While locked, every API leaves private entries out (counts, titles, dates, search hits, graph
-  nodes). Responses say only how many are hidden. `/healthz` says nothing about the vault at all.
+  nodes). Explore's responses and Claude's tools say only how many are hidden. Today says, for the day it's
+  asked about, whether there are any (`has_private` in `/api/work/today`: yes or no, not how many, at
+  what time or what they are), so it can offer to unlock. Someone signed in could ask day by day, and so
+  learn which days have private entries, which the files' names already show to anyone with the vault's
+  folder (above). `/healthz` says nothing about the vault at all.
 - It keeps the chat's job queue and the API engine's conversation history in memory, and drops
   them after 15 minutes idle (an hour for a finished job's events).
 - Converse's history (each conversation's messages and replies, for reopening it later) is kept in

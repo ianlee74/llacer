@@ -170,7 +170,7 @@ describe("JournalEditor", () => {
 });
 
 describe("Today", () => {
-  const response = (o: Partial<TodayResponse> = {}): TodayResponse => ({ date: day(), entries: [], drafts: [], reminders: [], todos: [], more: [], later: [], locked: false, moments: [], unsplit: [], ...o });
+  const response = (o: Partial<TodayResponse> = {}): TodayResponse => ({ date: day(), entries: [], drafts: [], reminders: [], todos: [], more: [], later: [], locked: false, has_private: false, moments: [], unsplit: [], ...o });
   const onWrite = vi.fn();
   const tree = (date?: string) => (
     <Provider>
@@ -211,15 +211,23 @@ describe("Today", () => {
     expect(screen.queryByText("Dinner at Aldo's")).toBeNull();
   });
 
-  it("shows a private one saved here only as a sealed row while locked", async () => {
+  it("says once that the day has private entries while locked, the same before and after a reload", async () => {
     api.work.today.mockResolvedValue(response({ locked: true }));
-    render(tree());
+    const { unmount } = render(tree());
+    await screen.findByText(/Nothing in the journal yet/);
+    expect(screen.queryByText(/Private entries here/)).toBeNull();
+    api.work.today.mockResolvedValue(response({ locked: true, has_private: true }));
     noted("secret", { title: "Estimate for the surgery", private: true });
-    const row = (await screen.findByText("Private entry")).closest(".blk") as HTMLElement;
-    expect(row.textContent).toMatch(/hidden while locked · Unlock/);
-    expect(document.body.textContent).not.toContain("surgery");
-    fireEvent.click(within(row).getByRole("button", { name: "Unlock" }));
+    noted("other", { title: "Another surgery", private: true });
+    const row = await screen.findByRole("button", { name: "Private entries here. Unlock to see them." });
+    const before = document.querySelector(".log")!.textContent;
+    expect(before).not.toMatch(/surgery|07:40|08:00|new/);
+    fireEvent.click(row);
     expect(onUnlock).toHaveBeenCalled();
+    unmount();
+    render(tree());
+    await screen.findByRole("button", { name: "Private entries here. Unlock to see them." });
+    expect(document.querySelector(".log")!.textContent).toBe(before);
   });
 
   it("writes a new entry in the assistant: the last row, N, and a to-do", async () => {

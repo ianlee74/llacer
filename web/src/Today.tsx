@@ -8,7 +8,7 @@
 // Projects) can be reviewed with llacer before it's saved, or appended as written: then llacer links
 // the people, places and topics it mentions in the background, flagging (⚑) the
 // entry when it has questions or suggestions; ⚑ talks them through in the side panel. While locked,
-// a private entry a chat saved in this page shows as a row that says only that. On the
+// one row says when the day has private entries, and nothing else about them. On the
 // right: the next reminder, the day's plan (meals, vitamins, medications and workouts from Health ›
 // Plan, checked off as they're had or done), then every open to-do, personal ones too (llacer's questions only when
 // they're pressing): "!!!" (do today) first whatever the date, then by due date (undated last)
@@ -26,7 +26,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Markdown } from "./Markdown.tsx";
 import { api, type DayMoment, type Opening, type Reminder, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo } from "./api.ts";
-import { useJournal, type SealedEntry } from "./journal.ts";
+import { useJournal } from "./journal.ts";
 import { Lock } from "./JournalCard.tsx";
 import type { Route } from "./router.ts";
 import { PlanToday } from "./PlanToday.tsx";
@@ -79,17 +79,12 @@ function MomentRow({ m, date, isNew, onOpen, onUnlock }: { m: DayMoment; date: s
   );
 }
 
-/** A private entry while locked: that it's there, and nothing about it. */
-function SealedRow({ at, isNew, onUnlock }: { at: string; isNew: boolean; onUnlock(): void }) {
+/** The day has private entries, while locked: that there are some, and nothing about them (not how many, or when). */
+function PrivateHere({ onUnlock }: { onUnlock(): void }) {
   return (
-    <div className="blk sealed">
-      <time>{at}</time>
-      <div className="body">
-        <span className="sealed-name"><Lock size={15} />Private entry</span>
-        {isNew && <span className="newtag">new</span>}
-        <span className="fine">hidden while locked · <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></span>
-      </div>
-    </div>
+    <button type="button" className="priv-here" onClick={onUnlock}>
+      <Lock size={15} /><span>Private entries here. <u>Unlock</u> to see them.</span>
+    </button>
   );
 }
 
@@ -308,18 +303,10 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const firedMarker = (r: Reminder) => (
     <div key={`rem-${reminderKey(r)}`} className={`blk rem${isEvent(r) ? " event" : ""}`}><time>{r.time}</time><div className="body">{isEvent(r) ? "📅" : "⏰"} {r.title}</div></div>
   );
-  // The private entries a chat saved in this page, while they're hidden. The server doesn't say any
-  // exist while locked, so this is all the page can know (a list from the server could come in here).
-  const sealed = useMemo((): SealedEntry[] => (!day?.locked ? [] : journal.sealed.filter((s) => !day.entries.some((e) => e.id === s.id)
-    && (s.occurred.slice(0, 10) === date || (by === "entry" && s.created.slice(0, 10) === date)))), [day, journal.sealed, date, by]);
   // The journal: entries, drafts written inline, and reminders that have fired (dashed markers).
   const log = useMemo(() => {
     if (!day) return [];
     const items: { at: string; node: ReactNode }[] = [];
-    for (const s of sealed) {
-      const at = (s.occurred.slice(0, 10) === date ? s.occurred : s.created).slice(11, 16);
-      items.push({ at, node: <SealedRow key={s.id} at={at} isNew={journal.fresh.has(s.id)} onUnlock={onUnlock} /> });
-    }
     for (const e of day.entries) {
       items.push({
         at: (e.occurred.slice(0, 10) === date ? e.occurred : e.created ?? e.occurred).slice(11, 16), node: (
@@ -344,7 +331,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
       }
     }
     return items;
-  }, [day, dueToday, projects, templates, now, isToday, panelDraft, panelEntry?.id, unlocked, onUnlock, sealed, journal.fresh]);
+  }, [day, dueToday, projects, templates, now, isToday, panelDraft, panelEntry?.id, unlocked, onUnlock, journal.fresh]);
 
   // What happened that day, and the reminders that have fired, in time order.
   const happened = useMemo(() => {
@@ -352,18 +339,15 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     const items: { at: string; node: ReactNode }[] = (day.moments ?? []).map((m, i) => ({
       at: momentAt(m), node: <MomentRow key={`m-${i}`} m={m} date={date} isNew={journal.fresh.has(m.entry.id)} onOpen={() => openEntry(m)} onUnlock={onUnlock} />,
     }));
-    for (const s of sealed) {
-      items.push({ at: s.occurred.slice(0, 16), node: <SealedRow key={s.id} at={s.occurred.slice(11, 16)} isNew={journal.fresh.has(s.id)} onUnlock={onUnlock} /> });
-    }
     if (isToday) {
       for (const r of dueToday.filter((r) => r.time && r.time <= now)) {
         items.push({ at: `${date}T${r.time}`, node: firedMarker(r) });
       }
     }
     return items.sort((a, b) => a.at.localeCompare(b.at)); // stable: moments at one time keep their order
-  }, [day, dueToday, now, isToday, date, onUnlock, sealed, journal.fresh]);
+  }, [day, dueToday, now, isToday, date, onUnlock, journal.fresh]);
   /** What a chat added that shows here now ("2 new from your chat"). Leaving the day, they're no longer new. */
-  const news = new Set([...sealed.map((s) => s.id), ...(by === "entry" ? day?.entries.map((e) => e.id) : day?.moments.map((m) => m.entry.id)) ?? []].filter((id) => journal.fresh.has(id)));
+  const news = new Set(((by === "entry" ? day?.entries.map((e) => e.id) : day?.moments.map((m) => m.entry.id)) ?? []).filter((id) => journal.fresh.has(id)));
   const showed = useRef(new Set<string>());
   for (const id of news) showed.current.add(id);
   const { shown } = journal;
@@ -450,7 +434,8 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
             <div className="log" aria-live="polite">
               {news.size > 0 && <p className="from-chat" role="status">{news.size} new from your chat</p>}
               {!day && <div className="skel" />}
-              {day?.locked && <div className="banner lock">◌ Private entries aren't shown while locked{hiddenIn > 0 ? `, and ${entries(hiddenIn)} here ${hiddenIn === 1 ? "has" : "have"} private parts hidden` : ""}. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>}
+              {day?.has_private && <PrivateHere onUnlock={onUnlock} />}
+              {day?.locked && hiddenIn > 0 && <div className="banner lock">◌ {entries(hiddenIn)} here {hiddenIn === 1 ? "has" : "have"} private parts hidden. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>}
               {by === "entry" && day && log.length === 0 && <p className="muted log-empty">{isToday ? "Nothing in the journal yet today." : "Nothing in the journal that day."}</p>}
               {by === "entry" && log.map((i) => i.node)}
               {by === "happened" && day && (splitting > 0 || toSplit.length > 0) && (

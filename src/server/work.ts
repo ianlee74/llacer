@@ -156,6 +156,8 @@ async function today(vault: LocalVault, date: string, scope: "work" | "all" = "w
     more: [...rest].map(([p, count]) => ({ project: p || undefined, title: p ? vault.getTopic(p)?.meta.title : undefined, count })).sort((a, b) => b.count - a.count),
     later: later.map((t) => workTodo(vault, t as any)),
     locked: lockedNow(vault),
+    // The one thing said about private entries while locked: whether the day has any (CONTRIBUTING.md).
+    has_private: lockedNow(vault) && (await vault.listPrivateStubs(date, date)).length > 0,
     ...dayMoments(vault, date),
   };
 }

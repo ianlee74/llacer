@@ -248,7 +248,7 @@ class Across {
     const good = days.filter((d) => d.reply.status === 200);
     if (!good.length) return days[0].reply;
     const first = good[0].reply.data as TodayResponse;
-    const merged: TodayResponse = { date: first.date, entries: [], drafts: [], reminders: [], todos: [], more: [], later: [], locked: false, moments: [], unsplit: [] };
+    const merged: TodayResponse = { date: first.date, entries: [], drafts: [], reminders: [], todos: [], more: [], later: [], locked: false, has_private: false, moments: [], unsplit: [] };
     for (const { vault, reply } of good) {
       const d = reply.data as TodayResponse;
       merged.entries.push(...d.entries.map((e) => this.tag(vault, e)));
@@ -258,6 +258,7 @@ class Across {
       merged.more.push(...d.more.map((m) => this.tag(vault, m)));
       merged.later.push(...(d.later ?? []).map((t) => this.tag(vault, t)));
       merged.locked ||= d.locked;
+      merged.has_private ||= d.has_private === true; // yes or no for all of them, not whose (an older llacer elsewhere doesn't say)
       merged.moments.push(...(d.moments ?? []).map((x) => this.tag(vault, x)));
       merged.unsplit.push(...(d.unsplit ?? []).map((x) => this.tag(vault, x)));
     }

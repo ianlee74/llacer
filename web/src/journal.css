@@ -33,8 +33,10 @@
 .blk.moment .newtag { justify-self: start; }
 .priv-band { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 6px; background: var(--priv-line); color: var(--priv-on); font: 600 10.5px/1.5 var(--f-mono); letter-spacing: .06em; text-transform: uppercase; }
 .blk.priv .body { border: 1.5px solid var(--priv-line); background: var(--priv-bg); }
-.blk.sealed .body { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; border-color: color-mix(in srgb, var(--priv-line) 45%, transparent); }
-.sealed-name { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--priv-fg); }
+/* The day has private entries, while locked: one row for the day. */
+.priv-here { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0 0 12px; padding: 10px 14px; border: 1.5px solid var(--priv-line); border-radius: 12px; background: var(--priv-bg); color: var(--fg); font: 500 14px/1.4 var(--f-body); text-align: left; cursor: pointer; }
+.priv-here svg { flex: none; color: var(--priv-fg); }
+.priv-here u { color: var(--priv-fg); text-underline-offset: 2px; }
 /* The day's last row: a new entry is told to llacer. */
 .nowrow { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 12px; width: 100%; min-height: 44px; margin-bottom: 20px; padding: 10px 14px 10px 0; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; font: 400 15px/1.4 var(--f-body); color: var(--fg-3); cursor: pointer; }
 .nowrow:hover { color: var(--fg-2); }

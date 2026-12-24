@@ -567,3 +567,46 @@ test("Work API: autosave captures nothing; Done (capture) makes the to-dos and r
     await close();
   }
 });
+
+test("Work API: while locked, a day says only whether it has private entries, yes or no", async () => {
+  const { v, api, unlock, close } = await setup();
+  const none = addDays(today, -10), one = addDays(today, -20), five = addDays(today, -30);
+  try {
+    await v.createEntry({ title: "Quillfeather one", occurred: `${one}T07:41:00`, body: "Quillfeather." }, { private: true });
+    // Five, as different from the one as entries get: times, a type, a project, people, dated events, a day with no time.
+    await v.createEntry({ title: "Quillfeather two", occurred: `${five}T23:59:59`, body: "- [ ] Quillfeather", type: "meeting", project: "atlas" }, { private: true });
+    await v.createEntry({ title: "Quillfeather three", occurred: `${five}T00:00:00`, body: "Quillfeather.", people: ["priya-raman"] }, { private: true });
+    await v.createEntry({ title: "Quillfeather four", occurred: five, occurred_precision: "day", body: "Quillfeather.", events: [{ date: none, summary: "Quillfeather event" }] }, { private: true });
+    await v.createEntry({ title: "Quillfeather five", occurred: `${five}T12:00:00`, end: `${five}T13:00:00`, body: "Quillfeather.", tags: ["quillfeather"] }, { private: true });
+    await v.createEntry({ title: "Quillfeather six", occurred: `${five}T12:00:00`, body: "Quillfeather." }, { private: true });
+
+    for (const scope of ["all", "work"]) {
+      const day = async (d: string) => (await api(`/today?date=${d}&scope=${scope}`)).data;
+      const [n, o, f] = [await day(none), await day(one), await day(five)];
+      // The whole response, so a new field has to be thought about here.
+      const empty = { entries: [], drafts: [], reminders: [], todos: [], more: [], later: [], locked: true, moments: [], unsplit: [] };
+      assert.deepEqual(n, { date: none, ...empty, has_private: false }, "an event inside a private entry doesn't mark its day either");
+      assert.deepEqual(o, { date: one, ...empty, has_private: true });
+      assert.deepEqual(f, { date: five, ...empty, has_private: true }, "five look exactly like one");
+      assert.doesNotMatch(JSON.stringify([n, o, f]), /quillfeather|07:41/i);
+    }
+
+    // Unlocked: they're listed, so there's nothing to hint at.
+    await unlock();
+    const open = (await api(`/today?date=${one}&scope=all`)).data;
+    assert.deepEqual([open.has_private, open.locked, open.entries.map((e: any) => e.title)], [false, false, ["Quillfeather one"]]);
+    v.session.lock();
+    assert.equal((await api(`/today?date=${one}&scope=all`)).data.has_private, true);
+  } finally {
+    await close();
+  }
+});
+
+test("Work API: the private-entries hint needs a sign-in, like every read", async () => {
+  const { server, close } = await setup();
+  try {
+    assert.equal((await fetch(`${server.origin}/api/work/today`)).status, 401);
+  } finally {
+    await close();
+  }
+});
