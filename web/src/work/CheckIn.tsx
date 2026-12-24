@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Opening } from "../api.ts";
 import { useChat, type Reply } from "../chat.ts";
+import { useJournal } from "../journal.ts";
 import { Message } from "../Message.tsx";
 import { ReplyBox } from "./ReplyBox.tsx";
 import { waitsForAnswer } from "./waiting.ts";
@@ -57,7 +58,8 @@ export function CheckIn({ id, seed, title, opening, fresh, unlockedNow, onUnlock
   onTurnDone(): void;
   onAssistant(): void; onClose(): void;
 }) {
-  const chat = useChat({ id, remember: false, onSignedOut, onTurnDone, opening });
+  const journal = useJournal();
+  const chat = useChat({ id, remember: false, onSignedOut, onTurnDone: () => { onTurnDone(); journal.refresh(); }, onChange: journal.noted, opening });
   const [placeholder, setPlaceholder] = useState("Answer llacer…");
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);

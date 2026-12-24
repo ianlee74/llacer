@@ -32,8 +32,8 @@ Only the Claude plumbing, not its page:
 - `childEnv()`, which strips a parent Claude Code session's variables so the child uses its own
   claude.ai login. `translate()`, which turns stream-json into a few UI events. `explain()` for known errors.
 - **Tool policy and system prompt** built from the skills (`prompts.ts`). Originally three modes
-  (Ask read-only, Journal, Private); now one conversation that answers questions, drafts journal
-  entries for approval and carries out clear instructions. Merges (topics, tags) and the
+  (Ask read-only, Journal, Private); now one conversation that answers questions, journals
+  what the user tells it and carries out clear instructions. Merges (topics, tags) and the
   recoverable deletes (`reject_entry`, `delete_topic`, `delete_project_page`, all to `.llacer/trash`)
   are allowed but confirmed first; imports and research runs aren't available there (they need
   files and connectors the chat doesn't have).
@@ -276,7 +276,8 @@ what's said here about its layout, rail and voice mode pill. Notes from building
 - **Spoken turns** reach Claude prefixed `[voice]`; the system prompt's "Spoken turns" section
   asks for short, ear-friendly answers (what's private isn't read aloud: see the `private_read`
   guard below).
-- **Drafts:** Journal and Private show the draft in a ```` ```draft ```` block, which the app turns
+- **Drafts** (later only when asked for or in "Review with llacer": a chat saves entries at once and
+  shows them as cards, see [the decision](decisions/design-d4-journal.md)): Journal and Private show the draft in a ```` ```draft ```` block, which the app turns
   into a card with Save (sends "save") and Change.
 - **Chips:** `llacer:topic/<slug>`, `llacer:entry/<id>`, `llacer:date/<date>` and `[[wikilinks]]`.
   `GET /api/refs` gives titles and types for colors; `GET /api/peek` backs the chip's sheet
@@ -299,7 +300,8 @@ what's said here about its layout, rail and voice mode pill. Notes from building
   clicked during the call select there too, without ending it. On a phone or narrow window voice
   mode is full screen as before.
 - **Hands-free voice mode** (issue #25):
-  - **Silence confirms a save.** On a spoken turn Claude reads back in one sentence what it will
+  - **Silence confirms a save** (no longer: a spoken entry is saved at once too, so nothing sends the
+    marker; [the decision](decisions/design-d4-journal.md)). On a spoken turn Claude reads back in one sentence what it will
     save, adds "Saving it in a few seconds." and ends the reply with `<!-- llacer:confirm-save -->`
     on its own line (never shown or spoken; only for the journal read-back, never for merges,
     deletes or other questions). If that read-back was spoken to the end (not cut, not stopped,

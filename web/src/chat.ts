@@ -157,10 +157,10 @@ export function itemsFromTurns(turns: ConversationTurn[]): Item[] {
  * the open chats across a reload (the Assistant does; a review is found from its draft).
  * `hidden`: the chat showing isn't on screen, so its answers are unseen too. `keep`: an unsent
  * chat to keep when another is started (something's typed in it).
- * `opening`: llacer asks first in it (a ⚑ talk's questions); shown until the server has the
+ * `onChange`: something was written to the vault, as it happens. `opening`: llacer asks first in it (a ⚑ talk's questions); shown until the server has the
  * conversation, so nothing is asked of Claude until the user answers.
  */
-export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversation: string) => void; id?: string; remember?: boolean; opening?: Opening; hidden?: boolean; keep?: (id: string) => boolean }) {
+export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversation: string) => void; onChange?: (c: Change) => void; id?: string; remember?: boolean; opening?: Opening; hidden?: boolean; keep?: (id: string) => boolean }) {
   const remember = opts.remember ?? true;
   const [stored] = useState<Chats>(() => (remember ? storedChats() : { tabs: [] }));
   const [threads, setThreads] = useState<Record<string, Thread>>(() => {
@@ -285,6 +285,7 @@ export function useChat(opts: { onSignedOut: () => void; onTurnDone?: (conversat
           seen++;
           ran = true;
           updateReply(id, key, (r) => apply(r, e));
+          if (e.t === "tool_result" && e.ok && e.ref && e.change) callbacks.current.onChange?.({ tool: e.name, change: e.change, ref: e.ref });
           if (e.t === "unlock_needed" && e.waiting && !looking(id)) patch(id, (t) => ({ ...t, unseen: true }));
         },
         end,

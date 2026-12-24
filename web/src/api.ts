@@ -11,7 +11,7 @@ import { startAuthentication, startRegistration } from "@simplewebauthn/browser"
 
 export type { ContactAddress, ContactCard, ContactDate, ContactIdNumber, ContactPatch, ContactRelation, ContactUpdate, ContactValue, Employment } from "../../src/shared/api.ts";
 export type {
-  Access, AuthState, VaultStatus, VaultsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
+  Access, AuthState, EntryFacts, RefsResponse, VaultStatus, VaultsResponse, LinkCreated, LinkInfo, LinksResponse, ContextResponse, ConversationDoc, ConversationInfo, ConversationTurn, DateResponse, EntryRecord, ExploreItem, FamilyLinkView, FamilyPerson, FamilyTreeResponse, ExploreStream, GraphEdge, GraphNode, GraphResponse, JobEvent, PathResponse,
   Opening, Peek, PeopleCircle, PeopleEntry, PeoplePerson, PeopleResponse, RiverGapTodo, RiverMilestone, RiverResponse, RiverSpan, RiverYearResponse, SearchHit, SearchResponse, SpineResponse, SpineYear, StreamCounts, Suggestion, TopicRecord, TurnUsage, UnlockResponse, VaultRef,
   MapTiles, PasskeyUnlockState, PlaceInfo, PlacesResponse, RoleHistory, TagMerge, TagNode, TagsResponse, TimelineFacet, TimelineLensItem, TimelineResponse,
 } from "../../src/shared/api.ts";
@@ -199,6 +199,10 @@ export const api = {
     stopTagging: (id: string) => send<{ stopped: boolean }>("DELETE", `/api/work/entries/${enc(id)}/tagging`),
     /** Moves it to the vault's trash (recoverable). */
     deleteEntry: (id: string) => send<{ trashed: string }>("DELETE", `/api/work/entries/${enc(id)}`),
+    /** Brings a deleted entry back from the trash; with `file` (and `rev`), undoes removeAddendum. */
+    restoreEntry: (id: string, version?: { file: string; rev?: string }) => send<unknown>("POST", `/api/work/entries/${enc(id)}/restore`, version ? { file: version.file, expected_rev: version.rev } : {}),
+    /** Takes one addendum (named by when it was added) back out of an entry. `undo`: the version restoreEntry puts back. */
+    removeAddendum: (id: string, at: string) => send<{ entry: WorkEntry; undo: string }>("DELETE", `/api/work/entries/${enc(id)}/addenda/${enc(at)}`),
     entryHistory: (id: string) => call<{ versions: VersionInfo[] }>(`/api/work/entries/${enc(id)}/history`),
     drafts: () => call<{ items: WorkDraft[] }>("/api/work/drafts"),
     newDraft: (d: { template?: string; project?: string; type?: string; title?: string; view?: WorkDraft["view"] }) => send<WorkDraft>("POST", "/api/work/drafts", d),

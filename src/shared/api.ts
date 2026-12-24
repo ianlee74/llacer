@@ -9,6 +9,24 @@ export interface VaultRef {
   /** Topic type (people, places…) or to-do type (question, task, gap). */
   type?: string;
   private?: boolean;
+  /** An entry's facts for its card in the chat. Absent in turns from before cards (GET /api/refs has them). */
+  card?: EntryFacts;
+}
+
+/** What an entry's card in the chat shows besides its title. */
+export interface EntryFacts {
+  /** The entry's type (event, idea, reflection…); none for a plain note. */
+  type?: string;
+  /** When it happened, and when it was written. */
+  occurred: string;
+  precision?: string;
+  created: string;
+  /** Titles of the people and things it's linked to. */
+  links?: string[];
+  /** How many parts of its text are private. */
+  parts?: number;
+  /** This call added to an entry that was already there: the addendum, and how it starts. */
+  added?: { at: string; text?: string };
 }
 
 /**
@@ -381,7 +399,9 @@ export interface Suggestion {
 /** Titles and types for `llacer:` links, so chips get their topic type's color. */
 export interface RefsResponse {
   topics: Record<string, { title: string; type: string }>;
-  entries: Record<string, { title: string; occurred: string; private?: boolean }>;
+  entries: Record<string, { title: string; occurred: string; private?: boolean; card?: EntryFacts; /** Its addenda still there. */ addenda?: string[] }>;
+  /** The entries asked for that aren't in any vault (any more). */
+  gone?: string[];
 }
 
 /** A quick look at what a chip points to. */
@@ -1020,6 +1040,8 @@ export interface WorkEntry {
   id: string;
   title: string;
   occurred: string;
+  /** When it was written (absent from an older server). */
+  created?: string;
   end?: string;
   type?: string;
   project?: string;
@@ -1141,7 +1163,7 @@ export interface DayMoment {
   /** Where it came from: a moment, an event, or the whole entry (not picked apart yet). */
   from: "moment" | "event" | "entry";
   /** The entry it's in. */
-  entry: { id: string; title: string; occurred: string; private?: boolean; /** Its private parts hidden while locked. */ hidden_parts?: number };
+  entry: { id: string; title: string; occurred: string; /** When it was written (absent from an older server). */ created?: string; private?: boolean; /** Its private parts hidden while locked. */ hidden_parts?: number };
   vault?: string;
 }
 
@@ -1158,7 +1180,10 @@ export interface UnsplitEntry {
 /** GET /api/work/today?date=&scope=work|all (Work: work to-dos only; Today: all of them) */
 export interface TodayResponse {
   date: string;
-  /** That day's entries, oldest first, with their text. */
+  /**
+   * That day's entries, oldest first, with their text. scope=all: also the ones the user wrote
+   * that day about another day (their `occurred`).
+   */
   entries: WorkEntry[];
   drafts: WorkDraft[];
   reminders: Reminder[];

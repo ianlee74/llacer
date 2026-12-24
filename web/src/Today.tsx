@@ -1,17 +1,19 @@
 // Today: the day's journal and what's on your plate. The journal in the middle is every entry
-// that day, work or not; you write in it ("+ Write an entry", or N; "Template ▾" in the editor
-// copies a template in), ✎ or a double-click edits an earlier entry in place, and ⤢ moves one into
+// about that day, work or not, and every one you wrote that day about another (it says which).
+// A new entry is made by telling llacer: "Now · What happened, or what's on your mind?" at its end,
+// or N, goes to the Assistant's composer, and what a chat saves shows here at once, marked "new"
+// until you leave the day (journal.ts). ✎ or a double-click edits an entry in place, and ⤢ moves one into
 // the side panel (or full width). An entry whose start is changed to another day stays while it's
-// edited and leaves on Done, with a notice that goes there. A new entry is reviewed with llacer before it's saved: it asks
-// about what's unclear, shows a draft to approve, and saves it with its dated facts on the
-// timeline; then the review leaves the page. "Append as written" saves it straight away instead,
-// and llacer links the people, places and topics it mentions in the background, flagging (⚑) the
-// entry when it has questions or suggestions; ⚑ talks them through in the side panel. On the
+// edited and leaves on Done, with a notice that goes there. A draft still open (they're started in
+// Projects) can be reviewed with llacer before it's saved, or appended as written: then llacer links
+// the people, places and topics it mentions in the background, flagging (⚑) the
+// entry when it has questions or suggestions; ⚑ talks them through in the side panel. While locked,
+// a private entry a chat saved in this page shows as a row that says only that. On the
 // right: the next reminder, the day's plan (meals, vitamins, medications and workouts from Health ›
 // Plan, checked off as they're had or done), then every open to-do, personal ones too (llacer's questions only when
 // they're pressing): "!!!" (do today) first whatever the date, then by due date (undated last)
 // (under headings for overdue, today, this week, next week and eventually), then priority, and within those in your own order (drag ⋮⋮ or Alt ↑/↓;
-// a to-do only moves among the ones with its due day and priority). Click one to write an entry about it, or ✎ to change it. The list scrolls,
+// a to-do only moves among the ones with its due day and priority). Click one to tell llacer about it, or ✎ to change it. The list scrolls,
 // loading more as it nears the end, while "Add a to-do" stays at the panel's foot. "Check in" (or the journal nudge) starts the daily journal conversation with llacer in the side panel,
 // beside the journal it writes into. On a phone the two columns are tabs.
 // With several vaults read, everything comes from all of them, each item with its vault's dot.
@@ -24,6 +26,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Markdown } from "./Markdown.tsx";
 import { api, type DayMoment, type Opening, type Reminder, type TemplateInfo, type TodayResponse, type WorkDraft, type WorkEntry, type WorkProject, type WorkTodo } from "./api.ts";
+import { useJournal, type SealedEntry } from "./journal.ts";
+import { Lock } from "./JournalCard.tsx";
 import type { Route } from "./router.ts";
 import { PlanToday } from "./PlanToday.tsx";
 import { CheckIn, type OpenCheckIn } from "./work/CheckIn.tsx";
@@ -52,14 +56,16 @@ const momentAt = (m: DayMoment) => (m.at.length > 10 ? m.at.slice(0, 16) : `${m.
 const shortDay = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 /** One thing that happened, at its time (~ when that's a guess), and the entry that tells of it. */
-function MomentRow({ m, date, onOpen, onUnlock }: { m: DayMoment; date: string; onOpen(): void; onUnlock(): void }) {
+function MomentRow({ m, date, isNew, onOpen, onUnlock }: { m: DayMoment; date: string; isNew: boolean; onOpen(): void; onUnlock(): void }) {
   const time = m.at.length > 10 ? `${m.approx ? "~" : ""}${m.at.slice(11, 16)}` : m.time_of_day ? m.time_of_day[0].toUpperCase() + m.time_of_day.slice(1) : "—";
-  const written = m.entry.occurred.slice(0, 10) === date ? m.entry.occurred.slice(11, 16) : `${shortDay(m.entry.occurred)}, ${m.entry.occurred.slice(11, 16)}`;
+  const at = m.entry.created ?? m.entry.occurred;
+  const written = at.slice(0, 10) === date ? at.slice(11, 16) : `${shortDay(at)}, ${at.slice(11, 16)}`;
   return (
     <div className={`blk moment${m.from === "entry" ? " whole" : ""}${m.entry.private ? " priv" : ""}`}>
       <time>{time}{m.end && m.end.length > 10 && <small>–{m.end.slice(11, 16)}</small>}</time>
       <div className="body">
         <Markdown text={m.summary} />
+        {isNew && <span className="newtag">new</span>}
         <button type="button" className="linkbtn mfrom" onClick={onOpen}>
           {m.from === "entry" ? "The whole entry, not picked apart yet: " : "From "}“{m.entry.title}” · written {written}
         </button>
@@ -68,6 +74,20 @@ function MomentRow({ m, date, onOpen, onUnlock }: { m: DayMoment; date: string; 
             ◌ {m.entry.hidden_parts} private part{m.entry.hidden_parts === 1 ? "" : "s"} · unlock
           </button>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** A private entry while locked: that it's there, and nothing about it. */
+function SealedRow({ at, isNew, onUnlock }: { at: string; isNew: boolean; onUnlock(): void }) {
+  return (
+    <div className="blk sealed">
+      <time>{at}</time>
+      <div className="body">
+        <span className="sealed-name"><Lock size={15} />Private entry</span>
+        {isNew && <span className="newtag">new</span>}
+        <span className="fine">hidden while locked · <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></span>
       </div>
     </div>
   );
@@ -84,7 +104,7 @@ const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateStri
 const PAGE = 30;
 const shift = (date: string, days: number) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + days); return localNow(d).slice(0, 10); };
 
-export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSignedOut, onCheckIn, onDiscuss, checkIn, onAssistant, onCloseCheckIn, onTurnDone }: {
+export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSignedOut, onCheckIn, onDiscuss, checkIn, onAssistant, onCloseCheckIn, onTurnDone, onWrite }: {
   date?: string; go(r: Route): void; reloadKey: string; onUnlock(): void;
   /** The private tier is unlocked (a review's private data shows). */
   unlocked: boolean; onSignedOut(): void;
@@ -99,6 +119,8 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   onCloseCheckIn(): void;
   /** A check-in reply finished (the nudge may be gone). */
   onTurnDone(): void;
+  /** Goes to the Assistant's composer: a new entry is told to llacer, about something (a to-do's title) or not. */
+  onWrite(about?: string): void;
 }) {
   const todayDate = localNow().slice(0, 10);
   const date = asked && asked < todayDate ? asked : todayDate;
@@ -124,7 +146,6 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   shownTodos.current = todos?.items.length ?? 0;
   const loadingMore = useRef(false);
   const moreRef = useRef<HTMLDivElement>(null);
-  const [fresh, setFresh] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   /** An entry went to another day (its start was changed, or a draft's): the notice offers to go there. */
   const [movedTo, setMovedTo] = useState<{ date: string; text: string } | null>(null);
@@ -139,6 +160,15 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     loadTodos(),
   ]), [date, loadTodos]);
   useEffect(() => { setDay(null); void loadDay(); }, [loadDay, reloadKey]);
+  // A chat put something in the journal (or took it out): the day loads again, in place.
+  const journal = useJournal();
+  const seenVersion = useRef(journal.version);
+  useEffect(() => {
+    if (seenVersion.current === journal.version) return;
+    seenVersion.current = journal.version;
+    const t = setTimeout(() => void loadDay(), 150);
+    return () => clearTimeout(t);
+  }, [journal.version, loadDay]);
   const loadMore = useCallback(async () => {
     if (loadingMore.current || !todos || todos.items.length >= todos.total) return;
     loadingMore.current = true;
@@ -178,34 +208,20 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     return () => clearInterval(t);
   }, []);
 
-  /** A new entry, at the end of today's journal; about a to-do when `about` is one (its title and project). */
-  const newDraft = useCallback(async (about?: { title: string; project?: string }) => {
-    try {
-      // Written here, at the end of the journal (Projects writes in the side panel).
-      const d = await api.work.newDraft({ title: about?.title, project: about?.project, view: "inline" });
-      setDay((cur) => cur && { ...cur, drafts: [...cur.drafts, d] });
-      setFresh(d.id);
-      setPane("log");
-      setBy("entry"); // it's written among the entries
-      if (!isToday) go({ view: "today" }); // it's written in today's journal
-      requestAnimationFrame(() => document.getElementById(`draft-${d.id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
-    } catch (err) {
-      setNotice((err as Error).message);
-    }
-  }, [isToday, go]);
-
   // N starts a new entry (when you're not typing somewhere).
+  const write = useRef(onWrite);
+  write.current = onWrite;
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (e.key.toLowerCase() !== "n" || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable) return;
       if (document.querySelector(".scrim")) return;
       e.preventDefault();
-      void newDraft();
+      write.current();
     };
     document.addEventListener("keydown", k);
     return () => document.removeEventListener("keydown", k);
-  }, [newDraft]);
+  }, []);
 
   const setEntry = (e: WorkEntry) => setDay((cur) => cur && { ...cur, entries: cur.entries.map((x) => (x.id === e.id ? e : x)) });
   // Done on an entry made to-dos from its checklist or /remind lines: say so, and show them.
@@ -213,10 +229,12 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     setNotice(capturedNotice("Saved", todos, reminders));
     void loadDay();
   };
-  // Done on an entry whose start is now on another day: it leaves this day (and the side panel).
+  // Done on an entry whose start is now on another day: it leaves this day (and the side panel),
+  // unless it was written this day, which it still was.
   const closedEntry = (e: WorkEntry) => {
     const to = e.occurred.slice(0, 10);
     if (to === date) return;
+    if (e.created?.slice(0, 10) === date) { void loadDay(); return; }
     setDay((cur) => cur && { ...cur, entries: cur.entries.filter((x) => x.id !== e.id) });
     setFocusEntry((f) => (f?.id === e.id ? null : f));
     setMovedTo({ date: to, text: `Moved to ${dayLabel(e.occurred)}.` });
@@ -281,7 +299,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const panelDraft = showCheckIn ? undefined : day?.drafts.find((d) => d.view === "panel" || d.view === "full");
   const panelEntry = !showCheckIn && !panelDraft && focusEntry ? day?.entries.find((e) => e.id === focusEntry.id) : undefined;
   const focusMode = showCheckIn ? "panel" : panelDraft ? (panelDraft.view as "panel" | "full") : panelEntry ? focusEntry!.mode : undefined;
-  const journal = (t: { title: string; project?: string }) => void newDraft({ title: t.title, project: t.project });
+  const about = (t: { title: string }) => onWrite(t.title);
   // Today's own reminders (the list also has overdue ones and ones coming up).
   const dueToday = useMemo(() => day?.reminders.filter((r) => r.due === date) ?? [], [day, date]);
   const nextReminder = dueToday.find((r) => r.time && r.time > now);
@@ -290,14 +308,22 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
   const firedMarker = (r: Reminder) => (
     <div key={`rem-${reminderKey(r)}`} className={`blk rem${isEvent(r) ? " event" : ""}`}><time>{r.time}</time><div className="body">{isEvent(r) ? "📅" : "⏰"} {r.title}</div></div>
   );
+  // The private entries a chat saved in this page, while they're hidden. The server doesn't say any
+  // exist while locked, so this is all the page can know (a list from the server could come in here).
+  const sealed = useMemo((): SealedEntry[] => (!day?.locked ? [] : journal.sealed.filter((s) => !day.entries.some((e) => e.id === s.id)
+    && (s.occurred.slice(0, 10) === date || (by === "entry" && s.created.slice(0, 10) === date)))), [day, journal.sealed, date, by]);
   // The journal: entries, drafts written inline, and reminders that have fired (dashed markers).
   const log = useMemo(() => {
     if (!day) return [];
     const items: { at: string; node: ReactNode }[] = [];
+    for (const s of sealed) {
+      const at = (s.occurred.slice(0, 10) === date ? s.occurred : s.created).slice(11, 16);
+      items.push({ at, node: <SealedRow key={s.id} at={at} isNew={journal.fresh.has(s.id)} onUnlock={onUnlock} /> });
+    }
     for (const e of day.entries) {
       items.push({
-        at: e.occurred.slice(11, 16), node: (
-          <EntryCard key={e.id} entry={e} projects={projects} onChanged={setEntry} onCaptured={captured} onClosed={closedEntry} onDeleted={() => dropEntry(e.id)}
+        at: (e.occurred.slice(0, 10) === date ? e.occurred : e.created ?? e.occurred).slice(11, 16), node: (
+          <EntryCard key={e.id} entry={e} on={date} isNew={journal.fresh.has(e.id)} projects={projects} onChanged={setEntry} onCaptured={captured} onClosed={closedEntry} onDeleted={() => dropEntry(e.id)}
             onDiscuss={() => onDiscuss(discussOpening(e), `About “${e.title}”`)} tagging={tagging(e)} focused={panelEntry?.id === e.id} onFocus={(mode) => setFocusEntry({ id: e.id, mode })} onUnlock={onUnlock} />
         ),
       });
@@ -312,28 +338,37 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
     if (isToday) {
       for (const d of day.drafts.filter((d) => d !== panelDraft)) {
         items.push({
-          at: "~", node: <DraftCard key={d.id} draft={d} projects={projects} fresh={fresh === d.id} review={review(d.id)} onChanged={setDraft}
+          at: "~", node: <DraftCard key={d.id} draft={d} projects={projects} review={review(d.id)} onChanged={setDraft}
             templates={templates} onManageTemplates={() => setManage(true)} onAppended={appended(d.id)} onDiscarded={() => dropDraft(d.id)} onFocus={(v) => void viewDraft(d, v)} />,
         });
       }
     }
     return items;
-  }, [day, dueToday, projects, templates, now, isToday, panelDraft, panelEntry?.id, fresh, unlocked, onUnlock]);
+  }, [day, dueToday, projects, templates, now, isToday, panelDraft, panelEntry?.id, unlocked, onUnlock, sealed, journal.fresh]);
 
   // What happened that day, and the reminders that have fired, in time order.
   const happened = useMemo(() => {
     if (!day) return [];
     const items: { at: string; node: ReactNode }[] = (day.moments ?? []).map((m, i) => ({
-      at: momentAt(m), node: <MomentRow key={`m-${i}`} m={m} date={date} onOpen={() => openEntry(m)} onUnlock={onUnlock} />,
+      at: momentAt(m), node: <MomentRow key={`m-${i}`} m={m} date={date} isNew={journal.fresh.has(m.entry.id)} onOpen={() => openEntry(m)} onUnlock={onUnlock} />,
     }));
+    for (const s of sealed) {
+      items.push({ at: s.occurred.slice(0, 16), node: <SealedRow key={s.id} at={s.occurred.slice(11, 16)} isNew={journal.fresh.has(s.id)} onUnlock={onUnlock} /> });
+    }
     if (isToday) {
       for (const r of dueToday.filter((r) => r.time && r.time <= now)) {
         items.push({ at: `${date}T${r.time}`, node: firedMarker(r) });
       }
     }
     return items.sort((a, b) => a.at.localeCompare(b.at)); // stable: moments at one time keep their order
-  }, [day, dueToday, now, isToday, date, onUnlock]);
-  /** A moment's entry, among the entries on the day it was written. */
+  }, [day, dueToday, now, isToday, date, onUnlock, sealed, journal.fresh]);
+  /** What a chat added that shows here now ("2 new from your chat"). Leaving the day, they're no longer new. */
+  const news = new Set([...sealed.map((s) => s.id), ...(by === "entry" ? day?.entries.map((e) => e.id) : day?.moments.map((m) => m.entry.id)) ?? []].filter((id) => journal.fresh.has(id)));
+  const showed = useRef(new Set<string>());
+  for (const id of news) showed.current.add(id);
+  const { shown } = journal;
+  useEffect(() => () => { shown([...showed.current]); showed.current.clear(); }, [date, shown]);
+  /** A moment's entry, among the entries on the day it's about. */
   function openEntry(m: DayMoment) {
     seek.current = m.entry.id;
     setBy("entry");
@@ -389,7 +424,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
           {!isToday && <button type="button" className="pill-btn" onClick={() => goDay(todayDate)}>Today</button>}
         </div>
         <div className="seg" role="group" aria-label="Show the day">
-          <button type="button" aria-pressed={by === "entry"} onClick={() => setBy("entry")} title="The entries written this day">By entry</button>
+          <button type="button" aria-pressed={by === "entry"} onClick={() => setBy("entry")} title="The entries about this day, and the ones written on it">By entry</button>
           <button type="button" aria-pressed={by === "happened"} onClick={() => setBy("happened")} title="What happened this day, picked out of the entries that tell of it, whenever they were written">By when it happened</button>
         </div>
         {isToday && (
@@ -413,6 +448,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
         <div className="wcenter">
           <div className="logwrap">
             <div className="log" aria-live="polite">
+              {news.size > 0 && <p className="from-chat" role="status">{news.size} new from your chat</p>}
               {!day && <div className="skel" />}
               {day?.locked && <div className="banner lock">◌ Private entries aren't shown while locked{hiddenIn > 0 ? `, and ${entries(hiddenIn)} here ${hiddenIn === 1 ? "has" : "have"} private parts hidden` : ""}. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>}
               {by === "entry" && day && log.length === 0 && <p className="muted log-empty">{isToday ? "Nothing in the journal yet today." : "Nothing in the journal that day."}</p>}
@@ -429,9 +465,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
               {by === "happened" && day && happened.length === 0 && <p className="muted log-empty">{isToday ? "Nothing's happened yet today, as far as the journal says." : "Nothing in the journal tells of that day."}</p>}
               {by === "happened" && happened.map((i) => i.node)}
               {isToday && (
-                <div className="newrow">
-                  <button type="button" className="ghost" onClick={() => void newDraft()}><span>+ Write an entry</span><span className="kbd">N</span></button>
-                </div>
+                <button type="button" className="nowrow" onClick={() => onWrite()}><span className="now">Now</span><span>What happened, or what's on your mind?</span><span className="kbd">N</span></button>
               )}
             </div>
           </div>
@@ -441,14 +475,14 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
           {isToday && (
             <section className="tsec rems">
               <div className="tsec-h"><span className="section-label">Reminder</span><span className="fine">next</span></div>
-              {day && <NextReminder items={day.reminders} now={now} date={day.date} onJournal={journal} />}
+              {day && <NextReminder items={day.reminders} now={now} date={day.date} onJournal={about} />}
             </section>
           )}
           <PlanToday date={date} now={now} isToday={isToday} reloadKey={reloadKey} go={go} onUnlock={onUnlock} onError={setNotice} />
           <section className="tsec todos">
             <div className="tsec-h"><span className="section-label">To do</span><span className="fine">{todos?.total ?? ""}</span></div>
             <div className="tlist">
-              {todos && <TodoItems items={todos.items} setItems={setTodoItems} group={sameDayAndPriority} heading={(t) => dueHeading(t, todayDate)} collapseKey="llacer.today.collapsed" projects={projects} onError={setNotice} onJournal={journal} onReviewed={() => void loadDay()} />}
+              {todos && <TodoItems items={todos.items} setItems={setTodoItems} group={sameDayAndPriority} heading={(t) => dueHeading(t, todayDate)} collapseKey="llacer.today.collapsed" projects={projects} onError={setNotice} onJournal={about} onReviewed={() => void loadDay()} />}
               {todos && todos.total === 0 && <p className="muted small">Nothing to do.</p>}
               {todos && todos.items.length < todos.total && <div ref={moreRef} className="muted small tmore">Loading more…</div>}
             </div>
@@ -479,7 +513,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
                   <button type="button" className="bicon" aria-label={focusEntry!.mode === "full" ? "Side panel" : "Full width"} onClick={() => setFocusEntry({ id: panelEntry.id, mode: focusEntry!.mode === "full" ? "panel" : "full" })}>{focusEntry!.mode === "full" ? "⇥" : "⇤"}</button>
                   <button type="button" className="bicon" aria-label="Close the side panel" onClick={() => setFocusEntry(null)}>✕</button>
                 </div>
-                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} projects={projects} onChanged={setEntry} onCaptured={captured} onClosed={closedEntry} onDeleted={() => dropEntry(panelEntry.id)} tagging={tagging(panelEntry)} startEditing focused onUnlock={onUnlock} /></div>
+                <div className="log nested"><EntryCard key={panelEntry.id} entry={panelEntry} on={date} projects={projects} onChanged={setEntry} onCaptured={captured} onClosed={closedEntry} onDeleted={() => dropEntry(panelEntry.id)} tagging={tagging(panelEntry)} startEditing focused onUnlock={onUnlock} /></div>
               </div>
             )}
           </section>

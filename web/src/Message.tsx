@@ -1,8 +1,11 @@
 // One message in a conversation with llacer: the user's bubble, or llacer's reply as it streams
-// in (tool activity, Markdown with chips and draft cards, what it changed, and the asks for an
-// unlock or API credits). The Assistant shows these, and so does a draft reviewed on Today.
+// in (tool activity, a card for each entry it put in the journal, Markdown with chips and draft
+// cards, what else it changed, and the asks for an unlock or API credits). The Assistant shows these,
+// and so does a draft reviewed on Today.
 import { FIX_CLAUDE_CODE, type TurnUsage } from "./api.ts";
 import { toolWords, type Change, type Item, type Reply } from "./chat.ts";
+import { cardsOf } from "./journal.ts";
+import { JournalCard } from "./JournalCard.tsx";
 import { Chip, Markdown } from "./Markdown.tsx";
 import { uploadUrl } from "./photos.ts";
 
@@ -51,6 +54,7 @@ export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onCh
   }
   const r = item;
   const draftActive = last && r.done && !busy;
+  const { cards, rest } = cardsOf(r);
   return (
     <div className="answer">
       <div className="who"><i />llacer</div>
@@ -63,15 +67,16 @@ export function Message({ item, last, busy, unlockedNow, onJournal, onSave, onCh
           ))}
         </ul>
       )}
+      {cards.map((c) => <JournalCard key={c.key} card={c} />)}
       {(r.text || !r.done) && (
         <div className={r.done ? "" : "streaming"}>
           <Markdown text={r.text} draft={{ active: draftActive, save: (message) => onSave(r, message), change: onChange, report: onCardChanges, wasPublic }} />
           {!r.done && !r.text && <span className="cursor" aria-hidden="true" />}
         </div>
       )}
-      {r.changes.length > 0 && (
+      {rest.length > 0 && (
         <div className="changes">
-          {r.changes.map((c, j) => (
+          {rest.map((c, j) => (
             <div key={j} className="change">
               <span className="k">✓ {CHANGE_WORDS[c.ref.kind][c.change]}</span>
               {c.ref.kind === "todo" ? <span>{c.ref.title}</span> : <Chip target={{ kind: c.ref.kind, id: c.ref.id }} label={c.ref.title ?? c.ref.id} />}

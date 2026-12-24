@@ -22,7 +22,7 @@ Follows [phase 1, the shell](design-d4-shell.md). **Built:** the chats are a pan
 - **"Unseen" means not on screen:** another tab, or the pane hidden. It isn't kept across a reload.
 - **A new chat replaces an unsent one**, unless something's typed or attached in it.
 - **Archiving closes the tab.** Deleting asks first, with the cursor on Keep, and is off while llacer answers (the server says 409 too).
-- **A reply belongs to the day its message was sent**, even when it came in after midnight. The divider has room for a note (`dayNote`), for phase 3's count of journal entries.
+- **A reply belongs to the day its message was sent**, even when it came in after midnight. The divider counts the day's journal entries ([phase 3](design-d4-journal.md)).
 
 **Turns side by side**
 - **Lanes:** `LANE_NAMES` in `src/shared/api.ts`, and how many run at once in `LANES` in the worker: 3 for `chat`, 1 for `background` (the tag reviews), so background work never holds up a chat. A lane for research is one name, one number, and `jobs.add(…, "<lane>")`.

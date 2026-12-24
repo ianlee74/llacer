@@ -507,7 +507,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     await v.appendToEntry(id, text);
     const cap = await captureEntry(v, id);
     const e = await v.loadEntry(id);
-    return { id, path: e.path, topics: e.meta.topics, todos_created: cap.todos_created, reminders_created: cap.reminders_created, warnings: cap.warnings };
+    return { id, path: e.path, appended: e.meta.appended, topics: e.meta.topics, todos_created: cap.todos_created, reminders_created: cap.reminders_created, warnings: cap.warnings };
   });
 
   tool(
@@ -559,7 +559,7 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     const b = await targetOf({ entryId: id });
     const v = b.local;
     const e = v.getEntry(id);
-    const moved = await v.trashEntry(id);
+    const moved = await v.trashEntry(id); // a private one too, while locked: it's moved unread
     if (reason && e) await ctx.researchFor(b.def.id).addRejectionExample(`"${e.meta.title}" — ${reason}`);
     return { trashed: moved };
   });

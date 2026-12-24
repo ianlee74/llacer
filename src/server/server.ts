@@ -35,7 +35,8 @@ import { LinkServer, createLink, linkAddresses, listLinks, removeLinks } from ".
 import { JobQueue, type Job } from "./jobs.ts";
 import { ConversationLocked, ConversationStore, compactEvents } from "./conversations.ts";
 import { McpTokens, handleMcp, type Grant } from "./mcp-http.ts";
-import { hidesPrivate, readsPrivate, toolResultEvent } from "./tool-events.ts";
+import { hidesPrivate, readsPrivate, toolResultEvent, type ToolOutcome } from "./tool-events.ts";
+import { goneEntries, withFacts } from "./entry-facts.ts";
 import { peek, refs, suggestions } from "./converse.ts";
 import * as explore from "./explore.ts";
 import { handleWorkAcross } from "./work-vaults.ts";
@@ -56,7 +57,7 @@ import { assetLinks } from "./android.ts";
 import type { EngineJob } from "../agent/engine.ts";
 import { withPhotos } from "../agent/prompts.ts";
 import { MAX_PHOTO_BYTES, MEDIA_DIR, PhotoError, photoTypeOf, vaultPhotoPath } from "../core/photos.ts";
-import type { MemberSession } from "../core/union.ts";
+import type { MemberSession, VaultReader } from "../core/union.ts";
 import { BackgroundTagging } from "./tagging.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -545,7 +546,7 @@ export class LlacerServer {
         if (this.vault.session.unlocked || args?.private === true || JSON.stringify(args ?? {}).includes("<private>")) {
           void this.conversations.markPrivate(conversation).catch(() => {});
         }
-        this.jobs.note(conversation, toolResultEvent(this.vault, tool, args, outcome, ms));
+        this.jobs.note(conversation, toolResultEvent(this.entryOwner(args, outcome), tool, args, outcome, ms));
         // Noted now, before Claude says anything about it: read-aloud stops from here (not the `unlocked` test above, which marks every call).
         if (readsPrivate(this.vault, tool, args, outcome)) this.jobs.note(conversation, { t: "private_read", tool });
         // Awaited: this may read the disk, and once Claude has the result the turn can end, which drops later notes.
@@ -553,6 +554,12 @@ export class LlacerServer {
         if (hidden) this.jobs.note(conversation, { t: "unlock_needed", tool });
       },
     };
+  }
+
+  /** The vault with the entry a call wrote (default: the default vault), for its card. */
+  private entryOwner(args: any, outcome: ToolOutcome): Pick<VaultReader, "getEntry" | "getTopic"> {
+    const ids = [(outcome.ok ? outcome.result as any : undefined)?.id, args?.id, args?.entry_id, String(args?.event_id ?? "").split("#")[0]].filter((x): x is string => typeof x === "string" && !!x);
+    return this.vaults.openVaults().find((b) => ids.some((id) => b.reader.getEntry(id)))?.reader ?? this.vault;
   }
 
   // --- Passkeys: enrollment (the link from `llacer passkey add`), sign-in and sign-out -------
@@ -754,7 +761,15 @@ export class LlacerServer {
     if (GET && p === "/api/refs") {
       const u = await view();
       const list = (k: string) => (url.searchParams.get(k) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-      return send(res, 200, refs(u, list("topics"), list("entries")));
+      const ids = list("entries").slice(0, 200);
+      const found = await withFacts(u, refs(u, list("topics"), ids));
+      // Said only when every vault could be looked in: an entry in a closed one isn't gone.
+      const missing = ids.filter((id) => !found.entries[id]);
+      if (missing.length && this.vaults.defs.every((d) => !d.enabled || this.vaults.isOpen(d.id))) {
+        const gone = await goneEntries(this.vaults.openVaults().map((b) => b.reader), missing).catch(() => []);
+        if (gone.length) found.gone = gone;
+      }
+      return send(res, 200, found);
     }
     if (GET && p === "/api/peek") {
       const found = await peek(await view(), url.searchParams.get("ref") ?? "");

@@ -41,7 +41,7 @@ const excerpt = (body: string, max = 160) => {
 function workEntry(vault: LocalVault, e: EntryRef | Entry, body?: string): WorkEntry {
   const m = e.meta;
   return {
-    id: m.id, title: m.title, occurred: m.occurred, end: m.end, type: m.type, project: m.project, tags: m.tags ?? [],
+    id: m.id, title: m.title, occurred: m.occurred, created: m.created, end: m.end, type: m.type, project: m.project, tags: m.tags ?? [],
     body, excerpt: body === undefined && "body" in e ? excerpt((e as Entry).body) : undefined,
     private: m.private || undefined, edited: m.edited, updated: m.updated, flags: m.flags,
     rev: body !== undefined ? vault.entryRev(e as Entry) : undefined, // of the stored text, whatever the lock state
@@ -88,6 +88,12 @@ function workFilter(vault: LocalVault): (m: Pick<TodoMeta, "about_topics" | "abo
 
 const lockedNow = (vault: LocalVault) => !!vault.config.recipient && !vault.session.unlocked;
 
+/** A day's entries by when they happened, or for one about another day, when it was written. */
+export const byDayTime = (date: string) => {
+  const at = (e: { occurred: string; created?: string }) => (e.occurred.slice(0, 10) === date ? e.occurred : e.created ?? e.occurred);
+  return (a: { occurred: string; created?: string }, b: { occurred: string; created?: string }) => at(a).localeCompare(at(b));
+};
+
 /** Reminders by day, then time (all day first); at the same day and time, to-dos before calendar events. */
 export const byWhen = (a: Reminder, b: Reminder) => a.due.localeCompare(b.due) || (a.time ?? "").localeCompare(b.time ?? "")
   || Number(a.kind === "event") - Number(b.kind === "event");
@@ -101,11 +107,14 @@ function weekOf(date: string): string {
 /**
  * A day: its entries, drafts, reminders and the to-dos that matter. `scope` "work" (the Work
  * view) keeps to work to-dos; "all" (the Today view) takes every open to-do, though llacer's
- * questions only when they're P1 or due (the rest wait for an interview).
+ * questions only when they're P1 or due (the rest wait for an interview), and also the entries the
+ * user wrote that day about another one: "By entry" is the journal as it was written. What research
+ * wrote that day stays on the days it's about, so a run can't flood Today.
  */
 async function today(vault: LocalVault, date: string, scope: "work" | "all" = "work"): Promise<TodayResponse> {
-  const refs = vault.allEntries().filter((e) => e.meta.occurred.slice(0, 10) === date)
-    .sort((a, b) => a.meta.occurred.localeCompare(b.meta.occurred));
+  const wrote = (m: EntryMeta) => scope === "all" && m.author !== "agent" && m.created?.slice(0, 10) === date;
+  const refs = vault.allEntries().filter((e) => e.meta.occurred.slice(0, 10) === date || wrote(e.meta))
+    .sort((a, b) => byDayTime(date)(a.meta, b.meta));
   const entries: WorkEntry[] = [];
   for (const r of refs) {
     const e = await vault.loadEntry(r.meta.id);
@@ -164,7 +173,7 @@ export function dayMoments(vault: LocalVault, date: string): { moments: DayMomen
   const locked = lockedNow(vault);
   for (const { meta: m } of vault.allEntries() as { meta: EntryMeta }[]) {
     const hidden = locked && !m.private ? Object.keys(m.private_parts ?? {}).length : 0;
-    const entry = { id: m.id, title: m.title, occurred: m.occurred, private: m.private || undefined, hidden_parts: hidden || undefined };
+    const entry = { id: m.id, title: m.title, occurred: m.occurred, created: m.created, private: m.private || undefined, hidden_parts: hidden || undefined };
     if (m.moments) {
       for (const x of m.moments) if (on(x.at)) moments.push({ ...x, from: "moment", entry });
       continue;
@@ -480,6 +489,16 @@ async function route(vault: LocalVault, req: WorkRequest): Promise<unknown> {
   }
 
   if (a === "entries" && b) {
+    // Undo of a delete ("Don't journal" in the chat), or with a version's `file`, of an addendum taken out.
+    if (POST && c === "restore" && !d) {
+      const { file, expected_rev } = (await req.body()) ?? {};
+      if (!file) return { restored: await vault.restoreEntry(b) };
+      return await shownEntry(vault, await vault.restoreVersion(b, String(file), str(expected_rev)));
+    }
+    // "Don't journal" on a private entry saved while locked: it goes to the trash unread.
+    if (DELETE && !c && lockedNow(vault) && !vault.getEntry(b) && (await vault.listPrivateStubs()).some((x) => x.id === b)) {
+      return { trashed: await vault.trashEntry(b) };
+    }
     if (!vault.getEntry(b)) {
       const priv = lockedNow(vault) && (await vault.listPrivateStubs()).some((x) => x.id === b);
       throw priv ? new WorkError(423, "This is private. Unlock to open it.", { locked: true }) : new WorkError(404, "Not found.");
@@ -496,6 +515,11 @@ async function route(vault: LocalVault, req: WorkRequest): Promise<unknown> {
     }
     // Deleted: moved to .llacer/trash, where it can be recovered.
     if (DELETE && !c) return { trashed: await vault.trashEntry(b) };
+    // "Don't journal" on what the chat added to an entry: only that goes.
+    if (DELETE && c === "addenda" && d) {
+      const r = await vault.removeAddendum(b, d);
+      return { entry: await shownEntry(vault, r.entry), undo: r.undo };
+    }
     if (GET && c === "history") {
       const file = query.get("file");
       return file ? vault.entryVersion(b, file) : { versions: await vault.entryHistory(b) };

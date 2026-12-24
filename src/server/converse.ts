@@ -65,7 +65,7 @@ export async function suggestions(vault: LocalVault, limit = 6, others: MemberVa
   for (let i = 0; out.length < limit - 1 && groups.some((g) => g.length > i); i++) {
     for (const g of groups) if (g[i] && out.length < limit - 1) out.push(g[i]);
   }
-  out.push({ label: "Journal this", title: "How was today?", ask: "How was today?", text: "a journal check-in: interview the user about their day and draft an entry" });
+  out.push({ label: "Journal this", title: "How was today?", ask: "How was today?", text: "a journal check-in: interview the user about their day and journal what they say" });
   return out;
 }
 

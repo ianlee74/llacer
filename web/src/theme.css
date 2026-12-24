@@ -30,6 +30,10 @@
   --danger: #F08A5D;
   --flag: #F25C5C;   /* a red flag: llacer has questions about it */
 
+  /* a journal entry's card in a chat, and a private one (journal.css) */
+  --jc-bg: #0C1622; --jc-line: rgba(39, 169, 154, .4); --jc-day: #3FC1B0; --jc-new: #27A99A; --jc-on-new: #06201C;
+  --priv-bg: #2A1226; --priv-line: #E8547A; --priv-on: #1A0A12; --priv-fg: #F08AA6;
+
   /* topic-type hues */
   --t-people: #D9577C;
   --t-places: #1FA393;
@@ -59,6 +63,8 @@
     --fg: #1C1F44; --fg-2: #4E5179; --fg-3: #6A6C8C;
     --accent: #C9365F; --accent-soft: rgba(201, 54, 95, .1); --live: #17877A; --danger: #B5501F; --flag: #CC2B2B;
     --t-people: #C9365F; --t-places: #008B78; --t-orgs: #9A7712; --t-projects: #5D52C9; --t-pets: #4C8F3B; --t-private: #6B6E92; --t-other: #85879F;
+    --jc-bg: #EAF6F3; --jc-line: rgba(15, 122, 109, .4); --jc-day: #0F7A6D; --jc-new: #0F7A6D; --jc-on-new: #FFFFFF;
+    --priv-bg: #FBE9EE; --priv-line: #C9365F; --priv-on: #FFFFFF; --priv-fg: #B02A52;
     color-scheme: light;
   }
 }
@@ -70,5 +76,7 @@
   --fg: #1C1F44; --fg-2: #4E5179; --fg-3: #6A6C8C;
   --accent: #C9365F; --accent-soft: rgba(201, 54, 95, .1); --live: #17877A; --danger: #B5501F; --flag: #CC2B2B;
   --t-people: #C9365F; --t-places: #008B78; --t-orgs: #9A7712; --t-projects: #5D52C9; --t-pets: #4C8F3B; --t-private: #6B6E92; --t-other: #85879F;
+  --jc-bg: #EAF6F3; --jc-line: rgba(15, 122, 109, .4); --jc-day: #0F7A6D; --jc-new: #0F7A6D; --jc-on-new: #FFFFFF;
+  --priv-bg: #FBE9EE; --priv-line: #C9365F; --priv-on: #FFFFFF; --priv-fg: #B02A52;
   color-scheme: light;
 }

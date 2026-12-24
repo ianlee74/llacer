@@ -14,7 +14,7 @@ import { McpContext } from "../src/mcp/tools.ts";
 import { LlacerServer, browserToken } from "../src/server/server.ts";
 import { ClaudeCodeEngine, childEnv, cliToolFlags, explain, signInHelp, translate } from "../src/agent/claude-code.ts";
 import { Worker } from "../src/agent/worker.ts";
-import { systemPrompt, toolPolicy } from "../src/agent/prompts.ts";
+import { GUIDES, systemPrompt, toolPolicy, userMessage } from "../src/agent/prompts.ts";
 
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
 const PASSPHRASE = "correct horse battery";
@@ -360,9 +360,17 @@ test("prompts, tool policy and stream-json translation", () => {
   assert.ok(!cliToolFlags().denied.includes("mcp__llacer__reject_entry"));
   const prompt = systemPrompt();
   assert.match(prompt, /\*\*asks something\*\*/, "questions get answers");
-  assert.match(prompt, /Never call create_entry before the user says "save"/, "journal entries wait for approval");
+  // Any chat journals by itself, at once (docs/decisions/design-d4-journal.md).
+  assert.match(prompt, /\*\*tells you about their life\*\*[^\n]*Journal it \*\*now\*\* with create_entry/, "what happened is saved at once");
+  assert.match(prompt, /\*\*could be journal or not\*\* \| Journal it/, "unsure: saved");
+  assert.match(prompt, /\*\*What doesn't\*\*: questions, requests and instructions/, "questions aren't journaled");
+  assert.match(prompt, /append_to_entry with only what's new/, "more about an entry goes on it");
+  assert.match(prompt, /Never ask for a date or a time/);
+  assert.match(prompt, /reject_entry at once, no confirmation/, "Don't journal, said in words");
+  assert.doesNotMatch(prompt, /Save it\?" and apply|before the user says "save"|Show a compact draft|ask each time/, "nothing left tells it to wait for a yes");
+  assert.doesNotMatch(GUIDES["journal-today"](), /show a compact draft|after a one-line confirmation/);
   assert.match(prompt, /\*\*clearly instructs a change or addition\*\*[^\n]*Just do it/, "clear instructions are carried out");
-  assert.match(prompt, /\*\*could be either\*\*[^\n]*Ask one short question/, "unsure: ask");
+  assert.match(prompt, /\*\*is unclear about what to change\*\*[^\n]*Ask one short question/, "unsure what to change: ask");
   assert.match(prompt, /### Merges and deletes: always confirm first/, "merges and deletes wait for a yes");
   assert.match(prompt, /retype_topic keeps its slug/, "a wrong type is fixed in place");
   assert.ok(!toolPolicy().deny!.includes("retype_topic"));
@@ -373,18 +381,19 @@ test("prompts, tool policy and stream-json translation", () => {
   assert.match(prompt, /Unlock button, private data shows up in your tools/);
   assert.match(prompt, /\[Maya Ortiz\]\(llacer:topic\/maya-ortiz\)/, "replies link vault items for citation chips");
   assert.match(prompt, /starts with \[voice\] was spoken/);
-  // Spoken turns: silence confirms a journal read-back, and the app (not the prompt) gates private read-aloud.
+  // Spoken turns save at once too, and the app (not the prompt) gates private read-aloud.
   const spoken = prompt.slice(prompt.indexOf("### Spoken turns"));
-  assert.match(spoken, /"Saving it in a few seconds\." and end the reply with <!-- llacer:confirm-save --> on its own line/);
-  assert.match(spoken, /Use the marker only for this journal read-back: never for merges, deletes/);
-  assert.match(spoken, /A "no" means ask what to change/);
-  assert.match(spoken, /A "save" with nothing waiting to be saved gets "There's nothing to save\." and saves nothing/);
+  assert.match(spoken, /saved at once, as when it's typed: say what you saved in one short sentence/);
+  assert.doesNotMatch(prompt, /llacer:confirm-save/, "no read-back that silence confirms");
   assert.match(spoken, /The app decides what's read aloud: it doesn't read private vault data aloud unless the user has allowed it/);
   assert.match(spoken, /Don't add your own "that part is private" offer/);
   assert.doesNotMatch(prompt, /offer to show it on screen/, "the old prompt-only privacy rule is gone");
-  assert.match(prompt, /On a spoken turn, don't show a block: say in one sentence what you'll save, then "Saving it in a few seconds\." and <!-- llacer:confirm-save -->/);
-  assert.match(prompt, /tagged `draft`/);
-  assert.match(prompt, /<private suggested=/, "drafts mark private parts inline");
+  // A draft first only when it's asked for: Today's review brings the guide, and read_guide has it.
+  assert.doesNotMatch(prompt, /tagged `draft`|<private suggested=/);
+  assert.match(GUIDES.drafts(), /tagged `draft`/);
+  assert.match(GUIDES.drafts(), /<private suggested=/, "drafts mark private parts inline");
+  assert.match(userMessage("Journal this: notes\n\n[From the Today page's journal editor. Review it with me]"), /# Showing a draft first[\s\S]*Journal this: notes/);
+  assert.doesNotMatch(userMessage("Journal this: notes"), /# Showing a draft first/);
   assert.match((translate({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, error_status: 401, error: "authentication_failed" })[0] as any).text, /signed in/);
   assert.match(explain('API Error: 400 {"message":"\\"thinking.type.enabled\\" is not supported for this model."}'), /claude update/);
   assert.deepEqual(childEnv({ CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "x", ANTHROPIC_BASE_URL: "http://proxy", PATH: "p" }), { PATH: "p" });
@@ -433,15 +442,24 @@ test("tool results: what was written, for the chat and the voice summary", async
     assert.ok(!searched.events.some((e) => e.t === "unlock_needed"), "nothing private to leave out yet");
     const created = entry.events.find((e) => e.t === "tool_result");
     assert.equal(typeof (created as any).ms, "number");
-    assert.deepEqual({ ...created, ms: undefined }, { ms: undefined, t: "tool_result", name: "create_entry", ok: true, change: "created", ref: { kind: "entry", id, title: "Coffee with Priya Raman" } });
+    const { card, ...ref } = (created as any).ref;
+    assert.deepEqual({ ...created, ms: undefined, ref }, { ms: undefined, t: "tool_result", name: "create_entry", ok: true, change: "created", ref: { kind: "entry", id, title: "Coffee with Priya Raman" } });
+    assert.ok(card.occurred && card.created, "its card says when it happened and when it was written");
+    const more = await chat(`call append_to_entry ${JSON.stringify({ id, text: "[[theo]] joined us. <private>He's changing jobs.</private>" })}`, entry.job.conversation);
+    const added = more.events.find((e) => e.t === "tool_result")!.ref.card.added;
+    assert.equal(added.at, JSON.parse(more.text).appended, "names the addendum, so only that can be taken out");
+    assert.match(added.text, /^(Theo|theo) joined us\./);
+    assert.doesNotMatch(added.text, /changing jobs/, "a private part's words stay out of the card");
 
     const todo = await chat(`call add_todo {"todo_type":"task","title":"Call Theo about Pine Lake"}`, entry.job.conversation);
-    const added = todo.events.find((e) => e.t === "tool_result");
-    assert.equal(added.change, "created");
-    assert.deepEqual({ ...added.ref, id: undefined }, { kind: "todo", id: undefined, title: "Call Theo about Pine Lake", type: "task" });
+    const todoAdded = todo.events.find((e) => e.t === "tool_result");
+    assert.equal(todoAdded.change, "created");
+    assert.deepEqual({ ...todoAdded.ref, id: undefined }, { kind: "todo", id: undefined, title: "Call Theo about Pine Lake", type: "task" });
 
-    const priv = await chat(`call create_entry {"title":"Just for me","body":"…","private":true}`);
-    assert.equal(priv.events.find((e) => e.t === "tool_result").ref.private, true);
+    const priv = await chat(`call create_entry {"title":"Just for me","occurred":"2026-03-02T19:00","body":"…","private":true}`);
+    const sealed = priv.events.find((e) => e.t === "tool_result").ref;
+    assert.equal(sealed.private, true);
+    assert.equal(sealed.card.occurred.slice(0, 16), "2026-03-02T19:00", "locked, its card's facts come from the call");
 
     const argv: string[] = JSON.parse((await chat("argv")).text);
     const after = (f: string) => argv[argv.indexOf(f) + 1];

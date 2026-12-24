@@ -227,11 +227,13 @@ describe("Assistant", () => {
   beforeEach(() => { for (const f of Object.values(calls)) f.mockReset(); });
 
   it("shows the chats as tabs, with the time under what was said and the day over it", async () => {
-    await openPane({ dayNote: (d) => `noted ${d}` });
+    const saved = (id: string) => ({ t: "tool_result", name: "create_entry", ok: true, change: "created", ref: { kind: "entry", id, title: id } });
+    api.conversation.mockImplementation(async (id: string) => ({ id, turns: [{ ...turn(id), events: [saved("one"), saved("two"), { t: "text", text: `Re ${id}` }] }] }));
+    await openPane();
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["About a", "About b"]);
     expect(screen.getByRole("tab", { name: /About a/ }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("img", { name: "Answering" })).toBeTruthy(); // in b
-    expect(screen.getByRole("separator").textContent).toMatch(/20.*noted 2026-12-20/);
+    expect(screen.getByRole("separator").textContent).toMatch(/20.*2 journal entries/);
     expect(document.querySelector(".mine time")!.getAttribute("datetime")).toBe("2026-12-20T10:00:00Z");
     fireEvent.click(screen.getByRole("tab", { name: /About b/ }));
     expect(await screen.findByText("Re b")).toBeTruthy();

@@ -15,6 +15,8 @@
 // the earlier times in history); a draft's "Started HH:MM" changes when it began.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, Conflict, type TemplateInfo, type VaultRef, type WorkDraft, type WorkEntry, type WorkProject } from "../api.ts";
+import { dayLabel as fullDay } from "../days.ts";
+import { Lock } from "../JournalCard.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { MdEditor, SaveBadge, unwrapPart, useAutosave, type EditMode } from "./Editor.tsx";
 import { parseParts } from "../../../src/shared/private-parts.ts";
@@ -165,8 +167,12 @@ export function capturedNotice(verb: "Saved" | "Appended", todos: number, remind
 }
 
 /** A logged entry: read it, or edit it in place. */
-export function EntryCard({ entry, projects, onChanged, onCaptured, onClosed, onDeleted, onDiscuss, tagging, onFocus, focused, dim, startEditing, onUnlock }: {
+export function EntryCard({ entry, projects, onChanged, onCaptured, onClosed, onDeleted, onDiscuss, tagging, onFocus, focused, dim, startEditing, onUnlock, on, isNew }: {
   entry: WorkEntry; projects: WorkProject[]; onChanged(e: WorkEntry): void;
+  /** The day it's listed under (Today): one written that day about another says which, and shows when it was written. */
+  on?: string;
+  /** A chat just added it (Today). */
+  isNew?: boolean;
   /** Done made to-dos from new `- [ ]` items or /remind lines: the view says so and reloads its lists. */
   onCaptured?: (todos: number, reminders: number) => void;
   /**
@@ -280,7 +286,10 @@ export function EntryCard({ entry, projects, onChanged, onCaptured, onClosed, on
   /** The day the entry was on when the editor opened: a start on another day moves it on Done. */
   const openedOn = useRef(entry.occurred.slice(0, 10));
   useEffect(() => { if (editing) { openedOn.current = entry.occurred.slice(0, 10); timesSaved.current = null; } }, [editing]);
-  const moves = onClosed && entry.occurred.slice(0, 10) !== openedOn.current ? `Moves to ${dayLabel(entry.occurred)} when you're done.` : undefined;
+  const about = on && entry.occurred.slice(0, 10) !== on ? entry.occurred : undefined;
+  /** Written on the day it's listed under: it stays there whatever day it's about. */
+  const stays = !!on && entry.created?.slice(0, 10) === on;
+  const moves = onClosed && !stays && entry.occurred.slice(0, 10) !== openedOn.current ? `Moves to ${dayLabel(entry.occurred)} when you're done.` : undefined;
 
   async function reload() {
     const fresh = await api.work.entry(entry.id);
@@ -339,17 +348,18 @@ export function EntryCard({ entry, projects, onChanged, onCaptured, onClosed, on
 
   return (
     <div className={`blk${editing ? " editing" : ""}${dim ? " dim" : ""}${entry.private ? " priv" : ""}`} id={`entry-${entry.id}`}>
-      <time dateTime={entry.occurred}>{hm(entry.occurred)}{entry.end && hm(entry.end) !== hm(entry.occurred) && <small>{hm(entry.end)}</small>}</time>
+      <time dateTime={entry.occurred}>{about ? hm(entry.created) : hm(entry.occurred)}{!about && entry.end && hm(entry.end) !== hm(entry.occurred) && <small>{hm(entry.end)}</small>}</time>
       <div className="body">
         <div className="bhead">
           <VaultDot id={entry.vault} />
           <ProjectPill value={entry.project} projects={projects} onChange={(p) => void meta({ project: p })} readOnly={!(editing && mode !== "view")} />
           <TypePick value={entry.type} onChange={(t) => void meta({ type: t })} />
-          {entry.private && <span className="bmeta priv-tag">private</span>}
+          {entry.private && <span className="priv-band"><Lock size={11} />Private</span>}
           {!!entry.hidden_parts && !editing && (onUnlock
             ? <button type="button" className="linkbtn bmeta hidden-parts" onClick={onUnlock} title="Parts of this entry are private and hidden while locked. Click to unlock and read them.">◌ {parts(entry.hidden_parts)} · unlock</button>
             : <span className="bmeta hidden-parts priv-tag" title="Parts of this entry are private and hidden while locked">◌ {parts(entry.hidden_parts)} hidden</span>)}
           <b className="btitle">{entry.title}</b>
+          {isNew && <span className="newtag">new</span>}
           <span className="spacer" />
           {entry.tagging?.going && <span className="bmeta tagging" role="status" title="llacer is reviewing it the way it reviews a draft: linking the people, places and topics it mentions (adding new ones), and closing to-dos it says are done. Editing the entry stops it; saving a change starts it over.">llacer is reviewing…</span>}
           {entry.tagging?.error && tagging && (
@@ -371,6 +381,7 @@ export function EntryCard({ entry, projects, onChanged, onCaptured, onClosed, on
                 onKeyDown={(e) => { if (e.key === "Escape") setSure(false); }}>Delete it?</button>
             : <button type="button" className="bicon" title="Delete (to the trash)" aria-label={`Delete ${entry.title}`} onClick={() => void remove()}>{"\u{1F5D1}︎"}</button>)}
         </div>
+        {about && <p className="babout" title="Written this day, about another">about {about.length >= 10 ? fullDay(about.slice(0, 10)) : about}</p>}
         {notice && <p className="error">{notice}</p>}
         {(auto.state.state === "conflict" || timeConflict) && (
           <div className="banner err">This entry changed somewhere else. <button type="button" className="linkbtn" onClick={() => void reload()}>Load theirs</button> or <button type="button" className="linkbtn" onClick={() => {

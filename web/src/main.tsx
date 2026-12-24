@@ -11,6 +11,7 @@ import "@fontsource/jetbrains-mono/500.css";
 import "./theme.css";
 import "./app.css";
 import "./shell.css";
+import "./journal.css";
 import { App } from "./App.tsx";
 import { Enroll } from "./SignIn.tsx";
 import { applyTheme, readChoice } from "./theme.ts";

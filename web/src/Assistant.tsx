@@ -1,17 +1,18 @@
 // The Assistant: the chats with llacer, in a pane beside every view (Shell.tsx), or a view of its
 // own on a phone. Each open conversation is a tab; the clock in the header lists all of them, the
-// archived ones too. A conversation is for everything: ask, tell llacer what happened (it drafts an
-// entry to approve), or tell it what to fix. Replies stream in as Markdown with citation chips, tool
+// archived ones too. A conversation is for everything: ask, tell llacer what happened or what's on
+// your mind (it goes in the journal at once, and shows as a card), or tell it what to fix. Replies stream in as Markdown with citation chips, tool
 // activity shows as it happens, and days are set apart as in a messaging app (days.ts).
 //
 // It only shows things: the chats are useChat's (chat.ts), and App.tsx has what's typed, the voice
 // and the dialogs, so hiding the pane, or going from a phone's width to a wide one, loses nothing.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { ConversationInfo, Suggestion } from "./api.ts";
-import { untouched, type Reply, type Thread, type useChat } from "./chat.ts";
+import { untouched, type Item, type Reply, type Thread, type useChat } from "./chat.ts";
 import { ConversationList, type ConversationListProps } from "./Conversations.tsx";
 import { byDay, clock, dayLabel } from "./days.ts";
 import type { Draft } from "./drafts.ts";
+import { cardsOf, madeIn, useJournal } from "./journal.ts";
 import { Message } from "./Message.tsx";
 import { Orb, type OrbState } from "./Orb.tsx";
 import { imageFiles, MAX_PHOTOS } from "./photos.ts";
@@ -85,11 +86,6 @@ export interface AssistantProps {
   onUnlock(reason: string): void;
   unlockedNow: boolean;
   message: Pick<Parameters<typeof Message>[0], "onJournal" | "onSave" | "onChange" | "onUnlock" | "onRecheck" | "onReadAloud">;
-  /**
-   * Said after a day's name on its divider ("Today · 2 journal entries"). `date` is YYYY-MM-DD.
-   * Nothing yet: it's where the count of the day's journal entries goes.
-   */
-  dayNote?(date: string): ReactNode;
 }
 
 export function Assistant(p: AssistantProps) {
@@ -251,7 +247,18 @@ function Conversation(p: AssistantProps) {
   const thread = useRef<HTMLDivElement>(null);
   // Keep the newest message in view.
   useLayoutEffect(() => { if (thread.current) thread.current.scrollTop = thread.current.scrollHeight; }, [items]);
+  const journal = useJournal();
   const days = useMemo(() => byDay(items), [items]);
+  /** After a day's name: how many journal entries were made in this chat that day (and are still there). */
+  const made = (list: Item[]) => {
+    const n = madeIn(list).filter((id) => journal.status({ key: id, id }) !== "gone").length;
+    return n ? `${n} journal entr${n === 1 ? "y" : "ies"}` : undefined;
+  };
+  /** Messages whose answer put nothing in the journal: "Journal this" is for those llacer let pass. */
+  const unsaved = useMemo(() => new Set(items.flatMap((m, i) => {
+    const next = items[i + 1];
+    return m.role === "me" && next?.role === "llacer" && next.done && !next.error && !next.approval && !/^(journal|save\b)/i.test(m.text.trim()) && !cardsOf(next).cards.length ? [m.key] : [];
+  })), [items]);
   const last = items.findLast((i): i is Reply => i.role === "llacer");
   const empty = items.length === 0 && current.state === "new";
   const unlock = (reason: string, words = "Unlock") => <button type="button" className="linkbtn" onClick={() => p.onUnlock(reason)}>{words}</button>;
@@ -277,11 +284,12 @@ function Conversation(p: AssistantProps) {
         )}
         {days.map((d) => (
           <div key={d.key} className="day-group">
-            {d.date && <DayBreak date={d.date}>{p.dayNote?.(d.date)}</DayBreak>}
+            {d.date && <DayBreak date={d.date}>{made(d.items)}</DayBreak>}
             {d.items.map((m) => (
               <Message key={m.key} item={m} last={m === last} busy={busy} unlockedNow={p.unlockedNow} stamp={clock}
                 onCardChanges={chat.noteCard} wasPublic={chat.cardPublic} onUnqueue={chat.unqueue}
-                onApproval={(r, yes) => void chat.answerApproval(r, yes)} {...p.message} />
+                onApproval={(r, yes) => void chat.answerApproval(r, yes)} {...p.message}
+                onJournal={unsaved.has(m.key) ? p.message.onJournal : undefined} />
             ))}
           </div>
         ))}

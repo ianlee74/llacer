@@ -2,8 +2,8 @@
 // typed in them, the voice, the lock and the dialogs. The Assistant (Assistant.tsx) is a pane beside
 // the view, to resize, hide or maximize (pane.ts), or a view of its own on a phone. "Jump or ask" in
 // the top bar (AskBox.tsx) opens things in Explore and asks in the chat that's open there.
-// "Journal this" starts a new chat (the journal nudge's check-in opens on Today); an idea starts one
-// with llacer's question as the first bubble, and sends nothing until it's answered.
+// Any chat journals by itself (journal.ts), so "new entry" anywhere just means typing in it; the
+// journal nudge's check-in opens on Today. An idea starts a chat with llacer's question as the first bubble, and sends nothing until it's answered.
 // Voice mode (hold the orb, or the wave button) is for hands-free talk: it takes over a narrow
 // screen, and on a wide one floats over Explore, which follows what llacer mentions.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,6 +12,8 @@ import { newId, useChat, type Reply } from "./chat.ts";
 import { Assistant, AssistantStrip, PaneIcon } from "./Assistant.tsx";
 import { AskBox } from "./AskBox.tsx";
 import { useDrafts } from "./drafts.ts";
+import { JournalContext, useJournalState, type Card, type Journal } from "./journal.ts";
+import { JournalEditor } from "./JournalEditor.tsx";
 import { usePane } from "./pane.ts";
 import { AddDeviceDialog, ManageVaultsDialog, PeekSheet, UnlockDialog } from "./Dialogs.tsx";
 import { VaultPicker, VaultsProvider } from "./Vaults.tsx";
@@ -122,8 +124,10 @@ export function App() {
     api.conversations().then((r) => setConversations(r.items), () => {});
   }, []);
 
+  const journalRef = useRef<Journal | null>(null);
   const chat = useChat({
-    onSignedOut: () => setSignedIn(false), onTurnDone: () => { void refresh(); loadSuggestions(); loadConversations(); },
+    onSignedOut: () => setSignedIn(false), onTurnDone: () => { void refresh(); loadSuggestions(); loadConversations(); journalRef.current?.refresh(); },
+    onChange: (c) => journalRef.current?.noted(c),
     hidden: !assistantShown && !voiceOpen, keep: drafts.has,
   });
   const { items, busy } = chat;
@@ -156,6 +160,14 @@ export function App() {
 
   // Locking or unlocking changes what the history can show: private titles, a private conversation's turns.
   const tier = ctx?.private_tier;
+  /** The entry open in the editor from its card in a chat (`n`: opened again after an unlock). */
+  const [editing, setEditing] = useState<{ card: Card; n: number } | null>(null);
+  const journal = useJournalState({
+    reloadKey: `${tier ?? ""}:${ctx?.selection?.join(",") ?? ""}`,
+    onEdit: (card) => setEditing({ card, n: 0 }),
+    onUnlock: (reason, then) => setUnlockAsk({ reason, then }),
+  });
+  journalRef.current = journal;
   const reopen = chat.current.state === "locked" && tier === "unlocked";
   // Conversations are encrypted with the default vault: its lock is the one that hides them.
   const convTier = ctx?.vaults?.find((b) => b.id === ctx.default_vault)?.private_tier ?? tier;
@@ -541,6 +553,11 @@ export function App() {
     setAside(null);
     showAssistant(true);
   }
+  /** A new journal entry, from Today: it's the chat, ready to type in (about something, when asked from a to-do). */
+  function write(about?: string) {
+    if (about && !drafts.has(chat.currentId)) drafts.setText(chat.currentId, `About “${about}”: `);
+    showAssistant(true);
+  }
   function openChat(id: string) {
     if (id !== chat.currentId) setAside(null);
     if (checkIn?.id === id) closeCheckIn(); // it carries on here, not in both places
@@ -602,7 +619,7 @@ export function App() {
           onBack={() => setAside(null)} onExplore={(t) => explore({ view: "explore", sel: { kind: t.kind, id: t.id } })} />
       )}
       message={{
-        onJournal: (text) => void sendText(`Journal this: ${text}`, { fresh: true }),
+        onJournal: (text) => void sendText(`Journal this: ${text}`),
         onSave: (_r, message) => void sendText(message ?? "save"),
         onChange: () => { drafts.setPlaceholder(chatId, "What should change?"); composer.current?.focus(); },
         onUnlock: (r) => setUnlockAsk(r.waiting
@@ -615,6 +632,7 @@ export function App() {
 
   return (
     <VaultsProvider ctx={ctx}>
+    <JournalContext.Provider value={journal}>
     <RefsProvider onOpen={openChip}>
       <Shell view={route.view}
         top={(
@@ -647,7 +665,7 @@ export function App() {
         <Today date={route.date} go={go} reloadKey={ctx ? `${ctx.private_tier}` : ""} onCheckIn={journalToday} onDiscuss={discuss}
           checkIn={checkIn} onCloseCheckIn={closeCheckIn} onTurnDone={() => { void refresh(); loadConversations(); }}
           onAssistant={openChat}
-          unlocked={isUnlocked} onSignedOut={() => setSignedIn(false)}
+          unlocked={isUnlocked} onSignedOut={() => setSignedIn(false)} onWrite={write}
           onUnlock={() => setUnlockAsk({ reason: "Today leaves private entries out while they're locked." })} />
       )}
       {route.view === "projects" && (
@@ -683,7 +701,12 @@ export function App() {
       {unlockAsk && <UnlockDialog reason={unlockAsk.reason} access={ctx?.access} vaults={ctx?.vaults} onClose={() => setUnlockAsk(null)} onUnlocked={unlocked} onProgress={() => void refresh()} />}
       {settings && <SettingsDialog tab={settings} onTab={setSettings} engine={engine} onClose={() => { setSettings(null); void refresh(); }} />}
       {manageVaults && <ManageVaultsDialog onClose={() => setManageVaults(false)} onChanged={vaultsChanged} />}
+      {editing && !(unlockAsk && editing.n) && (
+        <JournalEditor key={editing.n} id={editing.card.id} title={editing.card.title} onClose={() => { setEditing(null); journal.noted({ tool: "edit_entry", change: "updated", ref: { kind: "entry", id: editing.card.id } }); }}
+          onUnlock={() => setUnlockAsk({ reason: "This entry is private.", then: () => setEditing((e) => e && { ...e, n: e.n + 1 }) })} />
+      )}
     </RefsProvider>
+    </JournalContext.Provider>
     </VaultsProvider>
   );
 }

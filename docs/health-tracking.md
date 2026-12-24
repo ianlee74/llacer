@@ -312,10 +312,12 @@ Built 2026-10-23. Water drunk is tracked by day, a glass or a bottle at a time.
 
 ## The Logged strip
 
-On the web app's draft card the Logged list is tappable, a light shortcut on top of chat rather
+In the web app a chat saves a meal at once, and a correction is said afterwards
+([any chat journals by itself](decisions/design-d4-journal.md)). The strip is for the drafts that are
+still shown: "Review with llacer", or one that's asked for. On the draft card the Logged list is tappable, a light shortcut on top of chat rather
 than a form: change a food's amount or swap one food for another without typing a correction.
 
-- **Where it comes from.** In the web chat the agent doesn't type the list. Inside the draft it
+- **Where it comes from.** There the agent doesn't type the list. Inside the draft it
   writes a `~~~logged` block with one line of JSON: `day` (the day it counts toward), `entry` (only
   when the draft changes an existing entry), and the `intake`, `activity` and `weight` it will pass
   to `create_entry`. The foods are saved first, so each is a library slug. A block that doesn't
