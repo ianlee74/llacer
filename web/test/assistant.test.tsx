@@ -15,6 +15,8 @@ const { api, follow, followed } = vi.hoisted(() => ({
 vi.mock("../src/api.ts", async () => ({ ...(await vi.importActual<typeof import("../src/api.ts")>("../src/api.ts")), api, follow }));
 
 import { Assistant, AssistantStrip, chatTitle, type AssistantProps } from "../src/Assistant.tsx";
+import { AskBox } from "../src/AskBox.tsx";
+import { useWaitingFor } from "../src/work/waiting.ts";
 import { NotFound } from "../src/api.ts";
 import { useChat, type Item } from "../src/chat.ts";
 import { byDay, dayLabel } from "../src/days.ts";
@@ -114,6 +116,39 @@ describe("chats as tabs", () => {
     api.conversation.mockImplementation(async (id: string) => { if (id === "a") throw new NotFound("gone"); return { id, turns: [turn(id)] }; });
     const h = chats();
     await waitFor(() => expect(h.result.current.tabs).toEqual(["b"]));
+  });
+});
+
+describe("Jump or ask", () => {
+  const reply = vi.fn(), onAsk = vi.fn();
+  function Bar({ waiting }: { waiting: boolean }) {
+    useWaitingFor(waiting, { title: "Check-in with llacer", send: reply, focus() {} });
+    return <AskBox inputRef={{ current: null }} onAsk={onAsk} onJump={() => {}} onUnlock={() => {}} />;
+  }
+  // More than ten words, so there's no search to answer.
+  const text = "we walked all the way around the lake with Theo and June today";
+  const type = () => {
+    const box = screen.getByRole("combobox");
+    fireEvent.change(box, { target: { value: text } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    return box;
+  };
+  beforeEach(() => { reply.mockReset(); onAsk.mockReset(); });
+
+  it("Enter asks in the Assistant", () => {
+    render(<Bar waiting={false} />);
+    type();
+    expect(onAsk.mock.calls).toEqual([[text]]);
+  });
+
+  it("while llacer waits for an answer, Enter asks whether this is it first", () => {
+    render(<Bar waiting />);
+    fireEvent.keyDown(type(), { key: "Enter" });
+    expect(reply.mock.calls).toEqual([[text]]);
+    expect(onAsk).not.toHaveBeenCalled();
+    type();
+    fireEvent.click(screen.getByRole("button", { name: "Ask separately" }));
+    expect(onAsk.mock.calls).toEqual([[text]]);
   });
 });
 

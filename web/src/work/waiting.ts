@@ -1,6 +1,6 @@
 // Which conversation on screen is waiting for the user's answer (a check-in, a ⚑ talk or a draft
-// review on Today). The ask box steps back while one is (it shrinks to a pill), and an answer typed
-// into the ask box by mistake can still go where it belongs.
+// review on Today). An answer typed into "Jump or ask" by mistake can still go where it
+// belongs (AskBox.tsx).
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { Reply } from "../chat.ts";
 

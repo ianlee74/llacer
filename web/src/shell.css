@@ -132,6 +132,7 @@
 .ask-box textarea:focus { overflow-y: auto; }
 .ask-box textarea::placeholder { color: var(--fg-3); }
 .ask-box .omni-jumps { left: 50%; right: auto; width: min(480px, calc(100vw / var(--zoom, 1) - 32px)); transform: translateX(-50%); animation: none; }
+.ask-box:has(.ask-catch) .omni-jumps { display: none; }
 .ask-box .ask-catch { position: absolute; left: 0; right: 0; top: calc(100% + 8px); z-index: 41; color: var(--fg); }
 .top-right { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
 .bar-btn {
@@ -167,7 +168,7 @@
   padding-right: calc((100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) / var(--zoom, 1) + 12px);
 }
 .desktop .masthead :is(button, a, input, select, textarea, [role="button"], .views, .seg, .lockchip) { -webkit-app-region: no-drag; app-region: no-drag; }
-.desktop .masthead :is(.settings-menu, .vault-menu) { -webkit-app-region: no-drag; app-region: no-drag; }
+.desktop .masthead :is(.settings-menu, .vault-menu, .ask-box) { -webkit-app-region: no-drag; app-region: no-drag; }
 .desktop body:not(:has(.masthead))::before { content: ""; position: fixed; inset: 0 0 auto 0; height: 36px; -webkit-app-region: drag; app-region: drag; z-index: 1000; }
 
 /* --- tiles ---------------------------------------------------------------------------------- */

@@ -32,4 +32,4 @@ Follows [phase 1, the shell](design-d4-shell.md). **Built:** the chats are a pan
 - **Two chats writing the same record** in the same few milliseconds could lose one change: the vault has no write lock. The web app beside a chat already had this, and tools read a record just before writing it, so none was added.
 - **A browser opens at most six connections** to a server over HTTP/1.1, and each chat answering holds one. Three at once leave room; many more, or several windows, would need one shared stream.
 
-**Not verified:** Ctrl T and Ctrl Tab in the desktop app; dictation in the pane (the test browser had no microphone).
+**Not verified:** the desktop app itself (its shortcuts, and dragging the window by the new top bar); dictation in the pane (the test browser had no microphone).
