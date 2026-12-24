@@ -221,6 +221,9 @@ describe("Today", () => {
     noted("other", { title: "Another surgery", private: true });
     const row = await screen.findByRole("button", { name: "Private entries here. Unlock to see them." });
     const before = document.querySelector(".log")!.textContent;
+    // Not "Nothing yet" over a row saying there is something.
+    expect(screen.getByRole("heading", { name: "Nothing to show" })).toBeTruthy();
+    expect(screen.queryByText(/Nothing in the journal yet/)).toBeNull();
     expect(before).not.toMatch(/surgery|07:40|08:00|new/);
     fireEvent.click(row);
     expect(onUnlock).toHaveBeenCalled();

@@ -123,7 +123,7 @@ export function Explore({ route, go, reloadKey, onPathFrom, onUnlock, onIntervie
       <div className="explore-box">
       <div className="explore-view">
         <div className="ex-bar">
-          <span className="over" aria-hidden="true">Lenses</span>
+          <span className="eyeline" aria-hidden="true">Lenses</span>
           <div className="lenses" role="tablist" aria-label="Lens">
             {LENS_TABS.map((t) => (
               <button key={t.lens} type="button" role="tab" aria-selected={lens === t.lens} onClick={() => setLens(t.lens)} aria-label={t.short ? t.label : undefined}>

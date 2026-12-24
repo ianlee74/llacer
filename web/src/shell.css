@@ -171,7 +171,7 @@
 /* a view's header sits on the backdrop, above its tiles */
 .whead, .ex-bar { border-bottom: 0; padding: 4px 8px 12px; }
 /* a tile's own header: a teal line, and the title in the display face */
-.over { display: block; font: 400 12px/1.4 var(--f-mono); color: var(--live); }
+.eyeline { display: block; font: 400 12px/1.4 var(--f-mono); color: var(--live); }
 .lens-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; }
 .lens-title { min-width: 0; }
 .lens-title h1 { margin: 4px 0 0; font: 600 26px/1.15 var(--f-display); letter-spacing: -.01em; overflow-wrap: anywhere; }
@@ -180,7 +180,7 @@
 
 /* --- Explore ----------------------------------------------------------------------------------- */
 .explore-box { flex: 1; min-width: 0; height: 100%; display: flex; }
-.ex-bar > .over { display: none; }
+.ex-bar > .eyeline { display: none; }
 @media (min-width: 900px) {
   /* By the room the view has, which the pane and its width change. (Not on a narrow window: a
      container would hold the bottom sheet, which is fixed to the window.) */
@@ -194,7 +194,7 @@
 @container explore (min-width: 1080px) {
   .explore-view { grid-template: minmax(0, 1fr) / 190px minmax(0, 1fr); gap: var(--tile-gap); }
   .ex-bar { flex-flow: column nowrap; align-items: stretch; gap: 10px; padding: 18px 10px; background: var(--tile); border: 1px solid var(--tile-line); border-radius: var(--r-tile); }
-  .ex-bar > .over { display: block; padding: 0 12px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--fg-3); }
+  .ex-bar > .eyeline { display: block; padding: 0 12px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--fg-3); }
   .lenses { flex-direction: column; background: none; padding: 0; }
   .lenses button { padding: 9px 12px; border-radius: 10px; font-size: 15px; font-weight: 400; line-height: 1.3; text-align: left; }
   .lenses button:hover { color: var(--fg); }

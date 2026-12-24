@@ -16,8 +16,10 @@ From the approved desktop redesign (mockups "D4"). **Built:** the insides of the
 - **What a locked record hides is one rose row**, naming only the kinds the server already told the page about, with no number.
 - **An entry's title and labels wrap among themselves**, and its buttons are a group that doesn't, so a long title no longer pushes them to a second line. It's one component, so Today, the side panel and a project's history all have it.
 - **Journal rows lost their boxes**, except one being written or edited, and private ones.
+- **Places keeps its map buttons on the map**, where maps have them. The constellation's and the family tree's moved to the header.
+- **A locked day with only private entries is titled "Nothing to show"**, not "Nothing here", which the row under it would contradict.
 - **Light theme colors are darker** (`--fg-3`, `--accent`, `--live`, `--danger` and four more), because small text on the tinted tiles was under 4.5:1. `--accent-text` is the accent for small text on a raised surface.
 
-**Found on the way:** the Assistant's box measured its height only when its text changed, so after a zoom or a wider pane it kept the lines it no longer needed. It now measures again when its width changes.
+**Found on the way:** the Assistant's box measured its height only when its text changed, so when it got wider it kept lines it no longer needed. It now measures again when its width changes. That is the likely cause of an ask box seen too tall after going from 150% zoom to 100%, but that exact case didn't happen again here, before or after.
 
 **Not verified:** a touch drag on the strip (only a mouse, and made-up pointer events). Contrast was measured on page text while locked, not on labels inside drawings. The phone layout is the next phase; narrow windows were only checked for things running off the side.

@@ -59,12 +59,12 @@ export function Health({ tab = "day", date, food, range, go, reloadKey, onAsk }:
           {tab === "day" ? (
             <div className="day-nav">
               <button type="button" className="iconbtn" aria-label="The day before" onClick={() => go({ view: "health", date: shift(day, -1) })}>‹</button>
-              <span className="over">{dayTitle(day)}{day === today && " · today"}</span>
+              <span className="eyeline">{dayTitle(day)}{day === today && " · today"}</span>
               <button type="button" className="iconbtn" aria-label="The day after" disabled={day >= today} onClick={() => go({ view: "health", date: shift(day, 1) === today ? undefined : shift(day, 1) })}>›</button>
               {day !== today && <button type="button" className="pill-btn" onClick={() => go({ view: "health" })}>Today</button>}
             </div>
           ) : (
-            <span className="over">{tab === "trends" ? (range === 365 ? "The last year" : `The last ${range ?? 30} days`) : tab === "plan" ? "What to have and do, and when" : tab === "foods" ? "The food library" : "What you're working toward"}</span>
+            <span className="eyeline">{tab === "trends" ? (range === 365 ? "The last year" : `The last ${range ?? 30} days`) : tab === "plan" ? "What to have and do, and when" : tab === "foods" ? "The food library" : "What you're working toward"}</span>
           )}
           <h1>{tab === "day" ? "Your day" : tabs.find((t) => t.id === tab)!.label}</h1>
         </div>

@@ -6,7 +6,7 @@ export function LensHead({ over, title, children }: { over?: ReactNode; title: s
   return (
     <header className="lens-head">
       <div className="lens-title">
-        <span className="over">{over || "\u00a0"}</span>
+        <span className="eyeline">{over || "\u00a0"}</span>
         <h1>{title}</h1>
       </div>
       {children && <div className="lens-tools">{children}</div>}

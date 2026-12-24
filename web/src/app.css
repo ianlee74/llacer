@@ -40,6 +40,7 @@ code { font: 13px var(--f-mono); }
 }
 .lockchip.nudge { color: var(--accent); border-style: solid; border-color: var(--accent); background: var(--accent-soft); }
 .lockchip.nudge:disabled { opacity: .6; cursor: default; }
+@media (max-width: 400px) { .lockchip .wide-only { display: none; } }
 
 .banner { margin-top: 10px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; font-size: 13px; padding: 8px 12px; border-radius: 10px; border: 1px solid; }
 .banner.off { color: var(--t-orgs); border-color: color-mix(in srgb, var(--t-orgs) 45%, transparent); }

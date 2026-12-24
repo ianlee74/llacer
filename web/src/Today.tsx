@@ -96,8 +96,8 @@ const savedBy = (): By => { try { return localStorage.getItem(BY_KEY) === "happe
 export const localNow = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString();
 /** The day in a few words: "Five things so far", "One moment", "Nothing yet". */
 const NUMBERS = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
-const daySoFar = (n: number, what: string, today: boolean) =>
-  n ? `${NUMBERS[n] ?? n} ${what}${n === 1 ? "" : "s"}${today ? " so far" : ""}` : today ? "Nothing yet" : "Nothing here";
+const daySoFar = (n: number, what: string, today: boolean, hidden: boolean) =>
+  !n && hidden ? "Nothing to show" : n ? `${NUMBERS[n] ?? n} ${what}${n === 1 ? "" : "s"}${today ? " so far" : ""}` : today ? "Nothing yet" : "Nothing here";
 const dayTitle = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
 /** To-dos fetched at a time: the first page, and each one loaded as the list nears its end. */
 const PAGE = 30;
@@ -415,11 +415,11 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
           <div className="date">
             <div className="day-nav">
               <button type="button" className="iconbtn" aria-label="Previous day" onClick={() => goDay(shift(date, -1))}>‹</button>
-              <span className="over">{dayTitle(date)}{day && isToday ? ` · ${remindersLeft} reminder${remindersLeft === 1 ? "" : "s"} left` : ""}</span>
+              <span className="eyeline">{dayTitle(date)}{day && isToday ? ` · ${remindersLeft} reminder${remindersLeft === 1 ? "" : "s"} left` : ""}</span>
               <button type="button" className="iconbtn" aria-label="Next day" onClick={() => goDay(shift(date, 1))} disabled={isToday}>›</button>
               {!isToday && <button type="button" className="pill-btn" onClick={() => goDay(todayDate)}>Today</button>}
             </div>
-            <h1>{day ? daySoFar(by === "happened" ? day.moments.length : day.entries.length, by === "happened" ? "moment" : "thing", isToday) : "\u00a0"}</h1>
+            <h1>{day ? daySoFar(by === "happened" ? day.moments.length : day.entries.length, by === "happened" ? "moment" : "thing", isToday, day.has_private) : "\u00a0"}</h1>
           </div>
           <div className="seg" role="group" aria-label="Show the day">
             <button type="button" aria-pressed={by === "entry"} onClick={() => setBy("entry")} title="The entries about this day, and the ones written on it">By entry</button>
@@ -443,7 +443,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
               {!day && <div className="skel" />}
               {day?.has_private && <PrivateHere onUnlock={onUnlock} />}
               {day?.locked && hiddenIn > 0 && <div className="banner lock">◌ {entries(hiddenIn)} here {hiddenIn === 1 ? "has" : "have"} private parts hidden. <button type="button" className="linkbtn" onClick={onUnlock}>Unlock</button></div>}
-              {by === "entry" && day && log.length === 0 && <p className="muted log-empty">{isToday ? "Nothing in the journal yet today." : "Nothing in the journal that day."}</p>}
+              {by === "entry" && day && !day.has_private && log.length === 0 && <p className="muted log-empty">{isToday ? "Nothing in the journal yet today." : "Nothing in the journal that day."}</p>}
               {by === "entry" && log.map((i) => i.node)}
               {by === "happened" && day && (splitting > 0 || toSplit.length > 0) && (
                 <div className="banner split" role="status">
@@ -454,7 +454,7 @@ export function Today({ date: asked, go, reloadKey, onUnlock, unlocked, onSigned
                   {toSplit.length > 0 && <button type="button" className="linkbtn" onClick={() => void pickApart()}>{splitting > 0 ? `Pick apart ${toSplit.length} more` : "Pick apart with llacer"}</button>}
                 </div>
               )}
-              {by === "happened" && day && happened.length === 0 && <p className="muted log-empty">{isToday ? "Nothing's happened yet today, as far as the journal says." : "Nothing in the journal tells of that day."}</p>}
+              {by === "happened" && day && !day.has_private && happened.length === 0 && <p className="muted log-empty">{isToday ? "Nothing's happened yet today, as far as the journal says." : "Nothing in the journal tells of that day."}</p>}
               {by === "happened" && happened.map((i) => i.node)}
               {isToday && (
                 <button type="button" className="nowrow" onClick={() => onWrite()}><span className="now">Now</span><span>What happened, or what's on your mind?</span><span className="kbd">N</span></button>
