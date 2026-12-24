@@ -530,7 +530,7 @@ export class LlacerServer {
           return res.status === "unlocked" ? res : { ...res, advice: "llacer's web app is showing the user an Unlock dialog. Ask them to unlock there, then try again." };
         },
       },
-      onResult: (tool, args, outcome, ms) => {
+      onResult: async (tool, args, outcome, ms) => {
         // Private data may now be in the conversation: from here on its history is encrypted.
         if (this.vault.session.unlocked || args?.private === true || JSON.stringify(args ?? {}).includes("<private>")) {
           void this.conversations.markPrivate(conversation).catch(() => {});
@@ -538,9 +538,9 @@ export class LlacerServer {
         this.jobs.note(conversation, toolResultEvent(this.vault, tool, args, outcome, ms));
         // Noted now, before Claude says anything about it: read-aloud stops from here (not the `unlocked` test above, which marks every call).
         if (readsPrivate(this.vault, tool, args, outcome)) this.jobs.note(conversation, { t: "private_read", tool });
-        void hidesPrivate(this.vault, tool, args, outcome).then((hidden) => {
-          if (hidden) this.jobs.note(conversation, { t: "unlock_needed", tool });
-        }, () => {});
+        // Awaited: this may read the disk, and once Claude has the result the turn can end, which drops later notes.
+        const hidden = await hidesPrivate(this.vault, tool, args, outcome).catch(() => false);
+        if (hidden) this.jobs.note(conversation, { t: "unlock_needed", tool });
       },
     };
   }
