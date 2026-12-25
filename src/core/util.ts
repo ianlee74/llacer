@@ -84,11 +84,11 @@ export function uniq<T>(items: Iterable<T>): T[] {
 }
 
 // --- Files ------------------------------------------------------------------
-/** Writes via temp file + rename so sync clients (OneDrive) never see a partial file. */
-export async function atomicWrite(file: string, data: string | Uint8Array): Promise<void> {
+/** Writes via temp file + rename so sync clients (OneDrive) never see a partial file. `mode`: who may read it, where the system has that. */
+export async function atomicWrite(file: string, data: string | Uint8Array, mode?: number): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`);
-  await writeFile(tmp, data);
+  await writeFile(tmp, data, { mode });
   // Sync clients and antivirus briefly lock files they are reading (EPERM/EBUSY on
   // Windows), especially right after a file is created. Retry with backoff.
   for (let attempt = 1; ; attempt++) {

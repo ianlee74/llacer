@@ -1337,7 +1337,9 @@ export function createMcpServer(target: LocalVault | VaultSet, opts: McpServerOp
     { source: z.enum(LOCAL_SOURCES), direction: z.enum(["forward", "backfill"]).optional(), budget: z.number().int().optional(), ...writeVault },
     async ({ source, vault, ...o }) => {
       const b = await targetOf({ vault });
-      return ctx.researchFor(b.def.id).scan(source, o);
+      const found = await ctx.researchFor(b.def.id).scan(source, o);
+      // An item's other references are for the ledger, which gets them from the scan.
+      return { ...found, candidates: (found.candidates as { also?: string[] }[]).map(({ also: _, ...c }) => c) };
     },
   );
 

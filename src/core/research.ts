@@ -11,6 +11,7 @@ import { atomicWrite, distanceKm, toPosix, ulid, type Coords } from "./util.ts";
 import { localIso } from "./time.ts";
 import { scanContacts } from "./contacts.ts";
 import { cacheDir } from "./app-config.ts";
+import { gitDirOf, remoteOf, type Remote } from "./git-remotes.ts";
 import type { LocalVault } from "./vault.ts";
 import type { EntryMeta } from "./types.ts";
 import { DEFAULT_LINE, MIN_PINNED, confidencePct, reviewFor, reviewLine, validPct, type ReviewDecision, type ReviewLine, type ReviewSettings } from "./review-line.ts";
@@ -33,6 +34,20 @@ export interface LedgerItem {
   outcome: "recorded" | "skipped" | "deferred";
   entry_id?: string;
   note?: string;
+  /** Other references of the same item: it's reviewed under those too. */
+  also?: string[];
+}
+
+/** An item, or `same_as`: one more reference for an item that's in the ledger. */
+type LedgerLine = LedgerItem | { ref: string; same_as: string };
+/** A ledger as read: every reference, and one for each item. */
+interface Ledger { refs: Set<string>; items: Set<string>; size: number; cut: boolean }
+
+function note(line: LedgerLine, refs: Set<string>, items: Set<string>): void {
+  refs.add(line.ref);
+  if ("same_as" in line) return;
+  items.add(line.ref);
+  if (Array.isArray(line.also)) for (const r of line.also) refs.add(r);
 }
 
 export const DEFAULT_RULES = `# What is worth remembering
@@ -146,7 +161,9 @@ export class ResearchBusy extends Error {
 }
 
 export class Research {
-  private ledgers = new Map<string, { refs: Set<string>; size: number; cut: boolean }>();
+  private ledgers = new Map<string, Ledger>();
+  /** Other references of the items scan() offered. */
+  private also = new Map<string, string[]>();
   private vault: LocalVault;
   constructor(vault: LocalVault) {
     this.vault = vault;
@@ -270,24 +287,43 @@ export class Research {
     return all[source];
   }
 
+  /** Every reference in a source's ledger. */
   private async ledger(source: string): Promise<Set<string>> {
+    return (await this.readLedger(source)).refs;
+  }
+
+  private async readLedger(source: string): Promise<Ledger> {
     const file = this.file("ledger", `${source}.jsonl`);
     const size = await stat(file).then((s) => s.size, () => 0);
     const known = this.ledgers.get(source);
-    if (known && known.size === size) return known.refs; // else a run in another process added to it
-    const refs = new Set<string>();
+    if (known && known.size === size) return known; // else a run in another process added to it
+    const refs = new Set<string>(), items = new Set<string>();
     let cut = false;
     if (size) {
       const text = await readFile(file, "utf8");
       cut = !text.endsWith("\n");
       for (const line of text.split("\n")) {
         try {
-          if (line.trim()) refs.add(JSON.parse(line).ref);
+          if (line.trim()) note(JSON.parse(line), refs, items);
         } catch { /* cut off by a crash: that item is reviewed again */ }
       }
     }
-    this.ledgers.set(source, { refs, size, cut });
-    return refs;
+    const read = { refs, items, size, cut };
+    this.ledgers.set(source, read);
+    return read;
+  }
+
+  /** The ledger only ever grows. */
+  private async append(source: string, lines: LedgerLine[]): Promise<void> {
+    if (!lines.length) return;
+    await this.ensureFiles();
+    const known = await this.readLedger(source);
+    const text = `${known.cut ? "\n" : ""}${lines.map((l) => JSON.stringify(l)).join("\n")}\n`;
+    await appendFile(this.file("ledger", `${source}.jsonl`), text);
+    // Unless another process wrote to it in between (the sizes then differ, and it's read again).
+    known.size += Buffer.byteLength(text);
+    known.cut = false;
+    for (const l of lines) note(l, known.refs, known.items);
   }
 
   async seen(source: string, refs: string[]): Promise<{ unseen: string[]; seen: string[] }> {
@@ -296,18 +332,8 @@ export class Research {
   }
 
   async record(runId: string, source: string, items: LedgerItem[]): Promise<number> {
-    await this.ensureFiles();
-    const file = this.file("ledger", `${source}.jsonl`);
-    const refs = await this.ledger(source);
-    const known = this.ledgers.get(source)!;
-    const lines = items.map((i) => JSON.stringify({ ...i, reviewed_at: localIso(), run: runId })).join("\n");
-    if (!lines) return 0;
-    const text = `${known.cut ? "\n" : ""}${lines}\n`;
-    await appendFile(file, text);
-    // Unless another process wrote to it in between (the sizes then differ, and it's read again).
-    known.size += Buffer.byteLength(text);
-    known.cut = false;
-    for (const i of items) refs.add(i.ref);
+    // A session outside llacer gives only the ref: the scan that offered it knows the others.
+    await this.append(source, items.map((i) => ({ ...i, also: i.also ?? this.also.get(i.ref), reviewed_at: localIso(), run: runId })));
     return items.length;
   }
 
@@ -400,7 +426,7 @@ export class Research {
     const cursors = await this.cursors();
     const counts: Record<string, number> = {};
     for (const f of await readdir(this.file("ledger"))) {
-      if (f.endsWith(".jsonl")) counts[f.replace(".jsonl", "")] = (await this.ledger(f.replace(".jsonl", ""))).size;
+      if (f.endsWith(".jsonl")) counts[f.replace(".jsonl", "")] = (await this.readLedger(f.replace(".jsonl", ""))).items.size;
     }
     const runs = (await readdir(this.file("runs"))).filter((f) => f.endsWith(".json")).sort().slice(-5);
     const recent = [];
@@ -421,7 +447,7 @@ export class Research {
    * Scans one local source for a window and returns compact candidates that are
    * not yet in the ledger. Raw data stays here; only summaries go to the agent.
    */
-  async scan(source: LocalSource, opts: { direction?: "forward" | "backfill"; budget?: number; config?: SourcesConfig; photoCache?: string } = {}) {
+  async scan(source: LocalSource, opts: { direction?: "forward" | "backfill"; budget?: number; config?: SourcesConfig; photoCache?: string; accountRepos?: AccountRepo[] } = {}) {
     const cfg = opts.config ?? await this.sources();
     if (source === "contacts") return this.scanContacts(cfg.contacts, opts.budget ?? 40);
     const cursors = await this.cursors();
@@ -443,8 +469,12 @@ export class Research {
 
     let candidates: Candidate[];
     let extra: Record<string, any> = {};
-    if (source === "git") candidates = await scanGit(cfg.git, from, to);
-    else if (source === "files") candidates = await scanFiles(cfg.files, from, to);
+    let fresh: Set<string> | undefined;
+    if (source === "git") {
+      const git = await scanGit(cfg.git, from, to, opts.accountRepos);
+      candidates = git.candidates.map((x) => x.item);
+      fresh = await this.unseenDays(git);
+    } else if (source === "files") candidates = await scanFiles(cfg.files, from, to);
     else {
       const res = await scanPhotos(this.vault, cfg.photos, from, to, opts.photoCache);
       if (!res.ready) {
@@ -454,12 +484,12 @@ export class Research {
       extra = { indexing: res.indexing };
     }
 
-    const { unseen } = await this.seen(source, candidates.map((x) => x.ref));
-    const fresh = new Set(unseen);
+    fresh ??= new Set((await this.seen(source, candidates.map((x) => x.ref))).unseen);
     let list = candidates.filter((x) => fresh.has(x.ref)).sort((a, b) => a.date.localeCompare(b.date));
     if (direction === "backfill") list.reverse(); // newest first while walking backward
     const truncated = list.length > budget;
     list = list.slice(0, budget);
+    for (const c of list) if (c.also) this.also.set(c.ref, c.also);
 
     const windowFrom = localIso(from), windowTo = localIso(to);
     let checkpoint: Cursor;
@@ -477,6 +507,37 @@ export class Research {
       ...(direction === "backfill" ? { done: !truncated, remaining: Math.max(0, fresh.size - list.length) } : {}),
       checkpoint_after_recording: checkpoint, ...extra,
     };
+  }
+
+  /**
+   * The days of commits nobody has reviewed under any of their references. A day known by one of
+   * them gets the others noted too, so it stays known when a folder is removed or an account
+   * disconnected. Reviews from before accounts have only a folder's path: when that folder is gone,
+   * it counts for the account's repository of the same name, if nothing else goes by that name.
+   */
+  private async unseenDays(git: GitScan): Promise<Set<string>> {
+    const ledger = await this.ledger("git");
+    const gone = new Map<string, Set<string>>();
+    for (const ref of ledger) {
+      const p = /^git:(?!github\.com[/#])(.+):\d{4}-\d\d-\d\d$/.exec(ref)?.[1];
+      if (p && !git.paths.has(samePathKey(p))) gone.set(lastPart(p), (gone.get(lastPart(p)) ?? new Set()).add(p));
+    }
+    const formerly = new Map<string, string>(); // a repository → the one folder it was
+    for (const [name, keys] of git.called) {
+      const paths = gone.get(name);
+      if (keys.size === 1 && paths?.size === 1) formerly.set([...keys][0], [...paths][0]);
+    }
+    const fresh = new Set<string>();
+    const same: { ref: string; same_as: string }[] = [];
+    for (const { item, account, key } of git.candidates) {
+      const refs = [item.ref, ...(item.also ?? [])];
+      const old = account && formerly.get(key);
+      const known = [...refs, ...(old ? [`git:${old}:${item.date.slice(0, 10)}`] : [])].find((r) => ledger.has(r));
+      if (!known) fresh.add(item.ref);
+      else for (const ref of refs) if (!ledger.has(ref)) same.push({ ref, same_as: known });
+    }
+    await this.append("git", same);
+    return fresh;
   }
 
   /** A source's first cursors: everything until now is backfill. */
@@ -511,6 +572,8 @@ export class Research {
 
 export interface Candidate {
   ref: string;
+  /** The same item's other references (git: other checkouts, its name on GitHub). For the ledger, not for Claude. */
+  also?: string[];
   date: string;
   title: string;
   [key: string]: any;
@@ -534,43 +597,139 @@ async function findRepos(root: string, depth = 3): Promise<string[]> {
 
 const isUnder = (p: string, roots: string[]) => roots.some((r) => path.resolve(p).toLowerCase().startsWith(path.resolve(r).toLowerCase()));
 
-async function scanGit(cfg: SourcesConfig["git"], from: Date, to: Date): Promise<Candidate[]> {
-  const repos = (await Promise.all(cfg.roots.map((r) => findRepos(r)))).flat();
-  const out: Candidate[] = [];
-  for (const repo of repos) {
-    const args = ["-C", repo, "log", "--all", "--no-merges", `--since=${from.toISOString()}`, `--until=${to.toISOString()}`, "--date=iso-strict-local", "--pretty=format:%H%x09%ad%x09%s"];
-    for (const a of cfg.author_patterns ?? []) args.push(`--author=${a}`);
-    let stdout = "";
-    try {
-      ({ stdout } = await run("git", args, { maxBuffer: 32 * 1024 * 1024, windowsHide: true }));
-    } catch {
-      continue;
+/** A repository of the user's hosting accounts, and their commits in it (src/server/git-accounts.ts). */
+export interface AccountRepo {
+  /** "github.com#<id>": it stays the same when the repository is renamed. */
+  id: string;
+  /** "github.com/<owner>/<name>" in lower case: its name now, then those it had before. */
+  names: string[];
+  /** Its name, to show. */
+  name: string;
+  fork: boolean;
+  /** high: summaries stay high-level. off: left out, so it has no commits here. */
+  read: "include" | "high" | "off";
+  /** The user chose that, for it or its owner; else it's the default. */
+  picked: boolean;
+  commits: { sha: string; date: string; subject: string }[];
+}
+
+interface Checkout { path: string; commits: { sha: string; time: string; subject: string }[]; remote: Remote; gitDir: string }
+/** One repository: its checkouts here, what the account says of it, or both. */
+interface GitGroup { key: string; checkouts: Checkout[]; names: Set<string>; repo?: AccountRepo; work: boolean; commits: Map<string, { time: string; subject: string; work?: boolean }> }
+interface GitScan {
+  candidates: { item: Candidate; account: boolean; key: string }[];
+  /** The checkouts there are now, as in their references. */
+  paths: Set<string>;
+  /** Which repositories go by a name (its last part, in lower case). */
+  called: Map<string, Set<string>>;
+}
+
+const lastPart = (p: string) => p.slice(p.lastIndexOf("/") + 1).toLowerCase();
+const samePathKey = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+
+async function readCheckout(dir: string, cfg: SourcesConfig["git"], from: Date, to: Date): Promise<Checkout> {
+  const args = ["-C", dir, "log", "--all", "--no-merges", `--since=${from.toISOString()}`, `--until=${to.toISOString()}`, "--date=iso-strict-local", "--pretty=format:%H%x09%ad%x09%s"];
+  for (const a of cfg.author_patterns ?? []) args.push(`--author=${a}`);
+  const [log, remote, gitDir] = await Promise.all([
+    run("git", args, { maxBuffer: 32 * 1024 * 1024, windowsHide: true }).then((r) => r.stdout, () => ""), remoteOf(dir), gitDirOf(dir),
+  ]);
+  const commits = log.split("\n").map((line) => line.split("\t")).filter(([, time]) => time).map(([sha, time, subject]) => ({ sha, time, subject }));
+  return { path: dir, commits, remote, gitDir };
+}
+
+/**
+ * The user's commits by repository and day: one item for a day in a repository, however many
+ * checkouts of it there are and whether the account has it too.
+ */
+async function scanGit(cfg: SourcesConfig["git"], from: Date, to: Date, account: AccountRepo[] = []): Promise<GitScan> {
+  const dirs = [...new Set((await Promise.all(cfg.roots.map((r) => findRepos(r)))).flat())];
+  const byName = new Map<string, AccountRepo>();
+  for (const r of account) byName.set(r.names[0], r);
+  for (const r of account) for (const n of r.names) if (!byName.has(n)) byName.set(n, r); // another one may have the old name now
+  const bySha = new Map<string, Set<AccountRepo>>();
+  for (const r of account) for (const c of r.commits) bySha.set(c.sha, (bySha.get(c.sha) ?? new Set()).add(r));
+  /** The one account repository that has some of these commits. */
+  const sharing = (c: Checkout) => {
+    const found = new Set(c.commits.flatMap((x) => [...(bySha.get(x.sha) ?? [])]));
+    return found.size === 1 ? [...found][0] : undefined;
+  };
+
+  const groups = new Map<string, GitGroup>();
+  const group = (key: string, repo?: AccountRepo) => {
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { key, checkouts: [], names: new Set(repo?.names.filter((n) => byName.get(n) === repo)), repo, work: repo?.read === "high", commits: new Map() }));
+    return g;
+  };
+  for (const r of account) {
+    const g = group(r.id, r);
+    for (const c of r.commits) {
+      const at = Date.parse(c.date);
+      if (at >= +from && at <= +to) g.commits.set(c.sha, { time: localIso(new Date(at)), subject: c.subject });
     }
-    const byDay = new Map<string, { time: string; subject: string }[]>();
-    for (const line of stdout.split("\n")) {
-      const [, date, subject] = line.split("\t");
-      if (!date) continue;
-      const day = date.slice(0, 10);
+  }
+  for (const dir of dirs) {
+    const c = await readCheckout(dir, cfg, from, to);
+    const { name, alias } = c.remote;
+    let repo = byName.get(name ?? alias ?? "");
+    if (!repo) {
+      repo = sharing(c);
+      // A repository the account doesn't list, by its name: an old name of one it does, or the parent of a fork, which isn't the fork.
+      if (name && repo?.fork) repo = undefined;
+    }
+    const g = repo ? group(repo.id, repo) : group(name ?? `dir:${c.gitDir}`);
+    if (name && (!byName.has(name) || byName.get(name) === repo)) g.names.add(name);
+    g.checkouts.push(c);
+    g.work ||= isUnder(dir, cfg.work_paths ?? []);
+    if (repo?.read === "off" && repo.picked) continue; // left out by the user, so its folder is too
+    for (const { sha, ...x } of c.commits) g.commits.set(sha, x);
+  }
+
+  // A commit in several repositories counts once: in the one that isn't a fork, else in the one that's here.
+  const order = [...groups.values()].sort((a, b) => Number(!!a.repo?.fork) - Number(!!b.repo?.fork) || Number(!a.checkouts.length) - Number(!b.checkouts.length) || a.key.localeCompare(b.key));
+  const at = new Map<string, { work?: boolean }>();
+  for (const g of order) {
+    for (const [sha, c] of g.commits) {
+      const first = at.get(sha);
+      if (g.work) (first ?? c).work = true; // the stricter of the two
+      if (first) g.commits.delete(sha);
+      else at.set(sha, c);
+    }
+  }
+
+  const out: GitScan = { candidates: [], paths: new Set(), called: new Map() };
+  const call = (name: string, key: string) => out.called.set(name, (out.called.get(name) ?? new Set()).add(key));
+  for (const g of groups.values()) {
+    for (const n of g.names) call(lastPart(n), g.key);
+    for (const c of g.checkouts) {
+      out.paths.add(samePathKey(toPosix(c.path)));
+      call(path.basename(c.path).toLowerCase(), g.key);
+    }
+    const byDay = new Map<string, { time: string; subject: string; work?: boolean }[]>();
+    for (const c of g.commits.values()) {
+      const day = c.time.slice(0, 10);
       if (!byDay.has(day)) byDay.set(day, []);
-      byDay.get(day)!.push({ time: date, subject });
+      byDay.get(day)!.push(c);
     }
-    const name = path.basename(repo);
-    const work = isUnder(repo, cfg.work_paths ?? []);
+    const dir = g.checkouts[0]?.path;
+    const name = dir ? path.basename(dir) : g.repo!.name;
     for (const [day, commits] of byDay) {
       commits.sort((a, b) => a.time.localeCompare(b.time));
-      out.push({
-        ref: `git:${toPosix(repo)}:${day}`,
+      const work = g.work || commits.some((c) => c.work);
+      const [ref, ...also] = new Set([...g.checkouts.map((c) => toPosix(c.path)), ...g.names, ...(g.repo ? [g.repo.id] : [])].map((x) => `git:${x}:${day}`));
+      out.candidates.push({ account: !!g.repo, key: g.key, item: {
+        ref,
+        ...(also.length ? { also } : {}),
         date: commits[0].time,
         title: `${commits.length} commit${commits.length > 1 ? "s" : ""} to ${name}`,
         repo: name,
-        path: repo,
+        path: dir,
         work,
         first: commits[0].time,
         last: commits[commits.length - 1].time,
         commits: commits.length,
         subjects: commits.slice(0, 20).map((c) => c.subject),
         note: work ? "Work repo: summarize at a high level only (what area, with whom). No code, numbers or customer names." : undefined,
-      });
+      } });
     }
   }
   return out;

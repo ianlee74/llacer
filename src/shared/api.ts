@@ -1653,7 +1653,45 @@ export interface ResearchSource {
   reached?: string;
   /** Nothing older is left. */
   finished?: true;
+  /** `problem` is about some of it: the rest was read. */
+  partly?: true;
+  /** Git: the GitHub accounts it's read through. */
+  accounts?: ResearchGitAccount[];
+  /** Git: whether an account's token is kept encrypted on this PC. */
+  sealed?: boolean;
 }
+
+/** What research reads of a repository: high: with summaries that stay high-level. */
+export const GIT_CHOICES = ["include", "high", "off"] as const;
+export type GitChoice = (typeof GIT_CHOICES)[number];
+
+/** A connected GitHub account. Its token is never in an answer. */
+export interface ResearchGitAccount {
+  id: string;
+  login: string;
+  /** expired: GitHub no longer takes the token, or it can't be opened here. */
+  state: "ok" | "expired";
+  /** When the token stops working (ISO), if GitHub said so. */
+  expires?: string;
+  /** Whose repositories it lists: that tells two connections with one login apart. */
+  owners: string[];
+  read: number;
+  left_out: number;
+  /** Those left out are so only by default: the user hasn't chosen. */
+  undecided?: true;
+  /** Research has gone through it at least once. */
+  synced?: true;
+}
+
+export interface ResearchGitRepo { id: string; name: string; private?: true; fork?: true; archived?: true; /** The user's choice; null: its owner's. */ choice: GitChoice | null }
+/** GET /api/research/git/accounts/<id>/repos */
+export interface ResearchGitRepos {
+  login: string;
+  /** `choice` is what applies, and `picked` whether the user chose it. */
+  owners: { owner: string; you?: true; choice: GitChoice; picked: boolean; repos: ResearchGitRepo[] }[];
+}
+/** PATCH /api/research/git/accounts/<id>: by owner and by repository id; null goes back to the default. */
+export interface ResearchGitChoices { owners?: Record<string, GitChoice | null>; repos?: Record<string, GitChoice | null> }
 
 /** Something research found: an entry it made. */
 export interface ResearchFinding {
