@@ -26,6 +26,7 @@ export interface Cursor {
   forward?: string; // everything up to here (going forward) has been reviewed
   backfill?: string; // backfill has reached back to here (it walks newest → oldest, with no lower limit)
   backfill_done?: boolean; // gmail/calendar: nothing older is left to review
+  account?: string; // gmail/calendar: the connected account (src/core/accounts.ts) whose ledger this is; another one has its own, <source>-<key>
   updated?: string;
 }
 
@@ -44,7 +45,7 @@ type LedgerLine = LedgerItem | { ref: string; same_as: string };
 interface Ledger { refs: Set<string>; items: Set<string>; size: number; cut: boolean }
 
 function note(line: LedgerLine, refs: Set<string>, items: Set<string>): void {
-  refs.add(line.ref);
+  latest(refs, line.ref);
   if ("same_as" in line) return;
   items.add(line.ref);
   if (Array.isArray(line.also)) for (const r of line.also) refs.add(r);
@@ -337,6 +338,11 @@ export class Research {
     return items.length;
   }
 
+  /** Every ref in a ledger, the last one noted first. */
+  async newest(source: string): Promise<string[]> {
+    return [...await this.ledger(source)].reverse();
+  }
+
   // --- Runs & lock ------------------------------------------------------------
   /** Who is researching this vault now, or null (nobody, or a run that crashed long ago). */
   async lock(): Promise<ResearchLock | null> {
@@ -568,6 +574,12 @@ export class Research {
       note: "Contacts become contact records (import_contacts), not entries. Notes are shown with IDs masked; the full note goes to the encrypted private notes.",
     };
   }
+}
+
+/** Adds a ref as the last one, also when it was there before. */
+function latest(refs: Set<string>, ref: string): void {
+  refs.delete(ref);
+  refs.add(ref);
 }
 
 export interface Candidate {

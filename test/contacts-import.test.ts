@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { encryptText, generateKeypair } from "../src/core/crypto.ts";
 import { stringifyDoc } from "../src/core/frontmatter.ts";
-import { maskIds } from "../src/core/contacts.ts";
+import { contactRefs, maskIds, parseVcards } from "../src/core/contacts.ts";
+import { personVcard } from "../src/server/google.ts";
 import { importContacts, migrateContactCards } from "../src/core/contacts-import.ts";
 import { connections, relationKind } from "../src/core/connections.ts";
 import { Research } from "../src/core/research.ts";
@@ -288,6 +289,43 @@ test("import: a company card with only ORG is named by its organization", async 
   assert.deepEqual(v.getTopic("acme-widgets")!.meta.phones, [{ value: "+1 555 555 0199" }]);
   assert.equal(v.getTopic("bolt-plumbing")?.meta.title, "Bolt Plumbing");
   assert.equal(v.getTopic("bolt-plumbing")?.meta.type, "orgs");
+});
+
+test("import: the same person as an export and from the People API is one record, and changes nothing", async () => {
+  const { v, r, dir } = await setup(JANE);
+  await importContacts(v, r, { paths: [dir] });
+  const file = v.p(v.getTopic("jane-q-doe")!.path);
+  const before = await readFile(file, "utf8");
+  const groups = new Map([["contactGroups/myContacts", "myContacts"], ["contactGroups/starred", "starred"], ["contactGroups/b1", "Book Club"]]);
+  const card = personVcard({
+    names: [{ displayName: "Jane Q Doe", givenName: "Jane", middleName: "Q", familyName: "Doe" }], nicknames: [{ value: "JD" }],
+    emailAddresses: [{ value: "jane@example.com", type: "home", formattedType: "Home" }], phoneNumbers: [{ value: "+1 555 555 0100", type: "mobile", formattedType: "Mobile" }],
+    addresses: [{ type: "home", streetAddress: "12 Elm St", city: "Springfield", region: "OR", postalCode: "97477", country: "US" }],
+    organizations: [{ name: "Acme Widgets", title: "Engineer" }], birthdays: [{ date: { year: 1980, month: 5, day: 12 } }],
+    events: [{ date: { year: 2010, month: 6, day: 19 }, type: "anniversary", formattedType: "Anniversary" }, { date: { year: 2015, month: 1, day: 2 }, type: "Divorced", formattedType: "Divorced" }],
+    relations: [{ person: "John Doe", type: "spouse", formattedType: "Spouse" }], biographies: [{ value: "SSN: 123-45-6789\nGate code: 4321\nMoved to Springfield 3/1/2012." }],
+    memberships: [...groups.keys()].map((g) => ({ contactGroupMembership: { contactGroupResourceName: g } })),
+  }, groups);
+  assert.deepEqual(contactRefs(parseVcards(card)[0]), contactRefs(parseVcards(JANE)[0]), "not even a new version of it");
+  const count = v.allTopics().length;
+  for (let i = 0; i < 2; i++) {
+    const res: any = await importContacts(v, r, { paths: [], contacts: parseVcards(card).map((contact) => ({ contact, file: "Google Contacts" })), book: "Google Contacts" });
+    assert.deepEqual([res.records.new, res.conflicts], [0, []]);
+  }
+  assert.equal(v.allTopics().length, count);
+  const strip = (text: string) => text.replace(/^(updated|rev):.*$/gm, "");
+  assert.equal(strip(await readFile(file, "utf8")), strip(before));
+});
+
+test("import: the texts name the address book it came from", async () => {
+  const { v, r } = await setup();
+  await v.upsertTopic({ type: "people", title: "Pat Kim", fields: { job_title: "Manager" } });
+  const contacts = parseVcards("BEGIN:VCARD\nVERSION:3.0\nFN:Pat Kim\nORG:Bolt Plumbing Inc\nTITLE:Director\nEND:VCARD\n").map((contact) => ({ contact, file: "x" }));
+  await importContacts(v, r, { paths: [], contacts, book: "Outlook contacts" });
+  assert.equal(v.getTopic("pat-kim")!.meta.sources![0].title, "Outlook contacts");
+  const [q] = (await v.todos.list({ todo_type: "question" })).items;
+  assert.match(q.title, /^Outlook contacts has a different job title for Pat Kim/);
+  assert.ok(v.allTopics().filter((t) => t.meta.type === "orgs").every((t) => t.body === "Organization from Outlook contacts."));
 });
 
 test("migrate: legacy cards fold into records and go to the trash", async () => {

@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import type { ResearchFinding, ResearchGitAccount, ResearchSource, ResearchView } from "../src/api.ts";
 
 const { api } = vi.hoisted(() => ({
-  api: { research: { get: vi.fn(), save: vi.fn(), run: vi.fn(), pause: vi.fn(), resume: vi.fn(), stop: vi.fn(), keep: vi.fn(), reject: vi.fn(), undo: vi.fn(), why: vi.fn(), pickFolder: vi.fn(),
+  api: { accounts: { get: vi.fn() }, research: { get: vi.fn(), save: vi.fn(), run: vi.fn(), pause: vi.fn(), resume: vi.fn(), stop: vi.fn(), keep: vi.fn(), reject: vi.fn(), undo: vi.fn(), why: vi.fn(), pickFolder: vi.fn(),
     git: { connect: vi.fn(), reconnect: vi.fn(), disconnect: vi.fn(), repos: vi.fn(), choose: vi.fn() } } },
 }));
 vi.mock("../src/api.ts", async () => ({ ...(await vi.importActual<typeof import("../src/api.ts")>("../src/api.ts")), api }));
@@ -34,7 +34,8 @@ const account = (over: Partial<ResearchGitAccount> = {}): ResearchGitAccount => 
 const withGit = (over: Partial<ResearchSource>) => view({ sources: [source("git", { on: true, sealed: false, accounts: [], ...over })] });
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
-beforeEach(() => { vi.resetAllMocks(); });
+beforeEach(() => { vi.resetAllMocks(); api.accounts.get.mockResolvedValue({ accounts: [], providers: { google: { registered: false } }, encrypted: true }); });
+const maya = (state: "ok" | "expired" | "denied" = "ok") => ({ connector: undefined, on: true, account: { id: "a1", email: "maya@example.com", state } });
 
 describe("the view", () => {
   it("shows what waits with its question, and answers", async () => {
@@ -108,6 +109,15 @@ describe("the view", () => {
     expect(partly).not.toContain("Skipped");
   });
 
+  it("says how account sources stand", async () => {
+    await open(view({ sources: [source("gmail", maya("expired")), source("calendar"), source("google_contacts"), source("contacts")] }));
+    const items = within(screen.getByRole("region", { name: "Sources" })).getAllByRole("listitem").map((x) => x.textContent);
+    expect(items[0]).toBe("GmailGoogle sign-in has expired: reconnect in SettingsSkipped");
+    expect(items[1]).toBe("Google CalendarConnect Google in SettingsNot set up");
+    expect(items[2]).toBe("Google ContactsConnect Google in SettingsNot set up");
+    expect(items[3]).toContain("Contacts file");
+  });
+
   it("has a tab only on the PC, with how many wait", () => {
     const { rerender } = render(<TopBar route={{ view: "today" }} go={vi.fn()} research={2} />);
     expect(button("Research · 2")).toBeTruthy();
@@ -156,7 +166,24 @@ describe("Settings → Research", () => {
     unmount();
     page(view({ api_only: true }));
     expect((screen.getByRole("switch", { name: "Read Gmail" }) as HTMLInputElement).disabled).toBe(true);
-    expect(screen.getAllByText(/Not available: it needs Claude Code/).length).toBe(2);
+    expect(screen.getAllByText(/Not available through your Claude account without Claude Code\. Connect Google above/).length).toBe(2);
+  });
+
+  it("says where each account source is read from, and Reconnect opens the setup", async () => {
+    api.accounts.get.mockResolvedValue({ accounts: [{ id: "a1", provider: "google", email: "maya@example.com", state: "ok", services: ["gmail", "google_contacts"] }], providers: { google: { registered: true } }, encrypted: true });
+    const { unmount } = page(view());
+    expect(screen.queryByRole("group", { name: "Google Contacts" })).toBeNull();
+    expect(screen.getAllByText(/Through your Claude account, so only with Claude Code/).length).toBe(2);
+    unmount();
+    page(view({ api_only: true, sources: [source("gmail", maya()), source("calendar", maya("denied")), source("google_contacts", maya()), source("git")] }));
+    await screen.findByText("maya@example.com · Read-only");
+    expect(screen.getByRole("group", { name: "Gmail" }).textContent).toContain("Read-only, from maya@example.com. Works with any AI model.");
+    expect((screen.getByRole("switch", { name: "Read Gmail" }) as HTMLInputElement).disabled).toBe(false);
+    expect(screen.getByRole("group", { name: "Google Contacts" }).textContent).toContain("without an AI reading it");
+    expect(screen.getByText("Not allowed. Reconnect to allow it.")).toBeTruthy();
+    fireEvent.click(button("Reconnect Google Calendar"));
+    expect(await screen.findByText("Step 1 of 2")).toBeTruthy();
+    expect(screen.getAllByRole("checkbox").every((x) => (x as HTMLInputElement).checked)).toBe(true);
   });
 
   /** The page as it lives in Settings: what's saved comes back to it. */

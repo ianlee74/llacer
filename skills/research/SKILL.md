@@ -81,6 +81,9 @@ day's totals rest on them, so they come before everything else, and they don't n
        later batch (`remaining` says how many are left).
      - Photos may return `indexing` instead of candidates: the metadata index is still
        building. Don't checkpoint; just move on.
+   - **Accounts connected in llacer** (Settings → Research) are read by llacer itself, not from
+     here. Through a connector, read only Gmail and Google Calendar, as below. A cursor
+     may have `account`, which says whose account its ledger is about: never set or change it.
    - **gmail**: use the Gmail connector (e.g. `search_threads`) with date-bounded
      queries for the window (`after:YYYY/MM/DD before:YYYY/MM/DD`).
      - The backfill window is the next 30 days back from the cursor. Work newest first.

@@ -209,7 +209,9 @@ Anthropic: [SECURITY.md](SECURITY.md).
 On a phone the web app is a shorter one of its own: Today, the Assistant, People, Health, and the rest under
 More ([what it leaves out](docs/decisions/design-d4-phone.md)).
 **Research** (its tab, on the PC itself) goes through the sources you add in Settings → Research: folders with
-repositories, photos, documents or contacts, your commits on GitHub, and Gmail and Google Calendar through your Claude account.
+repositories, photos, documents or contacts, your commits [on GitHub](docs/setup.md#optional-github-for-research), and
+Gmail, Google Calendar and Google Contacts from a Google account you [connect](docs/setup.md#optional-connect-google),
+with any AI model. Without one, Gmail and Google Calendar can be read through your Claude account.
 It adds what it's at least 80% sure of, asks about the rest, and learns from your answers
 ([how, and what it can't do](docs/decisions/design-d4-research.md)).
 Settings are in [docs/configuration.md](docs/configuration.md); the plan is in

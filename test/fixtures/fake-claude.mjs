@@ -72,7 +72,8 @@ async function startTools() {
 }
 /**
  * Its answer to a batch: by the item's text, "sure N" adds it at that confidence, "private" adds it
- * encrypted, "leave" says nothing about it, "hang" stops there, and anything else is skipped.
+ * encrypted, "leave" says nothing about it, "hang" stops there, "open" reads the email first (its
+ * text then decides), and anything else is skipped.
  */
 async function research(message) {
   const at = message.indexOf("\n[");
@@ -82,7 +83,8 @@ async function research(message) {
     return say("Done.");
   }
   for (const item of JSON.parse(message.slice(at))) {
-    const text = JSON.stringify(item);
+    let text = JSON.stringify(item);
+    if (/open/.test(item.title)) text += await call("research_open", { ref: item.ref });
     if (/hang/.test(text)) { say("working…"); return new Promise(() => {}); }
     if (/leave/.test(text)) continue;
     const sure = /sure (\d+)/.exec(text)?.[1];

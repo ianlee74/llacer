@@ -93,8 +93,8 @@ install` to start `llacer serve` at Windows sign-in.
 The `research` skill mines your own sources for things worth remembering and writes linked
 journal entries. Edit `<vault>/.llacer/research/sources.yaml` to choose what it looks at:
 - **Gmail and Google Calendar.** Connect the Gmail and Google Calendar connectors in Claude
-  (claude.ai → Settings → Connectors). llacer has no Google credentials of its own; Claude reads
-  these through your connectors.
+  (claude.ai → Settings → Connectors); Claude reads these through your connectors. Research inside llacer
+  can read them without Claude's connectors: see [Connect Google](#optional-connect-google).
 - **Git repositories** (`git.roots`). Folders that contain your checkouts. Only commits by your
   `git config` identity count. List employer repositories under `work_paths` to keep their
   summaries high-level.
@@ -131,6 +131,30 @@ Good to know:
   Choices and history stay.
 - The first run asks GitHub about every repository, and may have to go on in the next runs if there are very many.
 - The token is kept in a file in llacer's app folder. It isn't encrypted ([SECURITY.md](../SECURITY.md#research)).
+
+## Optional: connect Google
+Research inside llacer (Settings → Research) can read Gmail, Google Calendar and Google Contacts itself, with
+Claude Code or with only an API key. llacer can only read, and the sign-in stays on this PC
+([SECURITY.md](../SECURITY.md#research)).
+
+Google asks each app to be registered. You make a registration of your own: it's free, and takes about 10
+minutes, once. In Settings → Research → Accounts, press **Connect…** and follow the steps, which have links to
+each page:
+1. Tick what research may read.
+2. In [Google Cloud](https://console.cloud.google.com), create a project.
+3. Turn on the APIs for what you ticked: Gmail API, Google Calendar API, People API (for contacts).
+4. Set up the consent screen. Choose **External**, or **Internal** for a Google Workspace account.
+5. **Publish the app.** Left in "Testing", Google signs you out every 7 days.
+6. Create a client of the type **Desktop app**, and paste its client ID and secret into llacer.
+7. Press **Sign in with Google**. Google says it hasn't verified the app. It's the one you just made: choose
+   **Advanced**, then go on.
+
+What you ticked is then on under Sources. **Check** says whether each one works. Once a sign-in expires,
+research skips it until you press **Reconnect**. **Disconnect** forgets the sign-in; what research already
+added stays. If research read the same Gmail through Claude's connectors before, it goes on where it was.
+
+Without a connected account, Gmail and Google Calendar can still be read through your Claude account's
+connectors, only with Claude Code.
 
 ## Optional: scheduled tasks
 llacer ships no schedules, but the skills are designed for them. Common ones, created as

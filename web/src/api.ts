@@ -21,7 +21,8 @@ import type { HealthPlan, HealthPlansResponse, HealthWater, PlanCheckBody, PlanD
 import type { AboutResponse, AiSettings, AiSettingsPatch, DevicesResponse, ReminderSettings, StartupSettings, VoiceSettings } from "../../src/shared/api.ts";
 export type { VoiceModel, VoiceSettings } from "../../src/shared/api.ts";
 export type { AboutResponse, AiField, AiSetting, AiSettings, AiSettingsPatch, DevicesResponse, ReminderSettings, StartupSettings } from "../../src/shared/api.ts";
-import type { CaptureResponse, ResearchGitChoices, ResearchGitRepos, ResearchPatch, ResearchView } from "../../src/shared/api.ts";
+import type { AccountCheck, AccountConnectBody, AccountDisconnected, AccountProvider, AccountsResponse, CaptureResponse, ResearchGitChoices, ResearchGitRepos, ResearchPatch, ResearchView } from "../../src/shared/api.ts";
+export type { AccountCheck, AccountDisconnected, AccountInfo, AccountSourceId, AccountsResponse, SignInState } from "../../src/shared/api.ts";
 export type { GitChoice, ResearchFinding, ResearchGitAccount, ResearchGitChoices, ResearchGitRepos, ResearchPatch, ResearchRunSummary, ResearchSchedule, ResearchSource, ResearchSourceId, ResearchView } from "../../src/shared/api.ts";
 export type {
   CaptureResponse, DayMoment, Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
@@ -289,6 +290,16 @@ export const api = {
     save: (hours: number | null) => send<ReminderSettings>("PATCH", "/api/settings/reminders", { hours }),
   },
   /** This PC only. Each answers with how things stand after it. */
+  /** Accounts connected in llacer (Settings → Research), on the PC itself. */
+  accounts: {
+    get: () => call<AccountsResponse>("/api/accounts"),
+    /** The user's own app registration. It's never given back. */
+    saveClient: (provider: AccountProvider, client: { id: string; secret: string }) => send<AccountsResponse>("PUT", `/api/accounts/client/${provider}`, client),
+    /** The address to sign in at, for the system browser. */
+    connect: (body: AccountConnectBody) => send<{ url: string }>("POST", "/api/accounts/connect", body),
+    check: (id: string) => send<AccountCheck>("POST", `/api/accounts/${enc(id)}/check`, {}),
+    disconnect: (id: string) => send<AccountDisconnected>("DELETE", `/api/accounts/${enc(id)}`, {}),
+  },
   research: {
     get: () => call<ResearchView>("/api/research"),
     save: (patch: ResearchPatch) => send<ResearchView>("PATCH", "/api/research", patch),

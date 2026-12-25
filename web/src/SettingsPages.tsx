@@ -2,7 +2,8 @@
 // "This device" ones are kept by the browser or the desktop app's window; the others belong to the
 // computer llacer runs on, so other devices can look but not change them.
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, passkeys, passkeyUnlock, Unreachable, type AboutResponse, type AiField, type AiSettings, type AiSettingsPatch, type PasskeyUnlockState, type ResearchPatch, type ResearchSchedule, type ResearchSource, type ResearchView, type StartupSettings } from "./api.ts";
+import { Accounts } from "./Accounts.tsx";
+import { api, passkeys, passkeyUnlock, Unreachable, type AboutResponse, type AccountSourceId, type AiField, type AiSettings, type AiSettingsPatch, type PasskeyUnlockState, type ResearchPatch, type ResearchSchedule, type ResearchSource, type ResearchView, type StartupSettings } from "./api.ts";
 import { AddDeviceDialog, UnlockDialog } from "./Dialogs.tsx";
 import { inDesktopApp } from "./desktop.ts";
 import { GitAccounts } from "./GitAccounts.tsx";
@@ -261,14 +262,20 @@ const CLI_DEFAULT: Choice = ["default", "Claude Code's own default"];
 const WEB: Choice[] = [["auto", "With my subscription only"], ["on", "Always (API searches are billed)"], ["off", "Never"]];
 const OTHER = "\0other";
 
-const SOURCE_NOTES: Record<ResearchSource["id"], string> = {
-  gmail: "Read-only, through your Claude account's Gmail connector. Research can search and read email; it can't send, label or delete anything.",
-  calendar: "Read-only, through your Claude account's Google Calendar connector. Research can't create, change or answer events.",
+/** Folders on this PC (git: GitHub too). What the account ones say depends on how they're read. */
+const FOLDER_NOTES: Partial<Record<ResearchSource["id"], string>> = {
   git: "Your own commits: dates and messages, not code. Connect GitHub to read repositories that aren't on this PC; add folders for work that isn't pushed or merged yet.",
   photos: "Dates and places from the photos' own data. The pictures aren't sent anywhere.",
   files: "File names, folders and dates. The files aren't opened.",
-  contacts: "A Google Contacts export (Export → vCard). It goes into your contact records without Claude reading it.",
+  contacts: "A Google Contacts export (Export → vCard). It goes into your contact records without an AI reading it.",
 };
+function sourceNote(s: ResearchSource, apiOnly: boolean): string | undefined {
+  if (s.account) return `Read-only, from ${s.account.email}. ${s.id === "google_contacts" ? "Goes into your contact records without an AI reading it." : "Works with any AI model."}`;
+  if (!s.connector) return FOLDER_NOTES[s.id];
+  return apiOnly
+    ? "Not available through your Claude account without Claude Code. Connect Google above to use it with an API key."
+    : "Through your Claude account, so only with Claude Code. Connect Google above to use any AI model.";
+}
 
 /** Saving research's settings, for the part of a page that shows them. */
 function useResearchSave(host: Host) {
@@ -292,18 +299,26 @@ function useResearchSave(host: Host) {
 }
 
 export function ResearchPage({ host }: PageProps) {
-  const { research: r, researchError } = host.data;
+  const { research: r, setResearch, researchError } = host.data;
   const { save, busy, error, setError } = useResearchSave(host);
   const [line, setLine] = useState("");
+  /** A new object each time a source's Reconnect is pressed: Accounts then opens its setup. */
+  const [reconnect, setReconnect] = useState<{ source: AccountSourceId }>();
   if (!r) return <Waiting error={researchError} />;
   if (r.unavailable) return <p>{r.unavailable}</p>;
   const pinned = Number(line);
+  const reload = () => { api.research.get().then(setResearch, (err: Error) => setError(err.message)); host.changed(); };
   return (
     <>
+      <h3 className="section-label">Accounts</h3>
+      <Accounts reconnect={reconnect} onChanged={reload} />
+
       <h3 className="section-label">Sources</h3>
-      {r.sources.map((s) => <SourceRow key={s.id} s={s} apiOnly={!!r.api_only} canPick={r.can_pick} busy={busy} save={(v) => save({ sources: { [s.id]: v } })} onView={(v) => { host.data.setResearch(v); host.changed(); }} onError={setError} />)}
+      {r.sources.filter((s) => s.id !== "google_contacts" || s.account).map((s) => (
+        <SourceRow key={s.id} s={s} apiOnly={!!r.api_only} canPick={r.can_pick} busy={busy} save={(v) => save({ sources: { [s.id]: v } })} onView={(v) => { setResearch(v); host.changed(); }} onError={setError} onReconnect={(source) => setReconnect({ source })} />
+      ))}
       {error && <p className="error" role="alert">{error}</p>}
-      <p className="fine">What a source gives (as listed above) goes to Claude to be summarized, like what you write in a chat, and nowhere else.</p>
+      <p className="fine">What a source gives goes to the AI model you use, to be summarized, like what you write in a chat, and nowhere else. Contacts aren't sent.</p>
 
       <h3 className="section-label">When it runs</h3>
       <Row name="Schedule" note="A scheduled run waits while you're using Claude or llacer, and stops at 80% of your Claude limits, so there's room left for your chats.">
@@ -328,12 +343,13 @@ export function ResearchPage({ host }: PageProps) {
   );
 }
 
-function SourceRow({ s, apiOnly, canPick, busy, save, onView, onError }: {
+function SourceRow({ s, apiOnly, canPick, busy, save, onView, onError, onReconnect }: {
   s: ResearchSource; apiOnly: boolean; canPick: boolean; busy: boolean;
   save(v: { on?: boolean; folders?: string[] }): Promise<boolean>;
   /** Something else changed research: what it looks like now. */
   onView(v: ResearchView): void;
   onError(message: string): void;
+  onReconnect(source: AccountSourceId): void;
 }) {
   const [typed, setTyped] = useState("");
   // Git: the form a GitHub account is connected with, and what gets the focus after it.
@@ -343,7 +359,11 @@ function SourceRow({ s, apiOnly, canPick, busy, save, onView, onError }: {
   useEffect(() => { if (focus) row.current?.querySelector<HTMLElement>(`[data-focus="${focus.to}"]`)?.focus(); }, [focus]);
   const git = s.id === "git", accounts = s.accounts?.length ?? 0;
   const name = SOURCE_NAMES[s.id];
-  const cant = s.connector && apiOnly ? "Not available: it needs Claude Code, and can't be read with an API key." : s.problem;
+  /** From an account, llacer's or Claude's: a switch and no folders. */
+  const remote = s.connector || !!s.account;
+  const off = !!s.connector && apiOnly;
+  const expired = s.account?.state === "expired", denied = s.account?.state === "denied";
+  const cant = off ? undefined : expired ? "Google sign-in has expired." : denied ? "Not allowed. Reconnect to allow it." : s.problem; // `off`: the note says so
   const add = (folder: string) => save({ folders: [...s.folders, folder] });
   const pick = () => api.research.pickFolder().then(({ folder }) => { if (folder) void add(folder); }, (err: Error) => onError(err.message));
   const folders = (
@@ -353,7 +373,7 @@ function SourceRow({ s, apiOnly, canPick, busy, save, onView, onError }: {
           {s.folders.map((f) => <li key={f}><span>{f}</span><button type="button" className="linkbtn" disabled={busy} aria-label={`Remove ${f}`} onClick={() => void save({ folders: s.folders.filter((x) => x !== f) })}>Remove</button></li>)}
         </ul>
       )}
-      {!s.connector && !canPick && (
+      {!remote && !canPick && (
         <form className="set-addfolder" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) void add(typed.trim()).then((ok) => { if (ok) setTyped(""); }); }}>
           <input aria-label={`A folder for ${name}`} placeholder={s.id === "contacts" ? "The folder or .vcf file, with its whole path" : "The folder, with its whole path"} spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
           <button type="submit" className="btn-ghost" disabled={busy || !typed.trim()}>Add</button>
@@ -365,15 +385,16 @@ function SourceRow({ s, apiOnly, canPick, busy, save, onView, onError }: {
     <div className={`set-row${git ? " set-git" : ""}`} role="group" aria-label={name} ref={row}>
       <div>
         <b>{name}</b>
-        <p>{SOURCE_NOTES[s.id]}</p>
+        <p>{sourceNote(s, apiOnly)}</p>
         {cant && <p className="warn">{cant}</p>}
         {!git && folders}
       </div>
       <div className="set-control">
+        {(expired || denied) && <button type="button" className="btn-ghost" aria-label={`Reconnect ${name}`} onClick={() => onReconnect(s.id as AccountSourceId)}>Reconnect</button>}
         {git && !form && <button type="button" className="btn-ghost" data-focus="connect" disabled={busy} onClick={() => setForm("new")}>{accounts ? "Connect another…" : "Connect GitHub…"}</button>}
-        {!s.connector && canPick && <button type="button" className="btn-ghost" disabled={busy} aria-label={`Add a folder to ${name}`} onClick={() => void pick()}>Add a folder…</button>}
-        {(s.connector || s.folders.length > 0 || accounts > 0) && (
-          <input type="checkbox" role="switch" className="switch" aria-label={`Read ${name}`} checked={s.on} disabled={busy || (s.connector && apiOnly && !s.on)} onChange={(e) => void save({ on: e.target.checked })} />
+        {!remote && canPick && <button type="button" className="btn-ghost" disabled={busy} aria-label={`Add a folder to ${name}`} onClick={() => void pick()}>Add a folder…</button>}
+        {(remote || s.folders.length > 0 || accounts > 0) && (
+          <input type="checkbox" role="switch" className="switch" aria-label={`Read ${name}`} checked={s.on} disabled={busy || (off && !s.on)} onChange={(e) => void save({ on: e.target.checked })} />
         )}
       </div>
       {git && <div className="set-wide"><GitAccounts s={s} form={form} setForm={setForm} onView={onView} focus={(to) => setFocus({ to })} />{folders}</div>}
@@ -394,6 +415,7 @@ function ResearchAi({ host }: PageProps) {
   if (!r) return <><h3>Research</h3><Waiting error={researchError} /></>;
   // One set by hand in research.json, which mustn't look like the default.
   const models: Choice[] = r.model && !MODELS.some(([v]) => v === r.model) ? [...MODELS, [r.model, r.model]] : MODELS;
+  const google = r.sources.some((s) => s.account);
   return (
     <>
       <h3>Research</h3>
@@ -411,7 +433,7 @@ function ResearchAi({ host }: PageProps) {
         </select>
       </Row>
       {(r.use_api || (ai && ai.api_key !== "none")) && (
-        <SwitchRow name="Use API credits without Claude Code" note="While Claude Code isn't available, research goes on with your API key, which costs credits. Gmail and Calendar still need Claude Code."
+        <SwitchRow name="Use API credits without Claude Code" note={`While Claude Code isn't available, research goes on with your API key, which costs credits.${google ? "" : " Gmail and Calendar need a connected Google account for this."}`}
           on={r.use_api} disabled={busy} onChange={(use_api) => void save({ use_api })} />
       )}
       {error && <p className="error" role="alert">{error}</p>}

@@ -47,6 +47,11 @@ test("connectors: every other tool on the account is denied by name, and other s
   const local = researchFlags();
   assert.ok(local.args.includes("--strict-mcp-config"), "sources on this PC: no connector loads at all");
   assert.ok(local.expected.every((t) => t.startsWith("mcp__llacer__research_")));
+
+  const mail = researchFlags(undefined, true);
+  assert.ok(mail.args.includes("--strict-mcp-config"), "an account connected in llacer: no connector either");
+  assert.deepEqual(mail.expected.filter((t) => !local.expected.includes(t)), ["mcp__llacer__research_open"]);
+  assert.ok(![...local.expected, ...expected].includes("mcp__llacer__research_open"), "nothing else has it");
 });
 
 test("connectors: anything unexpected means the source isn't read, and says why", () => {
@@ -110,4 +115,9 @@ test("research prompt: the items are data, with the user's rules and the line it
   assert.match(p, /Skip my dentist\./);
   assert.doesNotMatch(p, /reverse_geocode|request_unlock|research_begin/);
   assert.doesNotMatch(researchPrompt({ source: "git", rules: "", line: 80 }), /research_done/);
+  assert.doesNotMatch(p, /research_open/);
+  const account = researchPrompt({ source: "gmail", rules: "", line: 80, account: true });
+  assert.match(account, /research_open/);
+  assert.doesNotMatch(account, /research_done|research_seen|search_threads/, "llacer found the emails: there's nothing to search");
+  assert.doesNotMatch(researchPrompt({ source: "calendar", rules: "", line: 80, account: true }), /research_done|research_open|list_events/);
 });

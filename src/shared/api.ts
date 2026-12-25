@@ -1626,10 +1626,55 @@ export interface PlanCheckBody { plan: string; day: string; slot: string; status
 // --- Research (src/server/research.ts): this PC only -----------------------------------------
 
 export const CONNECTOR_IDS = ["gmail", "calendar"] as const;
-/** Sources read through the signed-in Claude account's connectors. */
+/** Sources the signed-in Claude account's connectors can read, while no account is connected in llacer. */
 export type ConnectorId = (typeof CONNECTOR_IDS)[number];
-export const RESEARCH_SOURCES = [...CONNECTOR_IDS, "git", "photos", "files", "contacts"] as const;
+/** Sources read from an account connected in llacer. */
+export const ACCOUNT_SOURCES = ["gmail", "calendar", "google_contacts"] as const;
+export type AccountSourceId = (typeof ACCOUNT_SOURCES)[number];
+export const RESEARCH_SOURCES = [...ACCOUNT_SOURCES, "git", "photos", "files", "contacts"] as const;
 export type ResearchSourceId = (typeof RESEARCH_SOURCES)[number];
+
+// Accounts connected in llacer (src/server/account-signin.ts), for research to read.
+export const ACCOUNT_PROVIDERS = ["google"] as const;
+export type AccountProvider = (typeof ACCOUNT_PROVIDERS)[number];
+/** What each provider's account can give. */
+export const PROVIDER_SOURCES: Record<AccountProvider, readonly AccountSourceId[]> = { google: ["gmail", "calendar", "google_contacts"] };
+
+export interface AccountInfo {
+  id: string;
+  provider: AccountProvider;
+  email: string;
+  /** expired: the provider no longer accepts the sign-in. */
+  state: "ok" | "expired";
+  /** What the user allowed. */
+  services: AccountSourceId[];
+  /** It expired within days of connecting, as it does while the Google app is in "Testing". */
+  soon?: true;
+}
+
+/** How the last sign-in went, for the page that's waiting for it. */
+export interface SignInState {
+  state: "waiting" | "connected" | "failed";
+  /** Failed because: the user said no, it took over 10 minutes, the client secret is wrong, or something else. */
+  reason?: "refused" | "timeout" | "secret" | "other";
+  error?: string;
+}
+
+/** GET /api/accounts: this PC only. */
+export interface AccountsResponse {
+  accounts: AccountInfo[];
+  /** `registered`: there's an app registration to sign in with. */
+  providers: Record<AccountProvider, { registered: boolean; signin?: SignInState }>;
+  /** Whether sign-ins are encrypted on this computer (Windows), or only in a file of the user's own. */
+  encrypted: boolean;
+}
+
+/** POST /api/accounts/connect. */
+export interface AccountConnectBody { provider: AccountProvider; services: AccountSourceId[]; reconnect?: string }
+/** POST /api/accounts/<id>/check: by service, null when it works, else what's wrong. */
+export interface AccountCheck extends AccountsResponse { check: Partial<Record<AccountSourceId, string | null>> }
+/** DELETE /api/accounts/<id>. `told`: the provider ended llacer's access; if not, `manage` is where the user can. */
+export interface AccountDisconnected extends AccountsResponse { told: boolean; manage: string }
 
 /** nightly: once a night, at `at`. idle: about hourly, while nobody is using Claude or llacer. */
 export const RESEARCH_SCHEDULES = ["manual", "nightly", "idle"] as const;
@@ -1637,8 +1682,10 @@ export type ResearchSchedule = (typeof RESEARCH_SCHEDULES)[number];
 
 export interface ResearchSource {
   id: ResearchSourceId;
-  /** Read through Claude's connectors, not from this PC. */
+  /** Read through the signed-in Claude account's connectors. */
   connector?: true;
+  /** Read by llacer itself from this account. denied: the user didn't allow this service. */
+  account?: { id: string; email: string; state: "ok" | "expired" | "denied" };
   on: boolean;
   /** Folders on this PC the user added (vCard exports: files too). Nothing else is ever scanned. */
   folders: string[];
@@ -1751,7 +1798,7 @@ export interface ResearchView {
   effort?: string;
   /** Use API credits when Claude Code isn't available (never for connectors). */
   use_api: boolean;
-  /** Only the API key is there: Gmail and Calendar can't be read. */
+  /** Only the API key is there: Gmail and Calendar can only be read from a connected account. */
   api_only?: true;
   /** The desktop app can show a folder picker. */
   can_pick: boolean;

@@ -12,8 +12,13 @@ import type { LocalVault } from "../core/vault.ts";
 import { endKey, normalizeDate, startKey } from "../core/time.ts";
 import type { ConnectorId, ResearchSourceId } from "../shared/api.ts";
 
+/** Sources a model goes through. An address book goes straight to the importer. */
+export type JudgedSource = Exclude<ResearchSourceId, "contacts" | "google_contacts">;
+
 /** One job adds at most this much, whatever it's told. */
 const MAX_ADDS = 40;
+/** And reads this many emails in full. */
+export const MAX_OPENS = 20;
 const MAX_REFS = 200;
 const REF: Record<ConnectorId, RegExp> = { gmail: /^gmail:[\w-]{4,100}$/, calendar: /^calendar:[^\s:]{4,1100}:\d{4}-\d\d-\d\d$/ };
 
@@ -24,9 +29,13 @@ export class ResearchBatch {
   readonly vault: LocalVault;
   readonly research: Research;
   readonly runId: string;
-  readonly source: Exclude<ResearchSourceId, "contacts">;
-  /** Sources on this PC: the items it was given. Its refs can be no others. */
+  readonly source: JudgedSource;
+  /** Where its items are noted as reviewed (default: the source's ledger; a second account has its own). */
+  readonly ledger: string;
+  /** Sources on this PC and connected accounts: the items it was given. Its refs can be no others. */
   readonly items?: Map<string, Candidate>;
+  /** A connected account's email: reads one of the items in full. */
+  readonly open?: (ref: string) => Promise<string>;
   /** Connectors: the stretch it goes through (ISO times). */
   readonly window?: { from: string; to: string };
   readonly handled = new Set<string>();
@@ -36,14 +45,17 @@ export class ResearchBatch {
   closed = false;
   private onChange: (counts: BatchCounts) => void;
   private adds = 0;
+  private opens = 0;
   private turn: Promise<unknown> = Promise.resolve();
 
-  constructor(o: Pick<ResearchBatch, "vault" | "research" | "runId" | "source" | "items" | "window"> & { onChange?: (counts: BatchCounts) => void }) {
+  constructor(o: Pick<ResearchBatch, "vault" | "research" | "runId" | "source" | "items" | "window" | "open"> & { ledger?: string; onChange?: (counts: BatchCounts) => void }) {
     this.vault = o.vault;
     this.research = o.research;
     this.runId = o.runId;
     this.source = o.source;
+    this.ledger = o.ledger ?? o.source;
     this.items = o.items;
+    this.open = o.open;
     this.window = o.window;
     this.onChange = o.onChange ?? (() => {});
   }
@@ -74,7 +86,7 @@ export class ResearchBatch {
   add(a: AddInput): Promise<{ saved: true; warnings?: string[] } | { already: string }> {
     return this.alone(async () => {
       const refs = this.checkRefs(a.refs);
-      const { unseen } = await this.research.seen(this.source, refs);
+      const { unseen } = await this.research.seen(this.ledger, refs);
       if (!unseen.length) return { already: "These were reviewed before." };
       // A crash between saving an entry and noting its refs: the entry is there, so don't add it again.
       // It may be there under another reference, from before a folder or an account was added.
@@ -97,7 +109,8 @@ export class ResearchBatch {
         // Only what's there already: a job makes no people, places or tags.
         people: a.people?.filter(topic), topics: a.topics?.filter(topic), tags: a.tags?.filter((t) => !!this.vault.tags.lookup(t)),
         itinerary: a.place && topic(a.place) ? [{ place: a.place }] : undefined,
-        sources: unseen.map((ref) => ({ type: this.source, ref, title: this.items?.get(ref)?.title })),
+        // An email's subject stays out: a public entry isn't encrypted.
+        sources: unseen.map((ref) => ({ type: this.source, ref, title: this.source === "gmail" ? undefined : this.items?.get(ref)?.title })),
         author: "agent", research_run: this.runId, confidence_pct: a.confidence, ...review,
         review_question: a.question ? noLinks(a.question) : "Is this right, and worth keeping?",
       }, isPrivate ? { private: true } : {});
@@ -111,7 +124,7 @@ export class ResearchBatch {
 
   skip(refs: string[], note?: string): Promise<{ skipped: number }> {
     return this.alone(async () => {
-      const { unseen } = await this.research.seen(this.source, this.checkRefs(refs));
+      const { unseen } = await this.research.seen(this.ledger, this.checkRefs(refs));
       await this.record(unseen, "skipped", { note: note?.slice(0, 200) });
       this.onChange({ added: 0, asked: 0, skipped: unseen.length });
       return { skipped: unseen.length };
@@ -119,12 +132,22 @@ export class ResearchBatch {
   }
 
   private async record(refs: string[], outcome: "recorded" | "skipped", more: { entry_id?: string; note?: string }): Promise<void> {
-    await this.research.record(this.runId, this.source, refs.map((ref) => ({ ref, also: this.items?.get(ref)?.also, outcome, ...more })));
+    await this.research.record(this.runId, this.ledger, refs.map((ref) => ({ ref, also: this.items?.get(ref)?.also, outcome, ...more })));
     for (const r of refs) this.handled.add(r);
   }
 
   async seen(refs: string[]) {
-    return this.research.seen(this.source, this.checkRefs(refs));
+    return this.research.seen(this.ledger, this.checkRefs(refs));
+  }
+
+  /** An email of this batch in full. Not one change at a time, as the others: it changes nothing, and it can take a while. */
+  async read(ref: string): Promise<string> {
+    if (this.closed) throw new Error("This batch is over.");
+    this.checkRefs([ref]);
+    if (++this.opens > MAX_OPENS) throw new Error(`That's ${MAX_OPENS} emails opened, the most for one batch. Judge the rest by their previews.`);
+    const text = await this.open!(ref);
+    if (this.closed) throw new Error("This batch is over.");
+    return text;
   }
 
   finish(d: NonNullable<ResearchBatch["done"]>): void {
@@ -155,7 +178,7 @@ export class ResearchBatch {
 }
 
 /** Web addresses in what a job writes could carry something to whoever is behind them, once clicked. */
-export const noLinks = (text: string) => text.replace(/!?\[([^\]\n]*)\]\(\s*[^)\s]*[^)]*\)/g, "$1").replace(/\b[a-z][a-z0-9+.-]{1,20}:\/\/\S+/gi, "(link left out)").replace(/\b(?:www\.|mailto:)\S+/gi, "(link left out)").trim();
+export const noLinks = (text: string) => text.replace(/!?\[([^\]\n]*)\]\([^)]*\)/g, "$1").replace(/\b[a-z][a-z0-9+.-]{1,20}:\/\/\S+/gi, "(link left out)").replace(/\b(?:www\.|mailto:)\S+/gi, "(link left out)").trim();
 
 const refs = z.array(z.string().max(1200)).min(1).max(MAX_REFS);
 const addInput = {
@@ -193,6 +216,9 @@ export function researchMcpServer(batch: ResearchBatch): McpServer {
     { names: z.array(z.string().max(200)).max(30).optional(), from: z.string().optional(), to: z.string().optional() }, (q) => batch.lookup(q));
   tool("research_add", "Adds one entry to the journal, about one or more items. llacer decides whether it's added by itself or waits for the user.", addInput, (a) => batch.add(a));
   tool("research_skip", "These items aren't worth an entry, or are in the journal already.", { refs, note: z.string().max(200).optional() }, (a) => batch.skip(a.refs, a.note));
+  if (batch.open) {
+    tool("research_open", `The text of one email thread of this batch, when its preview isn't enough. At most ${MAX_OPENS} in a batch.`, { ref: z.string().max(1200) }, (a) => batch.read(a.ref));
+  }
   if (batch.window) {
     tool("research_seen", "Which of these refs haven't been reviewed yet.", { refs }, (a) => batch.seen(a.refs));
     tool("research_done", "The dates you were given are gone through, or as far as you got. Call it last.", {

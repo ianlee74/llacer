@@ -84,7 +84,7 @@ export function uniq<T>(items: Iterable<T>): T[] {
 }
 
 // --- Files ------------------------------------------------------------------
-/** Writes via temp file + rename so sync clients (OneDrive) never see a partial file. `mode`: who may read it, where the system has that. */
+/** Writes via temp file + rename so sync clients (OneDrive) never see a partial file. `mode`: who may read it, where the system has file modes. */
 export async function atomicWrite(file: string, data: string | Uint8Array, mode?: number): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.tmp`);
