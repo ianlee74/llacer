@@ -11,7 +11,7 @@
 // No asar archive: Node runs src/ as TypeScript, and PowerShell reads src/core/ps/*.ps1, both
 // straight from the folder.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -48,6 +48,13 @@ copy(path.join("desktop", "src"));
 copy(path.join("desktop", "setup")); // the first run's window
 copy(path.join("desktop", "icon.png")); // the windows, tray and notifications
 copy("package-lock.json");
+// The licences of what's bundled into web/dist. The server's packages keep their own in node_modules.
+const notices = Object.entries<{ dev?: boolean; version: string; license?: string }>(JSON.parse(readFileSync(path.join(REPO, "web", "package-lock.json"), "utf8")).packages)
+  .filter(([at, p]) => at && !p.dev && existsSync(path.join(REPO, "web", at))).map(([at, p]) => {
+    const files = readdirSync(path.join(REPO, "web", at)).filter((f) => /^(licen[cs]e|copying|notice)/i.test(f) && !/\.(js|ts)$/.test(f));
+    return [`${at.replace(/^.*node_modules\//, "")} ${p.version}${p.license ? ` (${p.license})` : ""}`, ...files.map((f) => readFileSync(path.join(REPO, "web", at, f), "utf8").trim())].join("\n\n");
+  });
+writeFileSync(path.join(STAGE, "THIRD-PARTY-NOTICES.txt"), `llacer's web app includes these packages.\n\n${notices.join(`\n\n${"-".repeat(72)}\n\n`)}\n`);
 
 const root = JSON.parse(readFileSync(path.join(REPO, "package.json"), "utf8"));
 const desktop = JSON.parse(readFileSync(path.join(DESKTOP, "package.json"), "utf8"));

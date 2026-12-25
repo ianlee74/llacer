@@ -90,8 +90,9 @@ async function inPage(page: string, expression: string): Promise<unknown> {
     return await new Promise((resolve, reject) => {
       ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
       ws.onmessage = (e) => {
-        const { result } = JSON.parse(String(e.data));
-        if (result?.exceptionDetails) reject(new Error(result.exceptionDetails.exception?.description ?? "the page threw"));
+        const { result, error } = JSON.parse(String(e.data));
+        if (error) reject(new Error(error.message)); // the page went away, or was still being replaced
+        else if (result?.exceptionDetails) reject(new Error(result.exceptionDetails.exception?.description ?? "the page threw"));
         else resolve(result?.result?.value);
       };
       ws.onerror = () => reject(new Error("the page's DevTools connection failed"));
@@ -104,9 +105,10 @@ async function inPage(page: string, expression: string): Promise<unknown> {
 say(`starting ${exe} on port ${port}, with nothing set up`);
 const vault = path.join(home, "llacer");
 await run([`--remote-debugging-port=${debugPort}`], async () => {
+  // The window can be listed before its page has replaced the empty one it opens with.
+  await until("setup didn't suggest a folder", async () => await inPage("/setup/index.html", `document.readyState === "complete" && document.getElementById("folder").textContent !== "…"`) as boolean);
   const phrase = await inPage("/setup/index.html", `(async () => {
     const $ = (id) => document.getElementById(id), until = async (f) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 100)); };
-    await until(() => $("folder") && $("folder").textContent !== "…");
     $("next").click();
     await until(() => $("phrase").textContent);
     return $("phrase").textContent;

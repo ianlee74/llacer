@@ -1,6 +1,16 @@
 # Contributing
 
-Thanks for helping with llacer. A few things keep it healthy:
+Thanks for helping with llacer. For anything bigger than a small fix, open an issue first, so nobody
+builds something that won't fit. Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).
+
+To try your changes without touching your own journal, make a vault of invented people with
+`node scripts/demo-vault.ts <empty folder>`; it prints how to open it.
+
+A pull request's title decides the next version: `feat: …` is a minor release, `docs:`, `test:`, `ci:`,
+`build:` and `chore:` release nothing, and anything else is a patch
+([more](desktop/README.md#releases-github-actions)).
+
+A few things keep llacer healthy:
 
 - **Tests and types.** Before a pull request, run `npm run check`: the server tests (`npm test`),
   the root typecheck (`npm run typecheck`), the web typecheck (`npm run web:typecheck`) and the web
