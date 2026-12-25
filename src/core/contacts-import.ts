@@ -43,6 +43,8 @@ export interface ImportOptions {
    * replaced or removed, and the merge base of the main address book is left as it was.
    */
   append_only?: boolean;
+  /** What the address book is called, in summaries, source titles, private notes and to-dos. Default: Google Contacts. */
+  book?: string;
 }
 
 interface Group { key: string; ref: string; cards: Contact[]; files: Set<string>; merged: Contact }
@@ -63,9 +65,10 @@ async function readJson<T>(file: string): Promise<T | undefined> {
 const readBase = async (vault: LocalVault): Promise<BaseFile> => (await readJson<BaseFile>(basePath(vault))) ?? {};
 
 /** Summaries the import gives the organizations it creates. */
-const LABEL_SUMMARY = (label: string) => `Contact group "${label}" in Google Contacts.`;
-const ORG_SUMMARY = "Organization from Google Contacts.";
-const importedOrg = (t: Topic) => t.meta.type === "orgs" && (t.body.startsWith('Contact group "') || t.body.startsWith(ORG_SUMMARY));
+const LABEL_SUMMARY = (label: string, book: string) => `Contact group "${label}" in ${book}.`;
+const ORG_SUMMARY = (book: string) => `Organization from ${book}.`;
+/** Whichever address book it came from ("Google Contacts"). */
+const importedOrg = (t: Topic) => t.meta.type === "orgs" && (t.body.startsWith('Contact group "') || /^Organization from \w+ contacts\./i.test(t.body));
 
 /** Name without titles or suffixes, plus the suffixes (so "John Smith Jr." never matches "John Smith Sr."). */
 function nameParts(name: string): { core: string; loose: string; suffixes: string[] } {
@@ -125,6 +128,7 @@ const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 // --- Import ---------------------------------------------------------------------------------
 export async function importContacts(vault: LocalVault, research: Research, opts: ImportOptions) {
   await vault.refresh();
+  const book = opts.book ?? "Google Contacts";
   const files = opts.contacts ? uniq(opts.contacts.map((c) => c.file)) : uniq((await Promise.all(opts.paths.filter((p) => existsSync(p)).map((p) => findVcards(p)))).flat());
   if (!files.length) {
     return { files, advice: "No vCard export found. Export from contacts.google.com (Export → vCard) or Google Takeout (Contacts), then list its folder under contacts.paths in .llacer/research/sources.yaml." };
@@ -323,10 +327,10 @@ export async function importContacts(vault: LocalVault, research: Research, opts
     const c = mergeContacts(gs.flatMap((g) => g.cards));
     const refs = gs.map((g) => g.ref);
     const labels = c.groups.filter((x) => !SYSTEM_GROUPS.test(x));
-    const t = getTopic(slug, p.type, p.title, `In Google Contacts${labels.length ? ` (labels: ${labels.join(", ")})` : ""}.`);
+    const t = getTopic(slug, p.type, p.title, `In ${book}${labels.length ? ` (labels: ${labels.join(", ")})` : ""}.`);
     const m = t.meta;
     const sources = [...(m.sources ?? [])] as { type: string; ref: string; title?: string }[];
-    for (const ref of refs) if (!sources.some((s) => s.ref === ref)) sources.push({ type: "contacts", ref, title: "Google Contacts" });
+    for (const ref of refs) if (!sources.some((s) => s.ref === ref)) sources.push({ type: "contacts", ref, title: book });
     m.sources = sources;
     delete m.contact_refs;
     if (isRealName(c.name)) {
@@ -340,13 +344,13 @@ export async function importContacts(vault: LocalVault, research: Research, opts
     nextBase[slug] = appendOnly && base[slug]
       ? { ...base[slug], refs: uniq([...(base[slug].refs ?? []), ...refs]) }
       : { ...mergeBase(theirs), refs, imported: now };
-    if (c.note) privatePatches.push({ topic: slug, google_note: c.note, google_note_label: `From Google Contacts (${now.slice(0, 10)})` });
+    if (c.note) privatePatches.push({ topic: slug, google_note: c.note, google_note_label: `From ${book} (${now.slice(0, 10)})` });
     if (p.type === "people" && !reclassify.some((x) => x.topic === slug)) {
       if (c.org) {
         // A trade or role in the organization field ("Plumber") is a tag, not a company.
         const k = classifyOrganization(c.org, map);
         if (k.as === "tag") addTag(t, k.tag);
-        const org = k.as === "org" ? orgTopic(c.org, ORG_SUMMARY) : undefined;
+        const org = k.as === "org" ? orgTopic(c.org, ORG_SUMMARY(book)) : undefined;
         if (org) addRelation(t, { kind: "works-at", with: org, title: c.job_title, source: refs[0] });
       }
       for (const label of labels) {
@@ -356,7 +360,7 @@ export async function importContacts(vault: LocalVault, research: Research, opts
         if (k.as === "ignore") { labelKinds.ignored.add(label); continue; }
         if (k.as === "tag") { labelKinds.tags.add(label); addTag(t, k.tag); continue; }
         labelKinds.orgs.add(label);
-        const org = orgTopic(label, LABEL_SUMMARY(label));
+        const org = orgTopic(label, LABEL_SUMMARY(label, book));
         if (org) addRelation(t, { kind: "member-of", with: org, source: refs[0] });
       }
     }
@@ -368,7 +372,7 @@ export async function importContacts(vault: LocalVault, research: Research, opts
         other = safeSlug(slugify(r.name, 80));
         for (let n = 2; topics.has(other) && topics.get(other)!.meta.type !== "people"; n++) other = `${safeSlug(slugify(r.name, 80))}-${n}`;
         if (!topics.has(other)) indexName(other, r.name);
-        getTopic(other, "people", r.name, `Named as ${r.label} of [[${slug}]] in Google Contacts.`);
+        getTopic(other, "people", r.name, `Named as ${r.label} of [[${slug}]] in ${book}.`);
       }
       addRelation(t, { kind: relationKind(r.label), with: other, label: r.label, source: refs[0] });
     }
@@ -452,8 +456,8 @@ export async function importContacts(vault: LocalVault, research: Research, opts
   for (const x of conflicts) {
     await vault.todos.add({
       todo_type: "question",
-      title: `Google Contacts has a different ${x.field.replace("_", " ")} for ${x.title}. Which is right?`,
-      details: `The record has \`${show(x.ours)}\`; Google Contacts has \`${show(x.theirs)}\`. The record's value was kept. Update [[${x.topic}]] (upsert_topic) or Google Contacts so they agree.`,
+      title: `${book} has a different ${x.field.replace("_", " ")} for ${x.title}. Which is right?`,
+      details: `The record has \`${show(x.ours)}\`; ${book} has \`${show(x.theirs)}\`. The record's value was kept. Update [[${x.topic}]] (upsert_topic) or ${book} so they agree.`,
       about_topics: [x.topic],
       options: [show(x.ours), show(x.theirs)],
       tags: ["contacts"],
@@ -462,7 +466,7 @@ export async function importContacts(vault: LocalVault, research: Research, opts
   for (const [label, members] of askLabels) {
     await vault.todos.add({
       todo_type: "question",
-      title: `Is the Google Contacts label "${label}" an organization, or a kind of person?`,
+      title: `Is the ${book} label "${label}" an organization, or a kind of person?`,
       details: `${members.length} contact(s) carry it, e.g. ${members.slice(0, 5).map((s) => `[[${s}]]`).join(", ")}. An organization (a troop, a team, a club, a company) becomes an orgs topic its members are linked to with member-of; a kind of person (a role like "Developers", an interest) becomes a tag on each member; or the label can be ignored. Until then the members aren't linked. Apply the answer with import_contacts({classify: {labels: {"${label}": "org" | "tag" | "ignore"}}}); it's kept in .llacer/research/contacts-map.yaml.`,
       options: ["org", "tag", "ignore"],
       tags: ["contacts"],

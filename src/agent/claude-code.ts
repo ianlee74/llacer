@@ -181,7 +181,7 @@ export class ClaudeCodeEngine implements Engine {
 
   /** A research job's flags. For a connector the account is looked at first, every time; anything unexpected throws. */
   private async researchProfile(r: NonNullable<EngineJob["research"]>): Promise<ResearchFlags> {
-    if (!r.connector) return researchFlags();
+    if (!r.connector) return researchFlags(undefined, r.open);
     const plan = await this.checkConnector(r.connector);
     if (!plan.ok) throw new Error(plan.reason);
     return researchFlags(plan);

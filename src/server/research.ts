@@ -1,6 +1,10 @@
 // Research inside llacer: goes through the sources the user turned on (their folders on this PC, and
-// Gmail and Google Calendar through the signed-in Claude) and adds what's worth remembering to the
-// default vault. See docs/decisions/design-d4-research.md.
+// an account connected in llacer) and adds what's worth remembering to the default vault. See
+// docs/decisions/design-d4-research.md and 0156-connected-accounts.md.
+//
+// Gmail and Google Calendar have two routes. With Google connected the server lists the items and any
+// model judges them, like a folder's. Without, Claude Code reads them through the connectors of the
+// signed-in Claude account. Never both, and an account that's connected is never passed over for the other.
 //
 // The server does everything but the judging: it scans, keeps the lock, the ledger and the cursors,
 // and decides what may be added without asking. Claude gets one small batch at a time, as a job on
@@ -19,7 +23,9 @@ import os from "node:os";
 import path from "node:path";
 import { appDataDir } from "../core/app-config.ts";
 import { ResearchBusy, type Candidate, type Research, type SourcesConfig } from "../core/research.ts";
+import type { Account } from "../core/accounts.ts";
 import { importContacts } from "../core/contacts-import.ts";
+import { contactRefs, parseVcards } from "../core/contacts.ts";
 import { confidencePct, HELD_REASON } from "../core/review-line.ts";
 import { configDir, fetchUsage, lastSessionActivity, parseUsage, researchGate, type Usage } from "../core/claude-usage.ts";
 import { atomicWrite } from "../core/util.ts";
@@ -32,21 +38,25 @@ import type { EngineJob } from "../agent/engine.ts";
 import { batchMessage, researchPrompt, windowMessage } from "../agent/research-prompt.ts";
 import { CLAUDE_EFFORTS } from "../agent/claude-code.ts";
 import {
-  CONNECTOR_IDS, RESEARCH_SCHEDULES, RESEARCH_SOURCES,
-  type ConnectorId, type ResearchFinding, type ResearchRunSummary, type ResearchSchedule, type ResearchSource, type ResearchSourceId, type ResearchView,
+  ACCOUNT_SOURCES, CONNECTOR_IDS, RESEARCH_SCHEDULES, RESEARCH_SOURCES,
+  type AccountSourceId, type ConnectorId, type ResearchFinding, type ResearchRunSummary, type ResearchSchedule, type ResearchSource, type ResearchSourceId, type ResearchView,
 } from "../shared/api.ts";
+import type { Accounts } from "./account-signin.ts";
 import { entryFacts } from "./entry-facts.ts";
+import type { Found, GoogleReader } from "./google.ts";
 import type { JobQueue } from "./jobs.ts";
 import { logger, type Log } from "./log.ts";
-import { ResearchBatch, type BatchCounts } from "./research-mcp.ts";
+import { ResearchBatch, type BatchCounts, type JudgedSource } from "./research-mcp.ts";
 
 /** Items in one job. */
 const BATCH = 12;
 /** Jobs in one run; the rest waits for the next. */
 const JOBS_PER_RUN = 24;
-/** One job for a connector goes through this many days, and at most this many threads or events. */
+/** One job for email or a calendar goes through this many days, and at most this many threads or events. */
 const WINDOW_DAYS = 7;
 const WINDOW_ITEMS = 40;
+/** How many of the last refs in a ledger tell whether a connected account is the one it's about. */
+const SAME_REFS = 20;
 const JOB_TIMEOUT_MS = 15 * 60_000;
 /** A nightly run that couldn't start on time still may, this long. */
 const NIGHT_MS = 4 * 3_600_000;
@@ -57,8 +67,11 @@ const DAY_MS = 86_400_000;
 const SHOWN = 100;
 
 const isConnector = (s: ResearchSourceId): s is ConnectorId => (CONNECTOR_IDS as readonly string[]).includes(s);
-const NAMES: Record<ResearchSourceId, string> = { gmail: "Gmail", calendar: "Google Calendar", git: "your repositories", photos: "your photos", files: "your documents", contacts: "your contacts" };
-const UNITS: Record<ResearchSourceId, string> = { gmail: "emails", calendar: "events", git: "days of commits", photos: "days of photos", files: "documents", contacts: "contacts" };
+const isAccountSource = (s: ResearchSourceId): s is AccountSourceId => (ACCOUNT_SOURCES as readonly string[]).includes(s);
+const NAMES: Record<ResearchSourceId, string> = { gmail: "Gmail", calendar: "Google Calendar", google_contacts: "Google Contacts", git: "your repositories", photos: "your photos", files: "your documents", contacts: "your contacts" };
+const UNITS: Record<ResearchSourceId, string> = { gmail: "emails", calendar: "events", google_contacts: "contacts", git: "days of commits", photos: "days of photos", files: "documents", contacts: "contacts" };
+const EXPIRED = "Google sign-in has expired.";
+const DENIED = "Not allowed. Reconnect to allow it.";
 
 type Phase = "forward" | "backfill" | "done";
 
@@ -118,6 +131,8 @@ export interface ResearchRunnerOptions {
   lastActive?: () => number;
   /** Looks at a connector without a model call (ClaudeCodeEngine.checkConnector); default: can't. */
   checkConnector?: (id: ConnectorId) => Promise<ConnectorPlan>;
+  /** Accounts connected in llacer (account-signin.ts). */
+  accounts?: Pick<Accounts, "forSource" | "reader">;
   /** The folder picker (the desktop app's). */
   pickFolder?: () => Promise<string | null>;
   /** How much of Claude's limits is used; null: can't tell. */
@@ -190,10 +205,17 @@ export class ResearchRunner {
 
   /** Changes what's saved, one change at a time. */
   private change(edit: (s: Saved) => void, vault = this.vault): Promise<void> {
+    return this.changeAll((all) => edit(all[this.key(vault)] ??= {}));
+  }
+
+  private everyVault(edit: (s: Saved) => void): Promise<void> {
+    return this.changeAll((all) => { for (const s of Object.values(all)) edit(s); });
+  }
+
+  private changeAll(edit: (all: Record<string, Saved>) => void): Promise<void> {
     const run = this.changes.then(async () => {
       const all = await this.all();
-      const s = all[this.key(vault)] ??= {};
-      edit(s);
+      edit(all);
       await mkdir(path.dirname(this.file), { recursive: true });
       await atomicWrite(this.file, JSON.stringify(all, null, 2) + "\n");
     });
@@ -265,7 +287,24 @@ export class ResearchRunner {
   }
 
   private sourcesOn(s: Saved): ResearchSourceId[] {
-    return RESEARCH_SOURCES.filter((id) => s.sources?.[id]?.on && (isConnector(id) || s.sources[id]!.folders?.length));
+    return RESEARCH_SOURCES.filter((id) => s.sources?.[id]?.on && (isAccountSource(id) || s.sources[id]!.folders?.length));
+  }
+
+  // --- Connected accounts -----------------------------------------------------------------------
+  /** An account was connected: what it newly gives is turned on, and what was wrong with the rest is over. */
+  async accountConnected(added: AccountSourceId[], services: AccountSourceId[]): Promise<void> {
+    await this.everyVault((s) => { for (const id of services) delete s.problems?.[id]; });
+    if (!this.unavailable()) await this.change((s) => { for (const id of added) (s.sources ??= {})[id] = { ...s.sources?.[id], on: true }; });
+  }
+
+  /** An account is about to go: its sources are off in every vault, until the user turns one on again. */
+  async accountGone(sources: readonly AccountSourceId[]): Promise<void> {
+    await this.everyVault((s) => {
+      for (const id of sources) {
+        if (s.sources?.[id]) s.sources[id]!.on = false;
+        delete s.problems?.[id];
+      }
+    });
   }
 
   /** What Claude would run on: null when it can't, with the reason. */
@@ -466,7 +505,19 @@ export class ResearchRunner {
   /** One job of a source (or none, when nothing is left): where the source is afterwards. */
   private async step(id: ResearchSourceId, phase: Phase, run: SavedRun, vault: LocalVault, research: Research, s: Saved): Promise<Phase> {
     if (id === "contacts") return this.contacts(run, vault, research, s);
-    if (isConnector(id)) return this.window(id, phase, run, vault, research, s);
+    if (isAccountSource(id)) {
+      const account = await this.o.accounts?.forSource(id);
+      // Read after the account: disconnecting turns its sources off first, so one without its account
+      // here is only read through Claude when the user turned it on again.
+      if (!(await this.saved(vault)).sources?.[id]?.on) return "done";
+      if (!account) {
+        if (isConnector(id)) return this.window(id, phase, run, vault, research, s);
+        throw new Error("Connect Google in Settings.");
+      }
+      if (!account.services.includes(id)) throw new Error(DENIED);
+      if (account.state === "expired") throw new Error(EXPIRED);
+      return isConnector(id) ? this.accountWindow(id, account, phase, run, vault, research, s) : this.accountContacts(account, run, vault, research);
+    }
     const direction = phase as "forward" | "backfill";
     await research.startCursor(id);
     const config = await this.config(id, s, research);
@@ -528,22 +579,93 @@ export class ResearchRunner {
     return "done";
   }
 
-  /** One stretch of Gmail or the calendar. The cursor moves only over what the job says it went through. */
+  /** Google Contacts from a connected account: imported whole when anything in it changed, since part of it would look like deleted values. */
+  private async accountContacts(account: Account, run: SavedRun, vault: LocalVault, research: Research): Promise<Phase> {
+    const id = "google_contacts", book = NAMES[id];
+    const contacts = (await this.o.accounts!.reader(account).vcards()).flatMap((card) => parseVcards(card)).map((contact) => ({ contact, file: book }));
+    const refs = [...new Map(contacts.map(({ contact }) => contactRefs(contact)).map((r) => [r.ref, r])).values()];
+    // The last ref noted for each contact is how it was then.
+    const last = new Map<string, string>();
+    for (const ref of await research.newest(id)) { const of = ref.slice(0, ref.lastIndexOf("@")); if (!last.has(of)) last.set(of, ref); }
+    // Two cards of one name share their contact_ref: seen before is enough for those.
+    const twice = new Set(refs.map((r) => r.contact_ref).filter((r, i, all) => all.indexOf(r) !== i));
+    const { unseen } = await research.seen(id, refs.map((r) => r.ref));
+    const changed = refs.filter((r) => unseen.includes(r.ref) || (!twice.has(r.contact_ref) && last.get(r.contact_ref) !== r.ref));
+    if (!changed.length) return "done";
+    await importContacts(vault, research, { paths: [], contacts, book });
+    await research.record(run.id, id, changed.map(({ ref }) => ({ ref, outcome: "recorded" })));
+    await research.checkpoint(id, { forward: localIso() });
+    return "done";
+  }
+
+  /** The stretch of dates that's next, or the phase to go to when there's none. */
+  private async stretch(ledger: string, phase: Phase, research: Research): Promise<{ from: string; to: string } | Phase> {
+    const c = await research.startCursor(ledger);
+    if (phase === "forward") {
+      const from = c.forward!, to = localIso(new Date(Math.min(this.now(), Date.parse(from) + WINDOW_DAYS * DAY_MS)));
+      return Date.parse(to) - Date.parse(from) < HOUR_MS ? (c.backfill_done ? "done" : "backfill") : { from, to };
+    }
+    if (c.backfill_done) return "done";
+    return { from: localIso(new Date(Date.parse(c.backfill!) - WINDOW_DAYS * DAY_MS)), to: c.backfill! };
+  }
+
+  /**
+   * One stretch of a connected account's email or calendar, at most WINDOW_ITEMS of it. The server
+   * lists what's in it and what's new, so the cursor moves when nothing is left, whatever the model says.
+   */
+  private async accountWindow(id: ConnectorId, account: Account, phase: Phase, run: SavedRun, vault: LocalVault, research: Research, s: Saved): Promise<Phase> {
+    const reader = this.o.accounts!.reader(account);
+    const ledger = await this.ledgerOf(id, account, reader, research);
+    const window = await this.stretch(ledger, phase, research);
+    if (typeof window === "string") return window;
+    const all = await reader.list(id, window.from, window.to, ledger === id ? "" : `${account.key}.`);
+    const seen = new Set((await research.seen(ledger, all.flatMap((f) => f.forms))).seen);
+    const left = all.filter((f) => !f.forms.some((ref) => seen.has(ref)));
+    const now = left.slice(0, WINDOW_ITEMS);
+    if (now.length) {
+      this.progress = { done: 0, total: left.length, unit: UNITS[id] };
+      const { items, gone } = await reader.preview(id, now, window);
+      if (gone.length) await research.record(run.id, ledger, gone.map((ref) => ({ ref, outcome: "skipped", note: "deleted meanwhile" })));
+      if (items.length) await this.batch({ id, ledger, items, open: id === "gmail" ? opener(reader, now) : undefined, account: true, run, vault, research, s });
+      if (left.length > now.length) return phase; // the rest of it is next
+    }
+    if (phase === "forward") {
+      await research.checkpoint(ledger, { forward: window.to });
+      return "forward";
+    }
+    const more = all.length > 0 || await reader.older(id, window.from);
+    await research.checkpoint(ledger, { backfill: window.from, ...(more ? {} : { backfill_done: true }) });
+    return more ? "backfill" : "done";
+  }
+
+  /**
+   * The ledger and cursor for an account. The plain name (`gmail`) belongs to whichever mailbox was read
+   * first, maybe through the Claude account: this one takes it over if it's empty or about the same
+   * mailbox (its last refs are looked up), and otherwise has one of its own, `gmail-<key>`.
+   */
+  private async ledgerOf(id: ConnectorId, account: Account, reader: GoogleReader, research: Research): Promise<string> {
+    const cursors = await research.cursors();
+    const own = `${id}-${account.key}`;
+    if (cursors[id]?.account) return cursors[id].account === account.key ? id : own;
+    if (cursors[own]) return own;
+    const refs = (await research.newest(id)).slice(0, SAME_REFS);
+    if (refs.length && !await reader.knows(id, refs)) {
+      await research.startCursor(own);
+      return own;
+    }
+    // Nothing reviewed: a cursor that's further along went over another mailbox, or an empty one.
+    const now = localIso(new Date(this.now()));
+    await research.checkpoint(id, { account: account.key, ...(refs.length ? {} : { forward: now, backfill: now, backfill_done: undefined }) });
+    return id;
+  }
+
+  /** One stretch of Gmail or the calendar through the Claude account. The cursor moves only over what the job says it went through. */
   private async window(id: ConnectorId, phase: Phase, run: SavedRun, vault: LocalVault, research: Research, s: Saved): Promise<Phase> {
     const engine = this.engine(s);
-    if ("api" in engine && engine.api) throw new Error(`${NAMES[id]} can only be read through Claude Code, not with an API key.`);
-    const c = await research.startCursor(id);
-    const now = this.now();
-    let from: string, to: string;
-    if (phase === "forward") {
-      from = c.forward!;
-      to = localIso(new Date(Math.min(now, Date.parse(from) + WINDOW_DAYS * DAY_MS)));
-      if (Date.parse(to) - Date.parse(from) < HOUR_MS) return c.backfill_done ? "done" : "backfill";
-    } else {
-      if (c.backfill_done) return "done";
-      to = c.backfill!;
-      from = localIso(new Date(Date.parse(to) - WINDOW_DAYS * DAY_MS));
-    }
+    if ("api" in engine && engine.api) throw new Error(`Through your Claude account, ${NAMES[id]} can only be read with Claude Code. Connect Google in Settings to use an API key.`);
+    const next = await this.stretch(id, phase, research);
+    if (typeof next === "string") return next;
+    const { from, to } = next;
     const batch = await this.batch({ id, window: { from, to }, run, vault, research, s, backfill: phase === "backfill" });
     const { complete, reached, nothing_older } = batch.done!;
     if (phase === "forward") {
@@ -560,13 +682,18 @@ export class ResearchRunner {
   }
 
   /** Runs a job, and again for what it left out. What's still left is set aside, and said so in the ledger. */
-  private async batch(o: { id: Exclude<ResearchSourceId, "contacts">; items?: Candidate[]; window?: { from: string; to: string }; backfill?: boolean; run: SavedRun; vault: LocalVault; research: Research; s: Saved }): Promise<ResearchBatch> {
-    const { id, run, vault, research, s } = o;
+  private async batch(o: {
+    id: JudgedSource; items?: Candidate[]; window?: { from: string; to: string }; backfill?: boolean; run: SavedRun; vault: LocalVault; research: Research; s: Saved;
+    /** From a connected account, with a ledger that may not be the source's own, and maybe a way to read an item in full. */
+    account?: boolean; ledger?: string; open?: (ref: string) => Promise<string>;
+  }): Promise<ResearchBatch> {
+    const { id, run, vault, research, s, ledger = id, open } = o;
+    const connector = isConnector(id) && !o.account ? id : undefined;
     let left = o.items;
     for (let attempt = 1; ; attempt++) {
       const before = this.progress?.done ?? 0;
       const batch: ResearchBatch = new ResearchBatch({
-        vault, research, runId: run.id, source: id, items: left && new Map(left.map((c) => [c.ref, c])), window: o.window,
+        vault, research, runId: run.id, source: id, ledger, open, items: left && new Map(left.map((c) => [c.ref, c])), window: o.window,
         onChange: (n: BatchCounts) => {
           run.added += n.added;
           run.asked_about += n.asked;
@@ -579,7 +706,7 @@ export class ResearchRunner {
       const conversation = `research-${run.id}-${++this.counter}`;
       this.batches.set(conversation, {
         batch,
-        job: { prompt: researchPrompt({ source: id, rules: await research.rules(), line }), connector: isConnector(id) ? id : undefined, model: s.model, effort: s.effort },
+        job: { prompt: researchPrompt({ source: id, rules: await research.rules(), line, account: o.account }), connector, open: open ? true : undefined, model: s.model, effort: s.effort },
       });
       run.jobs++;
       const text = left ? batchMessage(left) : windowMessage({ ...o.window!, backfill: !!o.backfill, limit: WINDOW_ITEMS });
@@ -601,7 +728,7 @@ export class ResearchRunner {
         const result = over.events.find((e) => e.t === "result");
         const why = (result?.t === "result" && result.error) || "Claude didn't finish.";
         // A connector that isn't as expected concerns that source only.
-        if (isConnector(id)) throw new Error(why === "Stopped." ? "Claude took too long." : why);
+        if (connector) throw new Error(why === "Stopped." ? "Claude took too long." : why);
         throw new StopRun(why === "Stopped." ? "Claude took too long." : why, true);
       }
       if (!left) {
@@ -612,7 +739,7 @@ export class ResearchRunner {
       left = left.filter((c) => !batch.handled.has(c.ref));
       if (!left.length) return batch;
       if (attempt >= 2) {
-        await research.record(run.id, id, left.map((c) => ({ ref: c.ref, outcome: "deferred", note: "Claude passed over it twice" })));
+        await research.record(run.id, ledger, left.map((c) => ({ ref: c.ref, outcome: "deferred", note: "Claude passed over it twice" })));
         return batch;
       }
     }
@@ -667,7 +794,7 @@ export class ResearchRunner {
           source.on = v.on;
         }
         if ("folders" in v) {
-          if (isConnector(id as ResearchSourceId) || !Array.isArray(v.folders) || v.folders.length > 50) throw bad("folders must be a list of folders.");
+          if (isAccountSource(id as ResearchSourceId) || !Array.isArray(v.folders) || v.folders.length > 50) throw bad("folders must be a list of folders.");
           source.folders = [];
           for (const f of v.folders) source.folders.push(await this.folder(f, id as ResearchSourceId, vault));
           source.folders = [...new Set(source.folders)];
@@ -675,6 +802,7 @@ export class ResearchRunner {
         sources[id as ResearchSourceId] = source;
       }
     }
+    if (sources.google_contacts?.on && !await this.o.accounts?.forSource("google_contacts")) throw bad("Connect Google first.");
     if ("line" in patch || "tune" in patch) {
       await this.research.setReviewLine({ line: patch.line, tune: patch.tune }).catch((err) => { throw bad(err.message); });
     }
@@ -688,7 +816,11 @@ export class ResearchRunner {
       }
     }, vault);
     // Turned on: look right away whether it can be read, so Settings can say so.
-    for (const id of CONNECTOR_IDS) if (sources[id]?.on) await this.lookAt(id, vault);
+    for (const id of CONNECTOR_IDS) {
+      if (!sources[id]?.on) continue;
+      if (await this.o.accounts?.forSource(id)) await this.change((s) => { delete s.problems?.[id]; }, vault); // llacer's own route: the view says how the account is
+      else await this.lookAt(id, vault);
+    }
   }
 
   /** Checks a connector (no model call) and keeps what's wrong with it, if anything. */
@@ -782,6 +914,8 @@ export class ResearchRunner {
     const byItself = metas.filter((m) => m.research_run && m.review === "approved" && !kept.has(m.id)).sort(newest);
     const added = byItself.filter((m) => Date.parse(m.created) > Date.parse(byItself[0].created) - DAY_MS);
     const engine = this.o.jobs.engine;
+    const accounts = new Map<ResearchSourceId, Account | undefined>();
+    for (const id of ACCOUNT_SOURCES) accounts.set(id, await this.o.accounts?.forSource(id));
     return {
       ...base,
       state: this.going && !s.paused ? "running" : s.paused ? "paused" : "idle",
@@ -796,13 +930,17 @@ export class ResearchRunner {
       added: await Promise.all(added.slice(0, SHOWN).map((m) => this.finding(vault, m))), added_total: added.length,
       locked: !!vault.config.recipient && !vault.session.unlocked,
       sources: RESEARCH_SOURCES.map((id): ResearchSource => {
-        const src = s.sources?.[id], c = status.cursors[id];
+        const src = s.sources?.[id], a = accounts.get(id);
+        const own = `${id}-${a?.key}`;
+        const ledger = a && status.cursors[id]?.account !== a.key && status.cursors[own] ? own : id;
+        const c = status.cursors[ledger];
+        const state = !a ? undefined : !a.services.includes(id) ? "denied" as const : a.state;
         return {
-          id, ...(isConnector(id) ? { connector: true as const } : {}), on: !!src?.on, folders: src?.folders ?? [],
+          id, ...(a ? { account: { id: a.id, email: a.email, state: state! } } : isConnector(id) ? { connector: true as const } : {}), on: !!src?.on, folders: src?.folders ?? [],
           ...(this.going && this.scanning === id ? { scanning: true as const } : {}),
-          problem: src?.on ? s.problems?.[id] : undefined,
-          reviewed: status.reviewed_items[id] ?? 0,
-          ...(status.reviewed_items[id] ? { last: c?.updated, reached: c?.backfill?.slice(0, 10) } : {}),
+          problem: !src?.on ? undefined : state === "denied" ? DENIED : state === "expired" ? EXPIRED : s.problems?.[id],
+          reviewed: status.reviewed_items[ledger] ?? 0,
+          ...(status.reviewed_items[ledger] ? { last: c?.updated, reached: c?.backfill?.slice(0, 10) } : {}),
           ...(c?.backfill_done ? { finished: true as const } : {}),
         };
       }),
@@ -824,6 +962,16 @@ export class ResearchRunner {
       ...(waits ? { question: m.review_question ?? "Is this right, and worth keeping?", held: m.review_held ? HELD_REASON : undefined } : {}),
     };
   }
+}
+
+/** Reads one of a batch's threads in full, by its ref. */
+function opener(reader: GoogleReader, found: Found[]): (ref: string) => Promise<string> {
+  const ids = new Map(found.map((f) => [f.ref, f.id]));
+  return async (ref) => {
+    const id = ids.get(ref);
+    if (!id) throw new Error("Not a ref of this batch.");
+    return reader.open(id);
+  };
 }
 
 /** "3 emails", "2 days of commits": what an entry's sources are. */

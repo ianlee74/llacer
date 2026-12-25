@@ -7,7 +7,7 @@ import type { AboutResponse, AiSetting, AiSettings, ContextResponse, ResearchVie
 
 const { api, passkeyUnlock } = vi.hoisted(() => ({
   api: {
-    ai: { get: vi.fn(), save: vi.fn() }, about: { get: vi.fn(), check: vi.fn(), install: vi.fn(), autoCheck: vi.fn() },
+    accounts: { get: vi.fn() }, ai: { get: vi.fn(), save: vi.fn() }, about: { get: vi.fn(), check: vi.fn(), install: vi.fn(), autoCheck: vi.fn() },
     voice: { get: vi.fn(), download: vi.fn(), cancel: vi.fn(), use: vi.fn(), remove: vi.fn(), warm: vi.fn(), transcribe: vi.fn() },
     reminders: { get: vi.fn(), save: vi.fn() }, startup: { get: vi.fn(), save: vi.fn() }, devices: vi.fn(), research: { get: vi.fn(), save: vi.fn() }, vaults: { list: vi.fn() }, auth: vi.fn(), lock: vi.fn(),
   },
@@ -60,6 +60,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   vi.resetAllMocks();
   api.ai.get.mockResolvedValue(ai());
+  api.accounts.get.mockResolvedValue({ accounts: [], providers: { google: { registered: false } }, encrypted: true });
   api.research.get.mockResolvedValue({ unavailable: "Not here.", sources: [] });
   api.ai.save.mockResolvedValue(ai());
   api.about.get.mockResolvedValue(about());
@@ -361,6 +362,17 @@ describe("the pages of Settings", () => {
     api.research.get.mockResolvedValue(research({ use_api: true })); // the key is gone since
     open("ai");
     await waitFor(() => expect(credits()?.checked).toBe(true));
+  });
+
+  it("AI: says Gmail and Calendar need a connected account to go on with an API key, until there's one", async () => {
+    api.research.get.mockResolvedValue(research({ use_api: true }));
+    const { unmount } = open("ai");
+    await screen.findByText(/Gmail and Calendar need a connected Google account for this/);
+    unmount();
+    api.research.get.mockResolvedValue(research({ use_api: true, sources: [{ id: "gmail", on: true, folders: [], account: { id: "a1", email: "maya@example.com", state: "ok" } }] as unknown as ResearchView["sources"] }));
+    open("ai");
+    await screen.findByText(/research goes on with your API key/);
+    expect(screen.queryByText(/need a connected Google account/)).toBeNull();
   });
 
   it("AI: no Research section on another device, or where research can't run", async () => {

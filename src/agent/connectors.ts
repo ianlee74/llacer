@@ -89,6 +89,8 @@ export function planConnector(id: ConnectorId, servers: McpServerStatus[]): Conn
 /** llacer's own tools in a research job (src/server/research-mcp.ts), by source. */
 export const RESEARCH_TOOLS = ["research_lookup", "research_add", "research_skip"] as const;
 export const CONNECTOR_TOOLS = ["research_seen", "research_done"] as const;
+/** Email from an account connected in llacer: the server found it, and this reads one of the batch in full. */
+export const OPEN_TOOLS = ["research_open"] as const;
 
 export interface ResearchFlags {
   args: string[];
@@ -98,9 +100,9 @@ export interface ResearchFlags {
   expected: string[];
 }
 
-/** Claude Code's flags for a research job. `plan`: a connector's; none for sources on this PC, which keep --strict-mcp-config. */
-export function researchFlags(plan?: Extract<ConnectorPlan, { ok: true }>): ResearchFlags {
-  const own = [...RESEARCH_TOOLS, ...(plan ? CONNECTOR_TOOLS : [])].map((t) => toolName("llacer", t));
+/** Claude Code's flags for a research job. `plan`: a connector's; none for sources on this PC and connected accounts, which keep --strict-mcp-config. `open`: it can read its emails. */
+export function researchFlags(plan?: Extract<ConnectorPlan, { ok: true }>, open = false): ResearchFlags {
+  const own = [...RESEARCH_TOOLS, ...(plan ? CONNECTOR_TOOLS : []), ...(open ? OPEN_TOOLS : [])].map((t) => toolName("llacer", t));
   const expected = [...own, ...(plan?.allowed ?? [])];
   return {
     args: [

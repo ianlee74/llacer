@@ -88,6 +88,8 @@ set. With it:
 - **Local-only routes stay local.** `/mcp`, `/worker/*`, `/signin` and `/api/passkeys/link` are 404 on the proxy's
   port. They live on a separate listener at 127.0.0.1 inside the container, on a free port,
   which the built-in worker and the engines use.
+- **No connected accounts.** Settings → Research is only on the PC llacer runs on, so a Google account can't be
+  connected in a container. `/api/accounts` and `/oauth/callback` are 404 on the proxy's port too.
 
 What the proxy must do:
 
