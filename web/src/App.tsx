@@ -35,7 +35,7 @@ import { selectIn, useRoute, type ExploreRoute, type Route, type Selection } fro
 import { ConversationContext } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
 import { Shell } from "./Shell.tsx";
-import { LockButton, MOD, SettingsMenu, TopBar } from "./TopBar.tsx";
+import { LockButton, MOD, SettingsButton, TopBar } from "./TopBar.tsx";
 import { inDesktopApp, openSettingsWindow, usePageCommands } from "./desktop.ts";
 import { PHONE, useKeepUnlocked, useMedia } from "./hooks.ts";
 import { useDesktopViews, useSettings } from "./lazyViews.ts";
@@ -732,8 +732,7 @@ export function App() {
             <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={manageVaults} />
             {nudgeUi}
             <LockButton ctx={ctx} onToggle={() => void toggleLock()} />
-            <SettingsMenu update={ctx?.update} ctx={ctx} onLock={() => void toggleLock()} onOpen={openSettings}
-              onSignOut={ctx?.access.where === "remote" ? () => void signOut() : undefined} passkey={ctx?.access.where === "remote" ? ctx.access.passkey : undefined} />
+            <SettingsButton update={ctx?.update} onOpen={() => openSettings()} />
             <button type="button" className="bar-btn pane-toggle" onClick={keys.current.toggle} aria-pressed={pane.open} aria-label="Assistant pane"
               title={`${pane.open ? "Hide" : "Show"} the assistant (${MOD} J)`}><PaneIcon /></button>
           </TopBar>
