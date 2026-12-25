@@ -312,7 +312,7 @@ export class ResearchRunner {
     const e = this.o.jobs.engine;
     if (e.ok) return { api: false };
     if (!e.online || !e.api) return { reason: e.reason ?? "Claude Code isn't available." };
-    if (!s.use_api) return { reason: `Claude Code isn't available (${e.reason ?? "no reason given"}). To let research use API credits instead, turn that on in Settings.` };
+    if (!s.use_api) return { reason: `Claude Code isn't available (${e.reason ?? "no reason given"}). To let research use API credits instead, turn that on in Settings → AI.` };
     return { api: true };
   }
 

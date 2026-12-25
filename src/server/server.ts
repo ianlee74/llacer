@@ -212,7 +212,7 @@ export interface LlacerServerOptions {
   research?: Pick<ResearchRunnerOptions, "checkConnector" | "pickFolder" | "usage" | "lastSession" | "statePath" | "now">;
   /** Accounts connected in llacer: tests replace the network, the clock and how sign-ins are sealed. */
   accounts?: Pick<AccountsOptions, "fetch" | "now" | "sleep" | "box" | "file">;
-  /** `llacer serve --model`: it wins over Settings → Assistant, which then shows it as fixed. */
+  /** `llacer serve --model`: it wins over Settings → AI, which then shows it as fixed. */
   claudeModel?: string;
 }
 
@@ -233,7 +233,7 @@ export class LlacerServer {
   readonly calendar: Calendar;
   readonly updates: Updates;
   readonly voice: Voice;
-  /** Told when Settings → Assistant changed (the worker reads it again). */
+  /** Told when Settings → AI changed (the worker reads it again). */
   onAiChanged: (() => void) | null = null;
   /** Conversations whose engine state (Claude's process or history) is alive in the worker. */
   private live = new Set<string>();
@@ -764,7 +764,7 @@ export class LlacerServer {
       };
       return send(res, 200, ctx);
     }
-    // Settings → Assistant and About: any signed-in browser reads them, this PC changes them.
+    // Settings → AI and About: any signed-in browser reads them, this PC changes them.
     if (p === "/api/settings/ai") {
       const local = who.where === "local";
       if (req.method === "PATCH" && local) {

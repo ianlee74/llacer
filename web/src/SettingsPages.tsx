@@ -41,8 +41,8 @@ function SwitchRow({ name, note, on, disabled, onChange }: { name: string; note?
 }
 
 /** What a page shows until its settings are here, or why they aren't. */
-function Waiting({ host }: PageProps) {
-  return host.data.error ? <p className="error" role="alert">{host.data.error}</p> : <p>Loading…</p>;
+function Waiting({ error }: { error: string }) {
+  return error ? <p className="error" role="alert">{error}</p> : <p>Loading…</p>;
 }
 
 // --- This device ---------------------------------------------------------------------------------
@@ -141,7 +141,7 @@ export function NotificationsPage({ host }: PageProps) {
       {available
         ? <SwitchRow name="Journal reminders on this device" note="Even with llacer closed." on={on} disabled={busy} onChange={() => void toggle()} />
         : <Row name="On this device" note={inDesktopApp() ? "The desktop app shows reminders as this PC's own notifications, also while it's in the tray." : "This browser can't get notifications from llacer. That takes a secure connection, and a browser that allows them."} />}
-      {!reminders ? <Waiting host={host} /> : (
+      {!reminders ? <Waiting error={host.data.error} /> : (
         <Row name="Remind me to journal" note={<>
           When there's been no entry for a while. {reminders.source === "env" ? `Set by ${reminders.variable}.` : reminders.editable ? "Set on this PC, for all your devices." : "Set on the PC llacer runs on, for all your devices."}
         </>}>
@@ -180,7 +180,7 @@ export function PrivacyPage({ host }: PageProps) {
   const [pk, setPk] = useState<PasskeyUnlockState | null>(null);
   const [error, setError] = useState("");
   useEffect(() => { if (!dialog) passkeyUnlock.state().then(setPk, () => setPk(null)); }, [dialog]);
-  if (!ctx) return <Waiting host={host} />;
+  if (!ctx) return <Waiting error={host.data.error} />;
   if (ctx.private_tier === "not set up") return <p>The vaults open now have no private data to lock.</p>;
   const open = ctx.private_tier === "unlocked";
   const min = Math.max(1, Math.ceil(ctx.unlock_seconds_left / 60));
@@ -221,7 +221,7 @@ export function DevicesPage({ host }: PageProps) {
       </Row>
     );
   }
-  if (!data.devices) return <Waiting host={host} />;
+  if (!data.devices) return <Waiting error={data.error} />;
   return (
     <>
       {data.origin
@@ -276,18 +276,15 @@ function sourceNote(s: ResearchSource, apiOnly: boolean): string | undefined {
     : "Through your Claude account, so only with Claude Code. Connect Google above to use any AI model.";
 }
 
-export function ResearchPage({ host }: PageProps) {
-  const { research: r, setResearch, ai } = host.data;
+/** Saving research's settings, for the part of a page that shows them. */
+function useResearchSave(host: Host) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [line, setLine] = useState("");
-  /** A new object each time a source's Reconnect is pressed: Accounts then opens its setup. */
-  const [reconnect, setReconnect] = useState<{ source: AccountSourceId }>();
   async function save(patch: ResearchPatch): Promise<boolean> {
     setBusy(true);
     setError("");
     try {
-      setResearch(await api.research.save(patch));
+      host.data.setResearch(await api.research.save(patch));
       host.changed();
       return true;
     } catch (err) {
@@ -297,10 +294,18 @@ export function ResearchPage({ host }: PageProps) {
       setBusy(false);
     }
   }
-  if (!r) return <Waiting host={host} />;
+  return { save, busy, error, setError };
+}
+
+export function ResearchPage({ host }: PageProps) {
+  const { research: r, setResearch, researchError } = host.data;
+  const { save, busy, error, setError } = useResearchSave(host);
+  const [line, setLine] = useState("");
+  /** A new object each time a source's Reconnect is pressed: Accounts then opens its setup. */
+  const [reconnect, setReconnect] = useState<{ source: AccountSourceId }>();
+  if (!r) return <Waiting error={researchError} />;
   if (r.unavailable) return <p>{r.unavailable}</p>;
   const pinned = Number(line);
-  const google = r.sources.some((s) => s.account);
   const reload = () => { api.research.get().then(setResearch, (err: Error) => setError(err.message)); host.changed(); };
   return (
     <>
@@ -332,23 +337,7 @@ export function ResearchPage({ host }: PageProps) {
       <SwitchRow name="Tune by itself" note="Keeping most of what it asks about makes it ask less; taking out something it added makes it ask more. Setting the number yourself turns this off."
         on={r.line.tune} disabled={busy} onChange={(tune) => void save({ tune })} />
 
-      <h3 className="section-label">Claude</h3>
-      <Row name="Model" note="For research only.">
-        <select aria-label="Research model" value={r.model ?? ""} disabled={busy} onChange={(e) => void save({ model: e.target.value || null })}>
-          <option value="">Same as the Assistant</option>
-          {MODELS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-        </select>
-      </Row>
-      <Row name="Effort">
-        <select aria-label="Research effort" value={r.effort ?? ""} disabled={busy} onChange={(e) => void save({ effort: e.target.value || null })}>
-          <option value="">Same as the Assistant</option>
-          {EFFORTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-        </select>
-      </Row>
-      {(r.use_api || (ai && ai.api_key !== "none")) && (
-        <SwitchRow name="Use API credits without Claude Code" note={`While Claude Code isn't available, research goes on with your API key, which costs credits.${google ? "" : " Gmail and Calendar need a connected Google account for this."}`}
-          on={r.use_api} disabled={busy} onChange={(use_api) => void save({ use_api })} />
-      )}
+      <p>Its model, effort and use of API credits are in <button type="button" className="linkbtn" onClick={() => host.openCategory("ai")}>Settings → AI</button>.</p>
     </>
   );
 }
@@ -397,8 +386,47 @@ function SourceRow({ s, apiOnly, canPick, busy, save, onError, onReconnect }: {
   );
 }
 
-export function AssistantPage({ host }: PageProps) {
-  const { ai, setAi } = host.data;
+/** The chat's Claude, then research's: each loads, fails and saves by itself. */
+export function AiPage({ host }: PageProps) {
+  return <><ChatAi host={host} /><ResearchAi host={host} /></>;
+}
+
+/** Research's own model and effort, and whether it may spend API credits. Only on the PC, and only where research can run. */
+function ResearchAi({ host }: PageProps) {
+  const { research: r, researchError, ai } = host.data;
+  const { save, busy, error } = useResearchSave(host);
+  if (!host.local || r?.unavailable) return null;
+  if (!r) return <><h3>Research</h3><Waiting error={researchError} /></>;
+  // One set by hand in research.json, which mustn't look like the default.
+  const models: Choice[] = r.model && !MODELS.some(([v]) => v === r.model) ? [...MODELS, [r.model, r.model]] : MODELS;
+  const google = r.sources.some((s) => s.account);
+  return (
+    <>
+      <h3>Research</h3>
+      <p>For research into your default vault. The choices above are for your chats.</p>
+      <Row name="Research model">
+        <select aria-label="Research model" value={r.model ?? ""} disabled={busy} onChange={(e) => void save({ model: e.target.value || null })}>
+          <option value="">Same as your chats</option>
+          {models.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </Row>
+      <Row name="Research effort">
+        <select aria-label="Research effort" value={r.effort ?? ""} disabled={busy} onChange={(e) => void save({ effort: e.target.value || null })}>
+          <option value="">Same as your chats</option>
+          {EFFORTS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </Row>
+      {(r.use_api || (ai && ai.api_key !== "none")) && (
+        <SwitchRow name="Use API credits without Claude Code" note={`While Claude Code isn't available, research goes on with your API key, which costs credits.${google ? "" : " Gmail and Calendar need a connected Google account for this."}`}
+          on={r.use_api} disabled={busy} onChange={(use_api) => void save({ use_api })} />
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+    </>
+  );
+}
+
+function ChatAi({ host }: PageProps) {
+  const { ai, setAi, aiError } = host.data;
   const engine = host.ctx?.engine;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -426,7 +454,7 @@ export function AssistantPage({ host }: PageProps) {
     if (key.trim() && await save({ api_key: key.trim() }, "Key saved on this PC.")) setKey("");
   }
 
-  if (!ai) return <Waiting host={host} />;
+  if (!ai) return <Waiting error={aiError} />;
   const pick = (field: AiField, label: string, choices: Choice[], custom = false) => (
     <Pick key={field} label={label} setting={ai[field]} choices={choices} custom={custom} disabled={busy || !ai.editable} onSave={(v) => void save({ [field]: v })} />
   );

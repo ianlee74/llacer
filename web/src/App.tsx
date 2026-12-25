@@ -35,8 +35,9 @@ import { selectIn, useRoute, type ExploreRoute, type Route, type Selection } fro
 import { ConversationContext } from "./Context.tsx";
 import type { RecordActions } from "./Record.tsx";
 import { Shell } from "./Shell.tsx";
-import { LockButton, MOD, SettingsMenu, TopBar } from "./TopBar.tsx";
-import { inDesktopApp, openSettingsWindow, usePageCommands } from "./desktop.ts";
+import { LockButton, MOD, SettingsButton, TopBar } from "./TopBar.tsx";
+import { inDesktopApp, runCommand, usePageCommands } from "./desktop.ts";
+import { mayLeave } from "./leaving.ts";
 import { PHONE, useKeepUnlocked, useMedia } from "./hooks.ts";
 import { useDesktopViews, useSettings } from "./lazyViews.ts";
 import { LoadPart } from "./LoadPart.tsx";
@@ -217,7 +218,7 @@ export function App() {
   const isLocal = ctx?.access.where === "local";
   /** The vaults read changed (picker, default vault, registry): reload what depends on them. */
   const vaultsChanged = useCallback(() => { void refresh(); loadSuggestions(); }, [refresh, loadSuggestions]);
-  // The Settings window (the desktop app's), or another tab, changed something.
+  // Another tab changed something.
   useOthers((what) => { if (what === "context") vaultsChanged(); });
 
   useZoomInput();
@@ -255,6 +256,7 @@ export function App() {
 
   /** Opens something in Explore (from a chip, the peek sheet or search). Voice mode gives up the whole screen for it. */
   const explore = useCallback((r: Route) => {
+    if (!mayLeave()) return; // from a call over Settings
     setPeek(null);
     if (phone) setVoiceOpen(false);
     else setVoiceFull(false);
@@ -410,18 +412,16 @@ export function App() {
     history.replaceState(history.state, "", location.pathname);
     if (ctx.private_tier !== "unlocked") setUnlockAsk({});
   }, [ctx]);
-  /** Settings: a window of its own in the desktop app; in a browser it takes the view's place, and goes back to it. */
+  /** Settings takes the view's place, and goes back to it. */
   const beforeSettings = useRef<Route>({ view: "today" });
   const openSettings = (category?: string) => {
-    if (inDesktopApp()) { openSettingsWindow(category); return; }
     if (route.view !== "settings") beforeSettings.current = route;
     go({ view: "settings", category });
   };
-  // The desktop app's menu (desktop/src/menus.ts). With no page open yet it opens /?new.
-  usePageCommands((c) => {
-    if (c === "new-chat") newChat();
-    else if (!c.startsWith("settings:")) zoomBy(c === "zoom-in" ? 1 : c === "zoom-out" ? -1 : 0);
-  });
+  const toCategory = (category: string | undefined, replace?: boolean) => go({ view: "settings", category }, { replace });
+  const closeSettings = () => go(beforeSettings.current, { replace: true });
+  // The desktop app's menu and tray (desktop/src/menus.ts). With no page open yet they open an address: /?new, or /settings.
+  usePageCommands((c) => runCommand(c, route, phone, { openSettings, toCategory, closeSettings, newChat, zoom: zoomBy }));
   const newFromMenu = useRef(new URLSearchParams(location.search).has("new"));
   useEffect(() => {
     if (!newFromMenu.current || !ctx) return;
@@ -716,8 +716,8 @@ export function App() {
     <JournalContext.Provider value={journal}>
     <RefsProvider onOpen={openChip}>
       {route.view === "settings" ? (settings.it ? (
-        <settings.it.Settings ctx={ctx} category={route.category} onCategory={(category, replace) => go({ view: "settings", category }, { replace })}
-          onClose={() => go(beforeSettings.current, { replace: true })} onChanged={vaultsChanged}
+        <settings.it.Settings ctx={ctx} category={route.category} onCategory={toCategory}
+          onClose={closeSettings} onChanged={vaultsChanged}
           notifications={notifications} paneWidth={pane.width} setPaneWidth={(width) => setPane({ width })} signOut={() => void signOut()} banner={banners} />
       ) : <LoadPart failed={settings.failed} />) : phone ? (
       <PhoneShell route={route} go={go} above={banners}
@@ -732,8 +732,7 @@ export function App() {
             <VaultPicker ctx={ctx} onChange={vaultsChanged} onManage={manageVaults} />
             {nudgeUi}
             <LockButton ctx={ctx} onToggle={() => void toggleLock()} />
-            <SettingsMenu update={ctx?.update} ctx={ctx} onLock={() => void toggleLock()} onOpen={openSettings}
-              onSignOut={ctx?.access.where === "remote" ? () => void signOut() : undefined} passkey={ctx?.access.where === "remote" ? ctx.access.passkey : undefined} />
+            <SettingsButton update={ctx?.update} onOpen={() => openSettings()} />
             <button type="button" className="bar-btn pane-toggle" onClick={keys.current.toggle} aria-pressed={pane.open} aria-label="Assistant pane"
               title={`${pane.open ? "Hide" : "Show"} the assistant (${MOD} J)`}><PaneIcon /></button>
           </TopBar>

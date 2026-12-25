@@ -118,7 +118,7 @@ export async function startServing(opts: ServeOptions = {}): Promise<Serving> {
 
 /**
  * A worker running chat turns with Claude Code (the user's subscription), falling back to the
- * Claude API when there is a key (ANTHROPIC_API_KEY, or Settings → Assistant), Claude Code isn't available and the user says yes.
+ * Claude API when there is a key (ANTHROPIC_API_KEY, or Settings → AI), Claude Code isn't available and the user says yes.
  */
 export function startWorker(info: ServerInfo, format: LogFormat, opts: Pick<ServeOptions, "claude" | "model" | "write"> = {}, locate?: WorkerOptions["locate"]): Worker {
   let worker: Worker | undefined = undefined;

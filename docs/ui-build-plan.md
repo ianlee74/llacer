@@ -251,7 +251,7 @@ Built. Notes from building it:
 - Add `/mcp` (Streamable HTTP) to the server, with per-conversation tokens and policy enforcement.
 - Engine interface. ClaudeCodeEngine runs against `/mcp`.
 - Scaffold `web/` (Vite, React, TS), using the design doc's theme tokens and fonts as CSS variables.
-- Theme is System, Dark or Light in the top bar's gear menu and in Settings → Appearance
+- Theme is System, Dark or Light in Settings → Appearance
   ([decision](decisions/design-d4-settings.md)). It sets `data-theme` on `<html>` (none
   for system), is remembered per device (`llacer.theme`), and the desktop window buttons follow it.
 - Settings → Appearance sets the zoom (80–150 %; Ctrl + scroll, Ctrl + / − / 0),

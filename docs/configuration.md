@@ -231,9 +231,9 @@ variables (handy for the background task); an environment variable wins over its
 
 ## Settings
 
-Most of what's above can be left alone: **Settings** in the web app covers the everyday choices. It
-opens from the gear or with Ctrl + , at `/settings/<category>` in a browser, and in a window of its
-own in the desktop app.
+Most of what's above can be left alone: **Settings** in the web app covers the everyday choices. One
+click on the gear, or Ctrl + , opens it at `/settings/<category>`, in a browser and in the desktop
+app's window alike.
 
 **This device**, kept by the browser (or the desktop app's window) in its `localStorage`, so each one
 has its own:
@@ -256,13 +256,14 @@ has its own:
 - **Vaults**: the registered vaults (above), and connection codes.
 - **Privacy and lock**: lock and unlock, and the passkeys that unlock.
 - **Devices**: adding a phone or laptop, and which ones can sign in.
-- **Assistant**: the models, effort and web use, for new conversations, without a restart. One that a
+- **AI**: the models, effort and web use, for new conversations, without a restart. One that a
   variable (or `--model`) sets shows as fixed. A separate `llacer worker` needs a restart for the
-  API settings.
+  API settings. Also research's own model and effort, and whether it may use API credits while Claude Code
+  isn't available: on this PC only, in the app folder's `research.json`, for each vault.
 - **Research**: the Google account it reads ([connecting it](setup.md#optional-connect-google)), what it reads (folders
   on this PC, Gmail, Google Calendar, Google Contacts), when it runs (every night at a time you
-  pick, hourly while idle, or only when you start it: the default), how sure it must be to add something
-  without asking, and its model and effort. On this PC only. Sources, schedule and model are in the app
+  pick, hourly while idle, or only when you start it: the default), and how sure it must be to add something
+  without asking. Its model, effort and use of API credits are in **AI**. On this PC only. Sources and schedule are in the app
   folder's `research.json`, for each vault; how sure is in the vault's `.llacer/research/review.json`. Research inside
   llacer doesn't scan the folders in the vault's `sources.yaml`; that file still says whose commits count
   (`git.author_patterns`) and which folders are work.
@@ -366,7 +367,7 @@ Chat turns run in one of two engines:
    found, when it isn't signed in (`claude auth status`), or after a run failed to authenticate
    (with a token, because it was revoked or expired; `claude auth status` can't tell, since it
    doesn't check the token). Those checks never make a model call.
-2. **The Claude API**, with `ANTHROPIC_API_KEY` or a key saved in Settings → Assistant. This spends API credits, so it's only a
+2. **The Claude API**, with `ANTHROPIC_API_KEY` or a key saved in Settings → AI. This spends API credits, so it's only a
    fallback:
    - It's used only while Claude Code is unavailable.
    - The first message of a conversation doesn't run. The chat says why Claude Code isn't

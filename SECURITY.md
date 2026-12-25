@@ -37,7 +37,7 @@ send to Anthropic (below).
 
 Not encrypted, by design:
 
-- A Claude API key saved in Settings → Assistant (app folder: `anthropic-key`), readable by your user account
+- A Claude API key saved in Settings → AI (app folder: `anthropic-key`), readable by your user account
   only where the system supports file modes. `ANTHROPIC_API_KEY` works instead of saving one.
 - Connected accounts' sign-ins on macOS and Linux (`accounts.json`): a file only your user account can read
   (mode 0600). Whoever gets that file can read the connected mailbox until you disconnect.

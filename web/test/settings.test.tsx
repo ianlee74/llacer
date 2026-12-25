@@ -3,11 +3,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { AboutResponse, AiSetting, AiSettings, ContextResponse, VoiceSettings } from "../src/api.ts";
+import type { AboutResponse, AiSetting, AiSettings, ContextResponse, ResearchView, VoiceSettings } from "../src/api.ts";
 
 const { api, passkeyUnlock } = vi.hoisted(() => ({
   api: {
-    ai: { get: vi.fn(), save: vi.fn() }, about: { get: vi.fn(), check: vi.fn(), install: vi.fn(), autoCheck: vi.fn() },
+    accounts: { get: vi.fn() }, ai: { get: vi.fn(), save: vi.fn() }, about: { get: vi.fn(), check: vi.fn(), install: vi.fn(), autoCheck: vi.fn() },
     voice: { get: vi.fn(), download: vi.fn(), cancel: vi.fn(), use: vi.fn(), remove: vi.fn(), warm: vi.fn(), transcribe: vi.fn() },
     reminders: { get: vi.fn(), save: vi.fn() }, startup: { get: vi.fn(), save: vi.fn() }, devices: vi.fn(), research: { get: vi.fn(), save: vi.fn() }, vaults: { list: vi.fn() }, auth: vi.fn(), lock: vi.fn(),
   },
@@ -34,10 +34,14 @@ const voice = (over: Partial<VoiceSettings> = {}): VoiceSettings => ({
     { id: "two", name: "Any language", note: "Slower", bytes: 190_000_000, english: false, installed: false, recommended: false, source: "https://models.example" },
   ], ...over,
 });
+const research = (over: Partial<ResearchView> = {}): ResearchView => ({
+  state: "idle", schedule: "manual", at: "02:00", line: { line: 80, tune: true, reason: "" }, ask: [], ask_total: 0, added: [], added_total: 0,
+  locked: false, use_api: false, can_pick: false, sources: [], ...over,
+});
 const LOCAL = { access: { where: "local" }, private_tier: "locked", unlock_seconds_left: 0, vaults: [{}, {}] } as unknown as ContextResponse;
 const REMOTE = { ...LOCAL, access: { where: "remote", passkey: "Maya's phone" } } as unknown as ContextResponse;
 const onClose = vi.fn(), onCategory = vi.fn(), onChanged = vi.fn(), signOut = vi.fn(), setPaneWidth = vi.fn();
-function Host({ start, ...props }: Partial<SettingsProps> & { start?: string; inWindow?: boolean }) {
+function Host({ start, ...props }: Partial<SettingsProps> & { start?: string }) {
   const [category, setCategory] = useState(start);
   return (
     <Settings ctx={LOCAL} notifications={{ available: false, on: false, busy: false, toggle: vi.fn() }} paneWidth={DEFAULT_WIDTH} setPaneWidth={setPaneWidth}
@@ -56,6 +60,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   vi.resetAllMocks();
   api.ai.get.mockResolvedValue(ai());
+  api.accounts.get.mockResolvedValue({ accounts: [], providers: { google: { registered: false } }, encrypted: true });
   api.research.get.mockResolvedValue({ unavailable: "Not here.", sources: [] });
   api.ai.save.mockResolvedValue(ai());
   api.about.get.mockResolvedValue(about());
@@ -71,12 +76,12 @@ beforeEach(() => {
 describe("Settings", () => {
   it("lists every category on the PC, with how each stands, and opens on the first", async () => {
     open();
-    expect(names()).toEqual(["General", "Appearance", "Notifications", "Voice", "Vaults", "Privacy and lock", "Assistant", "Research", "Devices", "About and updates"]);
+    expect(names()).toEqual(["General", "Appearance", "Notifications", "Voice", "Vaults", "Privacy and lock", "AI", "Research", "Devices", "About and updates"]);
     screen.getByRole("group", { name: "This device" });
     screen.getByRole("group", { name: "This PC" });
     expect(title()).toBe("General");
     expect(document.activeElement).toBe(item("General"));
-    await waitFor(() => expect(item("Assistant").textContent).toBe("AssistantSonnet 5.5"));
+    await waitFor(() => expect(item("AI").textContent).toBe("AISonnet 5.5"));
     expect(item("Vaults").textContent).toBe("Vaults2");
     expect(item("Privacy and lock").textContent).toBe("Privacy and lockLocked");
     expect(item("Devices").textContent).toBe("Devices"); // none: nothing to say
@@ -100,12 +105,25 @@ describe("Settings", () => {
   });
 
   it("an address that names no category shows the first", () => {
-    open("nonsense");
+    const { unmount } = open("nonsense");
+    expect(title()).toBe("General");
+    unmount();
+    open("constructor"); // nor what every object has
     expect(title()).toBe("General");
   });
 
+  it("the AI page's old address, assistant, still opens it", () => {
+    const { unmount } = open("assistant");
+    expect([title(), item("AI").getAttribute("aria-current")]).toEqual(["AI", "page"]);
+    expect(onCategory).not.toHaveBeenCalled();
+    unmount();
+    media(PHONE);
+    open("assistant", { ctx: REMOTE });
+    screen.getByText(/Settings › AI/);
+  });
+
   it("Escape closes it, but not from a field with something in it or under a dialog", async () => {
-    open("assistant");
+    open("ai");
     const key = await screen.findByLabelText("API key");
     fireEvent.change(key, { target: { value: "sk-ant-invented" } });
     fireEvent.keyDown(key, { key: "Escape" });
@@ -171,7 +189,7 @@ describe("Settings", () => {
     unmount();
     vi.restoreAllMocks();
     open(undefined, { ctx: REMOTE });
-    expect(names()).toEqual(["General", "Appearance", "Notifications", "Voice", "Privacy and lock", "Assistant", "Devices", "About and updates"]);
+    expect(names()).toEqual(["General", "Appearance", "Notifications", "Voice", "Privacy and lock", "AI", "Devices", "About and updates"]);
     screen.getByRole("group", { name: "The PC llacer runs on" });
     expect(api.devices).toHaveBeenCalledTimes(1); // the PC's only
   });
@@ -264,7 +282,7 @@ describe("the pages of Settings", () => {
   });
 
   it("saves a model, the default as null, and one typed in", async () => {
-    open("assistant");
+    open("ai");
     const model = await screen.findByLabelText("Model");
     fireEvent.change(model, { target: { value: "claude-opus-5-6" } });
     await waitFor(() => expect(api.ai.save).toHaveBeenLastCalledWith({ claude_model: "claude-opus-5-6" }));
@@ -281,7 +299,7 @@ describe("the pages of Settings", () => {
 
   it("shows what the environment fixes, and can't change it", async () => {
     api.ai.get.mockResolvedValue(ai({ claude_model: s("claude-opus-5-6", "LLACER_CLAUDE_MODEL", { source: "env", default: "claude-sonnet-5-5" }), api_key: "env" }));
-    open("assistant");
+    open("ai");
     const model = await screen.findByLabelText("Model") as HTMLSelectElement;
     expect([model.disabled, model.value]).toEqual([true, "claude-opus-5-6"]);
     screen.getByText("Set by LLACER_CLAUDE_MODEL");
@@ -289,13 +307,117 @@ describe("the pages of Settings", () => {
   });
 
   it("saves an API key and clears what was typed", async () => {
-    open("assistant");
+    open("ai");
     const key = await screen.findByLabelText("API key") as HTMLInputElement;
     expect(key.type).toBe("password");
     fireEvent.change(key, { target: { value: "sk-ant-invented" } });
     fireEvent.click(screen.getByRole("button", { name: "Save key" }));
     await waitFor(() => expect(api.ai.save).toHaveBeenCalledWith({ api_key: "sk-ant-invented" }));
     await waitFor(() => expect(key.value).toBe(""));
+  });
+
+  it("AI: research's model and effort show what's saved, and save apart from the chat's", async () => {
+    api.research.get.mockResolvedValue(research({ model: "claude-opus-5-6", effort: "high" }));
+    api.research.save.mockImplementation(async (patch) => research({ model: "claude-opus-5-6", effort: "high", ...patch }));
+    open("ai");
+    screen.getByText(/answers your chats and does research/);
+    const list = (name: string) => screen.getByLabelText(name) as HTMLSelectElement;
+    await screen.findByLabelText("Research model");
+    expect([list("Research model").value, list("Research effort").value]).toEqual(["claude-opus-5-6", "high"]);
+    fireEvent.change(list("Research model"), { target: { value: "claude-haiku-5-5" } });
+    await waitFor(() => expect(api.research.save).toHaveBeenLastCalledWith({ model: "claude-haiku-5-5" }));
+    await waitFor(() => expect([list("Research model").value, list("Research model").disabled]).toEqual(["claude-haiku-5-5", false]));
+    fireEvent.change(list("Research effort"), { target: { value: "" } });
+    await waitFor(() => expect(api.research.save).toHaveBeenLastCalledWith({ effort: null }));
+    await waitFor(() => expect(list("Research effort").disabled).toBe(false));
+    fireEvent.change(list("Research model"), { target: { value: "" } });
+    await waitFor(() => expect(api.research.save).toHaveBeenLastCalledWith({ model: null }));
+    await waitFor(() => expect(list("Research model").selectedOptions[0].textContent).toBe("Same as your chats"));
+    expect(api.ai.save).not.toHaveBeenCalled();
+  });
+
+  it("AI: a research model that isn't in the list shows as itself", async () => {
+    api.research.get.mockResolvedValue(research({ model: "my-model" }));
+    open("ai");
+    const model = await screen.findByLabelText("Research model") as HTMLSelectElement;
+    expect([model.value, model.selectedOptions[0].textContent]).toEqual(["my-model", "my-model"]);
+  });
+
+  it("AI: research may use API credits once there's a key, and can always be turned off", async () => {
+    const credits = () => screen.queryByRole("switch", { name: "Use API credits without Claude Code" }) as HTMLInputElement | null;
+    api.research.get.mockResolvedValue(research());
+    api.research.save.mockResolvedValue(research({ use_api: true }));
+    api.ai.save.mockResolvedValue(ai({ api_key: "saved" }));
+    const { unmount } = open("ai");
+    await screen.findByLabelText("Research model");
+    const key = await screen.findByLabelText("API key");
+    expect(credits()).toBeNull();
+    fireEvent.change(key, { target: { value: "sk-ant-invented" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save key" }));
+    await waitFor(() => expect(credits()?.checked).toBe(false)); // without a reload
+    fireEvent.click(credits()!);
+    await waitFor(() => expect(credits()!.checked).toBe(true));
+    expect(api.research.save.mock.calls).toEqual([[{ use_api: true }]]);
+    unmount();
+    api.research.get.mockResolvedValue(research({ use_api: true })); // the key is gone since
+    open("ai");
+    await waitFor(() => expect(credits()?.checked).toBe(true));
+  });
+
+  it("AI: says Gmail and Calendar need a connected account to go on with an API key, until there's one", async () => {
+    api.research.get.mockResolvedValue(research({ use_api: true }));
+    const { unmount } = open("ai");
+    await screen.findByText(/Gmail and Calendar need a connected Google account for this/);
+    unmount();
+    api.research.get.mockResolvedValue(research({ use_api: true, sources: [{ id: "gmail", on: true, folders: [], account: { id: "a1", email: "maya@example.com", state: "ok" } }] as unknown as ResearchView["sources"] }));
+    open("ai");
+    await screen.findByText(/research goes on with your API key/);
+    expect(screen.queryByText(/need a connected Google account/)).toBeNull();
+  });
+
+  it("AI: no Research section on another device, or where research can't run", async () => {
+    const { unmount } = open("ai", { ctx: REMOTE });
+    await screen.findByLabelText("Model");
+    screen.getByText(/can only be changed on the PC llacer runs on\./, { selector: ".set-lead" });
+    expect(screen.queryByRole("heading", { name: "Research" })).toBeNull();
+    expect(api.research.get).not.toHaveBeenCalled();
+    unmount();
+    open("ai"); // unavailable, as beforeEach has it
+    const model = await screen.findByLabelText("Model") as HTMLSelectElement;
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Research" })).toBeNull());
+    expect(model.disabled).toBe(false);
+  });
+
+  it("AI: the chat's part and research's fail by themselves", async () => {
+    const alerts = () => screen.queryAllByRole("alert").map((a) => a.textContent);
+    api.research.get.mockResolvedValue(research());
+    api.research.save.mockRejectedValue(new Error("Not saved."));
+    const first = open("ai");
+    fireEvent.change(await screen.findByLabelText("Research model"), { target: { value: "claude-opus-5-6" } });
+    await waitFor(() => expect(alerts()).toEqual(["Not saved."]));
+    expect((screen.getByLabelText("Research model") as HTMLSelectElement).value).toBe("");
+    expect((screen.getByLabelText("Model") as HTMLSelectElement).disabled).toBe(false);
+    first.unmount();
+    api.research.get.mockRejectedValue(new Error("No research."));
+    const second = open("ai");
+    expect((await screen.findByLabelText("Model") as HTMLSelectElement).disabled).toBe(false);
+    await waitFor(() => expect(alerts()).toEqual(["No research."]));
+    screen.getByRole("heading", { name: "Research" });
+    second.unmount();
+    api.research.get.mockResolvedValue(research());
+    api.ai.get.mockRejectedValue(new Error("No AI."));
+    open("ai");
+    expect((await screen.findByLabelText("Research model") as HTMLSelectElement).disabled).toBe(false);
+    await waitFor(() => expect(alerts()).toEqual(["No AI."]));
+  });
+
+  it("Research links to the AI page, and the keyboard goes along", async () => {
+    api.research.get.mockResolvedValue(research());
+    open("research");
+    fireEvent.click(await screen.findByRole("button", { name: "Settings → AI" }));
+    expect(title()).toBe("AI");
+    expect(onCategory).toHaveBeenLastCalledWith("ai", true);
+    expect(document.activeElement).toBe(item("AI"));
   });
 
   it("checks for updates, then updates", async () => {

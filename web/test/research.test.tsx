@@ -113,8 +113,21 @@ describe("the view", () => {
 });
 
 describe("Settings → Research", () => {
-  const setResearch = vi.fn();
-  const page = (v: ResearchView) => render(<ResearchPage host={{ data: { research: v, setResearch, error: "" }, changed: vi.fn(), local: true } as unknown as Host} />);
+  const setResearch = vi.fn(), openCategory = vi.fn();
+  const page = (v?: ResearchView, researchError = "") => render(<ResearchPage host={{ data: { research: v, setResearch, researchError, error: "" }, changed: vi.fn(), openCategory, local: true } as unknown as Host} />);
+
+  it("leaves the model, effort and API credits to the AI page, and links there", () => {
+    page(view({ use_api: true, model: "claude-opus-5-6" }));
+    expect(screen.queryByLabelText(/model|effort/i)).toBeNull();
+    expect(screen.queryByRole("switch", { name: /API credits/ })).toBeNull();
+    fireEvent.click(button("Settings → AI"));
+    expect(openCategory.mock.calls).toEqual([["ai"]]);
+  });
+
+  it("says why it couldn't be read", () => {
+    page(undefined, "Research is busy.");
+    expect(screen.getByRole("alert").textContent).toBe("Research is busy.");
+  });
 
   it("adds a folder by its path, or with the desktop app's picker", async () => {
     api.research.save.mockResolvedValue(view());
@@ -142,17 +155,15 @@ describe("Settings → Research", () => {
 
   it("says where each account source is read from, and Reconnect opens the setup", async () => {
     api.accounts.get.mockResolvedValue({ accounts: [{ id: "a1", provider: "google", email: "maya@example.com", state: "ok", services: ["gmail", "google_contacts"] }], providers: { google: { registered: true } }, encrypted: true });
-    const { unmount } = page(view({ use_api: true }));
+    const { unmount } = page(view());
     expect(screen.queryByRole("group", { name: "Google Contacts" })).toBeNull();
     expect(screen.getAllByText(/Through your Claude account, so only with Claude Code/).length).toBe(2);
-    expect(screen.getByText(/need a connected Google account for this/)).toBeTruthy();
     unmount();
-    page(view({ api_only: true, use_api: true, sources: [source("gmail", maya()), source("calendar", maya("denied")), source("google_contacts", maya()), source("git")] }));
+    page(view({ api_only: true, sources: [source("gmail", maya()), source("calendar", maya("denied")), source("google_contacts", maya()), source("git")] }));
     await screen.findByText("maya@example.com · Read-only");
     expect(screen.getByRole("group", { name: "Gmail" }).textContent).toContain("Read-only, from maya@example.com. Works with any AI model.");
     expect((screen.getByRole("switch", { name: "Read Gmail" }) as HTMLInputElement).disabled).toBe(false);
     expect(screen.getByRole("group", { name: "Google Contacts" }).textContent).toContain("without an AI reading it");
-    expect(screen.queryByText(/need a connected Google account/)).toBeNull();
     expect(screen.getByText("Not allowed. Reconnect to allow it.")).toBeTruthy();
     fireEvent.click(button("Reconnect Google Calendar"));
     expect(await screen.findByText("Step 1 of 2")).toBeTruthy();

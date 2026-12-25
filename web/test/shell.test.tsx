@@ -1,4 +1,4 @@
-// The shell: the top bar's tabs, lock and settings menu, and the time spine along the foot.
+// The shell: the top bar's tabs, lock and gear, and the time spine along the foot.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -8,13 +8,12 @@ const { api } = vi.hoisted(() => ({ api: { explore: { spine: vi.fn(), timeline: 
 vi.mock("../src/api.ts", async () => ({ ...(await vi.importActual<typeof import("../src/api.ts")>("../src/api.ts")), api }));
 
 import { barsOf, monthsPerBar, periodOf, Spine, spineDrag, spineJump, windowOf } from "../src/Spine.tsx";
-import { LockButton, SettingsMenu, TopBar } from "../src/TopBar.tsx";
+import { LockButton, SettingsButton, TopBar } from "../src/TopBar.tsx";
 import { Shell } from "../src/Shell.tsx";
 import { Timeline } from "../src/Timeline.tsx";
 import { DEFAULT_WIDTH, KEY as PANE_KEY, MIN_WIDTH, usePane } from "../src/pane.ts";
 import { startView } from "../src/prefs.ts";
 import { formatRoute, parseRoute, useRoute, type Route } from "../src/router.ts";
-import { KEY, setChoice } from "../src/theme.ts";
 
 const WIDTH = 960;
 beforeEach(() => {
@@ -66,42 +65,27 @@ describe("TopBar", () => {
   });
 });
 
-describe("SettingsMenu", () => {
-  const menu = (props: Partial<Parameters<typeof SettingsMenu>[0]> = {}) => {
-    render(<SettingsMenu ctx={null} onLock={vi.fn()} onOpen={vi.fn()} {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
-  };
-
-  it("sets the theme on this device; System is the default and stores nothing", () => {
-    menu();
-    const pick = (name: string) => screen.getByRole("button", { name });
-    expect(pick("System").getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(pick("Light"));
-    expect(document.documentElement.dataset.theme).toBe("light");
-    expect(localStorage.getItem(KEY)).toBe("light");
-    expect(pick("Light").getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(pick("System"));
-    expect(document.documentElement.dataset.theme).toBeUndefined();
-    expect(localStorage.getItem(KEY)).toBeNull();
-    setChoice("system");
+describe("the gear", () => {
+  it("opens Settings in one click, with nothing dropping down", () => {
+    const onOpen = vi.fn();
+    const { container } = render(<SettingsButton onOpen={onOpen} />);
+    const gear = screen.getByRole("button", { name: "Settings" });
+    expect([gear.getAttribute("aria-haspopup"), gear.getAttribute("aria-expanded")]).toEqual([null, null]);
+    fireEvent.click(gear);
+    expect(onOpen.mock.calls).toEqual([[]]); // not the click, which would be taken for a category
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(container.querySelector(".settings-dot")).toBeNull();
   });
 
-  it("has the lock, signing out and an update at hand, and Settings for the rest", () => {
-    const onOpen = vi.fn(), onLock = vi.fn(), onSignOut = vi.fn();
-    menu({ onOpen, onLock, onSignOut, update: "0.2.0", ctx: { private_tier: "unlocked", unlock_seconds_left: 700 } as ContextResponse });
-    const again = (name: string) => {
-      if (!screen.queryByRole("dialog")) fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
-      fireEvent.click(screen.getByRole("button", { name }));
-      expect(screen.queryByRole("dialog")).toBeNull();
-    };
-    again("Settings…");
-    expect(onOpen).toHaveBeenLastCalledWith();
-    again("Update to 0.2.0…");
-    expect(onOpen).toHaveBeenLastCalledWith("about");
-    again("Lock private data");
-    expect(onLock).toHaveBeenCalled();
-    again("Sign out");
-    expect(onSignOut).toHaveBeenCalled();
+  it("says when a new version is out, and still opens Settings on its first category", () => {
+    const onOpen = vi.fn();
+    const { container } = render(<SettingsButton update="0.2.0" onOpen={onOpen} />);
+    const gear = screen.getByRole("button", { name: "Settings (llacer 0.2.0 is available)" });
+    expect(gear.title).toBe("Settings: llacer 0.2.0 is available");
+    expect(container.querySelector(".settings-dot")).not.toBeNull();
+    fireEvent.click(gear);
+    expect(onOpen.mock.calls).toEqual([[]]);
   });
 });
 
@@ -238,7 +222,7 @@ describe("what a device keeps", () => {
     render(<Probe />);
     act(() => pane[1]({ width: 600, open: true }));
     const other = { open: false, width: DEFAULT_WIDTH, maximized: false };
-    localStorage.setItem(PANE_KEY, JSON.stringify(other)); // the Settings window
+    localStorage.setItem(PANE_KEY, JSON.stringify(other)); // another tab
     act(() => { window.dispatchEvent(new StorageEvent("storage", { key: PANE_KEY })); });
     expect([pane[0].width, pane[0].open]).toEqual([DEFAULT_WIDTH, true]);
     act(() => pane[1]({ maximized: true }));

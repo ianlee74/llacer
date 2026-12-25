@@ -1,4 +1,4 @@
-// Small hooks the app and the Settings window share.
+// Small hooks the app and Settings share.
 import { useEffect, useState } from "react";
 import { noteActivity } from "./api.ts";
 

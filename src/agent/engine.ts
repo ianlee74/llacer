@@ -47,7 +47,7 @@ export interface Engine {
   run(job: EngineJob, emit: (e: JobEvent) => void, signal: AbortSignal): Promise<void>;
   /** Drops the conversation's state (its process, its history). */
   close(conversation: string): void;
-  /** Settings → Assistant changed (src/server/ai-settings.ts). */
+  /** Settings → AI changed (src/server/ai-settings.ts). */
   reload?(): void;
   /** Closes every conversation. */
   stop(): void;

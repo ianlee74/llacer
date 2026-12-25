@@ -1,10 +1,9 @@
-// The top bar: the views as text tabs, "Jump or ask" (AskBox.tsx), the lock, and the gear's menu. In
+// The top bar: the views as text tabs, "Jump or ask" (AskBox.tsx), the lock, and the gear. In
 // the desktop app it's also the window's title bar (see .desktop in shell.css). The class is still
 // `masthead`: the desktop styles and menus hang off it.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { ContextResponse } from "./api.ts";
 import type { Route } from "./router.ts";
-import { setChoice, useThemeChoice, type ThemeChoice } from "./theme.ts";
 import { IS_MAC } from "./zoom.ts";
 
 const VIEWS: { view: Route["view"]; label: string }[] = [
@@ -66,66 +65,19 @@ export function LockButton({ ctx, onToggle }: { ctx: ContextResponse | null; onT
 }
 
 export const MOD = IS_MAC ? "⌘" : "Ctrl";
-const THEMES: [ThemeChoice, string][] = [["system", "System"], ["dark", "Dark"], ["light", "Light"]];
 
-/**
- * The gear: the theme, the lock and signing out at hand, and the way to everything else
- * (Settings.tsx). A dot: a new version is out.
- */
-export function SettingsMenu({ update, ctx, onLock, onOpen, onSignOut, passkey }: {
-  update?: string;
-  ctx: ContextResponse | null;
-  /** Locks private data, or asks to unlock it. */
-  onLock(): void;
-  /** Opens Settings (on a category). */
-  onOpen(category?: string): void;
-  /** On a device signed in with a passkey. */
-  onSignOut?: () => void;
-  passkey?: string;
-}) {
-  const theme = useThemeChoice();
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const gear = useRef<HTMLButtonElement>(null);
-  const first = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    first.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
-    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); gear.current?.focus(); } };
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
-  }, [open]);
-  const then = (f: () => void) => () => { setOpen(false); f(); };
+/** The gear: opens Settings (Settings.tsx). A dot: a new version is out. */
+export function SettingsButton({ update, onOpen }: { update?: string; onOpen(): void }) {
   return (
-    <div className="settings" ref={box}>
-      <button type="button" ref={gear} className="bar-btn" onClick={() => setOpen(!open)} aria-label={update ? `Settings (llacer ${update} is available)` : "Settings"}
-        aria-haspopup="true" aria-expanded={open} title={update ? `Settings: llacer ${update} is available` : "Settings"}>
+    <div className="settings">
+      <button type="button" className="bar-btn" onClick={() => onOpen()} aria-label={update ? `Settings (llacer ${update} is available)` : "Settings"}
+        title={update ? `Settings: llacer ${update} is available` : "Settings"}>
         {update && <span className="settings-dot" aria-hidden="true" />}
         <svg {...icon}>
           <circle cx="8" cy="8" r="2.2" />
           <path d="M6.9 1.5h2.2l.4 1.8 1.2.7 1.8-.6 1.1 1.9-1.4 1.2v1.4l1.4 1.2-1.1 1.9-1.8-.6-1.2.7-.4 1.8H6.9l-.4-1.8-1.2-.7-1.8.6-1.1-1.9 1.4-1.2V7.3L2.4 6.1l1.1-1.9 1.8.6 1.2-.7z" />
         </svg>
       </button>
-      {open && (
-        <div className="settings-menu" role="dialog" aria-label="Settings">
-          <div className="settings-row">
-            <span className="settings-name">Theme</span>
-            <div className="seg" role="group" aria-label="Theme" ref={first}>
-              {THEMES.map(([value, label]) => <button key={value} type="button" aria-pressed={theme === value} onClick={() => setChoice(value)}>{label}</button>)}
-            </div>
-          </div>
-          <div className="settings-links">
-            <button type="button" className="btn-ghost" onClick={then(() => onOpen())}>Settings…</button>
-            {update && <button type="button" className="btn-ghost" onClick={then(() => onOpen("about"))}>Update to {update}…</button>}
-            {ctx && ctx.private_tier !== "not set up" && (
-              <button type="button" className="btn-ghost" onClick={then(onLock)}>{ctx.private_tier === "unlocked" ? "Lock private data" : "Unlock private data…"}</button>
-            )}
-            {onSignOut && <button type="button" className="btn-ghost" onClick={then(onSignOut)} title={passkey ? `Passkey: ${passkey}` : undefined}>Sign out</button>}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
