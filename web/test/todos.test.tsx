@@ -1,6 +1,6 @@
 // To-do ordering: Alt ↑/↓ on a to-do's grip, drag and drop, groups, and what's saved.
 import { useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { WorkTodo } from "../src/api.ts";
 import { projects, todo } from "./fixtures.ts";
@@ -13,7 +13,7 @@ const { api } = vi.hoisted(() => ({
 }));
 vi.mock("../src/api.ts", async () => ({ ...(await vi.importActual<typeof import("../src/api.ts")>("../src/api.ts")), api }));
 
-import { PRIORITY_RANK, sameDayAndPriority, TodoItems } from "../src/work/Todos.tsx";
+import { PRIORITY_RANK, dueLabel, sameDayAndPriority, TodoItems } from "../src/work/Todos.tsx";
 
 const A = todo({ id: "A", title: "Book the venue" });
 const B = todo({ id: "B", title: "Order the cake" });
@@ -121,5 +121,16 @@ describe("Today's grouping and priority rank", () => {
     expect(PRIORITY_RANK("P0")).toBeLessThan(PRIORITY_RANK("P1"));
     expect(PRIORITY_RANK("P1")).toBeLessThan(PRIORITY_RANK("P3"));
     expect(PRIORITY_RANK("P3")).toBeLessThan(PRIORITY_RANK(undefined));
+  });
+});
+
+describe("dueLabel", () => {
+  afterEach(() => { vi.useRealTimers(); });
+  it("goes by the device's own day, also in the evening when it's tomorrow in UTC", () => {
+    vi.useFakeTimers();
+    for (const hour of [0, 12, 23]) {
+      vi.setSystemTime(new Date(2026, 11, 24, hour, 30));
+      expect([dueLabel("2026-12-23"), dueLabel("2026-12-24T15:00"), dueLabel("2026-12-25")]).toEqual(["overdue · 2026-12-23", "today 15:00", "12-25"]);
+    }
   });
 });

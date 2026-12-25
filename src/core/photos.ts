@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { appDataDir } from "./app-config.ts";
+import { localIso } from "./time.ts";
 import { atomicWrite, isGuideFile, slugify, toPosix } from "./util.ts";
 
 export const MEDIA_DIR = "media";
@@ -205,7 +206,7 @@ export class Photos {
       if (already && existsSync(path.join(this.root, already))) return already;
     }
     const photo = await this.read(ref);
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : new Date().toISOString().slice(0, 10);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(opts.date) ? opts.date : localIso().slice(0, 10);
     const ext = EXT[photo.type];
     const base = `${MEDIA_DIR}/${date.slice(0, 4)}/${date.slice(5, 7)}/${date}-${slugify(opts.name, 50)}`;
     let rel = base + ext;

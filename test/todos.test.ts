@@ -175,7 +175,8 @@ test("todos: follow_ups become linked tasks, and old follow_ups fields are migra
   const old = await v.createEntry({ title: "Meetup planning", occurred: "2026-09-20" });
   const doc = parseDoc<any>(await readFile(v.p(old.path), "utf8"));
   await writeFile(v.p(old.path), stringifyDoc({ ...doc.meta, follow_ups: ["Export the member list", "Set a date with Scott"] }, doc.body));
-  await v.refresh();
+  // The watcher tells of the change in its own time, which on a Mac is a moment later.
+  for (let i = 0; i < 200 && !v.getEntry(old.id)!.meta.follow_ups; i++) { await v.refresh(); await new Promise((r) => setTimeout(r, 25)); }
   const fresh = new Todos(v);
   assert.equal(await fresh.importFollowUps(), 2);
   assert.deepEqual((await fresh.about(old.id)).map((t) => `${t.todo_type}: ${t.title}`).sort(), ["task: Export the member list", "task: Set a date with Scott"]);

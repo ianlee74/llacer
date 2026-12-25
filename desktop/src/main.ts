@@ -16,22 +16,25 @@ import { fileURLToPath } from "node:url";
 import { appDataDir, unpinRegisteredVault } from "../../src/core/app-config.ts";
 import { startServing, type Serving } from "../../src/server/run.ts";
 import { Updates } from "../../src/server/updates.ts";
+import { needsFirstVault } from "../../src/core/new-vault.ts";
 import type { Notifier } from "../../src/server/nudges.ts";
 import { TASK_NAME, removeService } from "../../src/cli/service.ts";
 import { CSRF_HEADER } from "../../src/shared/api.ts";
 import { appMenu, contextMenu, type PageCommand } from "./menus.ts";
+import { fixMacPath } from "./mac-path.ts";
+import { focusSetup, runSetup } from "./setup.ts";
 import { MIN_SIZE, nextState, placeWindow, readState, writeState, type WindowState } from "./window-state.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ICON = path.join(ROOT, "desktop", "icon.png"); // drawn from desktop/icon.svg
 const APP_ID = "net.llacer.desktop";
-const WIN = process.platform === "win32";
+const WIN = process.platform === "win32", MAC = process.platform === "darwin";
 /** The web app's top bar height in px (.masthead in web/src/shell.css), where the window's buttons sit. */
 const MASTHEAD_HEIGHT = 52;
 /** How long a clean stop may take before the app exits anyway. */
 const STOP_GRACE_MS = 15_000;
 
-const hidden = process.argv.includes("--hidden"); // started at sign-in: tray only
+let hidden = process.argv.includes("--hidden"); // started at sign-in: tray only
 const desktopDir = path.join(appDataDir(), "desktop");
 mkdirSync(desktopDir, { recursive: true });
 // Chromium's profile (cookies, cache) under llacer's own app folder, not AppData: see
@@ -70,10 +73,12 @@ const say = (msg: string) => write(`[desktop] ${msg}`);
 app.on("second-instance", (_e, argv) => {
   if (argv.includes("--quit")) void quit();
   else if (argv.includes("--lock")) void lock();
-  else show();
+  else if (!focusSetup()) show();
 });
+// A Mac app's Dock icon, clicked with its window closed.
+app.on("activate", () => { if (!focusSetup()) show(); });
 
-/** Only the installed Windows app updates itself: that's the one installer released. */
+/** The installed Windows app updates itself. On a Mac llacer only says that a newer version is out. */
 const updates = new Updates({
   version: app.isPackaged ? app.getVersion() : undefined,
   build: app.isPackaged ? "app" : "source",
@@ -98,10 +103,24 @@ const ours = (url: string) => { try { return new URL(url).origin === origin(); }
 
 async function main(): Promise<void> {
   await app.whenReady();
+  if (MAC) {
+    // A Mac passes no arguments at sign-in: it says so here instead.
+    if (app.getLoginItemSettings().wasOpenedAtLogin) hidden = true;
+    if (app.isPackaged) await fixMacPath();
+  }
   try {
     // LLACER_VAULT, which setup used to leave set, would limit the app to that one vault.
     const pinned = await unpinRegisteredVault(process.env, { adopt: true });
     if (pinned) say(`LLACER_VAULT names ${pinned}, which isn't a registered vault, so llacer uses only that folder. Unset it to use the registered vaults.`);
+    if (needsFirstVault()) {
+      say("No vault yet: showing setup.");
+      setAppMenu(); // for copy and paste on a Mac
+      if (!await runSetup({ root: ROOT, icon: ICON, background: theme().bg, say })) {
+        say("Setup was closed before it finished.");
+        return void quit();
+      }
+      hidden = false;
+    }
     serving = await startServing({ notifier, write, updates, pickFolder, startup: app.isPackaged ? { on: () => app.getLoginItemSettings(loginArgs()).openAtLogin, set: startAtSignIn } : undefined });
   } catch (err: any) {
     const busy = err?.code === "EADDRINUSE";
@@ -117,7 +136,7 @@ async function main(): Promise<void> {
   watchSessionEnd();
   setAppMenu();
   tray = makeTray();
-  if (app.isPackaged && WIN) updates.start();
+  if (app.isPackaged) updates.start();
   if (!hidden) show();
 }
 
@@ -147,7 +166,7 @@ function makeWindow(): BrowserWindow {
     show: false, autoHideMenuBar: true, title: "llacer", icon: ICON,
     // No title bar of its own: the page's top bar is it (draggable; see .desktop in web/src/shell.css
     // and settings.css), with the window's buttons drawn over its right end.
-    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const } : { titleBarStyle: "hidden" as const, titleBarOverlay: overlay() }),
+    ...(MAC ? { titleBarStyle: "hidden" as const, titleBarOverlay: { height: MASTHEAD_HEIGHT }, trafficLightPosition: { x: 18, y: (MASTHEAD_HEIGHT - 16) / 2 } } : { titleBarStyle: "hidden" as const, titleBarOverlay: overlay() }),
     backgroundColor: theme().bg,
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true },
   });
@@ -264,6 +283,7 @@ function tell(w: BrowserWindow, command: PageCommand): void {
 
 /** Asks the open page to do something, without reloading it; with no page open, opens it at an address that does. */
 function page(command: PageCommand): void {
+  if (!serving) return; // still setting up
   if (win && !win.isDestroyed() && !signingIn && !win.webContents.isLoading() && ours(win.webContents.getURL())) {
     show();
     tell(win, command);
@@ -281,15 +301,15 @@ function setAppMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu({
     page,
     settings: openSettings,
-    journal: () => show(`${origin()}/?journal`),
-    openInBrowser: () => void shell.openExternal(serving!.server.launchUrl),
+    journal: () => { if (serving) show(`${origin()}/?journal`); },
+    openInBrowser: () => { if (serving) void shell.openExternal(serving.server.launchUrl); },
     showLog: () => shell.showItemInFolder(LOG),
     quit: () => void quit(),
-  }, process.platform === "darwin")));
+  }, MAC)));
 }
 /** Alt pressed and let go by itself, or F10, opens the application menu. */
 function openMenuByKey(w: BrowserWindow): void {
-  if (process.platform === "darwin") return;
+  if (MAC) return;
   let alt = false;
   w.webContents.on("before-input-event", (e, input) => {
     const plainAlt = input.key === "Alt" && !input.control && !input.shift && !input.meta;
@@ -331,7 +351,7 @@ function overlay(): Electron.TitleBarOverlay {
 }
 function paint(w: BrowserWindow | null): void {
   if (!w || w.isDestroyed()) return;
-  if (process.platform !== "darwin") w.setTitleBarOverlay(overlay());
+  if (!MAC) w.setTitleBarOverlay(overlay());
   w.setBackgroundColor(theme().bg);
 }
 /** The system switching between light and dark: the window's buttons follow the web app. */
@@ -348,12 +368,23 @@ function guardSession(): void {
 
 // ── tray ────────────────────────────────────────────────────────────────────
 
+/** Small for the tray; a Mac's menu bar gets a sharp one for Retina screens too. */
+function trayIcon(): Electron.NativeImage {
+  const icon = nativeImage.createFromPath(ICON);
+  if (!MAC) return icon.resize({ width: 16, height: 16 });
+  const small = nativeImage.createEmpty();
+  for (const scaleFactor of [1, 2]) small.addRepresentation({ scaleFactor, buffer: icon.resize({ width: 18 * scaleFactor, height: 18 * scaleFactor }).toPNG() });
+  return small;
+}
+
 function makeTray(): Tray {
-  const t = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
+  const t = new Tray(trayIcon());
   const remote = serving!.remote;
   t.setToolTip(remote && !remote.proxy ? `llacer: also at ${remote.origin}` : "llacer");
-  t.on("click", () => show());
-  t.on("double-click", () => show());
+  if (!MAC) { // there a click opens the menu
+    t.on("click", () => show());
+    t.on("double-click", () => show());
+  }
   t.setContextMenu(menu());
   return t;
 }

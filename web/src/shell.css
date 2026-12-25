@@ -131,6 +131,8 @@
 .desktop .masthead {
   -webkit-app-region: drag; app-region: drag;
   /* Divided by the app zoom (#142): the window's buttons don't zoom, and the padding would. */
+  /* A Mac has the buttons at the left end instead. */
+  padding-left: calc(env(titlebar-area-x, 0px) / var(--zoom, 1) + 20px);
   padding-right: calc((100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) / var(--zoom, 1) + 12px);
 }
 .desktop .masthead :is(button, a, input, select, textarea, [role="button"], .views, .seg, .lockchip) { -webkit-app-region: no-drag; app-region: no-drag; }
