@@ -15,7 +15,7 @@ export type PageCommand = "new-chat" | "zoom-in" | "zoom-out" | "zoom-reset" | `
 
 export interface AppMenuActions {
   page(command: PageCommand): void;
-  /** Opens the Settings window, on a category. */
+  /** Opens Settings, on a category. */
   settings(category?: string): void;
   journal(): void;
   openInBrowser(): void;
@@ -71,11 +71,6 @@ export function appMenu(a: AppMenuActions, mac = false): Item[] {
     { label: "&Window", submenu: [{ role: "minimize" }, { role: "zoom", label: "Maximize", visible: mac }, ...(mac ? [{ role: "front" } satisfies Item] : [])] },
     { label: "&Help", role: "help", submenu: [{ label: "Show log", click: () => a.showLog() }, ...(mac ? [] : [about])] },
   ];
-}
-
-/** The category a Settings address names ("" for none), or null when it isn't one of Settings' addresses. */
-export function settingsCategory(url: string): string | null {
-  try { return /^\/settings(?:\/([a-z-]*))?$/.exec(new URL(url).pathname)?.slice(1).map((c) => c ?? "")[0] ?? null; } catch { return null; }
 }
 
 export interface ContextActions {

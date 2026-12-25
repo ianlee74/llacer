@@ -36,7 +36,7 @@ send to Anthropic (below).
 
 Not encrypted, by design:
 
-- A Claude API key saved in Settings → Assistant (app folder: `anthropic-key`), readable by your user account
+- A Claude API key saved in Settings → AI (app folder: `anthropic-key`), readable by your user account
   only where the system supports file modes. `ANTHROPIC_API_KEY` works instead of saving one.
 - The public tier: entries, topics, to-dos, drafts and project pages, as Markdown, so you can
   read them in any editor.

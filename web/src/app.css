@@ -1451,19 +1451,8 @@ textarea.fin { height: auto; padding: 8px 10px; }
 .vault-menu .star { border: 0; background: none; font-size: 16px; line-height: 1; color: var(--fg-3); cursor: pointer; padding: 2px 4px; }
 .vault-menu .star.on { color: var(--accent); cursor: default; }
 .vault-menu .star:disabled:not(.on) { cursor: default; opacity: .5; }
-/* Settings: the masthead's gear and its popover (#142), styled like the vault menu. */
+/* The masthead's gear, and its dot when a new version is out. */
 .settings { position: relative; }
-.settings-menu {
-  position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; min-width: 250px; max-width: calc(100vw / var(--zoom, 1) - 32px);
-  background: var(--surface-solid); border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 10px 12px;
-  box-shadow: 0 10px 30px rgb(0 0 0 / .18); display: grid; gap: 8px; font-size: 14px;
-}
-@media (max-width: 600px) { .settings-menu { position: fixed; left: 16px; right: 16px; top: 52px; min-width: 0; max-width: none; } }
-.settings-menu .section-label { margin: 0 0 2px; }
-.settings-row { display: flex; align-items: center; gap: 8px; }
-.settings-name { flex: 1; }
-.settings-links { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
-.settings-links .btn-ghost { text-align: left; }
 .settings-dot { position: absolute; top: -1px; right: -1px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
 /* A page of Settings (SettingsPages.tsx; the rest is in settings.css). */
 .settings-pane { display: grid; gap: 14px; }

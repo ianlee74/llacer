@@ -46,7 +46,7 @@ export interface MessagesClient {
 }
 
 export interface ApiEngineOptions {
-  /** Default: $ANTHROPIC_API_KEY, else the key saved in Settings → Assistant. Without one the engine reports itself unavailable. */
+  /** Default: $ANTHROPIC_API_KEY, else the key saved in Settings → AI. Without one the engine reports itself unavailable. */
   apiKey?: string;
   /** Default: $LLACER_API_MODEL, else claude-sonnet-5-5. */
   model?: string;
@@ -90,7 +90,7 @@ interface Turn {
   web: Map<string, WebTool>;
 }
 
-/** The model and effort from the options, the environment or Settings → Assistant (config.json), checked. */
+/** The model and effort from the options, the environment or Settings → AI (config.json), checked. */
 export function apiSettings(opts: { model?: string; effort?: string } = {}, env: NodeJS.ProcessEnv = process.env, config: AppConfig = env === process.env ? readAppConfig() : {}): { model: string; effort: ApiEffort } {
   const model = (opts.model ?? env.LLACER_API_MODEL ?? "").trim() || config.api_model || DEFAULT_API_MODEL;
   const effort = (opts.effort ?? env.LLACER_API_EFFORT ?? "").trim().toLowerCase() || API_EFFORTS.find((e) => e === config.api_effort) || DEFAULT_API_EFFORT;
@@ -118,7 +118,7 @@ export class ApiEngine implements Engine {
     this.opts = { ...opts, idleMs: opts.idleMs ?? 15 * 60_000, maxRequests: opts.maxRequests ?? 25 };
   }
 
-  /** Settings → Assistant changed: the model and effort for new conversations, and the key for all of them. */
+  /** Settings → AI changed: the model and effort for new conversations, and the key for all of them. */
   reload(): void {
     Object.assign(this, apiSettings(this.opts));
     if (this.opts.apiKey !== undefined || this.opts.client) return;
@@ -349,9 +349,9 @@ export function webTools(model: string): BetaToolUnion[] {
 
 /** The SDK's errors, said plainly. */
 function describe(err: any): string {
-  if (err instanceof Anthropic.AuthenticationError) return "The Claude API rejected ANTHROPIC_API_KEY (401). Check the key in Settings → Assistant, or restart llacer after changing the variable.";
+  if (err instanceof Anthropic.AuthenticationError) return "The Claude API rejected ANTHROPIC_API_KEY (401). Check the key in Settings → AI, or restart llacer after changing the variable.";
   if (err instanceof Anthropic.PermissionDeniedError) return `The API key can't use this model (403): ${err.message}`;
-  if (err instanceof Anthropic.NotFoundError) return `The Claude API doesn't know this model (404). Check it in Settings → Assistant (or LLACER_API_MODEL). ${err.message}`;
+  if (err instanceof Anthropic.NotFoundError) return `The Claude API doesn't know this model (404). Check it in Settings → AI (or LLACER_API_MODEL). ${err.message}`;
   if (err instanceof Anthropic.RateLimitError) return "The Claude API is rate limiting this key (429). Wait a minute and try again.";
   if (err instanceof Anthropic.APIConnectionError) return `Can't reach the Claude API: ${err.message}`;
   if (err instanceof Anthropic.APIError) return `Claude API error${err.status ? ` (${err.status})` : ""}: ${err.message}`;
