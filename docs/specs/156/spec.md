@@ -60,26 +60,37 @@ or any engine added later that uses llacer's `/mcp`.
 API (a Google project and sign-in to maintain)". The issue asks for exactly that. A new record,
 `0156-connected-accounts.md`, says so, and the old one links to it.
 
-## Owner's decision: who provides the app registrations
-Google and Microsoft only let a registered app ask for access. The choice sets how simple setup can be.
+## Decided: who provides the app registrations
+Google and Microsoft only let a registered app ask for access. The owner chose **A, mixed**, on the issue (2026-12-25):
 
-| | Google | Microsoft |
-|---|---|---|
-| **A. Mixed (recommended)** | Each user makes their own registration in Google Cloud, about 10 minutes, with steps in Settings | The owner registers llacer once. Its client id ships in the code (it isn't a secret). Users just sign in |
-| **B. Each user's own** | As in A | Each user registers an app in Microsoft Entra, which needs a directory. Many Outlook.com users have none |
-| **C. llacer's own** | The owner registers llacer and has Google verify it. Users just sign in | As in A |
+- **Google:** each user makes their own free registration in Google Cloud, about 10 minutes, with steps in Settings.
+- **Microsoft:** the owner registers llacer once in Microsoft Entra. Its client id ships in the code (it isn't a
+  secret), and users just sign in.
 
-- **Why A.** Reading Gmail is a restricted scope at Google. A shared app needs Google's verification,
-  and possibly a yearly paid security assessment. Microsoft has no such step for reading mail,
-  though a work or school may require its admin to approve the app.
-- C can follow later without rework: a shipped Google client id takes the place of the user's own, and
-  the setup step disappears. People who are connected keep their own registration until they reconnect.
-- The rest of this spec assumes A.
+**Why.** Reading Gmail is a restricted scope at Google. A shared app needs Google's verification, and possibly a
+yearly paid security assessment. Microsoft has no such step for reading mail, though a work or school may require
+its admin to approve the app.
+
+**Turned down:**
+- Each user registering both. Microsoft's needs an Entra directory, which many Outlook.com users don't have.
+- llacer's own registration for both, because of Google's verification. It can follow later without rework: a shipped
+  Google client id takes the place of the user's own, and the setup step disappears. People who are connected keep
+  their own registration until they reconnect.
+
+The owner was shown this spec's other main assumptions too and changed none, so they're settled (see [intent.md](intent.md)).
 
 ## Scope
 - One account layer for both providers: sign-in, stored credentials, refresh, check, reconnect, disconnect.
 - Six sources: Gmail, Google Calendar, Google Contacts, Outlook email, Outlook calendar, Outlook contacts.
 - **First pull request:** the account layer and Google. **Second:** Microsoft. Each is complete by itself.
+
+### Two pull requests, one issue
+#156 stays open until Microsoft is merged.
+- **The first** is #159, on `sdlc/issue-156`: plan steps 1 to 10, and nothing of Microsoft's. Its description says
+  "Closes #156" today. That must become "Part of #156" before it's merged, and no commit message in it may say it closes
+  the issue. If the issue closes anyway, reopen it.
+- **The second** has a new branch, from `main` once the first is merged: plan steps 11 to 13. It says "Closes #156".
+- The second can't work without the client id from the owner's Entra registration. The first doesn't need it.
 
 ## Non-goals
 - On-premises Exchange (a different protocol), IMAP, CalDAV and iCloud.
@@ -133,7 +144,7 @@ A run's limits (24 jobs, usage gate, pause, stop) don't change.
 Mail text is the plain part, or HTML turned to text. Web addresses are removed **before** the model sees it
 (`noLinks`), so sign-in and reset links never leave the PC in it. A message is cut at 6,000 characters and an
 opened item at 12,000. Email subjects aren't copied into an entry's `sources` titles, since a public entry isn't
-encrypted.
+encrypted. `ResearchBatch.add` copies each item's title there today, so mail needs an exception.
 
 ### Which route a source uses
 - A provider is connected and allows that service → llacer's own route, always, even while the
@@ -278,7 +289,7 @@ None touches the network: a fake `fetch` stands in, and the data is invented.
 | `test/account-api.test.ts` | Pinned scopes, hosts and paths; only GET; redirects refused; no token in an error or log |
 | `test/google.test.ts`, `test/microsoft.test.ts` | Paging, what's left out, text and link cleaning, limits, retries, "nothing older" |
 | `test/research-accounts.test.ts` | The same connected account runs with the fake Claude Code and the fake API client, with nothing changed between; more than 40 items; empty windows make no job; cursor only moves when done; same and different account; repeating events; expiry skips only its source; never both routes |
-| `test/research-run.test.ts`, `test/connectors.test.ts` | The Claude route is unchanged; `research_open` exists only in account mail jobs and opens only the batch's refs, 20 at most |
+| `test/research-run.test.ts`, `test/connectors.test.ts` | The Claude route is unchanged; `research_open` exists only in account mail jobs and opens only the batch's refs, 20 at most; no email subject in an entry's sources |
 | `test/contacts-import.test.ts` | The same invented person as an export and from the People API gives one record; Outlook as a second book replaces nothing; texts name the right address book |
 | `web/test/accounts.test.tsx`, `web/test/research.test.tsx` | Setup steps, states, Reconnect, Disconnect, and what each source row says |
 
@@ -295,5 +306,10 @@ None touches the network: a fake `fetch` stands in, and the data is invented.
 - **Provider rules, not verified.** Google's and Microsoft's documentation couldn't be reached while writing this. What's said
   here about verification, the 7-day limit, redirect paths, scopes and consent is from general knowledge.
   Step 1 of the plan checks it.
-- **Merge with #154**, which moves research's AI choices off this page. The note "Gmail and Calendar still need
-  Claude Code" sits on a control it moves.
+- **One Microsoft registration for everyone (medium).** If it's deleted or blocked, every Microsoft account stops until a
+  release has a new client id. Work and school accounts may need an admin's approval, more so while the publisher isn't
+  verified. The registration gives the owner no access to anyone's mail: tokens go only to the user's own PC.
+- **The issue closing early (low).** See "Two pull requests, one issue".
+- **Merge with #154 (low)**, which moves research's AI choices to the AI page and opens the desktop app's Settings in its
+  main window. Both change `web/src/SettingsPages.tsx`, and the note "Gmail and Calendar still need Claude Code" sits on a
+  control #154 moves. Whichever lands second adapts.

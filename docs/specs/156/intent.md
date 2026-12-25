@@ -23,15 +23,17 @@ and Exchange email aren't research sources.
 - Expired or revoked access shows a clear way to reconnect.
 - Existing research progress is kept, without duplicate entries.
 
-## Open questions
-The issue had no comments when this was written, so **none of these is answered**. The spec uses the
-assumption beside each one. The first needs the owner before the build starts.
+## Decisions
+The intent's open questions are all settled. The owner answered the first on the issue (2026-12-25): "A". The others
+were listed beside it as holding "unless you say otherwise", and the owner changed none.
 
-| Question | Assumed in the spec |
+| Question | Decision |
 |---|---|
-| Who provides the app registrations? | **Owner to decide.** Google: each user's own. Microsoft: one llacer registration, made by the owner. |
+| Who provides the app registrations? | **A, mixed.** Google: each user's own, with steps in Settings. Microsoft: one llacer registration, made by the owner. Its client id ships in the code. |
 | Exchange: Microsoft 365 only, or on-premises too? | Microsoft 365 and Outlook.com. On-premises servers are out of scope. |
 | Outlook calendar and contacts, or only email? | All three. They share one sign-in. |
 | Should chat use the accounts too? | No, only research. |
 | Several accounts per provider? | One per provider in the first version. Stored so that more can be added without moving data. |
-| Google first, Microsoft following? | Yes: Google in this issue's first pull request, Microsoft in a second one from the same spec. |
+| Google first, Microsoft following? | Yes: Google in the first pull request, Microsoft in a second one from the same spec. The issue stays open until the second is merged. |
+| Can Gmail and Google Calendar still be read through the Claude account? | Yes, until Google is connected in llacer. |
+| How are sign-ins stored? | Encrypted on Windows. On macOS and Linux, in a file only the user can open. It isn't encrypted, and Settings says so. |

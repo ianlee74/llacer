@@ -1,8 +1,8 @@
 # Design
 
 Settings → Research, on the PC llacer runs on. A new **Accounts** section comes first, above **Sources**. Setup opens
-inside the page, not in a pop-up, so it works in the browser, in the desktop app's Settings window, and in the
-full-page Settings of #154.
+inside the page, not in a pop-up. So it works in the browser and in the desktop app, whether Settings has a window of its
+own (today) or opens in the main window (#154).
 
 Microsoft's row and sources appear only with the second pull request.
 
@@ -71,8 +71,9 @@ Someone whose registration is already saved sees only steps 1 and 4, and a link,
 and try again." It gives no other details.
 
 ## Connecting Microsoft
-Two steps: **What may research read?** and **Sign in with Microsoft**. If the owner chooses B (each user's own registration),
-steps like Google's are added.
+Two steps: **What may research read?** and **Sign in with Microsoft**. There's nothing to register, since
+llacer's own registration is built in.
+
 When an organization blocks it: "Your organization's admin has to approve llacer. Ask them, then try again."
 
 ## Sources
@@ -104,8 +105,8 @@ Settings". Sources that aren't set up say "Connect Google in Settings".
 ## User documentation
 | File | Change |
 |---|---|
-| `docs/setup.md` | A new part, "Connect Google or Microsoft", with the steps above. "llacer has no Google credentials of its own" comes out. Claude's connectors stay, as the other way for Gmail and Calendar |
-| `SECURITY.md` | Research: what's read by which route, read-only by scope and by code, where it goes, what a connected account's job can do. The table of what's encrypted (DPAPI) and the list of what isn't (macOS, Linux). `accounts.json` in the app folder. The callback route in the listener table. Google and Microsoft under "Others who can see things" |
+| `docs/setup.md` | A new part, "Connect Google", with the steps above. The second pull request adds "Connect Microsoft". "llacer has no Google credentials of its own" comes out. Claude's connectors stay, as the other way for Gmail and Calendar |
+| `SECURITY.md` | Research: what's read by which route, read-only by scope and by code, where it goes, what a connected account's job can do. The table of what's encrypted (DPAPI) and the list of what isn't (macOS, Linux). `accounts.json` in the app folder. The callback route in the listener table. Google under "Others who can see things", and Microsoft with the second pull request |
 | `docs/configuration.md` | `accounts.json`, and the Research entry. There are no new environment variables |
 | `docs/container.md` | Accounts can't be connected in a container |
 | `README.md` | The sentence about Gmail and Calendar "through your Claude account" |
