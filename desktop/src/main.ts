@@ -19,8 +19,8 @@ import { Updates } from "../../src/server/updates.ts";
 import type { Notifier } from "../../src/server/nudges.ts";
 import { TASK_NAME, removeService } from "../../src/cli/service.ts";
 import { CSRF_HEADER } from "../../src/shared/api.ts";
-import { appMenu, contextMenu, settingsCategory, type PageCommand } from "./menus.ts";
-import { DEFAULT_SIZE, MIN_SIZE, SETTINGS_SIZE, nextState, placeWindow, readState, writeState, type WindowState } from "./window-state.ts";
+import { appMenu, contextMenu, type PageCommand } from "./menus.ts";
+import { MIN_SIZE, nextState, placeWindow, readState, writeState, type WindowState } from "./window-state.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ICON = path.join(ROOT, "desktop", "icon.png"); // drawn from desktop/icon.svg
@@ -85,10 +85,12 @@ void main();
 
 let serving: Serving | null = null;
 let win: BrowserWindow | null = null;
-let settingsWin: BrowserWindow | null = null;
+/** The launch link is still signing the window in, and the page to open once it has (the last one asked for). */
+let signingIn = false;
+let wanted: string | undefined;
 let tray: Tray | null = null;
 let quitting = false;
-/** Saves each open window's place now: quitting exits without closing them. */
+/** Saves the open window's place now: quitting exits without closing it. */
 const saveWindows = new Set<() => void>();
 
 const origin = () => serving!.server.browserOrigin;
@@ -134,15 +136,15 @@ function watchSessionEnd(): void {
   watcher.on("session-end", () => void quit());
 }
 
-// ── windows ─────────────────────────────────────────────────────────────────
+// ── window ──────────────────────────────────────────────────────────────────
 
-/** A window showing llacer's own pages, where it was last time (kept in `file`). */
-function makeWindow(file: string, title: string, usual: { width: number; height: number }): BrowserWindow {
-  const saved = readState(file);
+/** The window, showing llacer's own pages, where it was last time. */
+function makeWindow(): BrowserWindow {
+  const saved = readState(WINDOW_FILE);
   const w = new BrowserWindow({
-    ...placeWindow(saved?.bounds, screen.getAllDisplays().map((d) => d.workArea), usual),
+    ...placeWindow(saved?.bounds, screen.getAllDisplays().map((d) => d.workArea)),
     minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height,
-    show: false, autoHideMenuBar: true, title, icon: ICON,
+    show: false, autoHideMenuBar: true, title: "llacer", icon: ICON,
     // No title bar of its own: the page's top bar is it (draggable; see .desktop in web/src/shell.css
     // and settings.css), with the window's buttons drawn over its right end.
     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const } : { titleBarStyle: "hidden" as const, titleBarOverlay: overlay() }),
@@ -153,7 +155,7 @@ function makeWindow(file: string, title: string, usual: { width: number; height:
     if (saved?.maximized) w.maximize(); // shows it too
     w.show();
   });
-  rememberWindow(w, file, saved);
+  rememberWindow(w, WINDOW_FILE, saved);
   addContextMenu(w);
   // The page's theme-color follows the theme it shows (system, or the device's choice; see
   // web/src/theme.ts), so the window's buttons follow the page, not only the system.
@@ -169,10 +171,17 @@ function makeWindow(file: string, title: string, usual: { width: number; height:
   });
   w.webContents.on("did-fail-load", (_e, code, why, failed) => say(`Couldn't load ${failed}: ${why} (${code})`));
   w.webContents.setWindowOpenHandler(({ url: target }) => {
-    const category = ours(target) ? settingsCategory(target) : null;
-    if (category !== null) openSettings(category); // how the page asks for it (web/src/desktop.ts)
-    else if (!ours(target)) void shell.openExternal(target); // Google Photos, maps, websites
+    if (!ours(target)) void shell.openExternal(target); // Google Photos, maps, websites
     return { action: "deny" };
+  });
+  // A reload, or another address, over a new vault's recovery passphrase, which shows once
+  // (web/src/leaving.ts). Closing the window only hides it, and quitting doesn't ask.
+  w.webContents.on("will-prevent-unload", (e) => {
+    const choice = dialog.showMessageBoxSync(w, {
+      type: "warning", buttons: ["Keep it open", "Leave"], defaultId: 0, cancelId: 0, title: "llacer",
+      message: "The recovery passphrase won't be shown again. Have you saved it?",
+    });
+    if (choice === 1) e.preventDefault(); // lets it go
   });
   w.webContents.on("will-navigate", (e, target) => {
     if (ours(target)) return;
@@ -186,54 +195,40 @@ function makeWindow(file: string, title: string, usual: { width: number; height:
 function show(url?: string): void {
   if (!serving) return;
   if (!win || win.isDestroyed()) {
-    win = makeWindow(WINDOW_FILE, "llacer", DEFAULT_SIZE);
+    win = makeWindow();
     win.on("close", (e) => {
       if (quitting) return;
       e.preventDefault(); // to the tray: the server keeps running for other devices
       win?.hide();
     });
-    // The launch link signs this window in (a cookie kept in the profile) and goes on to `url`.
-    void win.loadURL(serving.server.launchUrl).then(() => { if (url) void win?.loadURL(url); });
+    // The launch link signs this window in (a cookie kept in the profile) and goes on to `wanted`.
+    signingIn = true;
+    wanted = url;
+    void load(win, serving.server.launchUrl).then(() => {
+      signingIn = false;
+      if (wanted && win && !win.isDestroyed()) void load(win, wanted);
+      wanted = undefined;
+    });
     return;
   }
-  if (url) void win.loadURL(url);
+  // Up first: leaving the page may ask something (will-prevent-unload), which has to be seen with it.
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+  if (!url) return;
+  if (signingIn) wanted = url; // loading it now could leave the window signed out
+  else void load(win, url);
 }
 
-/**
- * Settings, in a window of its own: one at most, and it works with the main window closed to the
- * tray. The main window hears of changes from the page (web/src/sync.ts, and the `storage` event).
- */
-function openSettings(category = ""): void {
-  if (!serving) return;
-  const url = `${origin()}/settings${category && `/${category}`}`;
-  if (settingsWin && !settingsWin.isDestroyed()) {
-    if (settingsWin.webContents.isLoading()) void settingsWin.loadURL(url);
-    else if (category) tell(settingsWin, `settings:${category}`);
-    if (settingsWin.isMinimized()) settingsWin.restore();
-    settingsWin.show();
-    settingsWin.focus();
-    return;
-  }
-  const w = settingsWin = makeWindow(SETTINGS_FILE, "llacer settings", SETTINGS_SIZE);
-  w.on("closed", () => { if (settingsWin === w) settingsWin = null; });
-  // Closing it over a new vault's recovery passphrase, which shows once (web/src/Settings.tsx).
-  w.webContents.on("will-prevent-unload", (e) => {
-    const choice = dialog.showMessageBoxSync(w, {
-      type: "warning", buttons: ["Keep it open", "Close"], defaultId: 0, cancelId: 0, title: "llacer",
-      message: "The recovery passphrase won't be shown again. Have you saved it?",
-    });
-    if (choice === 1) e.preventDefault(); // lets it close
-  });
-  // Signed in by the launch link, as the main window is, which may not have opened yet.
-  void session.defaultSession.fetch(serving.server.launchUrl).catch(() => {}).then(() => { if (!w.isDestroyed()) return w.loadURL(url); })
-    .catch((err) => say(`Couldn't open Settings: ${err.message}`));
+/** Loads an address. It never rejects: a load that's cancelled (staying on the page) or fails is only logged. */
+function load(w: BrowserWindow, url: string): Promise<void> {
+  return w.loadURL(url).catch((err) => say(`Didn't open ${new URL(url).pathname}: ${err.code ?? "it failed"}`)); // not err.message: it has the whole address, and the launch link signs in
 }
+
+/** Settings, in the window, on a category. */
+const openSettings = (category = ""): void => page(`settings:${category}`);
 
 const WINDOW_FILE = path.join(desktopDir, "window.json");
-const SETTINGS_FILE = path.join(desktopDir, "settings-window.json");
 /** Keeps a window's size, place and whether it's maximized for the next launch, once a change settles. */
 function rememberWindow(w: BrowserWindow, file: string, state: WindowState | null): void {
   let timer: NodeJS.Timeout | undefined;
@@ -269,14 +264,13 @@ function tell(w: BrowserWindow, command: PageCommand): void {
 
 /** Asks the open page to do something, without reloading it; with no page open, opens it at an address that does. */
 function page(command: PageCommand): void {
-  // Zooming is for the window in front (the other follows: it's one setting).
-  if (command.startsWith("zoom") && settingsWin?.isFocused()) return tell(settingsWin, command);
-  if (win && !win.isDestroyed() && !win.webContents.isLoading() && ours(win.webContents.getURL())) {
+  if (win && !win.isDestroyed() && !signingIn && !win.webContents.isLoading() && ours(win.webContents.getURL())) {
     show();
     tell(win, command);
     return;
   }
   if (command === "new-chat") show(`${origin()}/?new`);
+  else if (command.startsWith("settings:")) show(`${origin()}/${command.replace(":", "/").replace(/\/$/, "")}`); // /settings/about, or /settings
 }
 
 /**
@@ -340,9 +334,9 @@ function paint(w: BrowserWindow | null): void {
   if (process.platform !== "darwin") w.setTitleBarOverlay(overlay());
   w.setBackgroundColor(theme().bg);
 }
-/** The system switching between light and dark: the windows' buttons follow the web app. */
+/** The system switching between light and dark: the window's buttons follow the web app. */
 function followTheme(): void {
-  nativeTheme.on("updated", () => { paint(win); paint(settingsWin); });
+  nativeTheme.on("updated", () => paint(win));
 }
 
 /** The window may use the microphone, notifications and the clipboard, for llacer's own pages only. */

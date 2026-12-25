@@ -528,7 +528,7 @@ export interface ConversationDoc {
 /** What to do when Claude Code isn't available (the router's error, and the chat after a "no" to API credits). */
 export const FIX_CLAUDE_CODE = [
   "To use your Claude subscription, install Claude Code (https://claude.com/claude-code), run `claude` in a terminal and sign in with /login, then send the message again. If it's installed somewhere else, start `llacer serve --claude <path>`.",
-  "Or add an API key in Settings → Assistant (or set ANTHROPIC_API_KEY before starting llacer) to use API credits instead; llacer asks before using them.",
+  "Or add an API key in Settings → AI (or set ANTHROPIC_API_KEY before starting llacer) to use API credits instead; llacer asks before using them.",
 ].join("\n\n");
 
 /** State-changing API calls must carry this header (on top of the SameSite cookie). */

@@ -1,7 +1,6 @@
-// Settings: a list of categories, and the picked one's page beside it (SettingsPages.tsx). In the
-// desktop app it's a window of its own (SettingsWindow.tsx); in a browser it takes the app's place at
-// /settings/<category> (App.tsx). In a narrow window the list comes first and a page covers it. A
-// phone gets a short list: what's about the PC is set there.
+// Settings: a list of categories, and the picked one's page beside it (SettingsPages.tsx). It takes the
+// app's place at /settings/<category> (App.tsx), in a browser and in the desktop app. In a narrow window
+// the list comes first and a page covers it. A phone gets a short list: what's about the PC is set there.
 //
 // Adding a category is an entry in CATEGORIES: a page, who sees it, and a few words on how it
 // stands for the list. A summary only ever says something true: none is better than a guess.
@@ -9,13 +8,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import { api, type AiSettings, type ContextResponse, type DevicesResponse, type ReminderSettings, type ResearchView } from "./api.ts";
 import { inDesktopApp } from "./desktop.ts";
 import { PHONE, useMedia } from "./hooks.ts";
+import { losing, mayLeave } from "./leaving.ts";
 import { OnDesktop } from "./phone/OnDesktop.tsx";
 import { needsVoiceSetup, useListensWith } from "./speech.ts";
 import { tellOthers } from "./sync.ts";
 import { useThemeChoice } from "./theme.ts";
-import { AboutPage, AppearancePage, AssistantPage, DevicesPage, GeneralPage, modelName, NotificationsPage, PrivacyPage, ResearchPage, VaultsPage, VoicePage, type PageProps } from "./SettingsPages.tsx";
+import { AboutPage, AiPage, AppearancePage, DevicesPage, GeneralPage, modelName, NotificationsPage, PrivacyPage, ResearchPage, VaultsPage, VoicePage, type PageProps } from "./SettingsPages.tsx";
 
-/** What the app, or the Settings window, gives it. */
+/** What the app gives it. */
 export interface SettingsProps {
   ctx: ContextResponse | null;
   /** This device's journal reminders (usePush). */
@@ -33,6 +33,8 @@ export interface Host extends Omit<SettingsProps, "onChanged"> {
   phone: boolean;
   /** onChanged, here and in llacer's other windows. */
   changed(): void;
+  /** Goes to another category, as picking it in the list does. */
+  openCategory(id: string): void;
   data: Data;
   /** For the summaries. */
   theme: string;
@@ -83,7 +85,8 @@ export const CATEGORIES: Category[] = [
     summary: (h) => (h.ctx?.private_tier === "unlocked" ? "Unlocked" : h.ctx?.private_tier === "locked" ? "Locked" : undefined),
   },
   {
-    id: "assistant", label: "Assistant", group: "pc", Page: AssistantPage, lead: (h) => onPc(h, "Which Claude answers, and how."),
+    id: "ai", label: "AI", group: "pc", Page: AiPage,
+    lead: (h) => (h.local ? "Which Claude answers your chats and does research, and when it may use API credits." : onPc(h, "Which Claude answers, and how.")),
     summary: (h) => h.data.ai && modelName(h.data.ai.claude_model.value),
   },
   {
@@ -100,23 +103,31 @@ export const CATEGORIES: Category[] = [
     summary: (h) => h.ctx?.update && `${h.ctx.update} is out`,
   },
 ];
+/** Categories by the names they had, for old links. */
+const RENAMED: Record<string, string> = { assistant: "ai" };
 
 interface Data {
   ai?: AiSettings;
   setAi(ai: AiSettings): void;
+  /** Why `ai` couldn't be read. */
+  aiError: string;
   reminders?: ReminderSettings;
   setReminders(r: ReminderSettings): void;
   /** This PC only. */
   research?: ResearchView;
   setResearch(r: ResearchView): void;
+  /** Why `research` couldn't be read. */
+  researchError: string;
   /** This PC only. */
   devices?: DevicesResponse["devices"];
   reloadDevices(): void;
   /** Where other devices reach llacer, once remote access is set up. */
   origin?: string;
-  /** The last thing that couldn't be read. */
+  /** The last of the others that couldn't be read. */
   error: string;
 }
+
+const whyNot = (err: Error) => err.message || "That couldn't be read.";
 
 /** What more than one part of Settings shows, asked for once. */
 function useData(ready: boolean, local: boolean, phone: boolean): Data {
@@ -126,28 +137,28 @@ function useData(ready: boolean, local: boolean, phone: boolean): Data {
   const [research, setResearch] = useState<ResearchView>();
   const [origin, setOrigin] = useState<string>();
   const [error, setError] = useState("");
-  const failed = useCallback((err: Error) => setError(err.message || "That couldn't be read."), []);
+  const [aiError, setAiError] = useState("");
+  const [researchError, setResearchError] = useState("");
+  const failed = useCallback((err: Error) => setError(whyNot(err)), []);
   const reloadDevices = useCallback(() => { api.devices().then((r) => setDevices(r.devices), failed); }, [failed]);
   useEffect(() => { if (ready) api.reminders.get().then(setReminders, failed); }, [ready, failed]);
-  useEffect(() => { if (ready && !phone) api.ai.get().then(setAi, failed); }, [ready, phone, failed]);
+  useEffect(() => { if (ready && !phone) api.ai.get().then(setAi, (err) => setAiError(whyNot(err))); }, [ready, phone]);
   useEffect(() => {
     if (!ready || !local) return;
     reloadDevices();
-    api.research.get().then(setResearch, failed);
+    api.research.get().then(setResearch, (err) => setResearchError(whyNot(err)));
     api.auth().then((a) => setOrigin(a.remote_origin), failed);
   }, [ready, local, reloadDevices, failed]);
-  return { ai, setAi, reminders, setReminders, research, setResearch, devices, reloadDevices, origin, error };
+  return { ai, setAi, aiError, reminders, setReminders, research, setResearch, researchError, devices, reloadDevices, origin, error };
 }
 
 const THEME_NAMES = { system: "System", dark: "Dark", light: "Light" };
 
-export function Settings({ category, onCategory, onClose, inWindow, banner, onChanged, ...props }: SettingsProps & {
+export function Settings({ category, onCategory, onClose, banner, onChanged, ...props }: SettingsProps & {
   category?: string;
   /** None: the list, in a narrow window. `replace`: not a step to go back through. */
   onCategory(id: string | undefined, replace?: boolean): void;
   onClose(): void;
-  /** It has a window of its own, whose buttons close it. */
-  inWindow?: boolean;
   banner?: ReactNode;
 }) {
   const { ctx } = props;
@@ -158,24 +169,24 @@ export function Settings({ category, onCategory, onClose, inWindow, banner, onCh
   const how = useListensWith();
   const listens = how === "pc" ? "Whisper" : how === "browser" ? "Browser" : needsVoiceSetup() ? "Not set up" : undefined;
   const changed = useCallback(() => { onChanged(); tellOthers("context"); }, [onChanged]);
-  const host: Host = { ...props, changed, local, phone, theme, listens, data: useData(!!ctx, local, phone) };
-
-  const list = CATEGORIES.filter((c) => (!phone || c.phone) && (c.shown?.(host) ?? true));
-  const current = list.find((c) => c.id === category) ?? (narrow ? undefined : list[0]);
-  /** One a phone leaves out, from an old link. */
-  const elsewhere = phone && !current ? CATEGORIES.find((c) => c.id === category) : undefined;
   const nav = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  /** From a page: beside it, the keyboard goes to the list, as the link it was on is gone. */
+  const openCategory = (id: string) => { pick(id); if (!narrow) nav.current?.querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus(); };
+  const host: Host = { ...props, changed, openCategory, local, phone, theme, listens, data: useData(!!ctx, local, phone) };
 
-  /** A new vault's recovery passphrase shows once: leaving the page loses it. */
-  const losing = () => !!document.querySelector(".recovery");
-  const mayLeave = () => !losing() || confirm("The recovery passphrase won't be shown again. Have you saved it?");
+  const wanted = category && Object.hasOwn(RENAMED, category) ? RENAMED[category] : category;
+  const list = CATEGORIES.filter((c) => (!phone || c.phone) && (c.shown?.(host) ?? true));
+  const current = list.find((c) => c.id === wanted) ?? (narrow ? undefined : list[0]);
+  /** One a phone leaves out, from an old link. */
+  const elsewhere = phone && !current ? CATEGORIES.find((c) => c.id === wanted) : undefined;
+
+  // Leaving asks first while a new vault's recovery passphrase shows (leaving.ts).
   const pick = (id: string | undefined) => { if ((id !== current?.id || elsewhere) && mayLeave()) onCategory(id, !narrow); };
-  const leaving = useRef(false);
-  const close = () => { if (mayLeave()) { leaving.current = true; onClose(); } };
-  // The window's own close button, or a reload. (In the desktop app main.ts asks.)
+  const close = () => { if (mayLeave()) onClose(); };
+  // Closing the tab, or a reload. (In the desktop app main.ts asks.)
   useEffect(() => {
-    const ask = (e: BeforeUnloadEvent) => { if (losing() && !leaving.current) e.preventDefault(); };
+    const ask = (e: BeforeUnloadEvent) => { if (losing()) e.preventDefault(); };
     window.addEventListener("beforeunload", ask);
     return () => window.removeEventListener("beforeunload", ask);
   }, []);
@@ -248,7 +259,7 @@ export function Settings({ category, onCategory, onClose, inWindow, banner, onCh
       <header className="set-top">
         {narrow && (current || elsewhere)
           ? <button type="button" className="set-back" onClick={() => pick(undefined)}>‹ Settings</button>
-          : !inWindow && <button type="button" className="set-back" onClick={close}>‹ Back to llacer</button>}
+          : <button type="button" className="set-back" onClick={close}>‹ Back to llacer</button>}
         {!(narrow && (current || elsewhere)) && <span className="set-title">Settings</span>}
       </header>
       {banner}

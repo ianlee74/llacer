@@ -13,7 +13,7 @@ const watchers = new Set<(v: VoiceSettings) => void>();
 export function noteVoice(settings: VoiceSettings): VoiceSettings {
   const was = latest;
   latest = settings;
-  // The Settings window sets it up; the main window has to know (and the other way round).
+  // Set up in one tab, the others have to know.
   if (was && (was.model !== settings.model || was.ready !== settings.ready || !was.downloading !== !settings.downloading)) tellOthers("voice");
   setPc({ settings, speech: { warm: () => void api.voice.warm().catch(() => {}), transcribe: (pcm, signal) => api.voice.transcribe(pcm, lang(), signal) } });
   for (const w of watchers) w(settings);

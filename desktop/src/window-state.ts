@@ -1,5 +1,4 @@
-// Where the windows were, kept between launches in the app folder's desktop/window.json (Settings:
-// settings-window.json). Nothing here
+// Where the window was, kept between launches in the app folder's desktop/window.json. Nothing here
 // uses Electron, so tests can import it (test/desktop.test.ts).
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -8,8 +7,6 @@ export interface WindowState { bounds: Bounds; maximized: boolean }
 
 export const DEFAULT_SIZE = { width: 1280, height: 860 };
 export const MIN_SIZE = { width: 380, height: 500 };
-/** The Settings window's. */
-export const SETTINGS_SIZE = { width: 1100, height: 720 };
 /** How much of the top bar must be on a screen for the window to be draggable back: its height, and enough width to grab. */
 const GRAB = { width: 120, height: 40 };
 
@@ -46,8 +43,8 @@ const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1,
  * screens (their work areas), no larger than that screen. Otherwise only a size, which the system
  * centers: the screen it was on is gone, or is arranged differently now.
  */
-export function placeWindow(saved: Bounds | undefined, screens: Bounds[], usual = DEFAULT_SIZE): { width: number; height: number; x?: number; y?: number } {
-  if (!saved) return { ...usual };
+export function placeWindow(saved: Bounds | undefined, screens: Bounds[]): { width: number; height: number; x?: number; y?: number } {
+  if (!saved) return { ...DEFAULT_SIZE };
   const reach = (s: Bounds) => {
     const w = overlap(saved.x, saved.x + saved.width, s.x, s.x + s.width);
     const h = overlap(saved.y, saved.y + GRAB.height, s.y, s.y + s.height);
@@ -56,8 +53,8 @@ export function placeWindow(saved: Bounds | undefined, screens: Bounds[], usual 
   };
   const home = screens.filter((s) => reach(s) > 0).sort((a, b) => reach(b) - reach(a))[0];
   const fit = (s?: Bounds) => ({
-    width: Math.max(MIN_SIZE.width, Math.min(saved.width, s?.width ?? usual.width)),
-    height: Math.max(MIN_SIZE.height, Math.min(saved.height, s?.height ?? usual.height)),
+    width: Math.max(MIN_SIZE.width, Math.min(saved.width, s?.width ?? DEFAULT_SIZE.width)),
+    height: Math.max(MIN_SIZE.height, Math.min(saved.height, s?.height ?? DEFAULT_SIZE.height)),
   });
   return home ? { x: saved.x, y: saved.y, ...fit(home) } : fit(screens[0]);
 }

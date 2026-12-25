@@ -1,5 +1,5 @@
 // The Claude API key for the chat's fallback engine: $ANTHROPIC_API_KEY, else the one saved in
-// Settings → Assistant, in a file of its own in the app folder (not config.json, which people share when
+// Settings → AI, in a file of its own in the app folder (not config.json, which people share when
 // asking for help). It's never logged, and no API returns it.
 import { readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";

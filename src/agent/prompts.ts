@@ -108,7 +108,7 @@ export function toolPolicy(): ToolPolicy {
 }
 
 /**
- * LLACER_WEB, else `web` in config.json (Settings → Assistant): whether the chat may search the web and read pages.
+ * LLACER_WEB, else `web` in config.json (Settings → AI): whether the chat may search the web and read pages.
  * auto (the default): in Claude Code mode (the subscription); the API engine bills each search.
  * on: both engines. off: neither.
  * LLACER_FOOD_WEB is the older name, from when the web was for food look-ups only. It counts only
