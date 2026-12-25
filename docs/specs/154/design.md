@@ -13,6 +13,40 @@ No new visual style: every control already exists. Labels below are as the UI sh
 
 Nothing drops down in any state.
 
+## Settings, in a browser and in the desktop app
+
+Settings fills the window in both. In the desktop app its top row is also the title bar: it drags the window, and the
+window's own buttons are at its right.
+
+```
+‹ Back to llacer   Settings                                    [–] [□] [×]
+┌──────────────────┐ ┌───────────────────────────────────────────────────┐
+│ THIS DEVICE      │ │ General                                           │
+│ General          │ │ How llacer starts.                                │
+│ Appearance  Dark │ │                                                   │
+│ …                │ │ Opens on                                [Today v] │
+└──────────────────┘ └───────────────────────────────────────────────────┘
+```
+
+| From | Shows |
+|---|---|
+| The gear, Ctrl + , or *Settings…* in the menu or tray | General (in a narrow window, the list) |
+| *Add a phone…* in the tray | Devices |
+| *About and updates…* in the tray, *About llacer* in the menu | About and updates |
+| *Settings…* with Settings already showing | No change |
+
+The menu and tray items keep their names.
+
+### Leaving a recovery passphrase that shows once
+
+Inside the page, the question is the one Settings asks now, with the browser's own OK and Cancel. When the desktop app
+would reload the page or open another address in it, a system dialog asks instead:
+
+> The recovery passphrase won't be shown again. Have you saved it?
+> [Keep it open] [Leave]
+
+*Keep it open* is the default, and what Escape does.
+
 ## Settings: the list
 
 Under *This PC*: Vaults, Privacy and lock, **AI**, Research, Devices. AI keeps the chat model at its right, such as
@@ -80,25 +114,11 @@ line, with a link in the style of the other links in text:
 
 > Its model, effort and use of API credits are in **Settings → AI**.
 
-## The desktop app
-
-Depends on the [owner's decision](spec.md#owner-decision-settings-in-the-desktop-app).
-
-- **Option A:** the gear opens the separate Settings window, as *Settings…* in the menu did.
-- **Option B:** Settings fills the main window. The top of the page is the title bar: *‹ Back to llacer*, then
-  *Settings*, with the window's own buttons at the right. This is the browser's page. If something would leave a
-  recovery passphrase that shows once, a reload or a tray item asks with a system dialog:
-
-  > The recovery passphrase won't be shown again. Have you saved it?
-  > [Keep it open] [Leave]
-
-  A menu command that doesn't reload asks the same question the way Settings does now.
-
 ## User docs
 
 - `docs/configuration.md`
-  - *Settings*, first paragraph: one click on the gear opens it. Option A keeps the desktop app's own window; option B
-    says it opens in the app's window there too.
+  - *Settings*, first paragraph: one click on the gear, or Ctrl + , opens it at `/settings/<category>`, in a browser and
+    in the desktop app's window alike.
   - The **Assistant** bullet becomes **AI**. It adds research's model, effort and use of API credits: on this PC only, in
     `research.json`, for each vault.
   - The **Research** bullet drops *its model and effort* and points to **AI**.
@@ -106,5 +126,5 @@ Depends on the [owner's decision](spec.md#owner-decision-settings-in-the-desktop
 - `docs/remote-access.md`: *Sign out* is in Settings → Devices (on a phone, also under More), not the gear's menu.
 - `docs/ui-build-plan.md`: the theme is in Settings → Appearance only.
 - `SECURITY.md`: *Settings → Assistant* becomes *Settings → AI*.
-- `desktop/README.md` (option B): Ctrl + , opens Settings in the main window, and `settings-window.json` is no longer
-  used.
+- `desktop/README.md`: Ctrl + , opens Settings in the window, with *‹ Back to llacer*. `settings-window.json` is no longer
+  used and can be deleted.
