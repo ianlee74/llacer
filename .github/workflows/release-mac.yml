@@ -1,0 +1,134 @@
+# The Mac app. Windows releases are automatic (release.yml, then publish.yml) and never wait for
+# this one: once a day it looks at the latest release and, if that has no Mac app yet, builds the
+# release's tagged code on a macOS runner, signs and notarizes it, and adds the .dmg.
+#   - Until the Mac signing secrets are set (docs/mac-signing.md), the daily run does nothing.
+#   - A pull request that touches the desktop app builds a test copy (signed ad hoc, never released).
+#   - Run it by hand (Actions > Release Mac > Run workflow) for any release tag, or with no tag and
+#     "test" on for a test copy of the branch it's run on.
+name: Release Mac
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/release-mac.yml"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build, like v0.3.0 (empty: the latest release)"
+        type: string
+        default: ""
+      test:
+        description: "Only build a test copy of this branch (never released)"
+        type: boolean
+        default: false
+      rebuild:
+        description: "Build even if the release already has the Mac app (replaces it)"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: release-mac-${{ github.event_name == 'pull_request' && github.ref || 'release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - name: Does a release need the Mac app?
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ inputs.tag }}
+          TEST: ${{ inputs.test }}
+          REBUILD: ${{ inputs.rebuild }}
+          SIGNING: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 != '' && secrets.APPLE_API_KEY_P8_BASE64 != '' }}
+        run: |
+          set -euo pipefail
+          say() { echo "$2"; echo "build=$1" >> "$GITHUB_OUTPUT"; exit 0; }
+          if [[ "$EVENT" == pull_request || "$TEST" == true ]]; then say true "A test copy, not released."; fi
+          if [[ "$SIGNING" != true ]]; then say false "The Mac signing secrets aren't set (docs/mac-signing.md): nothing to release."; fi
+          if [[ -z "$TAG" ]]; then TAG="$(gh release view --json tagName --jq .tagName)"; fi
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a release tag: $TAG"; exit 1; }
+          assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          if grep -qx "llacer-${TAG#v}-mac.dmg" <<< "$assets" && [[ "$REBUILD" != true ]]; then say false "$TAG already has the Mac app."; fi
+          if ! gh api "repos/$GH_REPO/contents/desktop/icon-mac.png?ref=$TAG" --silent 2>/dev/null; then say false "$TAG is from before the Mac app."; fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          say true "Building the Mac app for $TAG."
+
+  mac:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.tag && format('refs/tags/{0}', needs.plan.outputs.tag) || '' }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+            desktop/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm --prefix web ci --no-audit --no-fund
+      - run: npm --prefix desktop ci --no-audit --no-fund
+      - run: npm test
+      - name: Package the Mac app
+        id: package
+        env:
+          # Only a release gets the signing secrets, never a pull request or a test copy.
+          CSC_LINK: ${{ needs.plan.outputs.tag && secrets.MAC_CERTIFICATE_P12_BASE64 || '' }}
+          CSC_KEY_PASSWORD: ${{ needs.plan.outputs.tag && secrets.MAC_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_KEY_P8_BASE64: ${{ needs.plan.outputs.tag && secrets.APPLE_API_KEY_P8_BASE64 || '' }}
+          APPLE_API_KEY_ID: ${{ needs.plan.outputs.tag && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ needs.plan.outputs.tag && secrets.APPLE_API_ISSUER || '' }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$CSC_LINK" ]]; then
+            printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+            export APPLE_API_KEY="$RUNNER_TEMP/AuthKey.p8"
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY_ID APPLE_API_ISSUER
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          node desktop/scripts/dist.ts ${TAG:+--version "$TAG"}
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+          ls -la desktop/dist
+      - name: Check its signature
+        run: |
+          set -euo pipefail
+          app="$(ls -d desktop/dist/mac*/llacer.app | head -1)"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          lipo -archs "$app/Contents/MacOS/llacer"
+          if [[ -n "$TAG" ]]; then
+            spctl --assess --type execute --verbose=2 "$app"
+            xcrun stapler validate "$app"
+          fi
+      - name: Go through the packaged app's first run, then stop it
+        run: node desktop/scripts/smoke.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          # Not named like a Windows build, which publish.yml would pick up.
+          name: ${{ env.TAG && format('mac-{0}', env.TAG) || 'mac-test-copy' }}
+          if-no-files-found: error
+          retention-days: 7
+          path: desktop/dist/*.dmg
+      - name: Add it to the release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "desktop/dist/llacer-${TAG#v}-mac.dmg" --clobber --repo "$GITHUB_REPOSITORY"

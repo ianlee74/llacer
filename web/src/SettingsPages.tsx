@@ -592,6 +592,7 @@ export function AboutPage(_: PageProps) {
       {about.phase === "downloading" && <progress value={about.progress ?? 0} max={1} aria-label="Download" />}
       {(error || about.error) && <p className="error" role="alert">{error || about.error}</p>}
       {about.newer && about.build === "source" && <p>This copy runs from source: update it with <code>git pull</code> (or a new container image).</p>}
+      {about.newer && about.build === "app" && !about.can_install && <p>Quit llacer, then install the new version over this one: <a href={about.latest!.url} target="_blank" rel="noreferrer">get llacer {about.latest!.version}</a>.</p>}
       {about.editable && (
         <div className="row">
           <button type="button" className="btn-ghost" disabled={working || restarting} onClick={check}>Check for updates</button>

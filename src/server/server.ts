@@ -19,9 +19,10 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LocalVault, isVault } from "../core/vault.ts";
+import { makeVault } from "../core/new-vault.ts";
 import { VaultSet, addVault, addRemoteVault, removeVault, setDefaultVault, updateVault, type VaultDef } from "../core/vaults.ts";
 import * as keyring from "../core/keyring.ts";
-import { generateKeypair, openIdentity, protectIdentity, recoveryPhrase } from "../core/crypto.ts";
+import { openIdentity, recoveryPhrase } from "../core/crypto.ts";
 import { PasskeyUnlockError, type Rp } from "../core/passkey-unlock.ts";
 import { LinkError, formatCode } from "../core/link.ts";
 import { UnlockPrompt } from "../core/unlock.ts";
@@ -1346,15 +1347,9 @@ export class LlacerServer {
       return change(async () => {
         if (!isVault(folder)) {
           if (b.create !== true) throw new HttpError(400, `No llacer vault in ${folder}. Ask to create one, or run \`llacer init "${folder}"\`.`);
-          let recipient: string | undefined;
-          if (b.private !== false) {
-            const kp = await generateKeypair();
-            made = { identity: kp.identity, phrase: recoveryPhrase() };
-            await mkdir(path.join(folder, ".llacer"), { recursive: true });
-            await atomicWrite(new LocalVault(folder).identityPath, await protectIdentity(kp.identity, made.phrase));
-            recipient = kp.recipient;
-          }
-          (await LocalVault.init(folder, { recipient })).close();
+          const phrase = b.private === false ? undefined : recoveryPhrase();
+          const identity = await makeVault(folder, phrase);
+          if (phrase && identity) made = { identity, phrase };
         }
         def = await addVault({ path: folder, name: str(b.name), color: str(b.color) });
       }, async () => {

@@ -77,3 +77,14 @@ test("updates: a failed check is an error to show, never a throw; a source copy 
   assert.deepEqual([src.about().newer, src.about().can_install], [true, false]);
   assert.match(src.startInstall()!, /doesn't update itself/);
 });
+
+test("updates: a Mac hears of a version once its app is there, and installs it by hand", async () => {
+  const raw = release("0.2.0");
+  const mac = (r: any) => new Updates({ version: "0.1.1", build: "app", platform: "darwin", source: source(r) });
+  const early = mac(raw);
+  await early.check();
+  assert.equal(early.about().newer, false);
+  const u = mac({ ...raw, assets: [...raw.assets, { id: 8, name: "llacer-0.2.0-mac.dmg" }] });
+  await u.check();
+  assert.deepEqual([u.about().newer, u.about().can_install, u.about().latest], [true, false, { version: "0.2.0", published: "2026-12-01T00:00:00Z", url: "https://github.com/ianlee74/llacer/releases/tag/v0.2.0" }]);
+});

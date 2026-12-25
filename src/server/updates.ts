@@ -1,6 +1,7 @@
 // Which version this copy of llacer is, whether a newer one is out, and (the installed Windows app)
-// updating to it. Releases are on GitHub. They're asked for without an account first; while the
-// repository is private that finds nothing, so the GitHub CLI (`gh`) asks with its own sign-in.
+// updating to it. Releases are on GitHub. They're asked for without an account first; if GitHub won't
+// answer that (too many requests from this address, or a private fork), the GitHub CLI (`gh`) asks
+// with its own sign-in, where there is one.
 // The update check never sees or keeps a GitHub token (research may have one: core/git-hosts.ts).
 //
 // The installer isn't code-signed yet, so what's downloaded is checked against the SHA-256 GitHub
@@ -17,7 +18,7 @@ const REPO = "ianlee74/llacer";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FIRST_CHECK_MS = 60_000;
 const CHECK_EVERY_MS = 24 * 3_600_000;
-const NEEDS_GH = "llacer's releases are private, so checking needs the GitHub CLI: install it (cli.github.com), run `gh auth login`, then try again.";
+const NO_ANSWER = "GitHub isn't showing llacer's releases right now. Try again in an hour, or sign in with the GitHub CLI (`gh auth login`), which llacer then asks through.";
 
 /** Reads the releases' API: `latest` as JSON, and an asset's bytes. Tests pass a fake. */
 export interface ReleaseSource {
@@ -29,6 +30,8 @@ export interface UpdatesOptions {
   /** The installed app's version. Default: what git says about the checkout. */
   version?: string;
   build?: AboutResponse["build"];
+  /** Whose installer counts as a release. Default: this system's. */
+  platform?: NodeJS.Platform;
   /** Runs a downloaded, checked installer; llacer stops for it. Only where that works. */
   install?: (file: string) => Promise<void>;
   /** Where the installer is downloaded to (default: the app folder's `updates`). Emptied first. */
@@ -37,7 +40,7 @@ export interface UpdatesOptions {
   log?: (msg: string) => void;
 }
 
-interface Release { version: string; published?: string; url: string; installer?: { id: number; name: string; size: number; sha256: string } }
+interface Release { version: string; published?: string; url: string; mac: boolean; installer?: { id: number; name: string; size: number; sha256: string } }
 
 const parts = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)(?:-|$)/.exec(v)?.slice(1).map(Number);
 
@@ -60,6 +63,7 @@ export function parseRelease(raw: any): Release {
     version,
     published: typeof raw.published_at === "string" ? raw.published_at : undefined,
     url: `https://github.com/${REPO}/releases/tag/v${version}`,
+    mac: (Array.isArray(raw.assets) ? raw.assets : []).some((x: any) => x?.name === `llacer-${version}-mac.dmg`),
     ...(sha256 && Number.isSafeInteger(a.id) && a.size > 0 ? { installer: { id: a.id, name, size: a.size, sha256 } } : {}),
   };
 }
@@ -90,15 +94,17 @@ export class Updates {
 
   /** The newer version that's out, if one was found. */
   get available(): string | undefined {
+    // The Mac app joins a release up to a day after the Windows one: until then there's nothing to get.
+    if (this.opts.build === "app" && (this.opts.platform ?? process.platform) === "darwin" && !this.latest?.mac) return undefined;
     return this.latest && this.version && isNewer(this.latest.version, this.version) ? this.latest.version : undefined;
   }
 
   about(): Omit<AboutResponse, "editable"> {
-    const { installer, ...latest } = this.latest ?? {};
+    const { installer, mac: _mac, ...latest } = this.latest ?? ({} as Partial<Release>);
     return {
       version: this.version,
       build: this.opts.build ?? "source",
-      ...(this.latest ? { latest: latest as Release } : {}),
+      ...(this.latest ? { latest: latest as AboutResponse["latest"] } : {}),
       newer: !!this.available,
       can_install: !!this.opts.install && !!installer,
       phase: this.phase,
@@ -214,8 +220,8 @@ function github(): ReleaseSource {
     let problem = "";
     proc.stderr.on("data", (d) => { problem = (problem + d).slice(-500); });
     const ended = new Promise<Error | null>((resolve) => {
-      proc.once("error", (err: any) => resolve(new Error(err.code === "ENOENT" ? NEEDS_GH : err.name === "AbortError" ? "GitHub took too long to answer." : err.message)));
-      proc.once("close", (code) => resolve(code === 0 ? null : new Error(/auth login|HTTP 40[134]/.test(problem) ? NEEDS_GH : problem.trim() || `gh failed (${code}).`)));
+      proc.once("error", (err: any) => resolve(new Error(err.code === "ENOENT" ? NO_ANSWER : err.name === "AbortError" ? "GitHub took too long to answer." : err.message)));
+      proc.once("close", (code) => resolve(code === 0 ? null : new Error(/auth login|HTTP 40[134]/.test(problem) ? NO_ANSWER : problem.trim() || `gh failed (${code}).`)));
     });
     try {
       yield* proc.stdout;

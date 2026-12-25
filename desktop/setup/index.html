@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self'">
+<title>Set up llacer</title>
+<style>
+/* The web app's colors (web/src/theme.css). */
+:root { color-scheme: dark; --shell: #080A1A; --tile: #101329; --line: rgba(170, 176, 255, .28); --fg: #ECEAF4; --fg-2: #A9AACB; --accent: #E8547A; --on: #1A0A12; --danger: #F08A5D; }
+@media (prefers-color-scheme: light) {
+  :root { color-scheme: light; --shell: #ECE9E3; --tile: #FFFFFF; --line: rgba(35, 38, 79, .24); --fg: #1C1F44; --fg-2: #4E5179; --accent: #B82C54; --on: #FFFFFF; --danger: #A3440F; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; padding: 32px 40px; background: var(--shell); color: var(--fg); font: 15px/1.55 "Segoe UI", -apple-system, system-ui, sans-serif; user-select: none; }
+section { height: 100%; display: flex; flex-direction: column; gap: 16px; }
+[hidden] { display: none !important; }
+img { width: 72px; height: 72px; }
+h1 { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 600; outline: 0; }
+p { margin: 0; color: var(--fg-2); }
+.box { padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--tile); display: flex; align-items: center; gap: 14px; }
+.box > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace; font-size: 14px; user-select: text; }
+#phrase { font-size: 17px; }
+.foot { margin-top: auto; display: flex; justify-content: flex-end; gap: 10px; }
+button { padding: 9px 18px; border: 1px solid var(--line); border-radius: 18px; background: none; color: var(--fg); font: inherit; font-weight: 600; cursor: pointer; }
+button.go { border-color: var(--accent); background: var(--accent); color: var(--on); }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }
+label { display: flex; gap: 10px; align-items: baseline; }
+.error { color: var(--danger); }
+.error:empty { display: none; }
+</style>
+</head>
+<body>
+<section id="where">
+  <img src="../icon.png" alt="">
+  <h1 tabindex="-1">Choose where your vault goes</h1>
+  <p>llacer keeps everything you tell it as plain Markdown files in one folder, your vault. Pick a place you back up. A folder synced by OneDrive, Dropbox or iCloud works well.</p>
+  <div class="box"><span id="folder">…</span><button type="button" id="choose">Change…</button></div>
+  <p id="found" hidden>There's already a llacer vault here. llacer will open it as it is, and its passphrase stays the same.</p>
+  <p>The Assistant uses Claude: either <a href="https://claude.com/claude-code" target="_blank">Claude Code</a> signed in on this computer, or an API key you add later in Settings → AI. The rest of llacer works without it.</p>
+  <p class="error" id="where-error" role="alert"></p>
+  <div class="foot"><button type="button" class="go" id="next">Continue</button></div>
+</section>
+<section id="secret" hidden>
+  <h1 tabindex="-1">Save your recovery passphrase</h1>
+  <p>Anything you mark private is encrypted, and this passphrase opens it. llacer doesn't keep a copy: if you lose it, nobody can read those entries again.</p>
+  <div class="box"><span id="phrase"></span><button type="button" id="copy">Copy</button></div>
+  <p id="copied" role="status">Keep it in a password manager, or on paper somewhere safe.</p>
+  <p>Later you can set up Windows Hello, Touch ID or another passkey to unlock day to day, so you won't have to type this often.</p>
+  <label><input type="checkbox" id="saved"> <span>I've saved it. I know it won't be shown again.</span></label>
+  <p class="error" id="secret-error" role="alert"></p>
+  <div class="foot"><button type="button" id="back">Back</button><button type="button" class="go" id="create" disabled>Create my vault</button></div>
+</section>
+<script src="setup.js"></script>
+</body>
+</html>
