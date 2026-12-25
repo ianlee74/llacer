@@ -1,7 +1,7 @@
 # Intent: research Git activity through the Git account
 
-Issue: ianlee74/llacer#157, split from #153. Taken from the intent in the issue's body. The issue
-has no comments, so **none of its open questions has been answered by the owner yet**.
+Issue: ianlee74/llacer#157, split from #153. This is the intent in the issue's body, updated with the
+owner's reply of 2026-12-25.
 
 ## Summary
 
@@ -21,18 +21,24 @@ elsewhere, are missed. An account connection could cover them all at once.
 ## What was agreed (the acceptance hints)
 
 - Connecting one account covers its accessible repositories, without adding each one.
+  **Only partly met with the chosen sign-in:** a token covers one owner (the user, or one organization), and can't
+  reach repositories where the user is an outside collaborator. The owner was told this before choosing.
 - New repositories are picked up automatically.
 - Only the user's own activity is read, as dates and messages, not code.
 - Work repositories can still be marked for high-level summaries only, or left out.
 - Commits seen both locally and through the account produce one entry.
 - Access is read-only, and the credential is never logged or sent to a model.
 
-## Open questions, and what this spec assumes
+## Open questions, and how they were settled
 
-| Question | Assumed here | Status |
+The owner was asked three things on the issue: the sign-in (A, B or C), whether the defaults are right, and
+whether the screens are approved. The whole reply was "A".
+
+| Question | Settled as | How |
 |---|---|---|
-| Which hosts? | GitHub.com only, behind a small interface so others can follow | Owner to confirm |
-| Replace local folders, or work beside them? | Beside them | Owner to confirm |
-| Organization repositories by default? | Listed, but left out until the user picks | Owner to confirm |
-| Commits only, or also pull requests, reviews and issues? | Commits only | Owner to confirm |
-| How to sign in? | A pasted fine-grained, read-only token | **Owner to decide** ([choices](spec.md#decisions-for-the-owner)) |
+| How to sign in? | A: a pasted fine-grained, read-only token | **Decided by the owner** ([reasons](spec.md#decided-how-the-user-signs-in)) |
+| Which hosts? | GitHub.com only, behind a small interface so others can follow | Shown to the owner, no objection |
+| Replace local folders, or work beside them? | Beside them | Shown to the owner, no objection |
+| Organization repositories by default? | Listed, but left out until the user picks | Shown to the owner, no objection |
+| Commits only, or also pull requests, reviews and issues? | Commits only | Shown to the owner, no objection |
+| The screens in [design.md](design.md) | As drawn | Shown to the owner, no objection. Not explicitly approved |

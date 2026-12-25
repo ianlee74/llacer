@@ -11,6 +11,7 @@ files_touched:
   - src/server/research.ts
   - src/server/research-mcp.ts
   - src/server/server.ts
+  - src/server/updates.ts
   - src/shared/api.ts
   - src/agent/research-prompt.ts
   - web/src/api.ts
@@ -42,12 +43,21 @@ their own commits in the account's repositories, including new ones and ones tha
 here, beside the folders they added. A day's work in one repository is offered once, wherever it was
 seen, and history that was already reviewed isn't offered again.
 
-## Decisions for the owner
+## Decided: how the user signs in
 
-**1. Sign-in: must be decided before the build.** It decides what the user sees, what GitHub itself
-enforces, and whether something has to be registered.
+The owner chose **A, a pasted fine-grained token**, on the issue (2026-12-25).
 
-| | A. Fine-grained token (recommended) | B. The GitHub CLI's login | C. Browser sign-in (a GitHub App) |
+**Why.** It's the only choice that GitHub itself keeps read-only without the owner having to register anything.
+
+**What it costs.** It only partly meets "connecting one account covers its accessible repositories": someone with
+organization repositories pastes one token for each organization, and repositories where they're an outside
+collaborator can't be reached at all. A local folder still covers those. Settings and the docs say so.
+
+**Turned down:**
+- **B, the GitHub CLI's login.** It can usually write too, so only llacer's own code would hold back.
+- **C, a GitHub App.** The owner would have to register and maintain it. It can be added later behind the same interface.
+
+| | A. Fine-grained token (chosen) | B. The GitHub CLI's login | C. Browser sign-in (a GitHub App) |
 |---|---|---|---|
 | The user | Makes a token on GitHub and pastes it | Nothing, if `gh` is signed in | Enters a code on GitHub, and installs the app on each account |
 | Read-only | Enforced by GitHub, if the user picks read-only permissions | **Not enforced**: the login can usually write. Only llacer's code holds back | Enforced by GitHub |
@@ -56,22 +66,16 @@ enforces, and whether something has to be registered.
 | Upkeep | The user renews the token when it expires | None | The owner registers and maintains the app; tokens are renewed in code |
 | llacer stores | The token | Nothing | An access and a refresh token |
 
-A is recommended because it's the only one that is read-only at GitHub without the owner having to
-register anything. It doesn't fully meet "connecting one account covers its accessible repositories": someone with
-organization repositories pastes one token for each. C can be added later behind the same interface.
+## Defaults
 
-The rest of this spec is written for A. Choosing B or C changes only `credentials.ts`, the connect
-part of `git-accounts.ts`, and the connect form.
-
-**2. Defaults to confirm.** Unless the owner says otherwise:
+These were shown to the owner with the question above. The reply didn't mention them, so they stand as recommended,
+without explicit approval. The same goes for the screens in [design.md](design.md).
 
 - GitHub.com only. Not Azure DevOps, GitLab, Bitbucket or GitHub Enterprise Server.
 - Beside local folders. Folders still catch unpushed work, other branches and local-only repositories.
 - Repositories the user owns are included. Those of organizations and other people are **left out until the user picks**,
   because their commit messages go to Anthropic to be summarized.
 - Commits only.
-
-**3. The screens** in [design.md](design.md).
 
 ## Scope
 
@@ -102,7 +106,9 @@ part of `git-accounts.ts`, and the connect form.
 3. Connecting turns the Git source on. `sourcesOn()` counts git as on with a folder **or** an account;
    other sources still need a folder.
 4. Removing the last folder turns git off only if no account is left, and the reverse.
-5. Replacing a token must give the same login; otherwise it's refused. Choices and cache stay.
+5. Replacing a token must give the same login, and at least one repository the connection had before (if it had any); otherwise it's
+   refused and nothing changes. The login alone isn't enough: a user's tokens for themselves and for an organization give the
+   same one, and the wrong token would make every cached repository look gone. Choices and cache stay.
 6. Disconnecting deletes the token, the cache and the choices. The ledger and the journal stay. The UI reminds the
    user to delete the token on GitHub too, which llacer can't do.
 
@@ -113,12 +119,27 @@ page and says what to pick, and the docs say so honestly.
 
 | What | Where |
 |---|---|
-| Token | App folder, `credentials/github-<connection id>`, mode 0600 where supported, not encrypted (as `anthropic-key`) |
+| Token | App folder, `credentials/github-<connection id>`, mode 0600 where supported. Sealed on Windows once #156's `secret-box.ts` is there (below) |
 | Connections: id, host, login, added, expiry date, choices | `research.json`, under the vault's `sources.git.accounts` |
 | Cache: repository id and names, last fetch, and for each of the user's commits its SHA, date and first message line | App folder, `research-git/<connection id>/<repository id>.json`, same file mode |
 
-`credentials.ts` knows only names and values, so #156 can use it. Names are checked (`[a-z0-9-]`) so none can
-leave the folder.
+`credentials.ts` is the only code that knows how a token is stored. It saves, reads and deletes by name, and says whether
+what it saves is sealed. Names are checked (`[a-z0-9-]`) so none can leave the folder.
+
+**Sealing, with #156.** #156 plans `src/core/secret-box.ts`: DPAPI for the signed-in Windows user, and plain text in a 0600 file on
+macOS and Linux. A GitHub token shouldn't sit in plain text beside sealed Google sign-ins, so:
+
+| When this is built | What `credentials.ts` does |
+|---|---|
+| `secret-box.ts` is on `main` | Seals with it. On Windows there's no fallback: if sealing fails, connecting fails and says why |
+| It isn't yet | Saves plain text, as `anthropic-key` is. llacer gets no second DPAPI script of its own. Settings and SECURITY.md say it isn't encrypted |
+
+- Each file says how its value is stored (`plain` or `sealed`). Once `secret-box.ts` is there, a plain file on Windows is sealed and
+  replaced the first time it's read. Whichever of the two issues lands second makes that change; if it's #156, the
+  pull request for this issue asks for it in a follow-up issue.
+- A sealed token that can't be opened (the app folder was copied to another PC) counts as expired. Its file isn't deleted.
+- `accounts.json` and `accounts.ts` from #156 aren't used. They hold one account per provider for the whole PC, with refresh
+  tokens; these are several connections per vault, with choices, and nothing to refresh.
 
 ### The credential
 
@@ -196,7 +217,7 @@ Git goes on with what can be read, says what couldn't, and shows *Partly read* r
 
 | What | What happens |
 |---|---|
-| Token expired or revoked (401) | No more requests with it. What's cached is still used. "GitHub no longer accepts the token…" |
+| Token expired or revoked (401), or can't be opened | The connection is marked `expired`: no more requests with it until **Reconnect**. What's cached is still used |
 | Rate limit (403 or 429, with `x-ratelimit-remaining: 0` or `retry-after`) | The sync stops until the next run. What's cached is used. The message gives the time |
 | One repository refused (403, 404, 451) | It's passed over and counted. Its cache stays |
 | Empty repository (409) | No commits |
@@ -217,10 +238,13 @@ Behind the existing sign-in, `x-llacer` header and "local only" check of `/api/r
 | `PATCH /api/research/git/accounts/<id>` `{owners?, repos?}` | Sets choices (`include`, `high`, `off`, or null for the default); all or none |
 | `DELETE /api/research/git/accounts/<id>` | Disconnects |
 
-In the view, the git source gains `accounts` (id, login, expiry, how many repositories are read and left out) and `partly`.
+In the view, the git source gains `accounts` (id, login, state `ok` or `expired`, expiry date, how many
+repositories are read and left out), `partly`, and `sealed`: whether tokens are encrypted on this PC, for the connect form's text.
 
 ## Edge cases
 
+- **Two connections with the same login** (one token for the user, one for an organization): normal with this sign-in. Each has its own id, token and
+  choices. The page tells them apart by the owners of the repositories they list, so the view's `accounts` gains `owners`.
 - **Two connections reach one repository:** it's fetched once, by repository id. The stricter choice wins.
 - **Several checkouts of one repository, or worktrees:** one candidate. Today they give one each.
 - **Renamed or transferred repository:** same id, so same history. A transfer to another owner takes that owner's choice, unless the repository has its own.
@@ -238,6 +262,8 @@ In the view, the git source gains `accounts` (id, login, expiry, how many reposi
 
 A fake GitHub server on 127.0.0.1 stands in; no test uses the network or a real token.
 
+- **Credentials:** round trip, delete, bad names, file mode. With `secret-box.ts`: no plain token in the file on Windows, a plain file is sealed when read,
+  a failure to seal saves nothing, and one that can't be opened shows as expired.
 - **Provider:** paging; the request list is `GET` on allowed paths only; a redirect to another origin is refused and never sees the token;
   each error in the table; `null` author; merge commits dropped; nothing but SHA, date and first line kept.
 - **Sync:** unchanged repositories make no request; the 90-day overlap finds an old commit merged late; the 30-day full read; a sync cut off
@@ -246,6 +272,7 @@ A fake GitHub server on 127.0.0.1 stands in; no test uses the network or a real 
 - **Deduplication:** a day in a checkout and the account is one candidate with united commits; path-only ledgers from before; folder removed;
   folder gone before the first scan, with a unique and an ambiguous name; two clones; fork; rename; disconnect then local scan; reviewed through the account, then cloned;
   a commit near midnight UTC; a crash between entry and ledger; the skill's scan after a run in the app.
+- **Connections:** two with one login stay apart; replacing a token with one for another login, or for another owner, is refused and keeps token, choices and cache.
 - **Choices:** own and other owners' defaults; repository over owner; the stricter of two; picked *Leave out* covers a checkout and the default doesn't.
 - **Runner:** an account with no folder runs; the last folder or account turns git off; a missing folder doesn't stop the account; pause and stop during a sync; the vault's own repository isn't offered.
 - **Secrecy:** a marker token, after connecting, a run, and a failure of each kind, is in no API response, log line, prompt, worker job, `research.json`, cache or vault file. All routes answer 404 from another device.
@@ -255,9 +282,16 @@ A fake GitHub server on 127.0.0.1 stands in; no test uses the network or a real 
 ## Risks
 
 - **Employer messages reaching Anthropic.** Other owners' repositories are left out until picked, and the page says where messages go.
-- **A stored credential.** It isn't encrypted, and its *Contents: read* permission would let whoever has it read code; GitHub has nothing
-  narrower that gives commits. llacer's own requests are limited to commit lists.
+- **A stored credential.** Its *Contents: read* permission would let whoever has it read code; as far as we know, GitHub has nothing
+  narrower that gives commits (plan step 1 checks). llacer's own requests are limited to commit lists. On macOS and Linux it isn't encrypted, nor on Windows
+  until #156's sealing is there. Sealing doesn't stop malware running as the user, which SECURITY.md already rules out.
+- **Less coverage than the issue hoped for.** One token per owner, and no outside-collaborator repositories. The form and the docs say so, and folders fill the gap.
 - **Reviewed history offered again,** hundreds of days at once, if references don't match. This is what most of the tests are for.
-- **GitHub's behaviour, not verified for this spec** (its docs couldn't be opened): what `/user/repos` returns for a fine-grained token, whether `since` goes
+- **GitHub's behaviour, not verified for this spec** (its docs couldn't be opened, at the revision either): what `/user/repos` returns for a fine-grained token, whether `since` goes
   by committer date, the expiry header, and whether the token page can be prefilled by link. Step 1 of the plan checks them. The 90-day overlap works either way.
-- **Merge conflicts** with draft PR #158 (#154) in `SettingsPages.tsx`, `docs/configuration.md` and `SECURITY.md`. #156 overlaps on stored credentials.
+- **Merge conflicts.** Neither issue has to come first; whichever lands second adapts.
+  - #156 (draft PR #159): `src/core/research.ts`, `src/server/research.ts`, `research-mcp.ts`, `server.ts`, `research-prompt.ts`, `src/shared/api.ts`,
+    `web/src/api.ts`, `SettingsPages.tsx`, `Research.tsx`, their tests and the docs. Both change `ResearchBatch.add()`: #156 leaves mail titles out of
+    `sources`, this looks for `also`. Both must survive the merge.
+  - #154 (draft PR #158) moves research's AI choices to the AI page and opens the desktop app's Settings in its main window: `SettingsPages.tsx`,
+    `src/server/research.ts`, `src/server/server.ts`, `src/shared/api.ts`, `docs/configuration.md` and `SECURITY.md`.
