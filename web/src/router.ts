@@ -31,9 +31,10 @@
 //   /health/foods[/<slug>]     the food library, a food opened
 //   /health/goals              goals and how they're going
 //   /research                  Research: what it's doing, and what waits for an answer (this PC only)
-//   /settings[/<category>]     Settings (Settings.tsx); in the desktop app, a window of its own
+//   /settings[/<category>]     Settings (Settings.tsx)
 //   /health/plan               plans: meals, vitamins, medications and workouts on a schedule
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { mayLeave } from "./leaving.ts";
 import { startView } from "./prefs.ts";
 
 export type Lens = "river" | "timeline" | "graph" | "people" | "places" | "tags" | "family";
@@ -208,8 +209,15 @@ export const canGoBack = () => (step().depth ?? 0) > 0;
 /** The current route, and a way to go somewhere (a new history entry, so Back works). */
 export function useRoute(): [Route, (r: Route, opts?: { replace?: boolean }) => void] {
   const [route, setRoute] = useState<Route>(here);
+  const showing = useRef(route);
+  showing.current = route;
   useEffect(() => {
-    const onPop = () => setRoute(here());
+    const onPop = () => {
+      const to = here(), url = formatRoute(showing.current);
+      // Staying (leaving.ts) puts the address back. The same address is only something closing over the view (back.ts).
+      if (formatRoute(to) !== url && !mayLeave()) history.pushState({ depth: (step().depth ?? 0) + 1 }, "", url);
+      else setRoute(to);
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);

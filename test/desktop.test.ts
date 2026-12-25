@@ -4,15 +4,14 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_SIZE, SETTINGS_SIZE, nextState, placeWindow, readState, writeState, type Bounds } from "../desktop/src/window-state.ts";
-import { appMenu, contextMenu, settingsCategory, type Clicked, type Item, type PageCommand } from "../desktop/src/menus.ts";
+import { DEFAULT_SIZE, nextState, placeWindow, readState, writeState, type Bounds } from "../desktop/src/window-state.ts";
+import { appMenu, contextMenu, type Clicked, type Item, type PageCommand } from "../desktop/src/menus.ts";
 
 const main: Bounds = { x: 0, y: 0, width: 1920, height: 1040 };
 const second: Bounds = { x: -1280, y: 100, width: 1280, height: 984 };
 
 test("the window opens where it was, while a screen is still there", () => {
   assert.deepEqual(placeWindow(undefined, [main]), DEFAULT_SIZE);
-  assert.deepEqual(placeWindow(undefined, [main], SETTINGS_SIZE), { width: 1100, height: 720 }, "the Settings window has its own size");
   const right = { x: 300, y: 80, width: 1400, height: 900 };
   assert.deepEqual(placeWindow(right, [main]), right);
   const left = { x: -1200, y: 150, width: 1000, height: 800 };
@@ -54,19 +53,12 @@ test("the application menu asks the page, and leaves the zoom keys to it", () =>
   assert.deepEqual(menu.map((m) => m.label), ["&File", "&Edit", "&View", "&Window", "&Help"]);
   for (const l of ["New chat", "Settings…", "Zoom in", "Zoom out", "Actual size", "About llacer"]) find(menu, l).click!();
   assert.deepEqual(asked, ["new-chat", "zoom-in", "zoom-out", "zoom-reset"]);
-  assert.deepEqual(opened, [undefined, "about"], "Settings has a window of its own, whatever the page is doing");
+  assert.deepEqual(opened, [undefined, "about"], "Settings on its first page, or on one of them");
   assert.equal(find(menu, "Settings…").accelerator, "CmdOrCtrl+,");
   for (const l of ["Zoom in", "Zoom out", "Actual size"]) assert.equal(find(menu, l).registerAccelerator, false, l);
   find(menu, "Quit llacer").click!();
   assert.deepEqual(quits, ["quit"], "through the clean stop, not Electron's own quit");
   assert.equal(appMenu(a, true)[0].label, "llacer", "a Mac has the app's own menu first");
-});
-
-test("a page asks for the Settings window by opening one of its addresses", () => {
-  const at = (p: string) => settingsCategory(`http://localhost:4823${p}`);
-  assert.deepEqual([at("/settings"), at("/settings/"), at("/settings/about"), at("/settings/about?x=1")], ["", "", "about", "about"]);
-  for (const other of ["/", "/today", "/settingsx", "/settings/a/b", "/settings/%22", "/explore/settings"]) assert.equal(at(other), null, other);
-  assert.equal(settingsCategory("not an address"), null);
 });
 
 test("right-click menus: fields, selected text and links", () => {

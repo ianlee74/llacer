@@ -18,8 +18,7 @@ import "./phone/phone.css";
 import { App } from "./App.tsx";
 import { inDesktopApp } from "./desktop.ts";
 import { PHONE } from "./hooks.ts";
-import { loadDesktopViews, loadSettings, useSettings } from "./lazyViews.ts";
-import { LoadPart } from "./LoadPart.tsx";
+import { loadDesktopViews, loadSettings } from "./lazyViews.ts";
 import { Enroll } from "./SignIn.tsx";
 import { applyTheme, readChoice } from "./theme.ts";
 import { applyZoom, readLevel } from "./zoom.ts";
@@ -32,19 +31,12 @@ applyTheme(readChoice());
 // Likewise the zoom level (and a stored value the boot script didn't know is snapped here).
 applyZoom(readLevel());
 
-/** The desktop app opens Settings in a window of its own; in a browser it's one of the app's views. */
-const settingsWindow = inDesktopApp() && /^\/settings(\/|$)/.test(location.pathname);
 const wide = !matchMedia(PHONE).matches;
 
 async function start() {
   // A phone starts without what only a wide screen has; there it's all here before anything is drawn.
-  if (settingsWindow) await loadSettings();
-  else if (wide) await Promise.all([loadDesktopViews(), loadSettings()]);
-  createRoot(document.getElementById("root")!).render(<StrictMode>{location.pathname === "/enroll" ? <Enroll /> : settingsWindow ? <SettingsAlone /> : <App />}</StrictMode>);
-}
-function SettingsAlone() {
-  const { it, failed } = useSettings(true);
-  return it ? <it.SettingsWindow /> : <LoadPart failed={failed} />;
+  if (wide) await Promise.all([loadDesktopViews(), loadSettings()]);
+  createRoot(document.getElementById("root")!).render(<StrictMode>{location.pathname === "/enroll" ? <Enroll /> : <App />}</StrictMode>);
 }
 void start();
 

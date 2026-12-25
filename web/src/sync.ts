@@ -1,6 +1,6 @@
-// Telling llacer's other windows on this device that something kept on the PC changed, so the main
-// window follows the Settings window at once instead of at its next look. What's kept in the browser
-// (theme, zoom, the pane…) needs none of this: the `storage` event says it.
+// Telling llacer's other tabs in this browser that something kept on the PC changed, so they follow at
+// once instead of at their next look. What's kept in the browser (theme, zoom, the pane…) needs none of
+// this: the `storage` event says it.
 import { useEffect, useRef } from "react";
 
 /** "context": the vaults, the lock, the engine. "voice": what's set up for speech. */

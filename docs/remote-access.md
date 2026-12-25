@@ -220,7 +220,7 @@ use `https://llacer.example.com`, never the IP address.
 - `llacer passkey list` (or Settings → Devices on the PC) shows the passkeys; `llacer passkey remove "Maya's phone"` removes one and
   signs out the browsers that used it.
 - A sign-in lasts until it's unused for 7 days, and 30 days at most
-  (`LLACER_SESSION_IDLE_HOURS`, `LLACER_SESSION_MAX_DAYS`). *Sign out* in the gear's menu, or Settings → Devices, signs a browser out.
+  (`LLACER_SESSION_IDLE_HOURS`, `LLACER_SESSION_MAX_DAYS`). *Sign out* in Settings → Devices (on a phone, also under More) signs a browser out.
 - Install the app: Safari's Share → *Add to Home Screen*, or Chrome's *Install app*. It opens
   full screen. Without a connection it opens anyway and says it can't reach llacer; nothing from
   your vault is stored on the phone.
