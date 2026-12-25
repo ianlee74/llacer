@@ -32,11 +32,11 @@ Follows [phase 5, the Settings window](design-d4-settings.md). **Built:** resear
   3. The job is stopped unless it starts with exactly the expected tools.
 - **Allowed.** Gmail: `search_threads`, `get_thread`, `get_message`. Calendar: `list_calendars`, `list_events`, `get_event`, `search_events`.
 - **It fails closed.** A missing tool, a new one or no answer: that source is skipped, and Sources says why. A new tool stays blocked until someone has looked at it and added it to a list in `connectors.ts`. `test/connectors.test.ts` pins this.
-- Both are off until they're turned on. With only an API key they can't be read, and Settings says so.
+- Both are off until they're turned on. With only an API key they can't be read this way, and Settings says so. An account connected in llacer is read by llacer instead, with any model ([0156](0156-connected-accounts.md)).
 - It goes through a week at a time, newest first. The cursor moves only over what the job says it finished.
 
 **Found on the way:** `exifr` leaves photo files open, and Node 26 ends the process when it finds one. llacer now reads the bytes itself. This hit research outside the app too.
 
-**Turned down:** research in the user's chat; the chat's tools with a longer deny list (a tool added later would be open by default); Google's own API (a Google project and sign-in to maintain); reading documents' contents.
+**Turned down:** research in the user's chat; the chat's tools with a longer deny list (a tool added later would be open by default); Google's own API (a Google project and sign-in to maintain; since built, see [0156](0156-connected-accounts.md)); reading documents' contents.
 
 **Not verified:** a run on a real mailbox or calendar. That's left to the owner. Only the tool names were read.

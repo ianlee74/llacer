@@ -259,12 +259,16 @@ has its own:
 - **Assistant**: the models, effort and web use, for new conversations, without a restart. One that a
   variable (or `--model`) sets shows as fixed. A separate `llacer worker` needs a restart for the
   API settings.
-- **Research**: what it reads (folders on this PC, Gmail, Google Calendar), when it runs (every night at a time you
+- **Research**: the Google account it reads ([connecting it](setup.md#optional-connect-google)), what it reads (folders
+  on this PC, Gmail, Google Calendar, Google Contacts), when it runs (every night at a time you
   pick, hourly while idle, or only when you start it: the default), how sure it must be to add something
   without asking, and its model and effort. On this PC only. Sources, schedule and model are in the app
   folder's `research.json`, for each vault; how sure is in the vault's `.llacer/research/review.json`. Research inside
   llacer doesn't scan the folders in the vault's `sources.yaml`; that file still says whose commits count
   (`git.author_patterns`) and which folders are work.
+- **Connected accounts** are in `accounts.json` in the app folder, for this PC and not per vault. The sign-ins in it are encrypted for your
+  Windows account, so on another PC, or as another user, you connect again. On macOS and Linux they aren't encrypted; the file is readable by your
+  user account only. Which accounts a vault's research reads is in `research.json`.
 - The **API key** saved there goes in its own file, `anthropic-key` in the app folder.
   `ANTHROPIC_API_KEY` wins over it. The key is never shown again, logged or returned by the API.
 - **About and updates**: this copy's version, *Check for updates*, and (the installed Windows app) *Update and

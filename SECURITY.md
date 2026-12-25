@@ -32,12 +32,15 @@ send to Anthropic (below).
 | Private entries (`private/**/*.md.age`), contacts' private notes (`*.private.md.age`), and the edit history of private entries | [age](https://age-encryption.org), to the vault's X25519 key. Encrypted before they're written. |
 | The vault's key (`.llacer/identity.age`) | age with your passphrase (scrypt). The passphrase is never stored, and a lost passphrase can't be recovered. A new vault's passphrase can be generated for you (a recovery passphrase, 120 bits, shown once). |
 | Passkey unlock (app folder: `passkey-unlock.json`, `passkey-unlock/<vault>.age`) | Each passkey set up to unlock gets its own X25519 key, wrapped (age, scrypt) with the passkey's [PRF](https://w3c.github.io/webauthn/#prf-extension) secret, plus your llacer PIN if you gave that passkey one; each vault's key is encrypted to those passkeys' keys. The PRF secret comes only from the authenticator, after its own user verification, so these files open nothing without it. The PIN isn't stored. |
+| Connected accounts' sign-ins, on Windows (app folder: `accounts.json`) | The refresh token, and your own Google client ID and secret, with Windows' data protection (DPAPI) for your Windows account. That covers a copied folder, a backup and other users of the PC, not malware running as you. The email address, what you allowed and when you connected are plain. |
 | Remote traffic | TLS: llacer's own certificate, or the reverse proxy's when `LLACER_BEHIND_PROXY` is set. The reference setup also keeps it inside a VPN. |
 
 Not encrypted, by design:
 
 - A Claude API key saved in Settings → Assistant (app folder: `anthropic-key`), readable by your user account
   only where the system supports file modes. `ANTHROPIC_API_KEY` works instead of saving one.
+- Connected accounts' sign-ins on macOS and Linux (`accounts.json`): a file only your user account can read
+  (mode 0600). Whoever gets that file can read the connected mailbox until you disconnect.
 - The public tier: entries, topics, to-dos, drafts and project pages, as Markdown, so you can
   read them in any editor.
 - The search index (a cache outside the vault). It covers the public tier only. Private entries
@@ -97,7 +100,8 @@ Not encrypted, by design:
   - `server.json`, with the local worker's token;
   - Converse's history (`conversations-<hash of the vault path>/`; private conversations encrypted);
   - `research.json`: research's sources, folders and schedule, and its last run's counts (never of private finds);
-    `research-photos.json`: dates and places of the photos in the folders you added.
+    `research-photos.json`: dates and places of the photos in the folders you added;
+  - `accounts.json`: the accounts you connected (above). Access tokens are kept in memory only.
 - Logs (stdout, `unlock.log`) hold audit events: what happened, when, from where, and which
   passkey. They never hold request paths, vault content, passphrases, cookies or tokens.
 
@@ -105,14 +109,17 @@ Who can reach which part:
 
 | Listener | Who it is | Signs in with | Reaches |
 |---|---|---|---|
-| `http://127.0.0.1:<PORT>` | This PC (or, in a container, the container itself) | The launch link's cookie | Everything, including `/mcp`, `/worker/*`, `/signin` and `/api/passkeys/link` |
-| HTTPS on the public name (`LLACER_PUBLIC_ORIGIN`) | Another device | A passkey | The web app and `/api`, not `/mcp`, `/worker/*`, `/signin` or `/api/passkeys/link` |
+| `http://127.0.0.1:<PORT>` | This PC (or, in a container, the container itself) | The launch link's cookie | Everything, including `/mcp`, `/worker/*`, `/signin`, `/api/passkeys/link`, `/api/accounts` and `/oauth/callback` (which takes no cookie, see below) |
+| HTTPS on the public name (`LLACER_PUBLIC_ORIGIN`) | Another device | A passkey | The web app and `/api`, not `/mcp`, `/worker/*`, `/signin`, `/api/passkeys/link`, `/api/accounts` or `/oauth/callback` |
 | Plain HTTP from a TLS-ending proxy (`LLACER_BEHIND_PROXY`) | Another device, whatever address the proxy connects from | A passkey | The same as HTTPS |
 
 On every listener:
 
 - Only the expected `Host` is answered (DNS-rebinding protection).
-- Requests that change something need the `x-llacer: 1` header on top of the cookie (CSRF).
+- Requests that change something need the `x-llacer: 1` header on top of the cookie (CSRF). The one
+  exception is `/oauth/callback`, where the browser comes back from connecting an account. It takes only a
+  random value that llacer made for that sign-in, once and within 10 minutes, and its page repeats
+  nothing from the address.
 - Remote sessions use a `__Host-` cookie that's `HttpOnly; Secure; SameSite=Strict`, and
   remote responses carry HSTS.
 
@@ -129,8 +136,9 @@ Research (Settings → Research, on the PC itself only) goes through sources you
 entries to your default vault. Everything is off until then.
 
 - **What it reads.** Only the folders you add: your commits' dates and messages, photos' dates and
-  places, documents' names and dates (it doesn't open them), and contact exports. Gmail and Google
-  Calendar, if you turn them on, through the connectors of your signed-in Claude account.
+  places, documents' names and dates (it doesn't open them), and contact exports. Gmail, Google
+  Calendar and Google Contacts, if you connect a Google account. Without one, Gmail and Google Calendar, if
+  you turn them on, through the connectors of your signed-in Claude account. Never both for one source.
 - **Where that goes.** To Anthropic, to be summarized, like what you write in a chat (contacts don't: llacer
   imports them itself). Nowhere else: a research job has no web, files or shell, and nothing that
   can send.
@@ -139,7 +147,15 @@ entries to your default vault. Everything is off until then.
   skip an item. It can't change or delete anything, and never sees private data, even while
   the vault is unlocked. Web addresses are taken out of what it writes. What a crafted email could
   still do is get a wrong entry added; it shows in the Research tab, where you can take it out.
-- **Gmail and Calendar are read-only.** Claude Code gives a job every connector on your account, so
+- **A connected Google account is read-only**, by what you allow at Google (`gmail.readonly`,
+  `calendar.readonly`, `contacts.readonly`) and in llacer's code: one function that can only read, from a
+  fixed list of addresses, with no attachments among them. llacer finds the emails and events itself and
+  gives the model who each email is from and to, its subject, date and a short preview, and events with up to 1,000 characters of
+  their description. The model can read the text of an email only if it's in the batch it was given, 20 at most. Web
+  addresses are taken out first, so sign-in and reset links stay on the PC. Tokens never go into a prompt, a
+  log or an answer of the server. Disconnecting deletes the sign-in and ends llacer's access at Google; if
+  Google can't be told, Settings gives the page to do it on.
+- **Gmail and Calendar through your Claude account are read-only too.** Claude Code gives a job every connector on your account, so
   llacer lists them before each job, blocks the others, and denies by name every tool but these:
   `search_threads`, `get_thread` and `get_message` for Gmail; `list_calendars`, `list_events`,
   `get_event` and `search_events` for Calendar. A job that starts with any other tool is stopped. If a
@@ -194,6 +210,8 @@ passed to Claude Code. Research sends what the sources you turned on give (above
   instructions. Those are instructions to the model: nothing enforces them, and a page could still
   try to mislead it. Each query, and the site of each page read, shows in the chat.
   `LLACER_WEB=off` turns it all off (see [docs/configuration.md](docs/configuration.md)).
+- **Google, if you connect an account.** It sees that your own registered app reads your email, calendar and
+  contacts, when, and from which IP address. It isn't told what llacer makes of them.
 - **GitHub.** The installed desktop app asks it once a day for the latest release (Settings → About
   and updates turns that off). Nothing about you or your vaults is sent.
 - **A proxy or tunnel that ends TLS** (Cloudflare Tunnel, a cloud ingress) sees everything that
