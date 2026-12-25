@@ -2,10 +2,12 @@
 // fake Claude Code and with a fake API client, and a made-up Google behind both.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import YAML from "yaml";
 import { tempVault } from "./helpers.ts";
 import { FakeAnthropic } from "./fixtures/fake-anthropic.ts";
 import { ALL, box, CLIENT, FakeGoogle } from "./fixtures/fake-google.ts";
@@ -243,17 +245,24 @@ test("research accounts: an expired sign-in skips its sources only, and never fa
   try {
     await s.engine("claude");
     const a = await s.connect(["gmail"]);
-    const docs = await mkdtemp(path.join(os.tmpdir(), "llacer-docs-"));
-    await writeFile(path.join(docs, "Trip plan.docx"), "x");
-    await s.api("PATCH", "/research", { sources: { files: { folders: [docs] }, calendar: { on: true } } });
+    // A repository, not documents: those are read on Windows only.
+    const repos = await mkdtemp(path.join(os.tmpdir(), "llacer-repos-")), repo = path.join(repos, "hobby-bot");
+    const when = new Date(ago(2)).toISOString();
+    const who = { GIT_AUTHOR_NAME: "Maya Ortiz", GIT_AUTHOR_EMAIL: "maya@example.com", GIT_COMMITTER_NAME: "Maya Ortiz", GIT_COMMITTER_EMAIL: "maya@example.com", GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when };
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "--allow-empty", "-m", "fix typo"], { env: { ...process.env, ...who } });
+    const research = new Research(s.v), cfg = await research.sources();
+    cfg.git.author_patterns = ["Maya Ortiz"]; // not whoever runs the tests
+    await writeFile(path.join(research.dir, "sources.yaml"), YAML.stringify(cfg));
+    await s.api("PATCH", "/research", { sources: { git: { folders: [repos] }, calendar: { on: true } } });
     s.google.fail = () => 401;
     s.google.tokenError = "invalid_grant";
     const last = await s.run();
     assert.equal(last.stopped, undefined, "the run went on");
     assert.deepEqual([(await s.source("gmail")).problem, (await s.source("gmail")).account!.state], ["Google sign-in has expired.", "expired"]);
     assert.equal((await s.source("calendar")).problem, "Not allowed. Reconnect to allow it.");
-    assert.equal((await s.source("files")).problem, undefined);
-    assert.ok((await s.ledger("files")).length > 0, "the others were read");
+    assert.equal((await s.source("git")).problem, undefined);
+    assert.equal((await s.ledger("git")).length, 1, "the others were read");
     await s.run();
     assert.ok(!(await s.ledger("gmail")).some((l) => l.ref === "gmail:thread0001"), "the connector's fake thread never shows");
 

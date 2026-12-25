@@ -70,7 +70,7 @@ test("google: events: only what happened, in the user's own calendars, repeats o
   const event = (id: string, d: number, more: object = {}) => ({ id, summary: id, start: { dateTime: `2026-03-0${d}T23:30:00-05:00` }, end: { dateTime: `2026-03-0${d}T23:45:00-05:00` }, ...more });
   google.events = [
     event("dinner", 3, { summary: "Dinner https://example.com/j", location: "Pine Lake", description: `<p>Bring wine</p>${"long ".repeat(500)}`, attendees: [{ self: true, responseStatus: "needsAction" }, { displayName: "Theo Marsh" }, { email: "priya@example.com" }, { email: "room@example.com", resource: true }] }),
-    event("series_20260304", 4, { recurringEventId: "series" }), { id: "holiday", summary: "Off", start: { date: "2026-03-05" }, end: { date: "2026-03-06" } },
+    event("series_20260304", 4, { recurringEventId: "series" }), { id: "holiday", summary: "Off", start: { date: "2026-03-06" }, end: { date: "2026-03-07" } }, // later than the series in every time zone
     event("off", 3, { status: "cancelled" }), event("no", 3, { attendees: [{ self: true, responseStatus: "declined" }] }), event("born", 3, { eventType: "birthday" }), event("desk", 3, { eventType: "workingLocation" }),
     event("chess", 2, { calendar: "club" }), event("fair", 2, { calendar: "holidays" }), event("dinner", 3, { calendar: "club" }),
   ];
@@ -79,7 +79,7 @@ test("google: events: only what happened, in the user's own calendars, repeats o
   assert.deepEqual(all.map((f) => f.id), ["holiday", "series_20260304", "dinner", "chess"]);
   assert.deepEqual([all[1].ref, all[1].forms.includes("calendar:series:2026-03-04"), all[1].forms.includes("calendar:series:2026-03-05")], ["calendar:series_20260304:2026-03-04", true, true], "the series or the one, in either time zone");
   const { items } = await g.preview("calendar", all, { from: FROM, to: TO });
-  assert.deepEqual([items[0].date, items[0].all_day, items[1].repeats], ["2026-03-05", true, true]);
+  assert.deepEqual([items[0].date, items[0].all_day, items[1].repeats], ["2026-03-06", true, true]);
   const dinner = items[2] as any;
   assert.deepEqual([dinner.title, dinner.place, dinner.with, dinner.answer], ["Dinner (link left out)", "Pine Lake", ["Theo Marsh", "priya@example.com"], "not answered"]);
   assert.ok(dinner.description.startsWith("Bring wine") && dinner.description.length < 1_020);
