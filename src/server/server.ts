@@ -209,7 +209,7 @@ export interface LlacerServerOptions {
   /** Speech to text on this PC (voice.ts). */
   voice?: Voice;
   /** Research inside llacer (`llacer serve` starts its schedule): what this process can do for it. */
-  research?: Pick<ResearchRunnerOptions, "checkConnector" | "pickFolder" | "usage" | "lastSession" | "statePath" | "now">;
+  research?: Pick<ResearchRunnerOptions, "checkConnector" | "pickFolder" | "usage" | "lastSession" | "statePath" | "now" | "gitHost">;
   /** Accounts connected in llacer: tests replace the network, the clock and how sign-ins are sealed. */
   accounts?: Pick<AccountsOptions, "fetch" | "now" | "sleep" | "box" | "file">;
   /** `llacer serve --model`: it wins over Settings → AI, which then shows it as fixed. */
@@ -1551,6 +1551,21 @@ export class LlacerServer {
         return await view();
       }
       if (POST && p === "/api/research/pick-folder") return send(res, 200, { folder: await r.pickFolder() });
+      // GitHub accounts: the token comes in here, and never goes out again.
+      if (POST && p === "/api/research/git/accounts") {
+        await r.connectGit((await body(req))?.token);
+        return await view();
+      }
+      const git = /^\/api\/research\/git\/accounts\/([a-z0-9]{1,40})(\/token|\/repos)?$/.exec(p);
+      if (git) {
+        const [, id, part] = git;
+        if (part === "/repos" && req.method === "GET") return send(res, 200, await r.gitRepos(id));
+        if (part === "/token" && req.method === "PUT") await r.reconnectGit(id, (await body(req))?.token);
+        else if (!part && req.method === "PATCH") await r.chooseGit(id, (await body(req)) ?? {});
+        else if (!part && req.method === "DELETE") await r.disconnectGit(id);
+        else throw new HttpError(404, "Not found.");
+        return await view();
+      }
       const m = /^\/api\/research\/entries\/([0-9A-Z]{26})\/(keep|reject|undo|why)$/.exec(p);
       if (POST && m) {
         const { reason } = (await body(req)) ?? {};

@@ -89,7 +89,9 @@ export class ResearchBatch {
       const { unseen } = await this.research.seen(this.ledger, refs);
       if (!unseen.length) return { already: "These were reviewed before." };
       // A crash between saving an entry and noting its refs: the entry is there, so don't add it again.
-      const there = this.vault.allEntries(false).find((e) => e.meta.sources?.some((s) => unseen.includes(s.ref)));
+      // It may be there under another reference, from before a folder or an account was added.
+      const names = new Set(unseen.flatMap((ref) => [ref, ...(this.items?.get(ref)?.also ?? [])]));
+      const there = this.vault.allEntries(false).find((e) => e.meta.sources?.some((s) => names.has(s.ref)));
       if (there) {
         await this.record(unseen, "recorded", { entry_id: there.meta.id });
         return { already: "This is in the journal." };
@@ -130,7 +132,7 @@ export class ResearchBatch {
   }
 
   private async record(refs: string[], outcome: "recorded" | "skipped", more: { entry_id?: string; note?: string }): Promise<void> {
-    await this.research.record(this.runId, this.ledger, refs.map((ref) => ({ ref, outcome, ...more })));
+    await this.research.record(this.runId, this.ledger, refs.map((ref) => ({ ref, also: this.items?.get(ref)?.also, outcome, ...more })));
     for (const r of refs) this.handled.add(r);
   }
 

@@ -148,6 +148,8 @@ day's totals rest on them, so they come before everything else, and they don't n
      summary when there are many days.
      - Work repos (`work: true`) are **high-level only**: "Worked on <area> in
        <repo>". No code, numbers or customer names.
+     - `scan_local` reads folders only. Days that research inside llacer reviewed through a
+       GitHub account aren't offered again.
    - **Files**: record notable documents only (contracts, plans, important letters).
      Link the path; don't read or copy the contents unless needed to summarize, and
      never paste them.

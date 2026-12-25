@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, readdir, rmdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,9 @@ import type { LocalVault } from "../src/core/vault.ts";
 import type { Usage } from "../src/core/claude-usage.ts";
 import { ResearchBatch, noLinks } from "../src/server/research-mcp.ts";
 import { LlacerServer } from "../src/server/server.ts";
-import type { ResearchView } from "../src/shared/api.ts";
+import type { ResearchSource, ResearchView } from "../src/shared/api.ts";
+import { walk } from "../src/core/util.ts";
+import { FakeGitHub, fakeToken, sha } from "./fixtures/fake-github.ts";
 
 const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url));
 const PASSPHRASE = "correct horse battery";
@@ -49,7 +51,7 @@ async function repo(subjects: string[]): Promise<string> {
   return root;
 }
 
-interface Opts { data?: string; vault?: LocalVault; usage?: () => Promise<Usage | null>; now?: () => number; lastSession?: () => number | null; worker?: boolean; checkConnector?: boolean }
+interface Opts { github?: FakeGitHub; log?: (line: string) => void; data?: string; vault?: LocalVault; usage?: () => Promise<Usage | null>; now?: () => number; lastSession?: () => number | null; worker?: boolean; checkConnector?: boolean }
 
 async function setup(opts: Opts = {}) {
   const data = process.env.LLACER_DATA = opts.data ?? await mkdtemp(path.join(os.tmpdir(), "llacer-data-"));
@@ -69,8 +71,8 @@ async function setup(opts: Opts = {}) {
   }
   const engine: ClaudeCodeEngine = new ClaudeCodeEngine({ claude: [process.execPath, FAKE_CLAUDE], onClose: (c) => worker?.conversationClosed(c) });
   const server = new LlacerServer(v, {
-    webRoot: path.join(data, "no-web"),
-    research: { usage: opts.usage ?? (async () => FREE), lastSession: opts.lastSession ?? (() => null), now: opts.now, checkConnector: (id) => engine.checkConnector(id) },
+    webRoot: path.join(data, "no-web"), ...(opts.log ? { log: opts.log } : {}),
+    research: { gitHost: (t) => (opts.github ? opts.github.host(t) : assert.fail("nothing here may ask GitHub")), usage: opts.usage ?? (async () => FREE), lastSession: opts.lastSession ?? (() => null), now: opts.now, checkConnector: (id) => engine.checkConnector(id) },
   });
   await server.start(0);
   let worker: Worker | undefined;
@@ -348,6 +350,177 @@ test("research: Gmail in windows through the connector, and skipped when its too
     for (const k of ["FAKE_CONNECTORS", "FAKE_ARGV_LOG", "FAKE_EXTRA_TOOL", "ANTHROPIC_API_KEY"]) delete process.env[k];
     await s.close();
   }
+});
+
+/** GitHub with one repository of Maya's, a commit a day, and one of her employer's. */
+async function github(token: string) {
+  const gh = await new FakeGitHub().start();
+  const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+  gh.tokens.set(token, { login: "maya-ortiz" });
+  gh.repos = [
+    { id: 1, owner: "maya-ortiz", name: "robot-arm", commits: [{ sha: sha(1), date: ago(3), message: "Gripper works, sure 95" }, { sha: sha(2), date: ago(2), message: "fix typo" }] },
+    { id: 2, owner: "northwind-labs", name: "billing-api", private: true, commits: [{ sha: sha(3), date: ago(4), message: "Employer's, sure 95" }] },
+  ];
+  return gh;
+}
+const gitOf = async (s: Awaited<ReturnType<typeof setup>>) => (await s.view()).sources.find((x) => x.id === "git")! as ResearchSource;
+/** Run now, until it's over. */
+async function runAll(s: Awaited<ReturnType<typeof setup>>) {
+  const r = await s.api("POST", "/research/run");
+  assert.equal(r.status, 200, r.data?.error);
+  await until("the run ends", async () => { const v = await s.view(); return !v.run && v.state === "idle"; });
+}
+
+test("research: through a GitHub account, with no folder, and its token stays where it is", async () => {
+  const token = fakeToken("SECRET"), next = fakeToken("SECRET");
+  const gh = await github(token);
+  const log = path.join(await mkdtemp(path.join(os.tmpdir(), "llacer-argv-")), "argv.jsonl");
+  process.env.FAKE_ARGV_LOG = log;
+  const said: string[] = [];
+  const s = await setup({ github: gh, log: (line) => said.push(line) });
+  const answers: unknown[] = [];
+  const api: typeof s.api = async (...a) => { const r = await s.api(...a); answers.push(r); return r; };
+  try {
+    assert.deepEqual([(await gitOf(s)).accounts, (await gitOf(s)).sealed, (await gitOf(s)).on], [[], false, false]);
+    assert.equal((await api("POST", "/research/git/accounts", { token: "ghp_SECRETSECRETSECRET" })).status, 400);
+    assert.equal((await api("POST", "/research/git/accounts", {})).status, 400);
+    assert.deepEqual([gh.asked, (await gitOf(s)).accounts], [[], []]);
+    const r = await api("POST", "/research/git/accounts", { token });
+    assert.equal(r.status, 200, r.data.error);
+    const git = r.data.sources.find((x: any) => x.id === "git");
+    assert.deepEqual([git.on, git.folders, git.accounts[0].login, git.accounts[0].read, git.accounts[0].left_out], [true, [], "maya-ortiz", 1, 1]);
+    const id = git.accounts[0].id;
+
+    await runAll(s);
+    let v = await s.view();
+    answers.push(v);
+    assert.deepEqual([v.last!.stopped, v.last!.skipped, v.added.map((f) => [f.title, f.from])], [undefined, 1, [["Gripper works, sure 95", "1 day of commits"]]]);
+    assert.ok(!gh.asked.some((a) => a.includes("billing-api")));
+    assert.equal(gh.asked.filter((a) => a.includes("robot-arm/commits")).length, 1, "asked for once: the scans read the cache");
+    const entry = s.v.allEntries(false).find((e) => e.meta.author === "agent")!;
+    assert.match(entry.meta.sources![0].ref, /^git:github\.com\/maya-ortiz\/robot-arm:\d{4}-\d\d-\d\d$/);
+    assert.equal(entry.meta.sources!.length, 1, "one reference is enough in the entry");
+
+    // The employer's, high-level: Claude is told so.
+    const repos = (await api("GET", `/research/git/accounts/${id}/repos`)).data;
+    assert.deepEqual(repos.owners.map((o: any) => [o.owner, o.choice]), [["maya-ortiz", "include"], ["northwind-labs", "off"]]);
+    assert.equal((await api("PATCH", `/research/git/accounts/${id}`, { owners: { "northwind-labs": "everything" } })).status, 400);
+    assert.equal((await api("PATCH", `/research/git/accounts/${id}`, { owners: { "northwind-labs": "high" } })).status, 200);
+    let told = "";
+    const add = s.server.jobs.add.bind(s.server.jobs);
+    (s.server.jobs as any).add = (job: any, lane: any) => { told += job.text; return add(job, lane); };
+    await runAll(s);
+    assert.match(told, /Employer's[\s\S]*high level only/);
+    assert.doesNotMatch(told, /"also"/);
+    assert.equal((await s.view()).added_total, 2);
+
+    // The token stops working: a failure of each kind, then a new one.
+    gh.faults = [{ path: /./, status: 500 }];
+    await runAll(s);
+    assert.deepEqual([(await gitOf(s)).partly, (await gitOf(s)).problem], [true, "Couldn't reach GitHub. What was read before is still used."]);
+    gh.faults = [];
+    gh.tokens.clear();
+    await runAll(s);
+    assert.match((await gitOf(s)).problem!, /^GitHub sign-in for maya-ortiz has expired\./);
+    answers.push(await s.view());
+    assert.equal((await api("PUT", `/research/git/accounts/${id}/token`, { token: next })).status, 400);
+    gh.tokens.set(next, { login: "maya-ortiz" });
+    assert.equal((await api("PUT", `/research/git/accounts/${id}/token`, { token: next })).status, 200);
+    assert.equal((await gitOf(s)).problem, undefined);
+    await runAll(s);
+
+    // Nowhere but in its own file.
+    assert.deepEqual([...gh.auth].filter((t) => t !== token && t !== next), []);
+    assert.doesNotMatch(JSON.stringify(answers) + said.join("\n") + told + await readFile(log, "utf8"), /SECRET/);
+    const files = [...await everyFile(s.data), ...await everyFile(s.v.root)];
+    const holding = [];
+    for (const f of files) if ((await readFile(f)).includes("SECRET")) holding.push(path.relative(s.data, f));
+    assert.deepEqual(holding, [path.join("credentials", `github-${id}`)]);
+
+    assert.equal((await api("DELETE", `/research/git/accounts/${id}`)).status, 200);
+    assert.deepEqual([(await gitOf(s)).on, (await gitOf(s)).accounts], [false, []], "nothing is left to read, so git is off");
+    assert.equal((await api("DELETE", `/research/git/accounts/${id}`)).status, 404);
+    assert.equal((await api("GET", "/research/git/accounts")).status, 404);
+    assert.equal(s.v.allEntries(false).filter((e) => e.meta.author === "agent").length, 2, "what it added stays");
+    assert.equal((await walk(path.join(s.data, "research-git"), () => true)).length, 0);
+    assert.equal((await gitOf(s)).reviewed, 3);
+  } finally {
+    delete process.env.FAKE_ARGV_LOG;
+    await s.close();
+    await gh.stop();
+  }
+});
+
+/** Every file under a folder, hidden ones too. */
+async function everyFile(dir: string): Promise<string[]> {
+  return (await readdir(dir, { withFileTypes: true, recursive: true })).filter((d) => d.isFile()).map((d) => path.join(d.parentPath, d.name));
+}
+
+test("research: folders and an account together, one of them missing, and llacer's own repository", async () => {
+  const token = fakeToken("SECRET");
+  const gh = await github(token);
+  const s = await setup({ github: gh, worker: true });
+  try {
+    // The vault is backed up to a repository the account lists.
+    execFileSync("git", ["init", "-q", s.v.root]);
+    execFileSync("git", ["-C", s.v.root, "remote", "add", "origin", "git@github.com:maya-ortiz/my-vault.git"]);
+    gh.repos.push({ id: 3, owner: "maya-ortiz", name: "my-vault", commits: [{ sha: sha(9), date: new Date(Date.now() - DAY).toISOString(), message: "Journal, sure 99" }] });
+    const root = await repo(["Local work, sure 90"]);
+    const gone = await mkdtemp(path.join(os.tmpdir(), "llacer-gone-"));
+    await s.api("PATCH", "/research", { sources: { git: { folders: [root, gone] } } });
+    await s.api("POST", "/research/git/accounts", { token });
+    await rmdir(gone);
+    await runAll(s);
+    const v = await s.view();
+    assert.deepEqual(v.added.map((f) => f.title).sort(), ["Gripper works, sure 95", "Local work, sure 90"]);
+    const git = await gitOf(s);
+    assert.deepEqual([git.partly, git.problem], [true, `This folder isn't there now: ${gone}. The rest was read.`]);
+    const ledger = await readFile(path.join(s.v.root, ".llacer", "research", "ledger", "git.jsonl"), "utf8");
+    assert.match(ledger, /my-vault.*llacer's own files/);
+
+    // Off only when neither is left.
+    const on = async (folders: string[]) => (await s.api("PATCH", "/research", { sources: { git: { folders } } })).data.sources.find((x: any) => x.id === "git");
+    let now = await on([]);
+    assert.deepEqual([now.on, now.problem], [true, undefined]);
+    await on([root]);
+    assert.equal((await s.api("DELETE", `/research/git/accounts/${git.accounts![0].id}`)).data.sources.find((x: any) => x.id === "git").on, true);
+    now = await on([]);
+    assert.equal(now.on, false);
+    // A missing folder with nothing beside it is an error, as it was.
+    const alone = await mkdtemp(path.join(os.tmpdir(), "llacer-gone-"));
+    await on([alone]);
+    await rmdir(alone);
+    await runAll(s);
+    assert.deepEqual([(await gitOf(s)).partly, (await gitOf(s)).problem], [undefined, `This folder isn't there now: ${alone}`]);
+  } finally { await s.close(); await gh.stop(); }
+});
+
+test("research: pause and stop while the account is being read", async () => {
+  const token = fakeToken("SECRET");
+  const gh = await github(token);
+  const s = await setup({ github: gh });
+  try {
+    await s.api("POST", "/research/git/accounts", { token });
+    const lock = () => new Research(s.v).lock();
+    const reading = async () => {
+      gh.asked = [];
+      await until("it asks for commits", () => gh.asked.some((a) => a.includes("/commits")));
+    };
+    gh.faults = [{ path: /robot-arm\/commits/, status: 0, hang: true }];
+    await s.api("POST", "/research/run");
+    await reading();
+    assert.equal((await lock())!.owner, "app");
+    assert.equal((await s.view()).now, "Reading your repositories");
+    assert.equal((await s.api("POST", "/research/pause")).data.state, "paused");
+    assert.equal(await lock(), null);
+    void s.api("POST", "/research/resume");
+    await reading();
+    const r = await s.api("POST", "/research/stop");
+    assert.deepEqual([r.data.last.stopped, r.data.last.failed, r.data.state], ["you stopped it", undefined, "idle"]);
+    gh.faults = [];
+    await runAll(s);
+    assert.equal((await s.view()).added_total, 1);
+  } finally { await s.close(); await gh.stop(); }
 });
 
 test("research: taking an entry out of the journal, and back, reaches the log", async () => {

@@ -99,9 +99,11 @@ Not encrypted, by design:
   - `voice/`, if you set voice up: the whisper.cpp program and the models you downloaded;
   - `server.json`, with the local worker's token;
   - Converse's history (`conversations-<hash of the vault path>/`; private conversations encrypted);
-  - `research.json`: research's sources, folders and schedule, and its last run's counts (never of private finds);
+  - `research.json`: research's sources, folders, GitHub accounts (without their tokens) and schedule, and its last run's counts (never of private finds);
     `research-photos.json`: dates and places of the photos in the folders you added;
-  - `accounts.json`: the accounts you connected (above). Access tokens are kept in memory only.
+    `research-git/`: the repositories your GitHub accounts list, and your commits' dates and first lines;
+  - `credentials/`: the GitHub tokens (not encrypted, on Windows either; see *Research*);
+  - `accounts.json`: the Google accounts you connected (above). Access tokens are kept in memory only.
 - Logs (stdout, `unlock.log`) hold audit events: what happened, when, from where, and which
   passkey. They never hold request paths, vault content, passphrases, cookies or tokens.
 
@@ -138,7 +140,9 @@ entries to your default vault. Everything is off until then.
 - **What it reads.** Only the folders you add: your commits' dates and messages, photos' dates and
   places, documents' names and dates (it doesn't open them), and contact exports. Gmail, Google
   Calendar and Google Contacts, if you connect a Google account. Without one, Gmail and Google Calendar, if
-  you turn them on, through the connectors of your signed-in Claude account. Never both for one source.
+  you turn them on, through the connectors of your signed-in Claude account. Never both for one source. And the
+  GitHub accounts you connect: the dates and first message lines of your own commits, on each repository's
+  default branch. Repositories that aren't yours are left out until you choose them.
 - **Where that goes.** To Anthropic, to be summarized, like what you write in a chat (contacts don't: llacer
   imports them itself). Nowhere else: a research job has no web, files or shell, and nothing that
   can send.
@@ -161,10 +165,20 @@ entries to your default vault. Everything is off until then.
   `get_event` and `search_events` for Calendar. A job that starts with any other tool is stopped. If a
   connector's tools change, that source is skipped until an update of llacer has checked them. These
   calls go from Claude Code to Google, not through llacer, so llacer relies on Claude Code to keep to that list.
+- **A GitHub token goes to `https://api.github.com` only**, from llacer's server, and never to Claude, a log, an
+  error message or the web app. llacer only sends `GET`, and only asks who you are, which repositories the token
+  reaches, and for lists of your commits; a redirect to anywhere else isn't followed (`src/core/git-hosts.ts`).
+  - llacer takes fine-grained tokens only, because GitHub itself can keep those read-only. It **can't check** what a token
+    may do, so give it *Contents: Read-only* and nothing else.
+  - *Contents: Read-only* includes the code. llacer doesn't ask for it, but whoever gets hold of the token could.
+  - Disconnecting deletes the token and what was read with it from this PC. Delete the token at GitHub too: llacer can't.
 - **Private and sensitive finds always wait for you**, however sure research is. Private ones are encrypted, and
   while the vault is locked nothing says whether there are any.
 - **Not encrypted**, in the vault's `.llacer/research/`: which items were reviewed (email and event ids,
-  file paths) with a short note, your answers, and the rules it learned. A private find leaves only ids there.
+  file paths, repositories' names) with a short note, your answers, and the rules it learned. A private find leaves only ids there.
+- **Not encrypted either**, in the app folder, in files only your user account may read (where the system has such permissions):
+  `credentials/`, the GitHub tokens, like the saved API key; and `research-git/`, the dates and first lines of your commits, those
+  in private repositories included. Someone who can read your files can read these.
 - To leave room in your Claude limits, llacer asks Anthropic's usage page how much is used, with
   Claude Code's own sign-in. That token goes to `api.anthropic.com` only and is never stored or logged.
 
@@ -213,7 +227,8 @@ passed to Claude Code. Research sends what the sources you turned on give (above
 - **Google, if you connect an account.** It sees that your own registered app reads your email, calendar and
   contacts, when, and from which IP address. It isn't told what llacer makes of them.
 - **GitHub.** The installed desktop app asks it once a day for the latest release (Settings → About
-  and updates turns that off). Nothing about you or your vaults is sent.
+  and updates turns that off). Nothing about you or your vaults is sent with that. If you connect a GitHub account for
+  research, GitHub also sees llacer list your repositories and your commits with your token, from your IP address, each time research runs.
 - **A proxy or tunnel that ends TLS** (Cloudflare Tunnel, a cloud ingress) sees everything that
   passes through it, including the passphrase during a remote unlock. The VPN setup in
   [docs/remote-access.md](docs/remote-access.md) avoids that.

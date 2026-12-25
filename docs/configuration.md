@@ -261,13 +261,19 @@ has its own:
   API settings. Also research's own model and effort, and whether it may use API credits while Claude Code
   isn't available: on this PC only, in the app folder's `research.json`, for each vault.
 - **Research**: the Google account it reads ([connecting it](setup.md#optional-connect-google)), what it reads (folders
-  on this PC, Gmail, Google Calendar, Google Contacts), when it runs (every night at a time you
+  on this PC, GitHub accounts, Gmail, Google Calendar, Google Contacts), when it runs (every night at a time you
   pick, hourly while idle, or only when you start it: the default), and how sure it must be to add something
   without asking. Its model, effort and use of API credits are in **AI**. On this PC only. Sources and schedule are in the app
   folder's `research.json`, for each vault; how sure is in the vault's `.llacer/research/review.json`. Research inside
   llacer doesn't scan the folders in the vault's `sources.yaml`; that file still says whose commits count
   (`git.author_patterns`) and which folders are work.
-- **Connected accounts** are in `accounts.json` in the app folder, for this PC and not per vault. The sign-ins in it are encrypted for your
+  - **GitHub accounts** ([how to connect one](setup.md#optional-github-for-research)), for each owner and for single
+    repositories: *Include*, *High-level only* (summaries say what you worked on, without details; Claude still gets the
+    commit messages) or *Leave out*. Your own repositories are included and others left out until you choose; a new repository
+    follows its owner's choice. With a folder too, the stricter of the two counts, and *Leave out* covers the folder.
+    Accounts and choices are in `research.json`, each token in a file in the app folder's `credentials/`, and the commits' dates and
+    first lines in `research-git/` (safe to delete; it's read again).
+- **Connected Google accounts** are in `accounts.json` in the app folder, for this PC and not per vault. The sign-ins in it are encrypted for your
   Windows account, so on another PC, or as another user, you connect again. On macOS and Linux they aren't encrypted; the file is readable by your
   user account only. Which accounts a vault's research reads is in `research.json`.
 - The **API key** saved there goes in its own file, `anthropic-key` in the app folder.

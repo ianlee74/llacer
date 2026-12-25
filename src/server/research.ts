@@ -17,6 +17,9 @@
 // schedule belong to this computer: they're in the app folder's research.json, by vault. The
 // vault's own sources.yaml only says how to read a source, never which folders: its defaults cover
 // a whole home folder, and nobody agreed to that here.
+//
+// Git is read from folders, from GitHub accounts (git-accounts.ts), or both: the accounts are brought
+// up to date once a run, before the first look at git, and the scan puts the two together.
 import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import os from "node:os";
@@ -39,10 +42,14 @@ import { batchMessage, researchPrompt, windowMessage } from "../agent/research-p
 import { CLAUDE_EFFORTS } from "../agent/claude-code.ts";
 import {
   ACCOUNT_SOURCES, CONNECTOR_IDS, RESEARCH_SCHEDULES, RESEARCH_SOURCES,
-  type AccountSourceId, type ConnectorId, type ResearchFinding, type ResearchRunSummary, type ResearchSchedule, type ResearchSource, type ResearchSourceId, type ResearchView,
+  type AccountSourceId, type ConnectorId, type ResearchFinding, type ResearchGitChoices, type ResearchGitRepos, type ResearchRunSummary, type ResearchSchedule, type ResearchSource, type ResearchSourceId, type ResearchView,
 } from "../shared/api.ts";
+import { CREDENTIALS_SEALED } from "../core/credentials.ts";
+import { type GitHost } from "../core/git-hosts.ts";
+import { remoteOf } from "../core/git-remotes.ts";
 import type { Accounts } from "./account-signin.ts";
 import { entryFacts } from "./entry-facts.ts";
+import { GitAccountError, GitAccounts, type GitConnection, type Store } from "./git-accounts.ts";
 import type { Found, GoogleReader } from "./google.ts";
 import type { JobQueue } from "./jobs.ts";
 import { logger, type Log } from "./log.ts";
@@ -94,7 +101,8 @@ interface Saved {
   model?: string;
   effort?: string;
   use_api?: boolean;
-  sources?: Partial<Record<ResearchSourceId, { on?: boolean; folders?: string[] }>>;
+  /** `accounts`: git only. Their tokens are in files of their own (core/credentials.ts). */
+  sources?: Partial<Record<ResearchSourceId, { on?: boolean; folders?: string[]; accounts?: GitConnection[] }>>;
   paused?: boolean;
   /** Going, paused, or cut off (llacer stopped). */
   run?: SavedRun;
@@ -102,6 +110,8 @@ interface Saved {
   /** The date of the last nightly run. */
   night?: string;
   problems?: Partial<Record<ResearchSourceId, string>>;
+  /** Git: what of it couldn't be read, while the rest was. */
+  partly?: string;
 }
 
 export class ResearchError extends Error {
@@ -140,6 +150,8 @@ export interface ResearchRunnerOptions {
   /** When Claude Code was last used on this PC, outside llacer (ms). */
   lastSession?: () => number | null;
   statePath?: string;
+  /** Tests: a stand-in for GitHub. */
+  gitHost?: (token: string) => GitHost;
   intervalMs?: number;
   now?: () => number;
   log?: Log;
@@ -164,10 +176,16 @@ export class ResearchRunner {
   private counter = 0;
   /** Titles of what was rejected since the start, for a reason given afterwards. */
   private rejected = new Map<string, string>();
+  readonly git: GitAccounts;
+  /** Stops requests to GitHub with the run. */
+  private abort = new AbortController();
+  /** The run whose accounts are up to date, and what was wrong with them. */
+  private synced: { run: string; problems: string[] } | null = null;
 
   constructor(o: ResearchRunnerOptions) {
     this.o = o;
     this.log = o.log ?? logger("research");
+    this.git = new GitAccounts({ dir: () => path.join(path.dirname(this.file), "research-git"), host: o.gitHost, now: () => this.now() });
   }
 
   // --- The vault and what's saved about it ---------------------------------------------------
@@ -221,6 +239,23 @@ export class ResearchRunner {
     });
     this.changes = run.catch(() => {});
     return run;
+  }
+
+  /** A vault's connected accounts. */
+  private accounts(vault: LocalVault): Store {
+    return {
+      read: async () => (await this.saved(vault)).sources?.git?.accounts ?? [],
+      edit: (change) => this.change((s) => {
+        const git = (s.sources ??= {}).git ??= {};
+        const before = git.accounts?.length ?? 0;
+        git.accounts ??= [];
+        git.accounts = change(git.accounts) ?? git.accounts;
+        // Connecting one turns git on, and taking out the last turns it off when there's no folder either.
+        if (git.accounts.length > before) git.on = true;
+        else if (before && !git.accounts.length && !git.folders?.length) git.on = false;
+        if (git.accounts.length < before) delete s.partly;
+      }, vault),
+    };
   }
 
   // --- Starting and stopping ------------------------------------------------------------------
@@ -287,7 +322,7 @@ export class ResearchRunner {
   }
 
   private sourcesOn(s: Saved): ResearchSourceId[] {
-    return RESEARCH_SOURCES.filter((id) => s.sources?.[id]?.on && (isAccountSource(id) || s.sources[id]!.folders?.length));
+    return RESEARCH_SOURCES.filter((id) => s.sources?.[id]?.on && (isAccountSource(id) || s.sources[id]!.folders?.length || s.sources[id]!.accounts?.length));
   }
 
   // --- Connected accounts -----------------------------------------------------------------------
@@ -367,24 +402,27 @@ export class ResearchRunner {
     const vault = this.vault;
     const { run_id, started } = await this.research.begin({ mode: "unattended", owner: "app" });
     const run: SavedRun = { id: run_id, started, asked, jobs: 0, added: 0, asked_about: 0, skipped: 0, phase: {} };
-    await this.change((s) => { s.run = run; s.problems = {}; if (night) s.night = night; }, vault);
+    await this.change((s) => { s.run = run; s.problems = {}; delete s.partly; if (night) s.night = night; }, vault);
     this.launch(run);
   }
 
   private launch(run: SavedRun): void {
     if (this.going || this.stopped) return;
     this.halt = null;
+    this.abort = new AbortController();
+    this.synced = null;
     this.waitingFor = undefined;
     const vault = this.vault, research = this.research;
     this.going = this.go(run, vault, research)
       .catch((err) => this.log(`llacer: research stopped (${err.message}).`, { level: "warn" }))
-      .finally(() => { this.going = this.current = this.scanning = null; this.progress = undefined; });
+      .finally(() => { this.git.rest(); this.going = this.current = this.scanning = null; this.progress = undefined; });
   }
 
   /** Stops the job in hand, and the run with it. */
   private end(how: { keep: boolean; why?: string }): void {
     if (!this.going) return;
     this.halt = how;
+    this.abort.abort();
     if (this.current) this.o.jobs.cancel(this.current);
   }
 
@@ -519,9 +557,11 @@ export class ResearchRunner {
       return isConnector(id) ? this.accountWindow(id, account, phase, run, vault, research, s) : this.accountContacts(account, run, vault, research);
     }
     const direction = phase as "forward" | "backfill";
+    if (id === "git" && !await this.sync(run, vault, s)) return phase;
     await research.startCursor(id);
     const config = await this.config(id, s, research);
-    const scan = await research.scan(id, { direction, budget: BATCH, config, photoCache: path.join(path.dirname(this.file), "research-photos.json") }) as {
+    const accountRepos = id === "git" && s.sources?.git?.accounts?.length ? await this.git.forScan(this.accounts(vault)) : undefined;
+    const scan = await research.scan(id, { direction, budget: BATCH, config, accountRepos, photoCache: path.join(path.dirname(this.file), "research-photos.json") }) as {
       candidates: Candidate[]; indexing?: { remaining?: number; total?: number; busy?: boolean }; done?: boolean; truncated?: boolean; remaining?: number; already_reviewed?: number;
       checkpoint_after_recording?: { forward?: string; backfill?: string }; advice?: string;
     };
@@ -530,9 +570,10 @@ export class ResearchRunner {
       if (scan.indexing?.busy) throw new Error("Another part of llacer is indexing photos. It's tried again next time.");
       return phase;
     }
-    const items = scan.candidates.filter((c) => !this.isLlacers(c, vault));
+    const remotes = id === "git" ? await this.ownRemotes(vault) : [];
+    const items = scan.candidates.filter((c) => !this.isLlacers(c, vault, remotes));
     const own = scan.candidates.filter((c) => !items.includes(c));
-    if (own.length) await research.record(run.id, id, own.map((c) => ({ ref: c.ref, outcome: "skipped", note: "llacer's own files" })));
+    if (own.length) await research.record(run.id, id, own.map((c) => ({ ref: c.ref, also: c.also, outcome: "skipped", note: "llacer's own files" })));
     if (items.length) {
       const total = (scan.already_reviewed ?? 0) + scan.candidates.length + (scan.remaining ?? 0);
       this.progress = { done: scan.already_reviewed ?? 0, total, unit: UNITS[id] };
@@ -544,9 +585,43 @@ export class ResearchRunner {
   }
 
   /** The vault and the app folder may be under a folder the user added; they're not the user's documents. */
-  private isLlacers(c: Candidate, vault: LocalVault): boolean {
+  private isLlacers(c: Candidate, vault: LocalVault, remotes: string[]): boolean {
     const at = c.path ?? c.folder;
-    return typeof at === "string" && [vault.root, appDataDir()].some((dir) => within(at, dir));
+    if (typeof at === "string" && [vault.root, appDataDir()].some((dir) => within(at, dir))) return true;
+    return remotes.some((name) => [c.ref, ...(c.also ?? [])].some((ref) => ref.startsWith(`git:${name}:`)));
+  }
+
+  /** Where the vault and the app folder are backed up to on GitHub, if they are: an account lists that repository too. */
+  private async ownRemotes(vault: LocalVault): Promise<string[]> {
+    const all = await Promise.all([vault.root, appDataDir()].map((dir) => remoteOf(dir)));
+    return all.flatMap((r) => r.name ?? r.alias ?? []);
+  }
+
+  /**
+   * Brings the GitHub accounts up to date, once a run and some repositories at a time: false when
+   * there's more to do. Then says what of git can't be read, if anything.
+   */
+  private async sync(run: SavedRun, vault: LocalVault, s: Saved): Promise<boolean> {
+    if (this.synced?.run !== run.id) {
+      let problems: string[] = [];
+      if (s.sources?.git?.accounts?.length) {
+        const progress = (done: number, total: number) => { this.progress = { done, total, unit: "repositories checked" }; };
+        const at = await this.git.sync(this.accounts(vault), run.id, { signal: this.abort.signal, onProgress: progress })
+          .catch((err) => { throw this.halted() ? new StopRun("stopped") : err; });
+        if (!at.finished) { progress(at.done, at.total); return false; }
+        problems = at.problems;
+      }
+      this.synced = { run: run.id, problems };
+      this.progress = undefined;
+    }
+    const { folders = [], accounts = [] } = s.sources?.git ?? {};
+    const missing = folders.filter((f) => !existsSync(f));
+    const partly = [
+      ...this.synced.problems,
+      ...(missing.length && (missing.length < folders.length || accounts.length) ? [`${missing.length === 1 ? "This folder isn't" : "These folders aren't"} there now: ${missing.join(", ")}. The rest was read.`] : []),
+    ].join(" ") || undefined;
+    if (partly !== s.partly) await this.change((x) => { x.partly = partly; }, vault);
+    return true;
   }
 
   /** How to read a source: the vault's own settings for it, but only the folders added in Settings. */
@@ -556,7 +631,8 @@ export class ResearchRunner {
     // Folders to pass over (AppData, node_modules…) inside what was added, not above it: adding one is asking for it.
     const passOver = (names: string[] | undefined, roots: string[]) => (names ?? []).filter((n) => !roots.some((r) => path.resolve(r).split(path.sep).includes(n)));
     const missing = only(id).filter((f) => !existsSync(f));
-    if (missing.length) throw new Error(`This folder isn't there now: ${missing[0]}`); // a drive that's unplugged isn't an empty one
+    const others = id === "git" && (missing.length < only(id).length || !!s.sources?.git?.accounts?.length); // sync() says which is missing
+    if (missing.length && !others) throw new Error(`This folder isn't there now: ${missing[0]}`); // a drive that's unplugged isn't an empty one
     return {
       ...cfg,
       git: { ...cfg.git, roots: only("git") },
@@ -810,9 +886,12 @@ export class ResearchRunner {
       Object.assign(s, next);
       for (const [id, v] of Object.entries(sources) as [ResearchSourceId, { on?: boolean; folders?: string[] }][]) {
         const src = (s.sources ??= {})[id] = { ...s.sources?.[id], ...v };
-        // The first folder turns a source on, and taking the last one out turns it off.
-        if (v.folders && v.on === undefined) src.on = v.folders.length > 0;
-        if (!src.on || v.folders) delete s.problems?.[id];
+        // The first folder turns a source on, and taking the last one out turns it off, unless git still has an account.
+        if (v.folders && v.on === undefined && (v.folders.length || !src.accounts?.length)) src.on = v.folders.length > 0;
+        if (!src.on || v.folders) {
+          delete s.problems?.[id];
+          if (id === "git") delete s.partly;
+        }
       }
     }, vault);
     // Turned on: look right away whether it can be read, so Settings can say so.
@@ -842,6 +921,34 @@ export class ResearchRunner {
     if (!st || !(st.isDirectory() || (id === "contacts" && /\.vcf$/i.test(at)))) throw bad(`There's no folder ${at}.`);
     if ([vault.root, appDataDir()].some((dir) => within(at, dir) || within(real!, dir))) throw bad("That's one of llacer's own folders.");
     return at;
+  }
+
+  // --- GitHub accounts ----------------------------------------------------------------------------
+  /** Does something with the default vault's accounts; their refusals are the user's to read. */
+  private async withAccounts<T>(work: (git: GitAccounts, store: Store) => Promise<T>): Promise<T> {
+    const no = this.unavailable();
+    if (no) throw new ResearchError(409, no);
+    try {
+      return await work(this.git, this.accounts(this.vault));
+    } catch (err) {
+      throw err instanceof GitAccountError ? new ResearchError(err.status, err.message) : err;
+    }
+  }
+
+  connectGit(token: unknown): Promise<void> { return this.withAccounts((git, store) => git.connect(store, token)); }
+  reconnectGit(id: string, token: unknown): Promise<void> { return this.withAccounts((git, store) => git.reconnect(store, id, token)); }
+  disconnectGit(id: string): Promise<void> { return this.withAccounts((git, store) => git.disconnect(store, id)); }
+  chooseGit(id: string, choices: ResearchGitChoices): Promise<void> { return this.withAccounts((git, store) => git.choose(store, id, choices)); }
+  gitRepos(id: string): Promise<ResearchGitRepos> { return this.withAccounts((git, store) => git.repos(store, id)); }
+
+  /** What the view says of git beyond the other sources. */
+  private async gitView(s: Saved): Promise<Pick<ResearchSource, "accounts" | "sealed" | "partly" | "problem">> {
+    const all = s.sources?.git?.accounts ?? [];
+    const base = { accounts: await this.git.view(all), sealed: CREDENTIALS_SEALED };
+    if (!s.sources?.git?.on || s.problems?.git) return base;
+    const expired = await Promise.all(all.filter((c) => c.expired).map(async (c) => `GitHub sign-in for ${await this.git.nameOf(c, all)} has expired. Research uses only what it read before until you reconnect.`));
+    const problem = [...expired, ...(s.partly ? [s.partly] : [])].join(" ");
+    return { ...base, ...(problem ? { problem, partly: true as const } : {}) };
   }
 
   async pickFolder(): Promise<string | null> {
@@ -914,6 +1021,7 @@ export class ResearchRunner {
     const byItself = metas.filter((m) => m.research_run && m.review === "approved" && !kept.has(m.id)).sort(newest);
     const added = byItself.filter((m) => Date.parse(m.created) > Date.parse(byItself[0].created) - DAY_MS);
     const engine = this.o.jobs.engine;
+    const git = await this.gitView(s);
     const accounts = new Map<ResearchSourceId, Account | undefined>();
     for (const id of ACCOUNT_SOURCES) accounts.set(id, await this.o.accounts?.forSource(id));
     return {
@@ -942,6 +1050,7 @@ export class ResearchRunner {
           reviewed: status.reviewed_items[ledger] ?? 0,
           ...(status.reviewed_items[ledger] ? { last: c?.updated, reached: c?.backfill?.slice(0, 10) } : {}),
           ...(c?.backfill_done ? { finished: true as const } : {}),
+          ...(id === "git" ? git : {}),
         };
       }),
     };

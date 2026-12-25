@@ -222,6 +222,10 @@ test("Settings and About: another device reads them, and changes nothing", async
     for (const [method, p] of [["GET", "/api/startup"], ["PATCH", "/api/startup"], ["GET", "/api/passkeys"]]) {
       assert.equal((await t.remote(p, { method, cookie, body: method === "PATCH" ? { on: true } : undefined })).status, 404, `${method} ${p}`);
     }
+    // Research and its GitHub accounts: nothing at all.
+    for (const [method, p] of [["GET", "/api/research"], ["POST", "/api/research/git/accounts"], ["GET", "/api/research/git/accounts/a1/repos"], ["PUT", "/api/research/git/accounts/a1/token"], ["PATCH", "/api/research/git/accounts/a1"], ["DELETE", "/api/research/git/accounts/a1"]]) {
+      assert.equal((await t.remote(p, { method, cookie, body: method === "GET" || method === "DELETE" ? undefined : { token: "github_pat_x" } })).status, 404, `${method} ${p}`);
+    }
     for (const p of ["/api/about/check", "/api/about/install"]) assert.equal((await t.remote(p, { body: {}, cookie })).status, 404);
   } finally {
     await t.close();
