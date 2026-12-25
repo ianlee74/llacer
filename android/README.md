@@ -15,7 +15,9 @@ the app opens `https://<your llacer>/` and signs in with your passkey like the b
 
 ## Build it
 
-GitHub builds it for you. You need, once:
+GitHub builds it for you, in a **private** copy of this repository (**Import repository** on GitHub; a fork of a
+public repository can't be private): the app has your llacer's address in it, and anyone can download what a
+public repository builds. You need, once:
 
 1. **A signing key**, made on your PC (it needs `keytool`, from any JDK):
 

@@ -39,6 +39,7 @@ jobs:
       - run: npm --prefix web run typecheck
       - run: npm --prefix desktop run typecheck
       - run: npm test
+      - run: npm run web:test
       - name: Package the desktop app for Linux (unpacked)
         run: node desktop/scripts/dist.ts --dir
       - name: Start the packaged app on a demo vault, then stop it
@@ -50,7 +51,7 @@ jobs:
     needs: check
     strategy:
       matrix:
-        os: [windows-latest] # the app hasn't been tried on macOS yet
+        os: [windows-latest] # the Mac app has its own workflow (release-mac.yml)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:

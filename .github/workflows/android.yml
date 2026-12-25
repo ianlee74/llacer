@@ -49,7 +49,12 @@ jobs:
           KEYSTORE_B64: ${{ secrets.LLACER_ANDROID_KEYSTORE }}
           LLACER_KEYSTORE_PASSWORD: ${{ secrets.LLACER_ANDROID_KEYSTORE_PASSWORD }}
           VERSION: ${{ inputs.version }}
+          PRIVATE: ${{ github.event.repository.private }}
         run: |
+          if [ "$PRIVATE" != true ]; then
+            echo "::error::Everyone can download what a public repository builds, and the app has your llacer's address in it. Run this in a private copy of the repository (android/README.md)."
+            exit 1
+          fi
           if [ -z "$HOST" ] || [ -z "$KEYSTORE_B64" ] || [ -z "$LLACER_KEYSTORE_PASSWORD" ]; then
             echo "::error::Needs the LLACER_ANDROID_HOST variable and the LLACER_ANDROID_KEYSTORE and LLACER_ANDROID_KEYSTORE_PASSWORD secrets: run node android/scripts/keystore.ts on your PC (android/README.md)."
             exit 1

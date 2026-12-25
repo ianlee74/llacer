@@ -1,13 +1,15 @@
 # Setting up llacer
 
-This guide covers a fresh install, what lives where, and the optional extras. The short
-version is in the README: `npm install`, then `node src/cli/llacer.ts setup`.
+This guide covers running llacer from source, what lives where, and the optional extras. With the
+[Windows app](https://github.com/ianlee74/llacer/releases/latest) you don't need the first two sections: its first
+run makes the vault. The short version is in the README: `npm install`, then `node src/cli/llacer.ts setup`.
 
 ## Requirements
 - **Node.js 24 or later.** llacer runs its TypeScript directly, so there's no build step.
 - **Claude Code** (CLI) and/or **Claude Desktop**, signed in to your Claude account.
-- **Windows** for two features: device location (`current_location`) and local file and photo
-  scanning during research. Everything else works on macOS and Linux.
+- **Windows** for some features: device location (`current_location`), local file and photo
+  scanning during research, voice typing, and starting `llacer serve` at sign-in with `llacer service`.
+  Everything else works on macOS and Linux.
 
 ## First run: `llacer setup`
 ```bash
@@ -31,7 +33,7 @@ node src/cli/llacer.ts setup        # or `npm link` once, then: llacer setup
    at user scope. This runs `claude mcp add -s user llacer -- node <repo>/src/mcp/server.ts`, which
    serves every registered vault. A registration from an older setup that ends in `--vault <vault>`
    sees only that vault: setup offers to replace it.
-5. **Skills.** In a Claude Code session, run `/plugin marketplace add <repo>`, then
+5. **Skills.** In a Claude Code session, run `/plugin marketplace add ianlee74/llacer`, then
    `/plugin install llacer@llacer-local`.
 6. **Claude Desktop** (optional). Setup prints a snippet for `claude_desktop_config.json`
    (Settings → Developer → Edit Config).

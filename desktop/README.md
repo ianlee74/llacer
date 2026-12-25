@@ -4,6 +4,9 @@
 (Electron's Node 24 runs llacer's TypeScript directly, as `node` does), so there is no separate
 server, console window or scheduled task.
 
+- **The first run** makes your vault: you pick a folder, it shows the recovery passphrase, and nothing
+  is written until you say you've saved it (`src/setup.ts`, `setup/`). A vault that's already there is
+  used as it is.
 - **Tray.** Closing the window hides it: the server keeps running, so your phone and other
   devices keep reaching llacer. The tray menu has Open llacer, Journal now, Add a phone…, Unlock…, Lock, Start
   at sign-in, Open in browser, Settings…, About and updates…, Show log and Quit llacer.
@@ -44,14 +47,15 @@ app. To try it on a demo vault without touching your own, unset `LLACER_VAULT` a
 ## Installer
 
 ```
-npm --prefix desktop run dist           # desktop/dist/llacer Setup <version>.exe
-npm --prefix desktop run dist -- --dir  # just desktop/dist/win-unpacked (quicker, to try it)
+npm --prefix desktop run dist           # desktop/dist/llacer-Setup-<version>.exe, or llacer-<version>-mac.dmg on a Mac
+npm --prefix desktop run dist -- --dir  # just the unpacked app in desktop/dist (quicker, to try it)
 ```
 
 `scripts/dist.ts` builds the web app, stages `src/`, `skills/`, `web/` and the server's
 production dependencies into `desktop/build/app` (the repository's layout, so every relative
 path still holds), and packages it with electron-builder. It installs per user (no
-administrator), unsigned for now, so Windows SmartScreen asks before the first run.
+administrator), unsigned for now, so Windows SmartScreen asks before the first run. The Mac app is one
+download for Apple silicon and Intel.
 
 The app's icon (taskbar, Start menu, tray, notifications) is `desktop/icon.png`, drawn from
 `desktop/icon.svg`. After changing the drawing, make the PNG again with ImageMagick:
@@ -60,16 +64,18 @@ The app's icon (taskbar, Start menu, tray, notifications) is `desktop/icon.png`,
 magick -background none desktop/icon.svg -resize 256x256 -strip -define png:color-type=6 -depth 8 desktop/icon.png
 ```
 
+The Mac's Dock icon is `desktop/icon-mac.png` (1024 px, with the margin and rounded corners macOS expects).
+
 ## Updates
 
 The installed Windows app asks GitHub for the latest release a minute after it starts and then once
 a day (the checkbox in **Settings → About and updates** turns that off). A newer one puts a dot on the gear.
 Nothing is installed until you press **Update and restart**: llacer downloads the installer, checks
-it against the SHA-256 GitHub lists, closes the vaults, installs silently and opens again.
+it against the SHA-256 GitHub lists, closes the vaults, installs silently and opens again. On a Mac it
+checks the same way, but links to the download instead: open the `.dmg` and replace the app.
 
-While the repository is private, GitHub shows its releases only to people with access, so llacer
-asks through the [GitHub CLI](https://cli.github.com)'s sign-in (`gh auth login`); it never sees or
-keeps a token. With a public repository no sign-in is needed. Versions before this was added have to
+No GitHub sign-in is needed. In a private copy of this repository, llacer asks through the
+[GitHub CLI](https://cli.github.com)'s sign-in (`gh auth login`); it never sees or keeps a token. Versions before this was added have to
 be updated by hand once, with the installer from the Releases page.
 
 ## Releases (GitHub Actions)
@@ -92,9 +98,11 @@ be updated by hand once, with the installer from the Releases page.
   main release nothing.
 - **Signing:** set the `CSC_LINK` (certificate, base64 or URL) and `CSC_KEY_PASSWORD` secrets
   and the installer is signed; without them it isn't.
-- Only a Windows installer is released. The Linux build is only started in the checks, and macOS
-  hasn't been tried.
-
+- **The Mac app** has its own workflow, *Release Mac*, so it never holds up a Windows release. Once a
+  day it adds a signed and notarized `.dmg` to the latest release, once the signing secrets are set
+  ([docs/mac-signing.md](../docs/mac-signing.md)). A pull request that touches `desktop/` builds a test
+  copy and goes through its first run.
+- The Linux build is only started in the checks, not released.
 
 **Voice input** is turned into text on this PC by Whisper, since Electron has no speech service of
 its own. The first use of the microphone opens Settings → Voice, which downloads it (about 70 MB,

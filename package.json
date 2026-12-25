@@ -23,6 +23,9 @@
   },
   "author": "Ian Lee",
   "license": "MIT",
+  "homepage": "https://ianlee74.github.io/llacer/",
+  "repository": { "type": "git", "url": "git+https://github.com/ianlee74/llacer.git" },
+  "bugs": "https://github.com/ianlee74/llacer/issues",
   "type": "module",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.132.0",

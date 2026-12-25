@@ -9,9 +9,33 @@
 
 *llacer* is "recall" spelled backwards.
 
-A personal second brain that keeps everything in time order. It's a folder of plain
-markdown files (the *vault*, wherever you choose; `llacer setup` asks) that Obsidian can
-open as a vault. An MCP server lets Claude read and write it, and nine skills drive it.
+A personal second brain that keeps everything in time order. Tell it what happened; it files what you
+say by date, links the people and places, and finds it again when you ask.
+
+**[Download it for Windows](https://github.com/ianlee74/llacer/releases/latest)**, or see
+[what it does](https://ianlee74.github.io/llacer/). A Mac app is on the way.
+
+<a href="https://ianlee74.github.io/llacer/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/img/today-dark.webp">
+    <img src="site/img/today-light.webp" alt="llacer's Today page: journal entries, a to-do list and the chat">
+  </picture>
+</a>
+
+- **Plain files.** Your *vault* is a folder of markdown files, wherever you choose. Obsidian can open it too.
+- **Private when you say so.** Private entries are encrypted, and open only with your passphrase.
+  [What's protected, and what isn't](SECURITY.md)
+- **Works with Claude.** Chat in the app, on your Claude subscription (through
+  [Claude Code](https://claude.com/claude-code)) or an Anthropic API key. An MCP server and nine
+  skills let Claude Code and Claude Desktop use the same vault.
+
+## Install
+**Windows:** run `llacer-Setup-<version>.exe` from the
+[latest release](https://github.com/ianlee74/llacer/releases/latest). It installs for your account only. It isn't
+code-signed yet, so if Windows warns you, choose *More info*, then *Run anyway*. The first run makes your vault,
+and the app [keeps itself up to date](desktop/README.md#updates).
+
+**Mac, Linux, or to work on it:** run it [from source](#setup-from-source).
 
 ## Layout
 ```
@@ -160,10 +184,10 @@ open as a vault. An MCP server lets Claude read and write it, and nine skills dr
   at a time later while you're still using the app or waiting for a reply. While locked, a private
   conversation on screen is hidden until you unlock.
 
-## Setup
+## Setup from source
 Needs Node.js 24 or later and [Claude Code](https://claude.com/claude-code) (or Claude Desktop).
 ```bash
-git clone <this repository> llacer
+git clone https://github.com/ianlee74/llacer.git
 cd llacer
 npm install
 node src/cli/llacer.ts setup
@@ -180,7 +204,7 @@ claude mcp add -s user llacer -- node <repo>/src/mcp/server.ts --vault <vault>
 ```
 For Claude Desktop, add the output of `node src/cli/llacer.ts mcp-config` to its
 `claude_desktop_config.json` (Settings → Developer → Edit Config). To install the skills,
-run `/plugin marketplace add <repo>`, then `/plugin install llacer@llacer-local`, in a
+run `/plugin marketplace add ianlee74/llacer`, then `/plugin install llacer@llacer-local`, in a
 Claude Code session.
 
 ### Which vault is used
@@ -194,7 +218,7 @@ If you run a scheduled daily-brief task in Claude, you can add llacer's to-dos t
 Sections: llacer to-dos (from the llacer MCP server's list_todos: what's due, plus the open question count)
 ```
 
-## Web app (in progress)
+## Web app
 `llacer serve` runs the web app on http://127.0.0.1:4823 and prints a sign-in link. It's one
 process that owns the vault: the app's API, the chat's job queue, and llacer's MCP tools over
 HTTP at `/mcp` all share it, so unlocking in the app also unlocks the chat's tools. Chat turns
@@ -237,7 +261,7 @@ your phone while its window is closed and can start at sign-in. See [desktop/REA
 (`node src/cli/llacer.ts …`, or `npm link` to get the `llacer` command)
 
 ## Development
-Node ≥ 24 runs the TypeScript directly, so there's no build step.
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). Node ≥ 24 runs the TypeScript directly, so there's no build step.
 ```bash
 npm test
 npm run typecheck
@@ -249,6 +273,9 @@ The web app (`web/`, React + Vite + TypeScript) has its own `package.json`. For 
 `npm run serve` and `npm run web:dev` side by side, then sign in once through the dev server at
 `http://localhost:5173/signin?t=<code>` (the code from `llacer serve`'s link); it forwards `/api` to
 `llacer serve`.
+
+`node scripts/demo-vault.ts <empty folder>` makes a vault of invented people and events to try things on, and
+`node scripts/site-screenshots.ts` takes the pictures on the [website](site/index.html) with it.
 
 ## License
 MIT. See [LICENSE](LICENSE).
