@@ -11,7 +11,7 @@ Follows [phase 5, the Settings window](design-d4-settings.md). **Built:** resear
 - **One lock with sessions outside llacer** (`lock.json`). Each waits for the other. After a restart llacer takes back only a lock from its own run.
 - Pausing lets go of the lock and keeps the run. A scheduled run waits while someone uses Claude or llacer, and stops at 80% of the Claude limits; one the user starts, at 90%. If the usage can't be read, scheduled runs wait.
 
-**What it reads: only what was added in Settings.** The vault's `sources.yaml` lists a whole home folder by default, which nobody agreed to here, so llacer takes only its reading rules (whose commits, what to skip). Sources, folders and the schedule are this PC's, in the app folder's `research.json`. Sessions outside llacer still use `sources.yaml`.
+**What it reads: only what was added in Settings.** The vault's `sources.yaml` lists a whole home folder by default, which nobody agreed to here, so llacer takes only its reading rules (whose commits, what to skip). Git can also be read through a GitHub account (below). Sources, folders and the schedule are this PC's, in the app folder's `research.json`. Sessions outside llacer still use `sources.yaml`.
 
 **The 80% rule**
 - Research gives each find 0 to 100. At the line or above it's added; below, it waits with one question. Older entries count as 90 (high), 65 (medium) or 35 (low).
@@ -34,6 +34,16 @@ Follows [phase 5, the Settings window](design-d4-settings.md). **Built:** resear
 - **It fails closed.** A missing tool, a new one or no answer: that source is skipped, and Sources says why. A new tool stays blocked until someone has looked at it and added it to a list in `connectors.ts`. `test/connectors.test.ts` pins this.
 - Both are off until they're turned on. With only an API key they can't be read, and Settings says so.
 - It goes through a week at a time, newest first. The cursor moves only over what the job says it finished.
+
+**Git through a GitHub account** ([#157](../specs/157/spec.md)). `src/core/git-hosts.ts` (GitHub), `src/server/git-accounts.ts` (connections and cache), `web/src/GitAccounts.tsx`.
+- **llacer's server fetches, not Claude.** A connector would hand Claude the sign-in and more than commits. The server asks for the user's own commits only, keeps dates and first lines, and gives Claude the same small batches as from a folder.
+- **Sign-in: a pasted fine-grained token** (the owner's choice, 2026-12-25). GitHub itself keeps it read-only, and there's nothing to register. The price: one token for each owner, it expires, and it can't reach repositories where the user is an outside collaborator. Turned down: the GitHub CLI's sign-in, which can usually write; and a GitHub App, which someone has to maintain (it can still come, behind the same interface).
+- **Beside folders, not instead of them.** Unpushed work, other branches and local-only repositories are only in a folder.
+- **Others' repositories are left out until chosen**, because commit messages go to Anthropic.
+- **One item for a repository and day, however it's seen.** A checkout is matched to a repository by its remote, else by a commit both have. An item has every reference it goes by: each checkout's path, the name on GitHub, and GitHub's id, which survives a rename. The ledger line gets `ref` and the others in `also`; any of them counts as seen. Lines from before have a path only: the first scan that recognizes one adds the other references, as `{ref, same_as}`. When that folder is gone, its name decides, if only one repository has it. The ledger is still only added to, and older versions still read it.
+- **A cache, read by the scans.** It's brought up to date once a run, some repositories at a time; one where nothing was pushed takes no request. Looking back in small batches would otherwise ask GitHub for everything each time.
+- **The token isn't encrypted yet**, like the saved API key. `src/core/credentials.ts` is the one place to change that.
+- **Not verified:** a real token. GitHub's docs couldn't be opened from where this was built, so the expiry header, the prefilled token page and whether `since` goes by commit date are from memory; llacer works without the first two, and looks 90 days further back because of the third.
 
 **Found on the way:** `exifr` leaves photo files open, and Node 26 ends the process when it finds one. llacer now reads the bytes itself. This hit research outside the app too.
 

@@ -259,12 +259,18 @@ has its own:
 - **Assistant**: the models, effort and web use, for new conversations, without a restart. One that a
   variable (or `--model`) sets shows as fixed. A separate `llacer worker` needs a restart for the
   API settings.
-- **Research**: what it reads (folders on this PC, Gmail, Google Calendar), when it runs (every night at a time you
+- **Research**: what it reads (folders on this PC, GitHub accounts, Gmail, Google Calendar), when it runs (every night at a time you
   pick, hourly while idle, or only when you start it: the default), how sure it must be to add something
   without asking, and its model and effort. On this PC only. Sources, schedule and model are in the app
   folder's `research.json`, for each vault; how sure is in the vault's `.llacer/research/review.json`. Research inside
   llacer doesn't scan the folders in the vault's `sources.yaml`; that file still says whose commits count
   (`git.author_patterns`) and which folders are work.
+  - **GitHub accounts** ([how to connect one](setup.md#optional-github-for-research)), for each owner and for single
+    repositories: *Include*, *High-level only* (summaries say what you worked on, without details; Claude still gets the
+    commit messages) or *Leave out*. Your own repositories are included and others left out until you choose; a new repository
+    follows its owner's choice. With a folder too, the stricter of the two counts, and *Leave out* covers the folder.
+    Accounts and choices are in `research.json`, each token in a file in the app folder's `credentials/`, and the commits' dates and
+    first lines in `research-git/` (safe to delete; it's read again).
 - The **API key** saved there goes in its own file, `anthropic-key` in the app folder.
   `ANTHROPIC_API_KEY` wins over it. The key is never shown again, logged or returned by the API.
 - **About and updates**: this copy's version, *Check for updates*, and (the installed Windows app) *Update and

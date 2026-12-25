@@ -8,7 +8,7 @@ import { Lock } from "./JournalCard.tsx";
 
 export const SOURCE_NAMES: Record<ResearchSource["id"], string> = { gmail: "Gmail", calendar: "Google Calendar", git: "Git repositories", photos: "Photos", files: "Documents", contacts: "Contacts" };
 const NOT_SET_UP: Record<ResearchSource["id"], string> = {
-  gmail: "Read through your Claude account", calendar: "Read through your Claude account", git: "Add a folder with repositories", photos: "Add a folder with photos",
+  gmail: "Read through your Claude account", calendar: "Read through your Claude account", git: "Connect GitHub, or add a folder", photos: "Add a folder with photos",
   files: "Add a folder to read", contacts: "Add a vCard export",
 };
 /** How often to ask how it's going. */
@@ -237,14 +237,15 @@ function shortPath(p: string): string {
 
 function Source({ s, apiOnly }: { s: ResearchSource; apiOnly: boolean }) {
   const cant = s.connector && apiOnly ? "Needs Claude Code: it can't be read with an API key" : s.problem;
-  const where = s.folders.length > 1 ? things(s.folders.length, "folder") : s.folders[0] && shortPath(s.folders[0]);
+  const where = s.accounts?.length ? ["GitHub", s.folders.length > 0 && things(s.folders.length, "folder")].filter(Boolean).join(" · ")
+    : s.folders.length > 1 ? things(s.folders.length, "folder") : s.folders[0] && shortPath(s.folders[0]);
   const back = s.finished ? "all of it reviewed" : s.reached ? `reviewed back to ${new Date(`${s.reached}T12:00`).toLocaleDateString([], { month: "short", year: "numeric" })}` : undefined;
   const detail = cant && (s.on || s.connector) ? cant : s.on ? [where, back ?? (s.reviewed ? `${s.reviewed.toLocaleString()} reviewed` : "not read yet")].filter(Boolean).join(" · ") : where ? `${where} · turned off` : NOT_SET_UP[s.id];
   return (
     <li>
       <i className={`res-dot${s.on ? (cant ? " bad" : " on") : ""}`} aria-hidden="true" />
       <div><b>{SOURCE_NAMES[s.id]}</b><p title={s.folders.join("\n") || undefined}>{detail}</p></div>
-      <span>{s.scanning ? "Scanning" : cant && s.on ? "Skipped" : !s.on ? (where ? "Off" : "Not set up") : s.last ? dayOf(s.last) : "On"}</span>
+      <span>{s.scanning ? "Scanning" : cant && s.on ? (s.partly ? "Partly read" : "Skipped") : !s.on ? (where ? "Off" : "Not set up") : s.last ? dayOf(s.last) : "On"}</span>
     </li>
   );
 }

@@ -1,10 +1,11 @@
 // The pages of Settings (Settings.tsx has the window around them, and the list they're picked from).
 // "This device" ones are kept by the browser or the desktop app's window; the others belong to the
 // computer llacer runs on, so other devices can look but not change them.
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
-import { api, passkeys, passkeyUnlock, Unreachable, type AboutResponse, type AiField, type AiSettings, type AiSettingsPatch, type PasskeyUnlockState, type ResearchPatch, type ResearchSchedule, type ResearchSource, type StartupSettings } from "./api.ts";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { api, passkeys, passkeyUnlock, Unreachable, type AboutResponse, type AiField, type AiSettings, type AiSettingsPatch, type PasskeyUnlockState, type ResearchPatch, type ResearchSchedule, type ResearchSource, type ResearchView, type StartupSettings } from "./api.ts";
 import { AddDeviceDialog, UnlockDialog } from "./Dialogs.tsx";
 import { inDesktopApp } from "./desktop.ts";
+import { GitAccounts } from "./GitAccounts.tsx";
 import { DEFAULT_WIDTH } from "./pane.ts";
 import { startView, timeStrip } from "./prefs.ts";
 import { useMedia } from "./hooks.ts";
@@ -263,7 +264,7 @@ const OTHER = "\0other";
 const SOURCE_NOTES: Record<ResearchSource["id"], string> = {
   gmail: "Read-only, through your Claude account's Gmail connector. Research can search and read email; it can't send, label or delete anything.",
   calendar: "Read-only, through your Claude account's Google Calendar connector. Research can't create, change or answer events.",
-  git: "Your own commits: dates and messages, not code.",
+  git: "Your own commits: dates and messages, not code. Connect GitHub to read repositories that aren't on this PC; add folders for work that isn't pushed or merged yet.",
   photos: "Dates and places from the photos' own data. The pictures aren't sent anywhere.",
   files: "File names, folders and dates. The files aren't opened.",
   contacts: "A Google Contacts export (Export → vCard). It goes into your contact records without Claude reading it.",
@@ -294,7 +295,7 @@ export function ResearchPage({ host }: PageProps) {
   return (
     <>
       <h3 className="section-label">Sources</h3>
-      {r.sources.map((s) => <SourceRow key={s.id} s={s} apiOnly={!!r.api_only} canPick={r.can_pick} busy={busy} save={(v) => save({ sources: { [s.id]: v } })} onError={setError} />)}
+      {r.sources.map((s) => <SourceRow key={s.id} s={s} apiOnly={!!r.api_only} canPick={r.can_pick} busy={busy} save={(v) => save({ sources: { [s.id]: v } })} onView={(v) => { setResearch(v); host.changed(); }} onError={setError} />)}
       {error && <p className="error" role="alert">{error}</p>}
       <p className="fine">What a source gives (as listed above) goes to Claude to be summarized, like what you write in a chat, and nowhere else.</p>
 
@@ -337,40 +338,55 @@ export function ResearchPage({ host }: PageProps) {
   );
 }
 
-function SourceRow({ s, apiOnly, canPick, busy, save, onError }: {
+function SourceRow({ s, apiOnly, canPick, busy, save, onView, onError }: {
   s: ResearchSource; apiOnly: boolean; canPick: boolean; busy: boolean;
   save(v: { on?: boolean; folders?: string[] }): Promise<boolean>;
+  /** Something else changed research: what it looks like now. */
+  onView(v: ResearchView): void;
   onError(message: string): void;
 }) {
   const [typed, setTyped] = useState("");
+  // Git: the form a GitHub account is connected with, and what gets the focus after it.
+  const [form, setForm] = useState<string | null>(null);
+  const [focus, setFocus] = useState<{ to: string } | null>(null);
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (focus) row.current?.querySelector<HTMLElement>(`[data-focus="${focus.to}"]`)?.focus(); }, [focus]);
+  const git = s.id === "git", accounts = s.accounts?.length ?? 0;
   const name = SOURCE_NAMES[s.id];
   const cant = s.connector && apiOnly ? "Not available: it needs Claude Code, and can't be read with an API key." : s.problem;
   const add = (folder: string) => save({ folders: [...s.folders, folder] });
   const pick = () => api.research.pickFolder().then(({ folder }) => { if (folder) void add(folder); }, (err: Error) => onError(err.message));
+  const folders = (
+    <>
+      {s.folders.length > 0 && (
+        <ul className="set-folders">
+          {s.folders.map((f) => <li key={f}><span>{f}</span><button type="button" className="linkbtn" disabled={busy} aria-label={`Remove ${f}`} onClick={() => void save({ folders: s.folders.filter((x) => x !== f) })}>Remove</button></li>)}
+        </ul>
+      )}
+      {!s.connector && !canPick && (
+        <form className="set-addfolder" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) void add(typed.trim()).then((ok) => { if (ok) setTyped(""); }); }}>
+          <input aria-label={`A folder for ${name}`} placeholder={s.id === "contacts" ? "The folder or .vcf file, with its whole path" : "The folder, with its whole path"} spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
+          <button type="submit" className="btn-ghost" disabled={busy || !typed.trim()}>Add</button>
+        </form>
+      )}
+    </>
+  );
   return (
-    <div className="set-row" role="group" aria-label={name}>
+    <div className={`set-row${git ? " set-git" : ""}`} role="group" aria-label={name} ref={row}>
       <div>
         <b>{name}</b>
         <p>{SOURCE_NOTES[s.id]}</p>
         {cant && <p className="warn">{cant}</p>}
-        {s.folders.length > 0 && (
-          <ul className="set-folders">
-            {s.folders.map((f) => <li key={f}><span>{f}</span><button type="button" className="linkbtn" disabled={busy} aria-label={`Remove ${f}`} onClick={() => void save({ folders: s.folders.filter((x) => x !== f) })}>Remove</button></li>)}
-          </ul>
-        )}
-        {!s.connector && !canPick && (
-          <form className="set-addfolder" onSubmit={(e) => { e.preventDefault(); if (typed.trim()) void add(typed.trim()).then((ok) => { if (ok) setTyped(""); }); }}>
-            <input aria-label={`A folder for ${name}`} placeholder={s.id === "contacts" ? "The folder or .vcf file, with its whole path" : "The folder, with its whole path"} spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
-            <button type="submit" className="btn-ghost" disabled={busy || !typed.trim()}>Add</button>
-          </form>
-        )}
+        {!git && folders}
       </div>
       <div className="set-control">
+        {git && !form && <button type="button" className="btn-ghost" data-focus="connect" disabled={busy} onClick={() => setForm("new")}>{accounts ? "Connect another…" : "Connect GitHub…"}</button>}
         {!s.connector && canPick && <button type="button" className="btn-ghost" disabled={busy} aria-label={`Add a folder to ${name}`} onClick={() => void pick()}>Add a folder…</button>}
-        {(s.connector || s.folders.length > 0) && (
+        {(s.connector || s.folders.length > 0 || accounts > 0) && (
           <input type="checkbox" role="switch" className="switch" aria-label={`Read ${name}`} checked={s.on} disabled={busy || (s.connector && apiOnly && !s.on)} onChange={(e) => void save({ on: e.target.checked })} />
         )}
       </div>
+      {git && <div className="set-wide"><GitAccounts s={s} form={form} setForm={setForm} onView={onView} focus={(to) => setFocus({ to })} />{folders}</div>}
     </div>
   );
 }

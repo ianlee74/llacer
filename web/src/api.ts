@@ -21,8 +21,8 @@ import type { HealthPlan, HealthPlansResponse, HealthWater, PlanCheckBody, PlanD
 import type { AboutResponse, AiSettings, AiSettingsPatch, DevicesResponse, ReminderSettings, StartupSettings, VoiceSettings } from "../../src/shared/api.ts";
 export type { VoiceModel, VoiceSettings } from "../../src/shared/api.ts";
 export type { AboutResponse, AiField, AiSetting, AiSettings, AiSettingsPatch, DevicesResponse, ReminderSettings, StartupSettings } from "../../src/shared/api.ts";
-import type { CaptureResponse, ResearchPatch, ResearchView } from "../../src/shared/api.ts";
-export type { ResearchFinding, ResearchPatch, ResearchRunSummary, ResearchSchedule, ResearchSource, ResearchSourceId, ResearchView } from "../../src/shared/api.ts";
+import type { CaptureResponse, ResearchGitChoices, ResearchGitRepos, ResearchPatch, ResearchView } from "../../src/shared/api.ts";
+export type { GitChoice, ResearchFinding, ResearchGitAccount, ResearchGitChoices, ResearchGitRepos, ResearchPatch, ResearchRunSummary, ResearchSchedule, ResearchSource, ResearchSourceId, ResearchView } from "../../src/shared/api.ts";
 export type {
   CaptureResponse, DayMoment, Priority, ProjectHub, ProjectPageDoc, PageInfo, Reminder, TemplateInfo, TodayResponse, UnsplitEntry, VersionInfo, WorkDraft, WorkEntry, WorkProject, WorkTodo,
 } from "../../src/shared/api.ts";
@@ -303,6 +303,14 @@ export const api = {
     why: (id: string, reason: string) => send<ResearchView>("POST", `/api/research/entries/${enc(id)}/why`, { reason }),
     /** The system's folder picker (the desktop app). Null: cancelled. */
     pickFolder: () => send<{ folder: string | null }>("POST", "/api/research/pick-folder", {}),
+    /** The GitHub accounts it reads commits through. */
+    git: {
+      connect: (token: string) => send<ResearchView>("POST", "/api/research/git/accounts", { token }),
+      reconnect: (id: string, token: string) => send<ResearchView>("PUT", `/api/research/git/accounts/${enc(id)}/token`, { token }),
+      disconnect: (id: string) => send<ResearchView>("DELETE", `/api/research/git/accounts/${enc(id)}`, {}),
+      repos: (id: string) => call<ResearchGitRepos>(`/api/research/git/accounts/${enc(id)}/repos`),
+      choose: (id: string, choices: ResearchGitChoices) => send<ResearchView>("PATCH", `/api/research/git/accounts/${enc(id)}`, choices),
+    },
   },
   /** Starting at sign-in to the computer. This PC only. */
   startup: {

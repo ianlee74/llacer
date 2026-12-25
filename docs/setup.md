@@ -103,7 +103,34 @@ journal entries. Edit `<vault>/.llacer/research/sources.yaml` to choose what it 
 - **Files** (`files.roots`). Documents to scan for dated events (Windows).
 - **Contacts** (`contacts.paths`). vCard (`.vcf`) exports, for example from contacts.google.com.
 
-Nothing in `sources.yaml` is uploaded. Claude reads what it needs through llacer's tools.
+Nothing in `sources.yaml` is uploaded. Claude reads what it needs through llacer's tools. The skill reads
+repositories from folders only; what research inside llacer reviewed through GitHub isn't offered to it again.
+
+## Optional: GitHub for research
+Research inside llacer (Settings → Research) can read your commits from GitHub.com, so repositories
+that aren't on this PC count too, and new ones by themselves.
+
+1. In **Settings → Research → Git repositories**, choose **Connect GitHub…**, then **Open GitHub's token page**. Make a
+   [fine-grained personal access token](https://github.com/settings/personal-access-tokens):
+   - **Resource owner:** you, or an organization.
+   - **Repository access:** *All repositories*, so new ones are included.
+   - **Permissions:** *Contents: Read-only*, and nothing else (GitHub adds *Metadata* itself).
+2. Paste it and choose **Connect**.
+3. **Choose repositories…** says what's read. Yours are included. Those of organizations and other people are left out until you
+   choose, because commit messages go to Anthropic to be summarized. For an employer's, pick *High-level only* or leave them out.
+
+Good to know:
+- **One token covers one owner.** For an organization, connect again with a token made for it. The organization may have to
+  approve the token first, or may not allow them at all.
+- **Not reachable with a token:** repositories where you're an outside collaborator, or a collaborator on someone else's. Add a
+  folder for those.
+- **Only the default branch, without merges.** Add a folder for work that isn't pushed or merged yet. A day that's in both is one item.
+- **Old email addresses.** GitHub knows your commits by email. If some are missing, add the address you used then under GitHub's
+  Settings → Emails.
+- **When the token expires,** Settings warns 14 days ahead. Make a new one, or renew it at GitHub, and paste it under **Reconnect…**.
+  Choices and history stay.
+- The first run asks GitHub about every repository, and may have to go on in the next runs if there are very many.
+- The token is kept in a file in llacer's app folder. It isn't encrypted ([SECURITY.md](../SECURITY.md#research)).
 
 ## Optional: scheduled tasks
 llacer ships no schedules, but the skills are designed for them. Common ones, created as

@@ -1,7 +1,7 @@
 // Which version this copy of llacer is, whether a newer one is out, and (the installed Windows app)
 // updating to it. Releases are on GitHub. They're asked for without an account first; while the
 // repository is private that finds nothing, so the GitHub CLI (`gh`) asks with its own sign-in.
-// llacer never sees or keeps a GitHub token.
+// The update check never sees or keeps a GitHub token (research may have one: core/git-hosts.ts).
 //
 // The installer isn't code-signed yet, so what's downloaded is checked against the SHA-256 GitHub
 // lists for it before it runs.
