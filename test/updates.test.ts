@@ -44,7 +44,7 @@ test("updates: an installer counts only with its exact name and a checksum", () 
 
 test("updates: checks, downloads, verifies, then hands over the installer", async () => {
   const ran: string[] = [];
-  const u = new Updates({ version: "0.1.1", build: "app", source: source(release("0.2.0")), install: async (f) => { ran.push(f); } });
+  const u = new Updates({ version: "0.1.1", build: "app", platform: "win32", source: source(release("0.2.0")), install: async (f) => { ran.push(f); } });
   assert.match(u.startInstall()!, /no newer version/, "nothing before a check");
   await u.check();
   assert.equal(u.available, "0.2.0");

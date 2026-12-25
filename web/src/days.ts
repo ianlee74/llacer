@@ -12,7 +12,8 @@ export interface Day {
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const dayOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+/** The device's own date, YYYY-MM-DD (toISOString's is UTC's, a day ahead on an American evening). */
+export const dayOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 /** The items by the day they were sent, in order. */
 export function byDay(items: Item[]): Day[] {

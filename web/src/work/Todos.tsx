@@ -10,6 +10,7 @@
 import { Fragment, useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api, PRIORITIES, type Priority, type Reminder, type WorkProject, type WorkTodo } from "../api.ts";
 import { VaultDot } from "../Vaults.tsx";
+import { dayOf } from "../days.ts";
 
 // The priority menu's choices, in order.
 const PRIO_CHOICES: { p: Priority | "none"; label: string }[] = [
@@ -19,7 +20,7 @@ const PRIO_CHOICES: { p: Priority | "none"; label: string }[] = [
 export const prioLabel = (p?: Priority) => (p === "P0" ? "!!!" : p ?? "–");
 export const dueLabel = (due?: string) => {
   if (!due) return "";
-  const d = due.slice(0, 10), today = new Date().toISOString().slice(0, 10);
+  const d = due.slice(0, 10), today = dayOf(new Date());
   const t = due.length > 10 ? ` ${due.slice(11, 16)}` : "";
   return d < today ? `overdue · ${d}` : d === today ? `today${t}` : `${d.slice(5)}${t}`;
 };

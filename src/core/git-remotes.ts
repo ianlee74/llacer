@@ -2,7 +2,7 @@
 // GitHub account, or in two clones, is one item for research (scanGit in research.ts).
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -51,6 +51,8 @@ export async function gitDirOf(dir: string): Promise<string> {
   const text = await readFile(at, "utf8").catch(() => ""); // a folder, in a checkout that isn't a worktree
   const link = /^gitdir:\s*(.+?)\s*$/m.exec(text)?.[1];
   const main = link && /^(.*)[\\/]worktrees[\\/][^\\/]+[\\/]?$/.exec(link)?.[1];
-  const real = path.resolve(dir, main || link || at);
+  // Git writes the real path in a worktree, which isn't the one we came by if a folder above is a link (/var on a Mac).
+  const found = path.resolve(dir, main || link || at);
+  const real = await realpath(found).catch(() => found);
   return process.platform === "win32" ? real.toLowerCase() : real;
 }

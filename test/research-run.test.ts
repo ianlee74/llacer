@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFile, mkdtemp, readFile, readdir, rmdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, readFile, readdir, realpath, rmdir, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -329,7 +329,7 @@ test("research: Gmail in windows through the connector, and skipped when its too
     assert.ok(job.settings.permissions.deny.includes("mcp__claude_ai_Gmail__send_message"));
     assert.deepEqual(job.settings.deniedMcpServers, [{ serverName: "claude.ai Google Drive" }]);
     assert.ok(!job.env.some((k: string) => k === "ANTHROPIC_API_KEY" || k.startsWith("LLACER_") || k.startsWith("CLAUDE_CODE_")));
-    assert.ok(path.resolve(job.cwd).startsWith(path.resolve(s.data)), "it runs in the app folder");
+    assert.ok((await realpath(job.cwd)).startsWith(await realpath(s.data)), "it runs in the app folder");
 
     // A tool nobody has looked at yet: not read, and Sources says why.
     process.env.FAKE_CONNECTORS = JSON.stringify([{ ...gmail, tools: [...gmail.tools, "send_later"] }]);

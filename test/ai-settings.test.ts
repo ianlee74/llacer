@@ -23,7 +23,7 @@ beforeEach(async () => {
 async function setup(claudeModel?: string) {
   const v = await tempVault();
   const logged: string[] = [];
-  const updates = new Updates({ version: "0.1.1", build: "app", install: async () => {}, source: { latest: async () => ({ tag_name: "v0.2.0" }), async *asset() {} } });
+  const updates = new Updates({ version: "0.1.1", build: "app", platform: "win32", install: async () => {}, source: { latest: async () => ({ tag_name: "v0.2.0" }), async *asset() {} } });
   const server = new LlacerServer(v, { webRoot: path.join(process.env.LLACER_DATA!, "no-web"), claudeModel, updates, log: (m) => { logged.push(m); } });
   let changed = 0;
   server.onAiChanged = () => { changed++; };
