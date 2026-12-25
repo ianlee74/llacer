@@ -251,6 +251,12 @@ function contactHash(c: Contact): string {
   return createHash("sha1").update(JSON.stringify(meaningful)).digest("hex").slice(0, 10);
 }
 
+/** A contact's refs: `contact_ref` stays the same, `ref` changes when the contact does. */
+export function contactRefs(c: Contact): { ref: string; contact_ref: string } {
+  const contact_ref = `contacts:${contactKey(c)}`;
+  return { ref: `${contact_ref}@${contactHash(c)}`, contact_ref };
+}
+
 /** Rough "is this someone in the user's life" score, used to review the best contacts first. */
 function significance(c: Contact, topic: boolean): number {
   let s = 0;
@@ -303,9 +309,7 @@ export async function scanContacts(vault: LocalVault, paths: string[]): Promise<
   for (const file of files) {
     const [text, st] = await Promise.all([readFile(file, "utf8"), stat(file)]);
     for (const c of parseVcards(text)) {
-      const key = contactKey(c);
-      const contactRef = `contacts:${key}`;
-      const ref = `${contactRef}@${contactHash(c)}`;
+      const { ref, contact_ref: contactRef } = contactRefs(c);
       if (byRef.has(ref)) continue;
       // An existing contact record: linked by its sources, or an exact name/alias match.
       const linked = records.find((t) => (t.meta.sources ?? []).some((s: { ref: string }) => s.ref === contactRef))

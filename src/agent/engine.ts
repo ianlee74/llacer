@@ -31,9 +31,10 @@ export interface EngineJob {
   history_earlier?: boolean;
   /**
    * A research job (src/server/research.ts), not a chat: one message with its own prompt and tools,
-   * and nothing kept afterwards. `connector`: it reads the account's Gmail or calendar (Claude Code only).
+   * and nothing kept afterwards. `connector`: it reads Gmail or the calendar through the Claude account
+   * (Claude Code only). `open`: it has emails from an account connected in llacer, and research_open.
    */
-  research?: { prompt: string; connector?: ConnectorId; model?: string; effort?: string };
+  research?: { prompt: string; connector?: ConnectorId; open?: boolean; model?: string; effort?: string };
   /** An earlier attempt at this turn was cut off mid-answer: some of its tool calls may have run. */
   interrupted?: boolean;
 }

@@ -147,7 +147,7 @@ export class ApiEngine implements Engine {
   }
 
   async run(job: EngineJob, emit: (e: JobEvent) => void, signal: AbortSignal): Promise<void> {
-    if (job.research?.connector) throw new Error("Gmail and Google Calendar can only be read through Claude Code, not with an API key.");
+    if (job.research?.connector) throw new Error("Through your Claude account, Gmail and Google Calendar can only be read with Claude Code. Connect Google in Settings → Research to read them with an API key.");
     const started = Date.now();
     const conv = await this.conversation(job, signal);
     clearTimeout(conv.idle);
@@ -158,8 +158,9 @@ export class ApiEngine implements Engine {
     try {
       history.push({ role: "user", content: userContent(job) });
       const turn: Turn = { web: new Map() };
+      const most = this.opts.maxRequests * (job.research?.open ? 3 : 1); // 40 emails, of which it may open 20
       for (let requests = 1; ; requests++) {
-        if (requests > this.opts.maxRequests) throw new Error(`Stopped after ${this.opts.maxRequests} model requests in one turn.`);
+        if (requests > most) throw new Error(`Stopped after ${most} model requests in one turn.`);
         const message = await this.request(conv, emit, signal, turn);
         tally.add(message.model, message.usage);
         if (message.stop_reason === "refusal") {

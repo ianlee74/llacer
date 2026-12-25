@@ -25,6 +25,7 @@ export interface Cursor {
   forward?: string; // everything up to here (going forward) has been reviewed
   backfill?: string; // backfill has reached back to here (it walks newest → oldest, with no lower limit)
   backfill_done?: boolean; // gmail/calendar: nothing older is left to review
+  account?: string; // gmail/calendar: the connected account (src/core/accounts.ts) whose ledger this is; another one has its own, <source>-<key>
   updated?: string;
 }
 
@@ -282,7 +283,7 @@ export class Research {
       cut = !text.endsWith("\n");
       for (const line of text.split("\n")) {
         try {
-          if (line.trim()) refs.add(JSON.parse(line).ref);
+          if (line.trim()) latest(refs, JSON.parse(line).ref);
         } catch { /* cut off by a crash: that item is reviewed again */ }
       }
     }
@@ -307,8 +308,13 @@ export class Research {
     // Unless another process wrote to it in between (the sizes then differ, and it's read again).
     known.size += Buffer.byteLength(text);
     known.cut = false;
-    for (const i of items) refs.add(i.ref);
+    for (const i of items) latest(refs, i.ref);
     return items.length;
+  }
+
+  /** Every ref in a ledger, the last one noted first. */
+  async newest(source: string): Promise<string[]> {
+    return [...await this.ledger(source)].reverse();
   }
 
   // --- Runs & lock ------------------------------------------------------------
@@ -507,6 +513,12 @@ export class Research {
       note: "Contacts become contact records (import_contacts), not entries. Notes are shown with IDs masked; the full note goes to the encrypted private notes.",
     };
   }
+}
+
+/** Adds a ref as the last one, also when it was there before. */
+function latest(refs: Set<string>, ref: string): void {
+  refs.delete(ref);
+  refs.add(ref);
 }
 
 export interface Candidate {

@@ -59,6 +59,7 @@ import { withPhotos } from "../agent/prompts.ts";
 import { MAX_PHOTO_BYTES, MEDIA_DIR, PhotoError, photoTypeOf, vaultPhotoPath } from "../core/photos.ts";
 import type { MemberSession, VaultReader } from "../core/union.ts";
 import { BackgroundTagging } from "./tagging.ts";
+import { AccountError, Accounts, callbackPage, type AccountsOptions } from "./account-signin.ts";
 import { ResearchError, ResearchRunner, type ResearchRunnerOptions } from "./research.ts";
 import { MAX_AUDIO_BYTES, Voice, VoiceError } from "./voice.ts";
 
@@ -209,6 +210,8 @@ export interface LlacerServerOptions {
   voice?: Voice;
   /** Research inside llacer (`llacer serve` starts its schedule): what this process can do for it. */
   research?: Pick<ResearchRunnerOptions, "checkConnector" | "pickFolder" | "usage" | "lastSession" | "statePath" | "now">;
+  /** Accounts connected in llacer: tests replace the network, the clock and how sign-ins are sealed. */
+  accounts?: Pick<AccountsOptions, "fetch" | "now" | "sleep" | "box" | "file">;
   /** `llacer serve --model`: it wins over Settings → Assistant, which then shows it as fixed. */
   claudeModel?: string;
 }
@@ -218,6 +221,7 @@ export class LlacerServer {
   readonly mcpTokens = new McpTokens();
   readonly tagging: BackgroundTagging;
   readonly research: ResearchRunner;
+  readonly accounts: Accounts;
   readonly context: McpContext;
   readonly browserToken: string;
   readonly workerToken = randomBytes(24).toString("hex");
@@ -310,8 +314,13 @@ export class LlacerServer {
       opened: async (c, title) => { await this.conversations.begin(c, title); await this.conversations.setArchived(c, true); },
       stopped: (c) => this.mcpTokens.revoke(c),
     });
+    this.accounts = new Accounts({
+      ...opts.accounts, port: () => this.port,
+      onConnected: (added, services) => this.research.accountConnected(added, services),
+      onDisconnect: (sources) => this.research.accountGone(sources),
+    });
     this.research = new ResearchRunner({
-      ...opts.research, vaults: this.vaults, jobs: this.jobs, log: this.log, researchFor: (id) => this.context.researchFor(id),
+      ...opts.research, accounts: this.accounts, vaults: this.vaults, jobs: this.jobs, log: this.log, researchFor: (id) => this.context.researchFor(id),
       revoke: (c) => this.mcpTokens.revoke(c), lastActive: () => this.lastActivity,
     });
     this.jobs.onFinish = (job) => void this.recordTurn(job).catch((err) => this.log(`llacer: couldn't save a conversation turn: ${err.message}`, { level: "warn" }));
@@ -542,9 +551,21 @@ export class LlacerServer {
     res.setHeader("Referrer-Policy", "no-referrer");
     if (who.where === "remote") res.setHeader("Strict-Transport-Security", "max-age=31536000");
 
-    // The engines, the worker, the launch link and new enrollment links are for this PC only.
-    const localOnly = p === "/mcp" || p.startsWith("/worker/") || p === "/signin" || p === "/api/passkeys/link";
+    // The engines, the worker, the launch link, new enrollment links and the way back from an
+    // account's sign-in are for this PC only.
+    const localOnly = p === "/mcp" || p.startsWith("/worker/") || p === "/signin" || p === "/api/passkeys/link" || p === "/oauth/callback";
     if (localOnly && who.where !== "local") throw new HttpError(404, "Not found.");
+    // The one GET that changes something without the cookie: the system browser comes back here from
+    // Google, and isn't signed in to llacer. Its `state` is the check (account-signin.ts), and the
+    // page is fixed: nothing of the address is in it.
+    if (p === "/oauth/callback") {
+      if (req.method !== "GET") throw new HttpError(405, "Use GET.");
+      const connected = await this.accounts.callback(url.searchParams).catch(() => false);
+      res.writeHead(connected ? 200 : 400, {
+        "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      }).end(callbackPage(connected));
+      return;
+    }
     // The Android app's proof that this site is its own (src/server/android.ts): public, like any site's.
     if (p === "/.well-known/assetlinks.json" && (req.method === "GET" || req.method === "HEAD")) {
       if (!this.opts.androidFingerprints?.length) throw new HttpError(404, "Not found.");
@@ -804,6 +825,10 @@ export class LlacerServer {
     if (p === "/api/research" || p.startsWith("/api/research/")) {
       if (who.where !== "local") throw new HttpError(404, "Not found."); // it reads this PC's folders
       return this.handleResearch(req, res, p);
+    }
+    if (p === "/api/accounts" || p.startsWith("/api/accounts/")) {
+      if (who.where !== "local") throw new HttpError(404, "Not found."); // the sign-ins stay on this PC
+      return this.handleAccounts(req, res, p);
     }
     if (p === "/api/voice" || p.startsWith("/api/voice/")) return this.handleVoice(req, res, p, url, who);
     // The vault registry: list (any signed-in browser), change (this PC only).
@@ -1484,6 +1509,27 @@ export class LlacerServer {
       this.audit.record({ event: "unlock", ...by, method: "passkey", unlock_passkey: out.passkey, minutes: out.ttl_minutes });
       const resp: UnlockResponse = { status: "unlocked", private_entries: out.private_entries, ttl_minutes: out.ttl_minutes, unlocked: out.unlocked, still_locked: out.still_locked, unreachable: out.unreachable, forgotten: out.forgotten, can_remember: unlock.canRemember };
       return send(res, 200, resp);
+    }
+    throw new HttpError(404, "Not found.");
+  }
+
+  /** Settings → Research, Accounts. No answer ever holds a token, a client id or a secret. */
+  private async handleAccounts(req: IncomingMessage, res: ServerResponse, p: string): Promise<void> {
+    const a = this.accounts;
+    const { method } = req;
+    try {
+      if (method === "GET" && p === "/api/accounts") return send(res, 200, await a.view());
+      if (method === "POST" && p === "/api/accounts/connect") return send(res, 200, await a.connect(await body(req)));
+      let m = /^\/api\/accounts\/client\/([a-z]+)$/.exec(p);
+      if (m && (method === "PUT" || method === "DELETE")) {
+        await (method === "PUT" ? a.saveClient(m[1], await body(req)) : a.removeClient(m[1]));
+        return send(res, 200, await a.view());
+      }
+      m = /^\/api\/accounts\/([0-9A-Z]{26})(\/check)?$/.exec(p);
+      if (m?.[2] && method === "POST") return send(res, 200, await a.check(m[1]));
+      if (m && !m[2] && method === "DELETE") return send(res, 200, await a.disconnect(m[1]));
+    } catch (err) {
+      throw err instanceof AccountError ? new HttpError(err.status, err.message) : err;
     }
     throw new HttpError(404, "Not found.");
   }
