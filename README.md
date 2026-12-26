@@ -12,8 +12,8 @@
 A personal second brain that keeps everything in time order. Tell it what happened; it files what you
 say by date, links the people and places, and finds it again when you ask.
 
-**[Download it for Windows](https://github.com/ianlee74/llacer/releases/latest)**, or see
-[what it does](https://ianlee74.github.io/llacer/). A Mac app is on the way.
+**[Download it for Windows or Mac](https://ianlee74.github.io/llacer/#install)**, or see
+[what it does](https://ianlee74.github.io/llacer/).
 
 <a href="https://ianlee74.github.io/llacer/">
   <picture>
@@ -35,7 +35,11 @@ say by date, links the people and places, and finds it again when you ask.
 code-signed yet, so if Windows warns you, choose *More info*, then *Run anyway*. The first run makes your vault,
 and the app [keeps itself up to date](desktop/README.md#updates).
 
-**Mac, Linux, or to work on it:** run it [from source](#setup-from-source).
+**Mac:** download the `.dmg` from [llacer's website](https://ianlee74.github.io/llacer/#install), open it and drag
+llacer to Applications. It runs on Apple silicon and Intel, and is signed and notarized by Apple. To update, download
+the new `.dmg` and replace the app. Voice typing and scanning local photos and documents are Windows-only for now.
+
+**Linux, or to work on it:** run it [from source](#setup-from-source).
 
 ## Layout
 ```
