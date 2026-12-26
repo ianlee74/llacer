@@ -57,7 +57,8 @@ nav a:hover { text-decoration: underline; }
 .hero { padding: clamp(36px, 6vw, 84px) 0 clamp(36px, 5vw, 64px); }
 .hero > p { font-size: clamp(19px, 1.7vw, 22px); line-height: 1.5; margin-top: 24px; max-width: 46ch; color: var(--soft); }
 .get { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 26px; margin-top: 32px; }
-.btn { background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; padding: 14px 26px; border-radius: 14px; transition: background-color .15s; }
+.btn { display: inline-flex; align-items: center; gap: 11px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; padding: 14px 26px; border-radius: 14px; transition: background-color .15s; }
+.btn svg { flex: none; width: 20px; height: 20px; fill: currentColor; }
 .btn:hover { background: var(--hover); }
 .small { font-size: 16px; color: var(--soft); margin-top: 16px; }
 [hidden] { display: none !important; }
@@ -103,6 +104,10 @@ footer span { margin-right: auto; }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+  <symbol id="os-win" viewBox="0 0 24 24"><path d="M1 1h10.5v10.5H1zM12.5 1H23v10.5H12.5zM1 12.5h10.5V23H1zM12.5 12.5H23V23H12.5z"/></symbol>
+  <symbol id="os-mac" viewBox="0 0 24 24"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></symbol>
+</svg>
 <header class="wrap">
   <nav aria-label="Main">
     <strong><picture><source srcset="img/logo-dark.svg" media="(prefers-color-scheme: dark)"><img src="img/logo.svg" width="34" height="34" alt=""></picture>llacer</strong>
@@ -114,8 +119,8 @@ footer span { margin-right: auto; }
     <h1>Your life, in the order it happened</h1>
     <p>Tell llacer about your day. It files what you say by date, links the people and places, and finds it again when you ask.</p>
     <div class="get">
-      <a class="btn" data-download="win" href="https://github.com/ianlee74/llacer/releases/latest">Download for Windows</a>
-      <a class="btn" data-download="mac" href="https://github.com/ianlee74/llacer/releases" hidden>Download for Mac</a>
+      <a class="btn" data-download="win" href="https://github.com/ianlee74/llacer/releases/latest"><svg aria-hidden="true"><use href="#os-win"/></svg>Download for Windows</a>
+      <a class="btn" data-download="mac" href="https://github.com/ianlee74/llacer/releases" hidden><svg aria-hidden="true"><use href="#os-mac"/></svg>Download for Mac</a>
       <a href="https://github.com/ianlee74/llacer">View the source on GitHub</a>
     </div>
     <p class="small"><span data-version></span>Free and open source, under the MIT license.</p>
@@ -196,8 +201,8 @@ footer span { margin-right: auto; }
       <div>
         <h2>Install llacer</h2>
         <div class="get">
-          <a class="btn" data-download="win" href="https://github.com/ianlee74/llacer/releases/latest">Download for Windows</a>
-          <a class="btn" data-download="mac" href="https://github.com/ianlee74/llacer/releases" hidden>Download for Mac</a>
+          <a class="btn" data-download="win" href="https://github.com/ianlee74/llacer/releases/latest"><svg aria-hidden="true"><use href="#os-win"/></svg>Download for Windows</a>
+          <a class="btn" data-download="mac" href="https://github.com/ianlee74/llacer/releases" hidden><svg aria-hidden="true"><use href="#os-mac"/></svg>Download for Mac</a>
         </div>
         <p class="small"><a href="https://github.com/ianlee74/llacer/releases">All releases</a></p>
       </div>
