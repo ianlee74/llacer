@@ -132,12 +132,18 @@ How it works:
   private tier is unlocked), in memory and in `remote-<id>.sqlite` next to the folder vaults'
   indexes. It is fetched when llacer starts and kept current within seconds while the other
   computer is on, so lists, merged topics, connections and the timeline work across both computers
-  as with folders. Private entries are listed only while that computer is unlocked, as there.
+  as with folders. Private entries are listed only while that computer is unlocked, as there: their
+  titles, dates and tags are then held in memory only, never in `remote-<id>.sqlite`, and are dropped
+  when it locks, or when the unlock would have run out if it can't be reached.
+  Tag definitions and to-dos are plain text in the vault itself, so they are always in the catalogue,
+  including a tag that only a private entry uses and the to-do "Follow up on private entry from
+  <date>".
 - **Texts, searches and records** come from the other computer each time: an entry's text (and
   history), a topic's notes and contact details, a search (which runs on that computer's own
   index; the hits are interleaved with this computer's). Nothing of them is stored here.
 - **While the other computer is off**, lists still work from the catalogue (Settings → Vaults and the
   picker say "offline" and how old it is); texts, searches of it and changes say it can't be reached.
+  After a restart of llacer here, its private entries aren't listed until it can be reached and is unlocked.
 - **Changes** to that vault (from the web app or Claude's tools) go to its own server, which makes
   them in its vault; its catalogue here is brought up to date before the answer comes back, so a
   change reads back at once.
@@ -336,7 +342,7 @@ None of these are in the vault, and none hold a secret that signs anyone in:
 | `enrollment.json` | The pending `llacer passkey add` link (a hash of it) and when it expires. Deleted once used. |
 | `links.json` | Connection codes made here (`llacer link add`): each one's name, vault and key (derived from its secret; anyone with this file could use the links, so it's private like `config.json`), when it was made and last used. |
 | `keyring\` | Other vaults' remembered passphrases, one file per vault, each encrypted to the default vault's key (readable only while it is unlocked). |
-| `remote-<id>.sqlite` | A vault on another computer's catalogue (titles, dates, tags, links; no texts), in the cache folder next to the indexes. Safe to delete; it's fetched again. |
+| `remote-<id>.sqlite` | A vault on another computer's catalogue (titles, dates, tags, links; no texts and no private entries), in the cache folder next to the indexes. Safe to delete; it's fetched again. |
 | `unlock.log` | Every unlock, lock, automatic lock, refused unlock, passkey sign-in, enrollment and sign-out: time, where from (`local`, `remote` with the passkey's name and IP address, `unlock page`, `timer`, `link` with the connection's name and IP address). One JSON object per line. |
 | `service\` | `llacer service`'s script and task definition, and the server's output (`serve.log`, `serve.err.log`). |
 
