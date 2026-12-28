@@ -307,6 +307,32 @@ test("links: with the work PC off, its catalogue still lists; texts and changes 
   }
 });
 
+test("links: with the work PC off, its private entries aren't listed, though it was unlocked when last seen", async () => {
+  const s = await setup();
+  try {
+    assert.equal((await s.post("/api/unlock", { passphrase: s.workPass, vault: "work" })).status, 200);
+    await until("the private entry to be listed", () => s.vaults.reader("work").allEntries().some((e) => e.meta.title === "Salary talk"), 5_000);
+    const open = async () => {
+      const again = VaultSet.resolve({ indexPath: (d) => path.join(process.env.LLACER_DATA!, `${d.id}-index.sqlite`) });
+      await again.open();
+      return again;
+    };
+    // Restarted while the work PC is still unlocked: listed again.
+    const on = await open();
+    assert.ok(on.reader("work").allEntries().some((e) => e.meta.title === "Salary talk"));
+    on.close();
+    await s.workPc.stop();
+    const off = await open();
+    assert.equal(off.remote("work").vault.status.state, "offline");
+    assert.equal(off.reader("work").session.unlocked, false);
+    assert.deepEqual(off.reader("work").allEntries().map((e) => e.meta.title), ["Acme kickoff"]);
+    off.close();
+    assert.ok(!(await readFile(path.join(process.env.LLACER_DATA!, "work-index.sqlite"), "latin1")).includes("Salary talk"), "nor kept in the file");
+  } finally {
+    await s.close();
+  }
+});
+
 test("links: removing the link on the work PC cuts this computer off", async () => {
   const s = await setup();
   try {

@@ -4,6 +4,8 @@
 // to-dos' frontmatter, the tag definitions, and the vault's lock state), in memory and in a small
 // sqlite file next to the folder vaults' indexes, so lists, merged topics, the graph and the
 // timeline work at once and keep working (as of the last fetch) while the other computer is off.
+// Private entries are in it only in memory, and only while that computer is unlocked: they are
+// left out of the file, and dropped here as soon as the unlock runs out (asLocked).
 //
 // Everything else is fetched over the link (link.ts) when asked for and never stored: an entry's
 // text, a topic's notes and contact details, search (which runs on that server's own index),
@@ -74,6 +76,27 @@ export function catalogueVersion(c: Omit<Catalogue, "version">): string {
   const { unlock_seconds_left: _s, ...rest } = c as any;
   return createHash("sha256").update(JSON.stringify(rest)).digest("base64url").slice(0, 22);
 }
+
+/**
+ * A catalogue as its server sends it while locked: without private entries. Its version is that
+ * catalogue's own, so asking for changes since it brings the private entries back if the vault is
+ * (still) unlocked there, instead of the answer "unchanged".
+ */
+function asLocked(c: Catalogue): Catalogue {
+  if (c.private_tier !== "unlocked" && !c.entries.some((e) => e.meta.private)) return c;
+  const { version: _v, ...rest } = c;
+  const cat = {
+    ...rest, private_tier: c.private_tier === "unlocked" ? "locked" as const : c.private_tier, unlock_seconds_left: 0,
+    entries: c.entries.filter((e) => !e.meta.private),
+  };
+  return { version: catalogueVersion(cat), ...cat };
+}
+
+/**
+ * The saved file's format (its user_version). 1: no private entries. Before that (0) they were
+ * saved while the vault was unlocked, and may linger in the file's free pages after that.
+ */
+const FILE_FORMAT = 1;
 
 export interface RemoteStatus {
   /** connecting: not fetched yet this run; connected: current; offline: unreachable; refused: the server said no. */
@@ -164,6 +187,7 @@ export class RemoteVault implements MemberVault {
   tags = new TagRegistry();
   /** Told after every fetch that changed the catalogue. */
   onChange: (() => void) | null = null;
+  /** Read it through `current`, which drops the private entries once the unlock is over. */
   private cat: Catalogue | null = null;
   private byId = new Map<string, EntryRef>();
   private bySlug = new Map<string, Topic>();
@@ -181,6 +205,17 @@ export class RemoteVault implements MemberVault {
     this.log = opts.log ?? ((msg) => console.error(msg));
     // Locking from here locks it there; the answer's version brings the catalogue (its lock state) up to date.
     this.session = new RemoteSession(() => this.client.call<{ version?: string }>("lock").then((r) => this.syncIfNewer(r?.version)));
+    // The unlock ran out by this computer's clock, but its server may have extended it, which
+    // doesn't change the catalogue's version: ask again rather than wait for the long poll.
+    this.session.lockListeners.add((reason) => {
+      if (reason === "timeout" && this.running && this.cat?.private_tier === "unlocked") void this.sync().catch(() => {});
+    });
+  }
+
+  /** The catalogue, without private entries unless the vault is unlocked on its computer now. */
+  private get current(): Catalogue | null {
+    if (this.cat?.private_tier === "unlocked" && !this.session.unlocked) this.keep(asLocked(this.cat));
+    return this.cat;
   }
 
   get url(): string {
@@ -189,7 +224,7 @@ export class RemoteVault implements MemberVault {
 
   /** The catalogue's version here (what the server is asked for changes since). */
   get version(): string | undefined {
-    return this.cat?.version;
+    return this.current?.version;
   }
 
   /** Has a catalogue (fetched now, or saved from an earlier run). */
@@ -205,13 +240,13 @@ export class RemoteVault implements MemberVault {
 
   get todos() {
     return {
-      all: async (): Promise<Todo[]> => this.cat?.todos ?? [],
-      about: async (ref: string) => aboutTodos(this.cat?.todos ?? [], ref),
+      all: async (): Promise<Todo[]> => this.current?.todos ?? [],
+      about: async (ref: string) => aboutTodos(this.current?.todos ?? [], ref),
     };
   }
 
   changeKey(): string {
-    return `${this.cat?.version ?? "-"}:${this.session.unlocked}`;
+    return `${this.version ?? "-"}:${this.session.unlocked}`;
   }
 
   async refresh(): Promise<void> {
@@ -219,12 +254,12 @@ export class RemoteVault implements MemberVault {
   }
 
   allEntries(includePrivate = true): EntryRef[] {
-    const all = this.cat?.entries ?? [];
+    const all = this.current?.entries ?? [];
     return includePrivate ? all : all.filter((e) => !e.meta.private);
   }
 
   allTopics(): Topic[] {
-    return this.cat?.topics ?? [];
+    return this.current?.topics ?? [];
   }
 
   topicMap(): Map<string, Topic> {
@@ -236,6 +271,7 @@ export class RemoteVault implements MemberVault {
   }
 
   getEntry(id: string): EntryRef | undefined {
+    void this.current; // drops the private entries if the unlock is over
     return this.byId.get(id);
   }
 
@@ -291,21 +327,29 @@ export class RemoteVault implements MemberVault {
   }
 
   // --- The catalogue -----------------------------------------------------------------------
-  /** Loads the catalogue saved by an earlier run, if any (so lists work before, or without, the server). */
+  /**
+   * Loads the catalogue saved by an earlier run, if any (so lists work before, or without, the
+   * server). Private entries that an earlier version of llacer saved are removed from the file.
+   */
   load(): void {
     try {
+      let info: Record<string, string>, format: number;
       const db = new DatabaseSync(this.indexPath, { readOnly: true });
       try {
-        const info = Object.fromEntries((db.prepare("SELECT key, value FROM info").all() as any[]).map((r) => [r.key, r.value]));
-        if (info.source !== this.source || !info.catalogue) return;
-        const cat = JSON.parse(info.catalogue) as Catalogue;
-        this.apply(cat, { fromDisk: true });
-        this.status = { ...this.status, as_of: info.fetched_at };
-        // Its lock state then is unknown now: locked until the server says otherwise.
-        this.session.set(cat.private_tier === "not set up" ? "not set up" : "locked", 0);
+        info = Object.fromEntries((db.prepare("SELECT key, value FROM info").all() as any[]).map((r) => [r.key, r.value]));
+        format = Number(db.prepare("PRAGMA user_version").get()?.user_version);
       } finally {
         db.close();
       }
+      if (!info.catalogue) return;
+      const saved = JSON.parse(info.catalogue) as Catalogue;
+      const cat = asLocked(saved);
+      if (format < FILE_FORMAT || cat !== saved) this.save(cat, info.fetched_at, info.source);
+      if (info.source !== this.source) return;
+      this.apply(cat, { fromDisk: true });
+      this.status = { ...this.status, as_of: info.fetched_at };
+      // Its lock state is unknown now: locked until the server says otherwise.
+      this.session.set(cat.private_tier === "not set up" ? "not set up" : "locked", 0);
     } catch {
       // None yet, or unreadable: fetched anew.
     }
@@ -315,19 +359,26 @@ export class RemoteVault implements MemberVault {
     return `${this.client.url}#${this.client.linkId}`;
   }
 
-  private save(cat: Catalogue, fetchedAt: string): void {
+  /** Keeps the catalogue in the file, without private entries. */
+  private save(full: Catalogue, fetchedAt: string, source = this.source): void {
+    const cat = asLocked(full);
     try {
       mkdirSync(path.dirname(this.indexPath), { recursive: true });
       const db = new DatabaseSync(this.indexPath);
       try {
+        db.exec("PRAGMA secure_delete = ON"); // what's replaced is overwritten, not left in free pages
         db.exec("CREATE TABLE IF NOT EXISTS info (key TEXT PRIMARY KEY, value TEXT)");
         const put = db.prepare("INSERT OR REPLACE INTO info VALUES (?, ?)");
         db.exec("BEGIN");
-        put.run("source", this.source);
+        put.run("source", source);
         put.run("version", cat.version);
         put.run("fetched_at", fetchedAt);
         put.run("catalogue", JSON.stringify(cat));
         db.exec("COMMIT");
+        if (Number(db.prepare("PRAGMA user_version").get()?.user_version) < FILE_FORMAT) {
+          db.exec("VACUUM"); // rids an earlier version's file of what it left in free pages
+          db.exec(`PRAGMA user_version = ${FILE_FORMAT}`);
+        }
       } finally {
         db.close();
       }
@@ -337,11 +388,16 @@ export class RemoteVault implements MemberVault {
   }
 
   private apply(cat: Catalogue, opts: { fromDisk?: boolean } = {}): void {
+    // Its server may lock while it puts the catalogue together: "locked" means no private entries.
+    this.keep(cat.private_tier === "unlocked" ? cat : asLocked(cat));
+    if (!opts.fromDisk) this.session.set(cat.private_tier, cat.unlock_seconds_left);
+  }
+
+  private keep(cat: Catalogue): void {
     this.cat = cat;
     this.byId = new Map(cat.entries.map((e) => [e.meta.id, e]));
     this.bySlug = new Map(cat.topics.map((t) => [t.meta.slug, t]));
     this.tags = new TagRegistry(cat.tags);
-    if (!opts.fromDisk) this.session.set(cat.private_tier, cat.unlock_seconds_left);
   }
 
   /**
@@ -361,7 +417,7 @@ export class RemoteVault implements MemberVault {
       const now = new Date().toISOString();
       this.status = { state: "connected", as_of: now };
       if ("unchanged" in a) return false;
-      const changed = a.version !== this.cat?.version;
+      const changed = a.version !== this.version;
       if (changed) {
         this.apply(a);
         this.save(a, now);
@@ -375,7 +431,7 @@ export class RemoteVault implements MemberVault {
 
   /** Fetches the catalogue if the server's version is newer than `version` (a change's answer). */
   async syncIfNewer(version: string | undefined): Promise<void> {
-    if (!version || version === this.cat?.version) return;
+    if (!version || version === this.version) return;
     await this.sync().catch(() => {});
   }
 
@@ -387,7 +443,7 @@ export class RemoteVault implements MemberVault {
       let tries = 0;
       while (!ctl.signal.aborted) {
         try {
-          await this.sync({ since: this.cat?.version, wait: 25, signal: ctl.signal });
+          await this.sync({ since: this.version, wait: 25, signal: ctl.signal });
           tries = 0;
         } catch {
           if (ctl.signal.aborted) break;
